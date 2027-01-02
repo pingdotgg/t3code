@@ -1,3 +1,5 @@
+import { useThreadStructureValue } from "../../state/use-thread-detail";
+import { hasThreadArtifacts } from "@t3tools/client-runtime/thread-artifacts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -265,6 +267,7 @@ export function CommandPalette(props: {
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = usePaletteThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
+  const hasArtifacts = useThreadStructureValue(activeThreadRef, hasThreadArtifacts);
   const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -511,6 +514,15 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      if (hasArtifacts) {
+        actions.push({
+          key: "artifacts",
+          kind: "action",
+          title: gt`Show artifacts`,
+          searchTerms: ["claude", "artifacts", "published", "pages"],
+          run: () => navigation.navigate("ThreadArtifacts", activeThreadRef),
+        });
+      }
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -617,6 +629,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    hasArtifacts,
     boringSidebarEnabled,
     savePreferences,
     environments.length,

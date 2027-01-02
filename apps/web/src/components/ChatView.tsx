@@ -547,6 +547,7 @@ import {
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
+const EMPTY_ARTIFACTS: NonNullable<ThreadStructure["thread"]["artifacts"]> = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 const EMPTY_THREAD_CONTEXTS: ReadonlyArray<ThreadContextRecord> = [];
@@ -2463,6 +2464,9 @@ export default function ChatView(props: ChatViewProps) {
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+  const threadArtifacts =
+    serverProjection === null ? null : (serverProjection.thread.artifacts ?? EMPTY_ARTIFACTS);
+  const artifactsSurfaceAvailable = isServerThread && (threadArtifacts?.length ?? 0) > 0;
   const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
     partitionProjectionSubagents(serverProjection);
   const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
@@ -2972,6 +2976,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
+    addArtifactsSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
@@ -3011,6 +3016,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
+    artifactsSurfaceAvailable,
     subagentsSurfaceAvailable,
     gitCwd,
     activeProjectCwd,
@@ -4292,6 +4298,7 @@ export default function ChatView(props: ChatViewProps) {
             : undefined,
       }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
+      artifacts={threadArtifacts}
       files={{
         projectId: activeProject?.id,
         projectName: activeProject?.title ?? null,
@@ -5223,6 +5230,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
+          onAddArtifacts={addArtifactsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
@@ -5232,6 +5240,7 @@ export default function ChatView(props: ChatViewProps) {
           filesAvailable={activeProject !== null}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
+          artifactsAvailable={artifactsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
           subagentsAvailable={subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}

@@ -69,6 +69,7 @@ interface CompactToolOutput {
   unlinkedCount?: number;
   created?: boolean;
   watching?: boolean;
+  wasListed?: boolean;
   state?: "open" | "closed" | "merged";
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
@@ -145,6 +146,17 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
+/** A tool result's object and failure flag, through the envelopes providers wrap it in. */
+export function readToolResult(value: unknown): ResultEnvelope {
+  const budget: ResultReadBudget = {
+    remainingBytes: MAX_PARSED_BYTES,
+    remainingNodes: MAX_ENVELOPE_NODES,
+    exceeded: false,
+  };
+  const result = readResult(value, budget);
+  return budget.exceeded ? { failed: result.failed } : result;
+}
+
 function boundedId(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > MAX_ID_LENGTH || value.trim() === "") {
     return undefined;
@@ -207,6 +219,7 @@ export function compactDynamicToolOutput(
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
     if (typeof data.created === "boolean") output.created = data.created;
+    if (typeof data.wasListed === "boolean") output.wasListed = data.wasListed;
     if (typeof data.watching === "boolean") output.watching = data.watching;
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
@@ -342,13 +355,8 @@ export function previewRecordingIdFromToolItem(item: {
   readonly output?: unknown;
 }): string | undefined {
   if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
-  const budget: ResultReadBudget = {
-    remainingBytes: MAX_PARSED_BYTES,
-    remainingNodes: MAX_ENVELOPE_NODES,
-    exceeded: false,
-  };
-  const result = readResult(item.output, budget);
-  return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
+  const result = readToolResult(item.output);
+  return result.failed ? undefined : boundedId(result.data?.id);
 }
 
 /**

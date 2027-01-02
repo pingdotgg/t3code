@@ -43,6 +43,10 @@ Open PRs matching the branch link automatically. Right-click a PR link on web or
 
 Change the rules in **Settings → Threads** or choose the thread title → **Auto-settle behavior → Never**. See [PR watching](./source-control.md#linked-pull-requests-and-watching).
 
+## Find Claude artifacts
+
+Open **Artifacts** in the right panel on web or desktop, or from the thread menu on mobile. The list includes artifacts published by the thread and its subagents, most recent first. Select a title to open it. Use the item menu to copy the link or remove it from this thread’s list. The published artifact stays available.
+
 ## Resume after a usage limit
 
 Choose **Resume** in an empty composer after reset. If the provider gives a reset time, choose **Resume at reset** or **Snooze until reset**. Set defaults in **Settings → Threads**. A thread set to resume continues early once its usage readings show the used-up limit clearing. Choose **Cancel auto-resume** to stop retries.

@@ -102,6 +102,7 @@ import {
   type PullRequestWatchUntil,
   ThreadLinkedPullRequest,
 } from "@t3tools/contracts/threadPullRequest";
+import type { ThreadArtifact } from "@t3tools/contracts/threadArtifact";
 import {
   isRefusedContinuationRetry,
   latestExecutedRun,
@@ -1016,6 +1017,14 @@ export function threadHasUnfinishedWork(records: {
   );
 }
 
+/** The later publish names the artifact and the earlier one dates it; `known` when nothing changes. */
+function mergeThreadArtifact(known: ThreadArtifact, incoming: ThreadArtifact): ThreadArtifact {
+  const latest = incoming.updatedAt > known.updatedAt ? incoming : known;
+  const publishedAt =
+    incoming.publishedAt < known.publishedAt ? incoming.publishedAt : known.publishedAt;
+  return latest === known && publishedAt === known.publishedAt ? known : { ...latest, publishedAt };
+}
+
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
@@ -1051,6 +1060,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-link.sync":
     case "thread.issue.link":
     case "thread.issue.unlink":
+    case "thread.artifacts.record":
+    case "thread.artifact.remove":
     case "thread.pull-request.watch":
     case "thread.pull-request-watch.sync":
     case "thread.pull-request-watch.checks-reopen":
@@ -6280,6 +6291,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request-link.sync"
           | "thread.issue.link"
           | "thread.issue.unlink"
+          | "thread.artifacts.record"
+          | "thread.artifact.remove"
           | "thread.pull-request.watch"
           | "thread.pull-request-watch.sync"
           | "thread.pull-request-watch.checks-reopen"
@@ -7587,6 +7600,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.artifact.remove":
+        case "thread.artifacts.record": {
+          const current = thread.artifacts ?? [];
+          const removals = new Map(Object.entries(thread.artifactRemovals ?? {}));
+          const record = command.type === "thread.artifacts.record" ? command : undefined;
+          const removedAt = DateTime.formatIso(now);
+          const removed =
+            command.type === "thread.artifact.remove"
+              ? current
+                  .filter((row) => row.artifactId === command.artifactId)
+                  .map(
+                    (row) =>
+                      [
+                        row.artifactId,
+                        row.updatedAt > removedAt ? row.updatedAt : removedAt,
+                      ] as const,
+                  )
+              : Object.entries(command.deletedThrough ?? {});
+          let changed = false;
+          for (const [id, through] of removed) {
+            if ((removals.get(id) ?? "") >= through) continue;
+            removals.set(id, through);
+            changed = true;
+          }
+          const byUrl = new Map<string, ThreadArtifact>();
+          for (const artifact of [...current, ...(record?.artifacts ?? [])]) {
+            if ((removals.get(artifact.artifactId) ?? "") >= artifact.updatedAt) continue;
+            const known = byUrl.get(artifact.url);
+            byUrl.set(
+              artifact.url,
+              known === undefined ? artifact : mergeThreadArtifact(known, artifact),
+            );
+          }
+          const artifacts = [...byUrl.values()];
+          const scans = record?.scanned === true && thread.artifactsScannedAt === undefined;
+          if (
+            !scans &&
+            !changed &&
+            artifacts.length === current.length &&
+            artifacts.every((artifact, index) => artifact === current[index])
+          )
+            return thread;
+          return {
+            ...thread,
+            artifacts,
+            ...(changed && { artifactRemovals: Object.fromEntries(removals) }),
+            ...(scans && { artifactsScannedAt: DateTime.formatIso(now) }),
+          };
+        }
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
@@ -7825,7 +7887,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     if (
-      (command.type === "thread.pull-request.watch" ||
+      (command.type === "thread.artifacts.record" ||
+        command.type === "thread.artifact.remove" ||
+        command.type === "thread.pull-request.watch" ||
         command.type === "thread.pull-request.merge-settlement") &&
       updatedThread === thread
     )
@@ -7876,6 +7940,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pull-request-synced" as const;
         case "thread.issue.link":
         case "thread.issue.unlink":
+        case "thread.artifacts.record":
+        case "thread.artifact.remove":
           return "thread.issue-synced" as const;
         case "thread.runtime-mode.set":
           return "thread.runtime-mode-updated" as const;
@@ -22334,6 +22400,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request-link.sync":
       case "thread.issue.link":
       case "thread.issue.unlink":
+      case "thread.artifacts.record":
+      case "thread.artifact.remove":
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
@@ -22922,6 +22990,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
+          command.type === "thread.artifacts.record" ||
+          command.type === "thread.artifact.remove" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.

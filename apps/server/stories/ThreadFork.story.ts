@@ -128,6 +128,49 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     );
   });
 
+  it.effect("gives a fork its source's artifacts and a subagent none", () => {
+    const parent = Thread.ref("fork-artifacts-parent");
+    const subagent = Thread.ref("fork-artifacts-subagent");
+    const fork = Thread.ref("fork-artifacts-fork");
+    const artifact = {
+      url: "https://claude.ai/artifact/A1",
+      artifactId: "a1",
+      title: "Report",
+      publishedAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    };
+    let scannedAt: string | undefined;
+    return story(
+      Story.runningTurn(parent, "publish a report"),
+      Story.when(Thread.recordArtifacts(parent, [artifact])),
+      Story.projection(parent, (p) => {
+        scannedAt = p.thread.artifactsScannedAt;
+        assert.isDefined(scannedAt);
+      }),
+      Story.when(Thread.delegate(parent, "review the report", { as: subagent })),
+      Story.projection(subagent, (p) => {
+        assert.isUndefined(p.thread.artifacts);
+        assert.isUndefined(p.thread.artifactsScannedAt);
+      }),
+      Story.call(Provider.startTurn, { threadId: subagent, text: /review the report/ }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(subagent)),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.fork(parent, fork, { title: "Report fork" })),
+      Story.projection(fork, (p) => {
+        assert.deepEqual(p.thread.artifacts, [artifact]);
+        assert.equal(p.thread.artifactsScannedAt, scannedAt);
+      }),
+
+      Story.emit(Provider.turnCompleted(subagent)),
+      Story.call(Provider.startTurn, { threadId: parent }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect(
     "closes only unused side chats, cascades parent deletion, and refuses forks of deleted parents",
     () => {

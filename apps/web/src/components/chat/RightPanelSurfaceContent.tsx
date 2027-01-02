@@ -6,6 +6,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ThreadArtifact } from "@t3tools/contracts/threadArtifact";
 import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -38,6 +39,7 @@ import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKep
 import {
   IssueDetailPanel,
   loadPullRequestDetailPanel,
+  ThreadArtifactsPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -102,6 +104,8 @@ interface RightPanelSurfaceContentProps {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
+  /** Null until the thread has loaded. */
+  readonly artifacts: ReadonlyArray<ThreadArtifact> | null;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -405,6 +409,12 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       return (
         <Suspense fallback={null}>
           <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
+    case "artifacts":
+      return props.artifacts === null ? null : (
+        <Suspense fallback={null}>
+          <ThreadArtifactsPanel threadRef={threadRef} artifacts={props.artifacts} />
         </Suspense>
       );
     case "subagents":

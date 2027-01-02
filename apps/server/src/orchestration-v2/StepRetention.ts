@@ -1,4 +1,5 @@
 import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2";
+import { CLAUDE_ARTIFACT_TOOL_NAMES } from "@t3tools/shared/claudeArtifact";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -92,11 +93,13 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   )`;
 
   // Deleting a thread frees the recording that a preview_recording_stop result names.
+  // Older artifact calls predate the inline output flag and may still be needed on first scan.
   const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
     AND inline_work_output = 0
     AND NOT (type = 'dynamic_tool'
       AND CASE WHEN json_valid(payload_json)
         THEN COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop'
+          OR (status = 'completed' AND COALESCE(json_extract(payload_json, '$.toolName'), '') IN ${sql.in(CLAUDE_ARTIFACT_TOOL_NAMES)})
         ELSE 1 END)`;
 
   const deleteIdleSteps = Effect.fnUntraced(function* (

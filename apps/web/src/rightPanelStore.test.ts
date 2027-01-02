@@ -491,6 +491,7 @@ describe("rightPanelStore", () => {
             { id: "hologram:1", kind: "hologram" },
             null,
             { id: "diff", kind: "diff" },
+            { id: "artifacts", kind: "artifacts" },
           ],
         },
       },
@@ -510,6 +511,7 @@ describe("rightPanelStore", () => {
           title: null,
         },
         { id: "diff", kind: "diff" },
+        { id: "artifacts", kind: "artifacts" },
       ],
     });
   });

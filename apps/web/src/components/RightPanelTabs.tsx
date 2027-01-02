@@ -4,6 +4,7 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
+  preloadThreadArtifactsPanel,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
@@ -41,6 +42,7 @@ import {
   ChevronRight,
   FileDiff,
   Files,
+  FileTextIcon,
   Globe2,
   MessagesSquare,
   Plus,
@@ -172,6 +174,7 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddArtifacts: () => void;
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
@@ -183,6 +186,7 @@ export interface RightPanelTabsProps {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
+  artifactsAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
@@ -214,6 +218,7 @@ const SURFACE_DISABLED_REASONS = {
   diff: msg("Diff is only available for server threads in Git repositories."),
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
+  artifacts: msg("No artifacts in this thread yet."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
@@ -245,6 +250,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   diff: msg("Available for Git repositories."),
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
+  artifacts: msg("No artifacts in this thread yet."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
@@ -370,6 +376,7 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddArtifacts: () => void;
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
@@ -381,6 +388,7 @@ function RightPanelEmptyState(props: {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
+  artifactsAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
@@ -441,6 +449,15 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
       onPreload: preloadThreadPullRequestsPanel,
       onClick: props.onAddPullRequests,
+    },
+    {
+      label: msg("Artifacts"),
+      icon: FileTextIcon,
+      shortcut: "C",
+      available: props.artifactsAvailable,
+      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.artifacts),
+      onPreload: preloadThreadArtifactsPanel,
+      onClick: props.onAddArtifacts,
     },
     {
       label: msg("Device"),
@@ -685,6 +702,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "artifacts":
+      return resolve(msg("Artifacts"));
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -789,6 +808,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "artifacts":
+      return <FileTextIcon className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1436,6 +1457,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: props.onAddPullRequests,
     },
     {
+      label: msg("Artifacts"),
+      icon: FileTextIcon,
+      shortcut: "C",
+      available: props.artifactsAvailable,
+      disabledReason: messages(SURFACE_DISABLED_REASONS.artifacts),
+      onPreload: preloadThreadArtifactsPanel,
+      onClick: props.onAddArtifacts,
+    },
+    {
       label: msg("Device"),
       icon: Smartphone,
       shortcut: "M",
@@ -2021,6 +2051,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
+            onAddArtifacts={props.onAddArtifacts}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
@@ -2030,6 +2061,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             filesAvailable={props.filesAvailable}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
+            artifactsAvailable={props.artifactsAvailable}
             deviceAvailable={props.deviceAvailable}
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}

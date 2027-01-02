@@ -82,6 +82,7 @@ function panel(
     onAddFiles: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
+    onAddArtifacts: noop,
     onAddDevice: noop,
     browserAvailable: true,
     terminalAvailable: true,
@@ -89,6 +90,7 @@ function panel(
     filesAvailable: true,
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
+    artifactsAvailable: true,
     deviceAvailable: true,
     children: (
       <div data-testid="surface-content">

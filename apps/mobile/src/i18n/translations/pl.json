@@ -3386,6 +3386,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "few": ["Próbowano powiązać ", ["count"], " zgłoszenia"], "many": ["Próbowano powiązać ", ["count"], " zgłoszeń"], "one": ["Próbowano powiązać ", ["count"], " zgłoszenie"], "other": ["Próbowano powiązać ", ["count"], " zgłoszeń"] }]],
   "7422c8df2867398d": [["count", "plural", { "few": ["Odpięto ", ["count"], " zgłoszenia"], "many": ["Odpięto ", ["count"], " zgłoszeń"], "one": ["Odpięto ", ["count"], " zgłoszenie"], "other": ["Odpięto ", ["count"], " zgłoszeń"] }]],
   "27a4488b496300ab": [["count", "plural", { "few": ["Próbowano odpiąć ", ["count"], " zgłoszenia"], "many": ["Próbowano odpiąć ", ["count"], " zgłoszeń"], "one": ["Próbowano odpiąć ", ["count"], " zgłoszenie"], "other": ["Próbowano odpiąć ", ["count"], " zgłoszeń"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "few": ["Usunięto ", ["count"], " artefakty"], "many": ["Usunięto ", ["count"], " artefaktów"], "one": ["Usunięto ", ["count"], " artefakt"], "other": ["Usunięto ", ["count"], " artefaktu"] }]],
+  "be8462b0553534f2": [["count", "plural", { "few": ["Próbowano usunąć ", ["count"], " artefakty"], "many": ["Próbowano usunąć ", ["count"], " artefaktów"], "one": ["Próbowano usunąć ", ["count"], " artefakt"], "other": ["Próbowano usunąć ", ["count"], " artefaktu"] }]],
   "6ce488aca787e6c3": "Sprawdzono powiązane zgłoszenia",
   "85bc02790a389d5b": "Próbowano sprawdzić powiązane zgłoszenia",
   "c5e8abebeb78e918": [["count", "plural", { "few": ["Sprawdzono powiązane zgłoszenia ", ["count"], " razy"], "many": ["Sprawdzono powiązane zgłoszenia ", ["count"], " razy"], "one": ["Sprawdzono powiązane zgłoszenia ", ["count"], " raz"], "other": ["Sprawdzono powiązane zgłoszenia ", ["count"], " razy"] }]],
@@ -4752,6 +4754,7 @@
       }
     ]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "Usunięto artefakt", "declined": "Odrzucono usuwanie artefaktu", "failed": "Nie udało się usunąć artefaktu", "inProgress": "Usuwanie artefaktu", "other": "Usuwanie artefaktu", "stopped": "Zatrzymano usuwanie artefaktu" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5762,6 +5765,7 @@
   "565e362437d7ca22": "Podłącz zgłoszenie",
   "05c2fd21900a554a": "Odłącz zgłoszenie",
   "659c3e2a86becef7": "Sprawdź podłączone zgłoszenia",
+  "2634d6358342007e": "Usuń artefakt",
   "355f11d151598dc4": "Pobierz możliwości orkiestracji",
   "11cedd35683a1ec6": "Deleguj zadanie potomne",
   "0c5899baa4bdea45": "Pobierz status delegowanego zadania",
@@ -6558,6 +6562,7 @@
   "916ef61df1b2381a": "Ponów wczytywanie kolejnych zgłoszeń",
   "ceb3277ddbff1866": "Wczytaj więcej zgłoszeń",
   "c0a2d58ea50122a3": "Tracker to odrzucił.",
+  "b4704d6b7091bd90": "Pokaż artefakty",
   "f101ed3586e8039c": "Zamknij paletę poleceń",
   "fc080539514cc277": "Szukaj poleceń, projektów i wątków",
   "dbc0288da29ce1d4": "Przeszukiwanie wiadomości…",
@@ -8020,6 +8025,9 @@
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
   "20102b1884591f73": "Brak agentów",
+  "df3cf0bbaa55e766": "Ten wątek nie ma jeszcze żadnych artefaktów.",
+  "fa646f3760e72497": "Usuń z listy",
+  "1303b309251c314d": "Nie udało się usunąć artefaktu",
   "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
   "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
   "e888395725d21116": [{ "i": 1, "v": "v" }, "% wykorzystano"],

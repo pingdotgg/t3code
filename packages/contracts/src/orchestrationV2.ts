@@ -68,6 +68,7 @@ import {
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
+import { ThreadArtifact } from "./threadArtifact.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -674,6 +675,12 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+  /** Claude artifacts this thread published. Not on shells. */
+  artifacts: Schema.optional(Schema.Array(ThreadArtifact)),
+  /** When the thread's history was read for artifacts; absent until then. Not on shells. */
+  artifactsScannedAt: Schema.optional(IsoDateTime),
+  /** Last removed version per artifact, so replay cannot restore it. */
+  artifactRemovals: Schema.optional(Schema.Record(Schema.String, IsoDateTime)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -4122,6 +4129,12 @@ export const OrchestrationV2Command = Schema.Union([
     ...ThreadIssueKey.fields,
   }),
   Schema.Struct({
+    type: Schema.Literal("thread.artifact.remove"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    artifactId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.pull-request.watch"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4457,6 +4470,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     value: Schema.Json,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.artifacts.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    artifacts: Schema.Array(ThreadArtifact),
+    deletedThrough: Schema.optional(Schema.Record(Schema.String, IsoDateTime)),
+    /** The thread's initial history was read. */
+    scanned: Schema.optional(Schema.Literal(true)),
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({

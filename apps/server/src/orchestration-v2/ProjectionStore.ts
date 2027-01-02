@@ -1,3 +1,4 @@
+import { CLAUDE_ARTIFACT_TOOL_NAMES, claudeArtifactChange } from "@t3tools/shared/claudeArtifact";
 import * as ProgressBuffer from "./ProgressBuffer.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
@@ -1188,6 +1189,14 @@ export interface ProjectionStoreV2Shape {
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean; readonly watchCandidatesOnly?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
+  /**
+   * Finished Claude artifact tool calls of a thread and its subagents, oldest first and without the
+   * page bodies they sent. Reads no payload when none of them finished any tool call.
+   */
+  readonly visitArtifactToolItems: (
+    threadId: ThreadId,
+    visit: (item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>) => void,
+  ) => Effect.Effect<void, ProjectionStoreV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -4571,6 +4580,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   event.payload.type === "dynamic_tool" &&
                   // Code Mode widgets are `execute` items, which only the output names.
                   (isInlineWorkOutput(payloadJson) ||
+                    claudeArtifactChange(event.payload) !== null ||
                     homeWidgetIdFromToolItem(event.payload) !== undefined)
                     ? 1
                     : 0
@@ -9188,6 +9198,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       keys: ReadonlyArray<K>,
       visit: (key: K, payload: string | undefined) => Effect.Effect<void, E>,
       isDone: () => boolean = () => false,
+      payload = sql`payload_json`,
     ) {
       for (let start = 0; start < keys.length && !isDone();) {
         const ids: number[] = [];
@@ -9206,7 +9217,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ids.length === 0
             ? []
             : yield* sql<PayloadRow & { readonly rowid: number }>`
-                  SELECT rowid, payload_json FROM orchestration_v2_projection_turn_items
+                  SELECT rowid, ${payload} AS payload_json FROM orchestration_v2_projection_turn_items
                   WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(ids)}))
                 `;
         const payloads = new Map(rows.map((row) => [row.rowid, row.payload_json]));
@@ -15015,6 +15026,65 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    const visitArtifactToolItems: ProjectionStoreV2Shape["visitArtifactToolItems"] = Effect.fn(
+      "ProjectionStore.visitArtifactToolItems",
+    )(
+      function* (threadId, visit) {
+        const threads = yield* sql<{ readonly thread_id: string }>`
+          WITH RECURSIVE subagent(thread_id, parent_thread_id) AS MATERIALIZED (
+            SELECT t.thread_id, json_extract(t.payload_json, '$.lineage.parentThreadId')
+            FROM orchestration_v2_projection_threads t
+            WHERE ${indexedField("$.lineage.rootThreadId")} = (
+                SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+                FROM orchestration_v2_projection_threads member
+                WHERE member.thread_id = ${threadId}
+              )
+              AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          ),
+          family(thread_id) AS (
+            SELECT ${threadId}
+            UNION
+            SELECT subagent.thread_id
+            FROM family JOIN subagent ON subagent.parent_thread_id = family.thread_id
+          )
+          SELECT thread_id FROM family
+          WHERE EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+              INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            WHERE item.thread_id = family.thread_id
+              AND item.type = 'dynamic_tool' AND item.status = 'completed'
+          )
+        `;
+        if (threads.length === 0) return;
+        const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+          SELECT item.rowid AS rowid, octet_length(item.payload_json) AS bytes
+          FROM json_each(${encodeIdList(threads.map((row) => row.thread_id))}) AS wanted
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            ON item.thread_id = wanted.value
+              AND item.type = 'dynamic_tool' AND item.status = 'completed'
+          WHERE CASE WHEN json_valid(item.payload_json) THEN
+            json_extract(item.payload_json, '$.toolName') IN ${sql.in(CLAUDE_ARTIFACT_TOOL_NAMES)}
+            ELSE 0 END
+          ORDER BY COALESCE(json_extract(item.payload_json, '$.completedAt'), item.updated_at),
+            item.ordinal, item.turn_item_id
+        `;
+        yield* visitPayloadPages(
+          keys,
+          (_key, payload) =>
+            payload === undefined
+              ? Effect.void
+              : Effect.map(decodeTurnItemPayload(payload), (item) => {
+                  if (item.type === "dynamic_tool") visit(item);
+                }),
+          undefined,
+          sql`json_remove(payload_json, '$.input.content', '$.input.edits')`,
+        );
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
       sql<{ readonly thread_id: string; readonly worktree_path: string }>`
         SELECT thread_id,
@@ -16496,6 +16566,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listGuestShares: independent(listGuestShares),
       getThread: independent(getThread),
       findThread: independent(findThread),
+      visitArtifactToolItems: readOnReader(visitArtifactToolItems),
       getSettlementCandidates: (id) =>
         beforeRead(id).pipe(
           Effect.andThen(getSettlementCandidates(id).pipe(NodeSqliteClient.readOnly)),
