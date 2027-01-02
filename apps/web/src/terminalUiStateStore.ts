@@ -398,6 +398,15 @@ function setThreadActiveTerminal(
   };
 }
 
+export function drawerTerminalOrder(drawerState: ThreadTerminalUiState): string[] {
+  const terminalOrder = new Map(drawerState.terminalIds.map((id, index) => [id, index]));
+  const groupRank = (ids: readonly string[]) =>
+    Math.min(...ids.map((id) => terminalOrder.get(id) ?? Number.POSITIVE_INFINITY));
+  return drawerState.terminalGroups
+    .toSorted((left, right) => groupRank(left.terminalIds) - groupRank(right.terminalIds))
+    .flatMap((group) => group.terminalIds);
+}
+
 function closeThreadTerminal(
   state: ThreadTerminalUiState,
   terminalId: string,
@@ -407,7 +416,8 @@ function closeThreadTerminal(
     return normalized;
   }
 
-  const remainingTerminalIds = normalized.terminalIds.filter((id) => id !== terminalId);
+  const ordered = drawerTerminalOrder(normalized);
+  const remainingTerminalIds = ordered.filter((id) => id !== terminalId);
   if (remainingTerminalIds.length === 0) {
     return {
       ...createDefaultThreadTerminalUiState(),
@@ -415,7 +425,7 @@ function closeThreadTerminal(
     };
   }
 
-  const closedTerminalIndex = normalized.terminalIds.indexOf(terminalId);
+  const closedTerminalIndex = ordered.indexOf(terminalId);
   const groupTerminalIds =
     normalized.terminalGroups.find((group) => group.terminalIds.includes(terminalId))
       ?.terminalIds ?? [];
@@ -618,7 +628,7 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
     (set, get) => {
       const removeTerminalUiState = (threadRef: ScopedThreadRef) => {
         const threadKey = terminalThreadKey(threadRef);
-        terminalUiStateStorage.forget(threadKey);
+        terminalUiStateStorage.claim(threadKey);
         set((state) => {
           if (
             state.terminalUiStateByThreadKey[threadKey] === undefined &&

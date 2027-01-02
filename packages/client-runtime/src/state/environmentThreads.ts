@@ -24,6 +24,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -35,6 +36,7 @@ import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -49,6 +51,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { makeFirstFiberScheduler } from "../platform/hostYield.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -244,11 +247,42 @@ interface ThreadResumeSnapshot {
   readonly acceptsBoundedSnapshots?: boolean;
 }
 
+const VIEWER_LEAVE_DELAY = Duration.seconds(2);
+
 export interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
   /** The sequence its environment deleted the thread at; the reader open then saves nothing older. */
   deletedAt?: number | undefined;
+}
+
+/**
+ * Moves the resume snapshot of a thread nobody reads up to a newer page the store holds, so a
+ * return within the idle TTL opens as current as the saved copy. Expanded history stays: the
+ * page would drop the earlier turns the user loaded.
+ */
+function advanceResume(resume: ThreadResumeCache, page: OrchestrationV2ThreadDetailSnapshot) {
+  const held = resume.snapshot;
+  if (held === undefined || held.state.history.expanded) return;
+  // As in the store: a copy saved without an id counts as the same log.
+  const sameLog =
+    held.eventLogId === undefined ||
+    page.eventLogId === undefined ||
+    held.eventLogId === page.eventLogId;
+  if (sameLog && held.sequence >= page.snapshotSequence) return;
+  resume.snapshot = {
+    state: {
+      ...held.state,
+      data: Option.some(page.projection),
+      error: Option.none(),
+      history: historyMetaFromSnapshot(page),
+      sequence: page.snapshotSequence,
+    },
+    sequence: page.snapshotSequence,
+    eventLogId: page.eventLogId,
+    persisted: true,
+    acceptsBoundedSnapshots: true,
+  };
 }
 
 function matchesThreadSnapshot(
@@ -291,13 +325,12 @@ function onlyOpenStatsChanged(
 }
 
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+  const live = value.status === "live" && Option.isSome(value.data);
   return {
     ...value,
     data: Option.map(value.data, restoreCachedProjectionVisibility),
-    status:
-      value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
-        ? value.status
-        : statusWithoutLiveData(value.data),
+    status: value.status === "deleted" || live ? value.status : statusWithoutLiveData(value.data),
+    unconfirmed: live ? true : undefined,
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
   };
@@ -321,13 +354,14 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
 
 /**
- * Fetches the latest page of a thread this client holds no state for and saves it. It never
- * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
- * `unheld` turns false once a reader takes the thread or its environment is removed.
+ * Fetches the latest page of a thread nobody is reading, saves it, and returns it if it was
+ * written. It never subscribes: the server counts a subscriber as a viewer and keeps the
+ * provider session loaded. `unread` turns false once a reader takes the thread, the thread is
+ * deleted, or its environment is removed.
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
-  unheld: () => boolean,
+  unread: () => boolean,
   services: {
     readonly cache: Persistence.EnvironmentCacheStore["Service"];
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
@@ -343,7 +377,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     Effect.map((waited) => Option.flatten(Option.flatten(waited))),
   );
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
+  if (Option.isNone(session) || Option.isNone(prepared) || !unread()) return;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
@@ -355,22 +389,25 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   if (result._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
-  yield* services.cache.saveThreadIfNewer(
-    supervisor.target.environmentId,
-    snapshotToPersist(
-      result.snapshot.snapshotSequence,
-      result.snapshot.eventLogId,
-      result.snapshot.projection,
-      history,
-      true,
-    ),
-    unheld,
+  const page = snapshotToPersist(
+    result.snapshot.snapshotSequence,
+    result.snapshot.eventLogId,
+    result.snapshot.projection,
+    history,
+    true,
   );
+  const saved = yield* services.cache.saveThreadIfNewer(
+    supervisor.target.environmentId,
+    page,
+    unread,
+  );
+  return saved ? page : undefined;
 });
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  viewers?: SubscriptionRef.SubscriptionRef<number>,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -660,6 +697,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           : waiting
             ? ("synchronizing" as const)
             : ("live" as const),
+        unconfirmed: undefined,
         error,
         history,
         sequence,
@@ -1041,6 +1079,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             {
               ...current,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
+              unconfirmed: undefined,
               sequence: committedSequence,
             },
           ];
@@ -1129,9 +1168,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
+        (current.status !== "live" || current.unconfirmed === true) &&
         Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+          ? Option.some({ ...current, status: "live" as const, unconfirmed: undefined })
           : Option.none(),
       );
       return;
@@ -1774,6 +1813,28 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  // The server learns who reads the thread from the subscription, which resumes from its cursor.
+  // Leaving waits, so moving between screens of one thread does not resubscribe.
+  let subscribedBackground: boolean | undefined;
+  const viewingResubscriptions =
+    viewers === undefined
+      ? Stream.never
+      : SubscriptionRef.changes(viewers).pipe(
+          Stream.map((count) => count > 0),
+          Stream.changes,
+          Stream.switchMap((viewed) =>
+            Stream.fromEffect(viewed ? Effect.void : Effect.sleep(VIEWER_LEAVE_DELAY)).pipe(
+              Stream.as(viewed),
+            ),
+          ),
+          Stream.filter((viewed) => viewed === subscribedBackground),
+          Stream.tap(() =>
+            Effect.flatMap(SubscriptionRef.get(state), (current) =>
+              Ref.set(resumingLive, current.status === "live"),
+            ),
+          ),
+        );
+
   yield* markSynchronizing();
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
@@ -1893,6 +1954,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
             const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
 
+            subscribedBackground =
+              viewers !== undefined && SubscriptionRef.getUnsafe(viewers) === 0;
             const input = {
               threadId,
               ...(canResume ? { afterSequence: sequence } : {}),
@@ -1912,6 +1975,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptDedupedBodies: true as const,
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
+              ...(subscribedBackground ? { background: true as const } : {}),
             };
             attempt = input;
             return input;
@@ -1941,7 +2005,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
-        resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        resubscribe: foregroundResubscriptions.pipe(
+          Stream.merge(viewingResubscriptions),
+          Stream.merge(Stream.fromQueue(resubscribes)),
+        ),
       },
     ).pipe(
       Stream.runForEachArray((items) =>
@@ -1982,10 +2049,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
-    /** With onlyIfOpen, leave an unopened thread alone and return an empty stream. */
+    /**
+     * With onlyIfOpen, leave an unopened thread alone and return an empty stream. With background,
+     * keep the thread open without telling the server that somebody reads it.
+     */
     readonly changes: (
       ref: ScopedThreadRef,
-      options?: { readonly onlyIfOpen: boolean },
+      options?: { readonly onlyIfOpen?: boolean; readonly background?: boolean },
     ) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
@@ -2007,10 +2077,10 @@ export class EnvironmentThreads extends Context.Service<
     /** Asks the server about the open thread's pending background items and settles them. */
     readonly reconcilePendingWork: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
-     * Saves the latest page of a thread this client holds no state for, so opening it paints
-     * from the saved copy. A thread someone reads, or left within the resume TTL, is skipped:
-     * its resume snapshot seeds the next open, not the saved copy, and that reader saves
-     * without a sequence check when it leaves. Failures are logged.
+     * Saves the latest page of a thread nobody is reading, and moves a resume snapshot left
+     * within the TTL up to it, so the next open paints the finished turn even offline. A thread
+     * someone reads is skipped: that reader saves without a sequence check when it leaves.
+     * Failures are logged.
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
@@ -2021,6 +2091,25 @@ export class EnvironmentThreads extends Context.Service<
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
+// Covers a slow phone's launch. After this the thread's fibers take their turn like any other.
+const FIRST_THREAD_LIMIT_MS = 10_000;
+let firstThread: { readonly key: string; readonly until: number } | undefined;
+
+/**
+ * For the thread a launch opens, on a client whose fibers wait behind renders (`scheduleFiberTask`):
+ * the next sync of that thread runs its steps at once until the thread is current or fails.
+ */
+export const syncThreadFirst = (ref: ScopedThreadRef): void => {
+  firstThread = { key: threadKey(ref), until: performance.now() + FIRST_THREAD_LIMIT_MS };
+};
+
+const takeFirstScheduler = (key: string) => {
+  if (firstThread?.key !== key) return undefined;
+  const left = firstThread.until - performance.now();
+  firstThread = undefined;
+  return left > 0 ? makeFirstFiberScheduler(left) : undefined;
+};
+
 const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const historyController = yield* Effect.serviceOption(
@@ -2030,7 +2119,10 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
-  const activeStateKeys = new Set<string>();
+  // Each sync's end, saving on the way out included. A thread can reopen before the last one ends.
+  const activeSyncs = new Map<string, Set<Deferred.Deferred<void>>>();
+  // Threads whose latest page is loading. A deletion takes its thread out, which drops the page.
+  const loadingPages = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2063,7 +2155,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
         for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
-          if (activeStateKeys.has(key)) continue;
+          if (activeSyncs.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
@@ -2082,21 +2174,34 @@ const make = Effect.gen(function* () {
         resume.snapshot = undefined;
         resume.owner = undefined;
       }
-      activeStateKeys.add(key);
-      yield* Effect.addFinalizer(() =>
+      yield* Effect.acquireRelease(
         Effect.sync(() => {
-          activeStateKeys.delete(key);
+          const ended = Deferred.makeUnsafe<void>();
+          activeSyncs.set(key, (activeSyncs.get(key) ?? new Set()).add(ended));
+          return ended;
         }),
+        (ended) => {
+          const syncs = activeSyncs.get(key);
+          syncs?.delete(ended);
+          if (syncs?.size === 0) activeSyncs.delete(key);
+          return Deferred.succeed(ended, undefined);
+        },
       );
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
-      yield* followStreamInEnvironment(
+      const viewers = yield* SubscriptionRef.make(0);
+      const started = yield* Deferred.make<void>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(started, undefined));
+      const first = takeFirstScheduler(key);
+      const follow = followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume, viewers).pipe(
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2108,10 +2213,31 @@ const make = Effect.gen(function* () {
           ),
         },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
-        Effect.forkScoped,
+        Stream.runForEach((next) => {
+          if (
+            first !== undefined &&
+            ((next.status === "live" && next.unconfirmed !== true) ||
+              next.status === "deleted" ||
+              Option.isSome(next.error))
+          ) {
+            first.end();
+          }
+          return SubscriptionRef.set(state, next).pipe(
+            Effect.andThen(Deferred.succeed(started, undefined)),
+          );
+        }),
       );
-      return state;
+      if (first === undefined) yield* Effect.forkScoped(follow);
+      else {
+        yield* Effect.addFinalizer(() => Effect.sync(first.end));
+        // A fork starts on its parent's scheduler, so this one yields on its own first.
+        yield* Effect.yieldNow.pipe(
+          Effect.andThen(follow),
+          Effect.provideService(Scheduler.Scheduler, first.scheduler),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      }
+      return { state, viewers, started };
     }),
     // A thread's subscription and its large projection go when its last reader leaves.
     idleTimeToLive: 0,
@@ -2120,19 +2246,33 @@ const make = Effect.gen(function* () {
     changes: (ref, options) => {
       const key = threadKey(ref);
       if (!options?.onlyIfOpen)
-        return Stream.unwrap(Effect.map(RcMap.get(states, key), SubscriptionRef.changes));
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const { state, viewers } = yield* RcMap.get(states, key);
+            if (!options?.background)
+              yield* Effect.acquireRelease(
+                SubscriptionRef.update(viewers, (count) => count + 1),
+                () => SubscriptionRef.update(viewers, (count) => count - 1),
+              );
+            return SubscriptionRef.changes(state);
+          }),
+        );
       return Stream.unwrap(
         Effect.map(
           RcMap.getOption(states, key),
           Option.match({
             onNone: () => Stream.empty,
-            onSome: (state) => SubscriptionRef.changes(state),
+            onSome: ({ state }) => SubscriptionRef.changes(state),
           }),
         ),
       );
     },
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {
       if (Option.isNone(historyController)) return { _tag: "noop" } as const;
+      // A thread kept in memory shows before its sync registers the history loader. Wait without
+      // holding the sync open, so a reader that leaves still ends it.
+      const open = yield* Effect.scoped(RcMap.getOption(states, threadKey(ref)));
+      if (Option.isSome(open)) yield* Deferred.await(open.value.started);
       return yield* historyController.value.loadEarlier(
         ref.environmentId,
         ref.threadId,
@@ -2159,28 +2299,49 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
-      // A resume entry outlives its readers by the idle TTL, so it covers both.
-      const unheld = () =>
-        activeResumes.get(ref.environmentId)?.has(key) !== true &&
+      const resume = () => activeResumes.get(ref.environmentId)?.get(key);
+      const unread = () =>
+        !activeSyncs.has(key) &&
+        loadingPages.has(key) &&
+        resume()?.snapshot?.state.status !== "deleted" &&
         SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unheld()) return;
+      if (Option.isNone(historyController) || (yield* RcMap.has(states, key))) return;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => loadingPages.add(key)),
+        () => Effect.sync(() => loadingPages.delete(key)),
+      );
+      // A reader that just left may still be saving the unfinished turn.
+      yield* Effect.forEach([...(activeSyncs.get(key) ?? [])], Deferred.await);
+      if (!unread()) return;
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, unread, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
+          Effect.flatMap(
+            Effect.fnUntraced(function* (page) {
+              const held = resume();
+              if (held?.snapshot === undefined || !unread()) return;
+              // The store refuses a page that another tab already saved; read that copy instead.
+              const stored =
+                page ??
+                Option.getOrUndefined(yield* cache.loadThread(ref.environmentId, ref.threadId));
+              if (stored !== undefined && unread()) advanceResume(held, stored);
+            }),
+          ),
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
             ),
           ),
         );
-    }),
+    }, Effect.scoped),
     forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletedAt) {
-      // The entry outlives this call by the idle TTL, so a page save in flight sees it as held.
-      const resume = yield* RcMap.get(resumes, threadKey(ref));
+      const key = threadKey(ref);
+      loadingPages.delete(key);
+      const resume = yield* RcMap.get(resumes, key);
       resume.deletedAt = deletedAt;
       yield* cache
         .removeThread(ref.environmentId, ref.threadId)

@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,6 +17,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -30,9 +32,11 @@ import {
   subscribe,
   subscribeVcsBranch,
   refreshVcsBranch,
+  type EnvironmentRpcFailure,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
+import { resolveDefaultWorktreeBaseBranch } from "./vcsRef.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import {
   invalidateCachedVcsRefs,
@@ -129,6 +133,8 @@ const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(funct
   );
 });
 
+type VcsListRefsFailure = EnvironmentRpcFailure<typeof WS_METHODS.vcsListRefs>;
+
 /**
  * Filtered or paginated lists intentionally stay live-only: treating a
  * partial result as a complete offline list would make branch selection
@@ -139,6 +145,8 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
   expectedRevision?: number,
   registry?: AtomRegistry.AtomRegistry,
   persistedCacheReadable = true,
+  onRefreshFailure?: (error: VcsListRefsFailure) => Effect.Effect<void>,
+  beforeCachedRefresh: Effect.Effect<void> = Effect.void,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -160,6 +168,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         )
       : Option.none<VcsListRefsResult>();
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
+    if (Option.isSome(cached)) yield* beforeCachedRefresh;
     const revisionAtom = serverRefsRevisionAtom(
       `${environmentId.length}:${environmentId}${input.cwd}`,
     );
@@ -222,6 +231,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
                     cwd: input.cwd,
                     ...safeErrorLogAttributes(error),
                   }),
+                  Effect.andThen(onRefreshFailure?.(error) ?? Effect.void),
                 ),
               ),
             ),
@@ -245,6 +255,8 @@ function cachedVcsRefsChanges(
   input: VcsListRefsInput,
   expectedRevision: number,
   persistedCacheReadable: boolean,
+  onRefreshFailure: ((error: VcsListRefsFailure) => Effect.Effect<void>) | undefined,
+  beforeCachedRefresh: Effect.Effect<void> | undefined,
 ) {
   return followStreamInEnvironment(
     environmentId,
@@ -256,6 +268,8 @@ function cachedVcsRefsChanges(
           expectedRevision,
           registry,
           persistedCacheReadable,
+          onRefreshFailure,
+          beforeCachedRefresh,
         );
       }),
     ),
@@ -289,6 +303,10 @@ export function createVcsEnvironmentAtoms<R, E>(
     EnvironmentRegistry | Persistence.EnvironmentCacheStore | VcsStatuses.VcsStatuses | R,
     E
   >,
+  options?: {
+    /** Holds back a refresh of refs that already show from the cache. */
+    readonly beforeCachedRefresh?: Effect.Effect<void>;
+  },
 ) {
   /**
    * One flat family on purpose: families hold entries via WeakRef, so a nested
@@ -305,6 +323,17 @@ export function createVcsEnvironmentAtoms<R, E>(
           input,
           state.revision,
           state.persistedCacheReadable,
+          // Stream.retry catches typed errors forever, so surface each failure on the atom while retrying.
+          (error) =>
+            Effect.sync(() =>
+              get.setSelf(
+                AsyncResult.failureWithPrevious(Cause.fail(error), {
+                  previous:
+                    get.self<AsyncResult.AsyncResult<VcsListRefsResult, VcsListRefsFailure>>(),
+                }),
+              ),
+            ),
+          options?.beforeCachedRefresh,
         );
       })
       .pipe(
@@ -510,7 +539,7 @@ export * as VcsStatuses from "./vcsStatuses.ts";
 
 /**
  * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
- * to another machine. Null when the machine could not answer.
+ * to another machine. Null when the machine could not answer, or has no branch to replace it with.
  */
 export async function readRefExists<E>(
   registry: AtomRegistry.AtomRegistry,
@@ -541,10 +570,21 @@ export async function readRefExists<E>(
       { signal, reportFailure: false },
     );
     if (page._tag !== "Success") return null;
+    if (!page.value.isRepo) return false;
     if (page.value.refs.some((ref) => ref.name === target.name)) return true;
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);
-  return false;
+  const { environmentId, cwd } = target;
+  const defaults = await runAtomCommand(
+    registry,
+    readRefs,
+    { environmentId, input: { cwd, limit: 2 } },
+    { signal, reportFailure: false },
+  );
+  return defaults._tag === "Success" &&
+    resolveDefaultWorktreeBaseBranch(defaults.value.refs) !== null
+    ? false
+    : null;
 }
 
 /** Call on each edit of a draft that will start in a new worktree, so it is ready on send. */

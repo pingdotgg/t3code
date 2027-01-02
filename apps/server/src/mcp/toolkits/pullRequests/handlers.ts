@@ -42,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as AgentPullRequestEnds from "../../../orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -506,6 +507,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
+  const agentEnds = yield* AgentPullRequestEnds.AgentPullRequestEnds;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
   const git = yield* GitManager.GitManager;
@@ -721,7 +723,9 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     input: { readonly expectedHeadSha: string },
   ) {
-    const read = pullRequests.stack(ref, { bypassCache: true }).pipe(Effect.mapError(forgeFailure));
+    const read = pullRequests
+      .stack(ref, { bypassCache: true, includeDetails: false })
+      .pipe(Effect.mapError(forgeFailure));
     let stack = yield* read;
     if (stack === null) {
       const linked = yield* pullRequests.linkStack(ref).pipe(Effect.mapError(forgeFailure));
@@ -957,18 +961,19 @@ const make = Effect.gen(function* () {
       nextCursor: diff.nextCursor === null ? null : readCursors.encode({ diff: diff.nextCursor }),
     };
     const inline = { patch: diff.patch, ...page };
-    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
+    const large = diff.patch.length > INLINE_PATCH_MAX_CHARS;
+    if (!large && !diff.omittedFileStats?.length) return inline;
+    const files = patchFiles(diff.patch, diff.omittedFileStats);
+    if (!large) return { ...inline, files };
     const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.map((patchFile) => ({
-        files: patchFiles(diff.patch, diff.omittedFileStats),
-        patchFile,
-        ...page,
-      })),
+      Effect.map((patchFile) => ({ files, patchFile, ...page })),
       Effect.catch((cause) =>
-        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(Effect.as(inline)),
+        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(
+          Effect.as({ ...inline, files }),
+        ),
       ),
     );
   });
@@ -1481,6 +1486,8 @@ const make = Effect.gen(function* () {
             : [
                 `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one${nextCursor === null ? "" : ", and follow nextCursor for more"}.`,
               ]),
+          ...listed.errors.map((error) => error.message),
+          ...(failure === undefined ? [] : ["PRs may be missing from this list."]),
           ...(listed.ended ?? []).map(({ host, repository }) =>
             endedNote({
               name: repository,
@@ -1791,13 +1798,34 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
-        // A host whose plain merge lands the layers below takes no stack scope.
+        const { thread, target, ref } = yield* locate(input);
+        const landsStack = yield* pullRequests.mergeLandsStack(ref);
         const stack =
-          input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
-            ? yield* stackMergeScope(ref, input)
-            : {};
-        const summary = yield* pullRequests
+          input.stack === true && !landsStack ? yield* stackMergeScope(ref, input) : undefined;
+        // Some hosts merge lower layers implicitly and remove them from the stack as they land.
+        let layers: ReadonlyArray<{ readonly number: number }> = stack?.expectedStackHeads ?? [
+          target,
+        ];
+        if (landsStack) {
+          // Without a choice, a failed read must not refuse the merge.
+          const implicit = yield* pullRequests
+            .stack(ref, { bypassCache: true, includeDetails: false })
+            .pipe(
+              Effect.catch((error) =>
+                input.settleThread === undefined
+                  ? Effect.succeed(null)
+                  : Effect.fail(forgeFailure(error)),
+              ),
+            );
+          const end = implicit?.layers.findIndex((layer) => layer.number === target.number) ?? -1;
+          if (implicit && end > 0) {
+            layers = [
+              ...implicit.layers.slice(0, end).filter((layer) => layer.state === "open"),
+              target,
+            ];
+          }
+        }
+        const merge = pullRequests
           .runAction({
             replyWithSummary: true,
             ...ref,
@@ -1807,10 +1835,58 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        const mergeResult = (state: PullRequestState) => ({
+        // The host merges later for `auto`, which is news to the thread.
+        const summary = yield* input.auto === true
+          ? merge
+          : agentEnds.trackMerge(
+              thread.id,
+              new Set(layers.map(({ number }) => threadPullRequestKeyOf({ ...target, number }))),
+              merge,
+            );
+        // Save the choice even when the host queued the merge or its read-back fails.
+        // A local error after acceptance must never invite another merge.
+        const { settleThread } = input;
+        const saved = yield* commandId("merge-settlement", thread.id).pipe(
+          Effect.flatMap((id) =>
+            engine.dispatch({
+              type: "thread.pull-request.merge-settlement",
+              commandId: id,
+              threadId: thread.id,
+              pullRequests: layers.map(({ number }) => ({
+                host: target.host,
+                repository: target.repository,
+                number,
+              })),
+              settleThread: settleThread ?? null,
+            }),
+          ),
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Failed to save the thread preference after the host accepted the merge request",
+              { threadId: thread.id, ...identityOf(target), settleThread },
+              cause,
+            ).pipe(Effect.as(settleThread === undefined)),
+          ),
+        );
+        const identity = {
           ...identityOf(target),
+          ...(!saved
+            ? {
+                next:
+                  "The host accepted the merge request but the thread preference was not saved. Do not merge again. " +
+                  (settleThread === false
+                    ? "Use t3_thread_organize unsettle to keep the thread open."
+                    : "This thread may stay open."),
+              }
+            : {}),
+        };
+        const mergeResult = (state: PullRequestState) => ({
+          ...identity,
           state,
-          ...(state === "merged" ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
+          ...(saved && settleThread !== false && state === "merged"
+            ? { next: PULL_REQUEST_ENDED_CLOSING }
+            : {}),
         });
         if (summary?.state === "merged") return mergeResult(summary.state);
         // The host has acted by now, so a failed read is not a failed merge: an error here
@@ -1819,7 +1895,7 @@ const make = Effect.gen(function* () {
           Effect.match({
             onSuccess: ({ state }) => mergeResult(state),
             onFailure: (error) => ({
-              ...identityOf(target),
+              ...identity,
               state: null,
               note: `${input.auto === true ? "Auto-merge is on" : "The host accepted the merge"}, but reading the PR afterwards failed: ${error.message} Do not ${input.auto === true ? "enable it" : "merge"} again. pull_request_read shows its state.`,
             }),

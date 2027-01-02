@@ -336,7 +336,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
           diskTotalBytes: null,
         }),
         pressure: Stream.never,
-        readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+        readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, unmeasured: [] }),
       }),
     ),
     Layer.succeed(
@@ -405,6 +405,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
+        subscribeChanges: Effect.succeed(Stream.empty),
         resolveAvailable: Effect.fn("wireBench.DirectEndpoints.resolveAvailable")(() =>
           Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
         ),
