@@ -2553,7 +2553,7 @@ describe("CursorAdapter", () => {
   );
 
   it.live.each(["full-access", "auto"] as const)(
-    "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
+    "loads Cursor rules and plugins in %s mode and excludes symlinks to unrelated files",
     (runtimeMode) =>
       Effect.gen(function* () {
         const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
@@ -2578,6 +2578,32 @@ describe("CursorAdapter", () => {
         yield* fileSystem.writeFileString(
           path.join(workspace, ".cursor", "hooks.json"),
           JSON.stringify({ version: 1, hooks: { beforeSubmitPrompt: [{ command: "exit 0" }] } }),
+        );
+        // A pinned commit already in the plugin cache loads without git or network.
+        const commit = "a".repeat(40);
+        const plugins = path.join(home, ".cursor", "plugins");
+        for (const [dir, name] of [
+          [path.join(plugins, "local", "mine"), "user-plugin-skill"],
+          [path.join(plugins, "cache", "cursor-public", "repo", commit), "repo-plugin-skill"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(dir, "skills", name), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(dir, ".cache-complete"), "");
+          yield* fileSystem.writeFileString(
+            path.join(dir, "skills", name, "SKILL.md"),
+            `---\nname: ${name}\ndescription: About ${name}.\n---\nBody of ${name}.`,
+          );
+        }
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "settings.json"),
+          JSON.stringify({
+            plugins: {
+              "cursor-public/repo": {
+                enabled: true,
+                gitUrl: "https://plugins.invalid/o/repo.git",
+                gitRef: commit,
+              },
+            },
+          }),
         );
         if (symlinksSupported) {
           const outside = path.join(home, "unrelated.mdc");
@@ -2615,6 +2641,8 @@ describe("CursorAdapter", () => {
           protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
           runtimeMode === "full-access",
         );
+        assert.isTrue(context.includes("user-plugin-skill"));
+        assert.equal(context.includes("repo-plugin-skill"), runtimeMode === "full-access");
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
