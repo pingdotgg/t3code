@@ -858,9 +858,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteActive.length > 0 ||
       remotePrevious.length > 0 ||
       threadHasSubagents ||
-      delegatedFrom !== undefined ||
-      // Disconnect lives in this heading, so a thread with only side chats still shows it.
-      (canDetach && sideChats.length > 0));
+      delegatedFrom !== undefined);
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
 
@@ -1251,6 +1249,31 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     subagentsOpen || active.length > 0 || remoteActive.length > 0 || threadHasSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
 
+  // Sits in the first visible heading, so a thread with only side chats can still disconnect.
+  const threadActionsMenu = canDetach ? (
+    <Menu>
+      <MenuTrigger
+        render={
+          <ThreadDetailsControl
+            size="icon-xs"
+            variant="ghost"
+            part="icon"
+            aria-label={gt`More thread actions`}
+            disabled={busyAction !== null}
+          />
+        }
+      >
+        <MoreHorizontalIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
+        <MenuItem onClick={() => void detach()}>
+          <UnplugIcon className="size-3.5" />
+          <T>Disconnect agent session</T>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  ) : null;
+
   return (
     <TooltipProvider>
       {lineageVisible ? (
@@ -1294,29 +1317,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                     <PanelRightIcon className="size-3.5" />
                   </SharedTooltipTrigger>
                 ) : null}
-                {canDetach ? (
-                  <Menu>
-                    <MenuTrigger
-                      render={
-                        <ThreadDetailsControl
-                          size="icon-xs"
-                          variant="ghost"
-                          part="icon"
-                          aria-label={gt`More thread actions`}
-                          disabled={busyAction !== null}
-                        />
-                      }
-                    >
-                      <MoreHorizontalIcon className="size-3.5" />
-                    </MenuTrigger>
-                    <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
-                      <MenuItem onClick={() => void detach()}>
-                        <UnplugIcon className="size-3.5" />
-                        <T>Disconnect agent session</T>
-                      </MenuItem>
-                    </MenuPopup>
-                  </Menu>
-                ) : null}
+                {threadActionsMenu}
               </div>
             ) : null
           }
@@ -1367,6 +1368,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
             runningSideChats > 0 ? gt`Side chats · ${{ runningSideChats }} running` : gt`Side chats`
           }
           data-thread-side-chats-panel
+          actions={lineageVisible ? null : threadActionsMenu}
         >
           <ThreadLineageGroup
             key={`${scopedThreadKey(ref)}:side-chats`}
