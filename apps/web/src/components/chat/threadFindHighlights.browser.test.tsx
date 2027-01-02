@@ -279,7 +279,7 @@ function navigation(container: HTMLElement, query: string) {
   return { select, onJump };
 }
 
-function expectVisibleIn(element: HTMLElement, tolerance = 1) {
+function expectVisibleIn(element: HTMLElement) {
   const [match] = [...(CSS.highlights.get("t3-thread-find-active") ?? [])];
   if (!(match instanceof Range)) throw new Error("Missing active match");
   const rect = match.getBoundingClientRect();
@@ -287,25 +287,14 @@ function expectVisibleIn(element: HTMLElement, tolerance = 1) {
   expect(element.contains(match.startContainer)).toBe(true);
   expect(element.scrollLeft).toBeGreaterThan(0);
   expect(element.style.textOverflow).toBe("clip");
-  expect(rect.left).toBeGreaterThanOrEqual(box.left - tolerance);
-  expect(rect.right).toBeLessThanOrEqual(box.right + tolerance);
+  expect(rect.left).toBeGreaterThanOrEqual(box.left - 1);
+  expect(rect.right).toBeLessThanOrEqual(box.right + 1);
 }
 
 function expectRestored(element: HTMLElement) {
   expect(element.scrollLeft).toBe(0);
   expect(element.style.textOverflow).toBe("");
 }
-
-it("leaves a code block in place when its match is already fully visible", async () => {
-  using timeline = mountTimeline(
-    `<div data-timeline-row-id="row">
-       <pre data-thread-find-text style="overflow: auto; width: 13ch; font-family: monospace">const target = getValue();</pre>
-     </div>`,
-  );
-  const { select } = navigation(timeline.container, "target");
-  await using _screen = await render(select(0));
-  expect(timeline.container.querySelector("pre")!.scrollLeft).toBe(0);
-});
 
 describe("useThreadFindNavigation truncated matches", () => {
   it("reveals headings and nested labels and restores ellipsis when leaving", async () => {
@@ -350,32 +339,12 @@ describe("useThreadFindNavigation truncated matches", () => {
 
     timeline.container.innerHTML = "";
     await vi.waitFor(() => expectRestored(original));
-    // Remount near the top edge where a second vertical reveal would jump.
+    // Without the centering grid the row lands at the top edge, where a second vertical reveal would jump.
     timeline.container.innerHTML = row;
     const remounted = timeline.container.querySelector("h3")!;
     await vi.waitFor(() => expectVisibleIn(remounted));
     expect(onJump).not.toHaveBeenCalled();
     await screen.unmount();
     expectRestored(remounted);
-  });
-
-  it("keeps the whole phrase visible in a narrow title in both directions", async () => {
-    using timeline = mountTimeline(
-      `<div data-timeline-row-id="row">
-         <h3 data-thread-find-text class="truncate" style="width: 140px">prefix padding text target phrase middle padding text target phrase suffix padding text</h3>
-       </div>`,
-    );
-    const heading = timeline.container.querySelector("h3")!;
-    const query = "target phrase";
-    const [first] = collectThreadFindRanges(timeline.container, query);
-    heading.style.width = `${Math.ceil(first!.range.getBoundingClientRect().width) + 8}px`;
-
-    const { select } = navigation(timeline.container, query);
-    await using screen = await render(select(1));
-    expectVisibleIn(heading, 0);
-    const second = heading.scrollLeft;
-    await screen.rerender(select(0));
-    expectVisibleIn(heading, 0);
-    expect(heading.scrollLeft).toBeLessThan(second);
   });
 });

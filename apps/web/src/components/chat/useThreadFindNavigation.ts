@@ -29,14 +29,16 @@ interface RevealState {
   positioning: { key: string; rowIndex: number; entries: FindEntries } | null;
   settledMatch: string | null;
   activeRange: Range | null;
-  truncated?: HTMLElement | null;
-  horizontal?: Element | null;
+  /** The label whose ellipsis is off while it shows the match. */
+  truncated: HTMLElement | null;
+  /** The scroller last moved to the match; a remounted row brings a new one that needs it again. */
+  horizontal: Element | null;
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
 }
 
-function setTruncated(state: RevealState, next: HTMLElement | null = null) {
+function setTruncated(state: RevealState, next: HTMLElement | null) {
   if (state.truncated === next) return;
   if (state.truncated) {
     state.truncated.scrollLeft = 0;
@@ -84,7 +86,7 @@ function revealThreadFindMatch(
   } = inputs;
   state.activeRange = matchKey ? range : null;
   const start = state.activeRange && rangeElement(state.activeRange.startContainer);
-  setTruncated(state, start?.closest<HTMLElement>(TRUNCATED_TEXT));
+  setTruncated(state, start?.closest<HTMLElement>(TRUNCATED_TEXT) ?? null);
   const horizontal = start?.closest(FIND_SCROLL_VIEWPORT_SELECTOR);
   if (!horizontal) state.horizontal = null;
   if (!matchKey) {
@@ -263,6 +265,8 @@ export function useThreadFindNavigation({
     positioning: null,
     settledMatch: null,
     activeRange: null,
+    truncated: null,
+    horizontal: null,
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
@@ -302,7 +306,7 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       container.removeEventListener("scroll", onScroll);
-      setTruncated(stateRef.current);
+      setTruncated(stateRef.current, null);
       stateRef.current.horizontal = null;
     };
   }, [container]);
