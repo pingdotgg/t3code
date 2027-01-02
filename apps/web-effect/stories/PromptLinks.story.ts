@@ -246,3 +246,41 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a prompt link to a self-hosted Forgejo opens the project checked out from it, as apps/web (#70276)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Prompt added from a link", { exact: false })).toExist();
+      assert.match((yield* Router.Router).location().url, /^\/draft\//);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/new?prompt=Review&repo=https%3A%2F%2Fgit.example.com%2Facme%2Fweb",
+            primary: {
+              shell: {
+                projects: [
+                  project({
+                    id: "proj-1",
+                    repositoryIdentity: {
+                      canonicalKey: "git.example.com/acme/web",
+                      locator: {
+                        source: "git-remote",
+                        remoteName: "origin",
+                        remoteUrl: "https://git.example.com/acme/web.git",
+                      },
+                      provider: "forgejo",
+                      webUrl: "https://git.example.com/acme/web",
+                    },
+                  }),
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
