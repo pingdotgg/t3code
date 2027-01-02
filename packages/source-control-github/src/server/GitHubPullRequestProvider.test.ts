@@ -470,6 +470,35 @@ const sameRepositoryChecks = [
   },
 ];
 
+it.effect("reports unread workflow runs without listing a check for them", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+    expect(detail.workflowRunsUnread).toBe(true);
+    expect(detail.checks).toEqual(openDetail.checks);
+  }).pipe(
+    Effect.provide(
+      mockApi({
+        getPullRequestDetail: () => Effect.succeed(openDetail),
+        listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+        listUnfinishedWorkflowRuns: () =>
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: "github.com",
+              operation: "listUnfinishedWorkflowRuns",
+              status: 500,
+            }),
+          ),
+      }),
+    ),
+  ),
+);
+
 it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;

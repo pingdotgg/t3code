@@ -754,6 +754,8 @@ export const PullRequestDetail = Schema.Struct({
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  /** The host could not say which workflow runs are unfinished, so `checks` can lack one. */
+  workflowRunsUnread: Schema.optional(Schema.Literal(true)),
   /** The host's own verdict on its review requirements; null when none apply, absent when not reported. */
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   /** Absent where the host has no merge queue or does not report one. */

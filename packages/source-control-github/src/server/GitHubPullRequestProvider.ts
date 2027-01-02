@@ -426,7 +426,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.catchIf(
               (error) => !isRateLimited(error),
-              () => Effect.succeed([]),
+              () => Effect.undefined,
             ),
           );
 
@@ -441,11 +441,12 @@ export const make = Effect.gen(function* () {
     return {
       ...pullRequest,
       checks: withWorkflowApprovals(
-        withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+        withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns ?? []),
         approvals.runs,
         approvals.unavailable,
       ),
       ...(approvals.unavailable ? {} : { workflowApprovalsRequired: approvals.runs.length }),
+      ...(unfinishedRuns === undefined && { workflowRunsUnread: true as const }),
     };
   });
 

@@ -1006,6 +1006,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ];
         let headSha = "aaaaaaaaaa";
         let status = "pending";
+        let workflowRunsUnread = false;
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
@@ -1027,6 +1028,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   }),
                   headSha,
                   checks,
+                  ...(workflowRunsUnread && { workflowRunsUnread: true as const }),
                 }),
               ),
             activity: () =>
@@ -1095,13 +1097,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* Queue.offer(events, undefined);
         // The clock never moves, so no sweep can be the one that reads the failure.
         yield* Queue.take(detailReads);
-        // Another change forces a read, but the watch already knows about the failure.
+        // Unread workflow runs alone must not make an unchanged sweep read the detail again.
+        workflowRunsUnread = true;
         status = "failed and another check passed";
         yield* Queue.offer(events, undefined);
         yield* Queue.take(detailReads);
         // A sweep waits for the change read in flight.
         yield* reactor.sweep;
         yield* worker.drain();
+        assert.equal(yield* Queue.size(detailReads), 0);
         const woken = yield* wakes;
         assert.lengthOf(woken, 1);
         assert.include(woken[0]!.notification?.summary ?? "", "failed");

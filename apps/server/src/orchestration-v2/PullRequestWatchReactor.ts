@@ -256,6 +256,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.failedAttemptIds ?? []).join("\n") === (right.failedAttemptIds ?? []).join("\n") &&
     left.passed === right.passed &&
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
+    left.owedWorkflow === right.owedWorkflow &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
@@ -884,6 +885,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       inFlight:
         detail.mergeability === "unknown" ||
         running ||
+        // The run was pending until this read missed it, so keep reading as if it still were.
+        (detail.workflowRunsUnread === true && targets.some(({ watch }) => watch.owedWorkflow)) ||
         detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
