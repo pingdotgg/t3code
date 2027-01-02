@@ -144,6 +144,8 @@ export async function runExperiment(options: RunOptions) {
       const native = await phone.read(appId, `${run}/native.jsonl`);
       const js = await phone.read(appId, `${run}/js.jsonl`);
       await phone.leave();
+      // The app saves what it received once it is in the background, and the next start ends it.
+      await wait(3_000);
       const expected = {
         request,
         bundle: build.app.bundles[build.bundle]!,
