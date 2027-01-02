@@ -19,7 +19,7 @@ import {
   t3Platform,
 } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrl, useShownAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -60,6 +60,23 @@ export function FittedImage(props: { readonly url: string | null }) {
     >
       {props.url === null ? null : <ImageGalleryView urls={[props.url]} layout={{ flex: 1 }} />}
     </View>
+  );
+}
+
+/** apps/mobile's WorkspaceFilePreviewError, for a file the host refused to serve. */
+export function AssetUnavailable(props: {
+  readonly environmentId: EnvironmentId;
+  readonly resource: AssetResource;
+}) {
+  const m = useMessages();
+  return (
+    <ListMessage
+      icon="exclamationmark.triangle"
+      title={m(msg("Preview unavailable"))}
+      detail={m(msg("This file may be missing, unsupported, or unavailable on this environment."))}
+      actionLabel={m(msg("Try again"))}
+      onAction={() => void refreshAssetUrl(props.environmentId, props.resource)}
+    />
   );
 }
 
@@ -524,8 +541,11 @@ function AssetImagePreview(props: {
   readonly title: string;
   readonly resource: AssetResource;
 }) {
+  const { state, refused } = useShownAssetUrl(props.environmentId, props.resource);
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview title={props.title} url={state._tag === "Success" ? state.url : null}>
+      {refused ? <AssetUnavailable {...props} /> : null}
+    </ImagePreview>
   );
 }
 
@@ -569,7 +589,12 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+function ImagePreview(params: {
+  readonly title: string;
+  readonly url: string | null;
+  /** Shown in place of the image. */
+  readonly children?: ReactNode;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { url } = params;
@@ -585,7 +610,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
           }),
         }}
       />
-      <FittedImage url={url} />
+      {params.children ?? <FittedImage url={url} />}
     </View>
   );
 }

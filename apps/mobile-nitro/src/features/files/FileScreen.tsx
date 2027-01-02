@@ -39,7 +39,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { useAssetUrlState, useShownAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
@@ -65,7 +65,7 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { AssetUnavailable, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesBrowser, ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -126,14 +126,15 @@ function workspaceAssetResource(
 
 /**
  * Whether `path` is a folder, which a link does not say. The viewer's own read tells, so opening a
- * file asks nothing more; media and HTML previews are read only once the host refuses their URL.
+ * file asks nothing more; media and HTML previews are read only once the host refuses their URL,
+ * and it is null until that read answers.
  */
 function useIsFolder(
   threadRef: ScopedThreadRef,
   cwd: string | null,
   path: string,
   rendersHtml: boolean,
-): boolean {
+): boolean | null {
   const view = fileView(path);
   const resource =
     cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
@@ -155,6 +156,7 @@ function useIsFolder(
   if (asset._tag === "Success" || read?._tag === "Success") next = null;
   else if (isProjectReadFileError(error)) next = error.failure === "path_not_file" ? path : null;
   if (next !== folder) setFolder(next);
+  if (next === null && asset._tag === "Failure" && read?._tag === "Initial") return null;
   return next !== null;
 }
 
@@ -274,6 +276,7 @@ export function ThreadFileScreen() {
     title,
     subtitle,
     onToggleFilesInspector,
+    mayBeFolder: isFolder === null,
   };
   return (
     <>
@@ -299,6 +302,8 @@ interface FileProps {
   readonly title: string;
   readonly subtitle: string;
   readonly onToggleFilesInspector: (() => void) | undefined;
+  /** A refused URL is not reported while it may still turn out to be a folder's. */
+  readonly mayBeFolder: boolean;
 }
 
 /** A binary, media, archive, or document file shown through its signed URL. */
@@ -306,10 +311,10 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
-    props.threadRef.environmentId,
-    workspaceAssetResource(props.threadRef, props.cwd, props.path),
-  );
+  const { environmentId } = props.threadRef;
+  const resource = workspaceAssetResource(props.threadRef, props.cwd, props.path);
+  const { state: asset, refused } = useShownAssetUrl(environmentId, resource);
+  const url = asset._tag === "Success" ? asset.url : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -340,7 +345,9 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           ],
         }}
       />
-      {props.view === "image" ? (
+      {refused && !props.mayBeFolder ? (
+        <AssetUnavailable environmentId={environmentId} resource={resource} />
+      ) : props.view === "image" ? (
         <FittedImage url={url} />
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
@@ -378,10 +385,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
-  const htmlUrl = useAssetUrl(
+  const htmlResource = previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null;
+  const { state: htmlAsset, refused: htmlRefused } = useShownAssetUrl(
     threadRef.environmentId,
-    previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
+    htmlResource,
   );
+  const htmlUrl = htmlAsset._tag === "Success" ? htmlAsset.url : null;
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
     previewsHtml ? IDLE_FILE_ATOM : fileAtom,
@@ -557,7 +566,13 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
+    if (htmlResource !== null) {
+      return htmlRefused && !props.mayBeFolder ? (
+        <AssetUnavailable environmentId={threadRef.environmentId} resource={htmlResource} />
+      ) : (
+        <HtmlFilePreview url={htmlUrl} />
+      );
+    }
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;
