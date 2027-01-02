@@ -1246,6 +1246,17 @@ The guide gains a section called Failed checks.
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
   });
 
+  it("stops waiting when running checks disappear from the same head", () => {
+    const host = { capabilities: capabilities(false) };
+    const running = evaluatePullRequestWatch(
+      watch(),
+      detail({ ...host, checks: [check("legacy-ci", "pending")] }),
+      noRemarks,
+    ).next;
+    assert.isTrue(running.checksPending);
+    assert.deepEqual(anHourLater(running, detail({ ...host, checks: [] })).flat(), ["no-checks"]);
+  });
+
   it("tells an agent that holds its thread until merge that no checks reported on any host", () => {
     const host = { capabilities: capabilities(false) };
     assert.deepEqual(
