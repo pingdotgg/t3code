@@ -3,6 +3,7 @@ import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
   deriveSharedTopBand,
+  deriveWindowControlsBarInset,
   type NativeLayoutMetrics,
 } from "./reserved-regions";
 import { deriveLayout, deriveWorkspacePaneLayout } from "./layout";
@@ -66,6 +67,35 @@ describe("a bar sharing the top band with the system status", () => {
     ["the same status block on a device without a hinge", { ...foldedDuo, hasHinge: false }, null],
   ])("%s", (_, metrics, expected) => {
     expect(deriveSharedTopBand(metrics)).toEqual(expected);
+  });
+});
+
+describe("a browser bar clearing iPadOS window controls", () => {
+  const windowedPad: NativeLayoutMetrics = {
+    width: 993,
+    height: 877,
+    hasHinge: false,
+    horizontalSizeClass: "regular",
+    verticalBarEdge: "none",
+    safeArea: { top: 10, bottom: 10, left: 0, right: 0 },
+    reservedRegions: [],
+    windowControls: { top: 53, left: 66, right: 0 },
+  };
+
+  it.each([
+    ["regular-width iPad window shifts horizontally", windowedPad, { top: 0, left: 66, right: 0 }],
+    [
+      "compact-width iPad window drops below the traffic lights",
+      { ...windowedPad, width: 375, horizontalSizeClass: "compact" as const },
+      { top: 53, left: 0, right: 0 },
+    ],
+    [
+      "full-screen iPad or iPhone without windowControls",
+      { ...windowedPad, windowControls: undefined },
+      null,
+    ],
+  ])("%s", (_, metrics, expected) => {
+    expect(deriveWindowControlsBarInset(metrics)).toEqual(expected);
   });
 });
 
