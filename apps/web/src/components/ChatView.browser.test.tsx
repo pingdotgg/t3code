@@ -27,6 +27,7 @@ import type {
   DesktopSnapShotId,
 } from "@t3tools/contracts/ipc";
 import {
+  missingWorkspaceMessage,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -99,6 +100,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -2169,6 +2171,62 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("a side chat with a missing folder offers no project-less move on a server that refuses it", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-missing-folder", 1);
+  const history = threadWithHistory("side-missing-folder", 1);
+  const run = history.runs[0]!;
+  const sideChat: FakeThread = {
+    ...history,
+    sideChatOf: parent.id,
+    runs: [{ ...run, status: "failed" }],
+    items: [
+      history.items[0]!,
+      {
+        id: TurnItemId.make("side-missing-folder-error"),
+        threadId: history.id,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: null,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        updatedAt: run.requestedAt,
+        type: "error",
+        failure: {
+          class: "provider_error",
+          message: missingWorkspaceMessage("/workspace/render"),
+          code: null,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  // Server 0.1.18 advertises threadWorkspaceMoves but refuses "scratch" for every side chat.
+  using _environment = installFakeEnvironment([parent, sideChat], { threadWorkspaceMoves: true });
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByRole("button", { name: "Change project folder" })).toBeVisible();
+  // regression: #71690
+  await expect
+    .element(pane.getByRole("button", { name: "Continue without project" }))
+    .not.toBeInTheDocument();
 });
 
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
