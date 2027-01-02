@@ -47,12 +47,12 @@ function groupHostAccounts(
   });
 }
 
-/** A host with no discovered login. Its saved rules stay listed so they can be cleared. */
+/** A host with no discovered login, listed so its saved settings can still be changed. */
 export function emptyHostAccountGroup(host: string): HostAccountGroup {
   return { host, activeAccount: null, selectable: [], broken: [], environmentVariable: null };
 }
 
-/** The discovered hosts, then every other host that still has saved rules. */
+/** The discovered hosts, then every other host that is turned off or still has saved rules. */
 export function withSavedRuleHosts(
   groups: ReadonlyArray<HostAccountGroup>,
   hosts: HostCredentialSettings["hosts"],
@@ -61,7 +61,8 @@ export function withSavedRuleHosts(
     .filter(
       ([host, choice]) =>
         !groups.some((group) => group.host === host) &&
-        (Object.keys(choice.owners ?? {}).length > 0 ||
+        (!choice.enabled ||
+          Object.keys(choice.owners ?? {}).length > 0 ||
           Object.keys(choice.repositories ?? {}).length > 0),
     )
     .map(([host]) => emptyHostAccountGroup(host));
@@ -234,16 +235,7 @@ export function hostAccountsNote(
     : undefined;
 }
 
-export const hostAccountsPatch = (
-  kind: SourceControlProviderKind,
-  hosts: HostCredentialSettings["hosts"],
-  host: string,
-  change: Parameters<typeof nextHostAccountChoices>[2],
-): ServerSettingsPatch => ({
-  sourceControlHosts: { [kind]: { hosts: nextHostAccountChoices(hosts, host, change) } },
-});
-
-/** The same from settings as they are when it is sent, since `hosts` is saved whole. */
+/** From settings as they are when it is sent, since `hosts` is saved whole. */
 export function hostAccountsUpdate(
   settings: Pick<ServerSettings, "sourceControlHosts">,
   kind: SourceControlProviderKind,
@@ -253,7 +245,11 @@ export function hostAccountsUpdate(
   ) => Parameters<typeof nextHostAccountChoices>[2],
 ): ServerSettingsPatch {
   const { hosts } = readHostCredentialSettings(settings, kind);
-  return hostAccountsPatch(kind, hosts, host, change(hosts[host]));
+  return {
+    sourceControlHosts: {
+      [kind]: { hosts: nextHostAccountChoices(hosts, host, change(hosts[host])) },
+    },
+  };
 }
 
 /** Sets or, with `null`, clears one owner's or repository's login. */

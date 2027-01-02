@@ -58,6 +58,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  workItemEnd,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -1403,17 +1404,11 @@ function maxIsoTimestamp(left: string | null, right: string | null): string | nu
   return Date.parse(right) > Date.parse(left) ? right : left;
 }
 
-// Work cut short by Stop or a restart ends when it stopped, not when it started.
 function feedEntryEnd(entry: ThreadFeedEntry): string {
   if (entry.type === "message") return entry.message.updatedAt;
   if (entry.type !== "activity-group") return entry.createdAt;
   return entry.activities.reduce((end, { createdAt, projectedItem: { item } }) => {
-    const activityEnd =
-      item.type !== "subagent" &&
-      item.completedAt &&
-      (item.status === "interrupted" || item.status === "cancelled")
-        ? DateTime.formatIso(item.completedAt)
-        : createdAt;
+    const activityEnd = item.type === "subagent" ? createdAt : workItemEnd(item, createdAt);
     return maxIsoTimestamp(end, activityEnd) ?? end;
   }, entry.createdAt);
 }
