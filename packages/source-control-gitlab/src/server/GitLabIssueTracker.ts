@@ -885,22 +885,29 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               cwd: input.cwd,
               host: input.host,
               operation: "listCandidates",
-              path: paged(`projects/${projectPath(input.scope)}/labels`, 1),
+              path: `projects/${projectPath(input.scope)}/labels?${query([
+                ["per_page", String(PAGE_SIZE)],
+                ["page", "1"],
+                ...(input.query === undefined ? [] : ([["search", input.query]] as const)),
+              ])}`,
               decode: decodeProjectLabelsJson,
             }),
-            read({
-              cwd: input.cwd,
-              host: input.host,
-              operation: "listCandidates",
-              path: paged(`projects/${projectPath(input.scope)}/members/all`, 1),
-              decode: decodeProjectMembersJson,
-            }),
+            input.query === undefined
+              ? read({
+                  cwd: input.cwd,
+                  host: input.host,
+                  operation: "listCandidates",
+                  path: paged(`projects/${projectPath(input.scope)}/members/all`, 1),
+                  decode: decodeProjectMembersJson,
+                })
+              : Effect.succeed([]),
           ],
           { concurrency: 2 },
         ).pipe(
           Effect.map(([labels, assignees]) => ({
             labels,
             assignees,
+            labelSearch: labels.length >= PAGE_SIZE,
             truncated: labels.length >= PAGE_SIZE || assignees.length >= PAGE_SIZE,
           })),
         ),

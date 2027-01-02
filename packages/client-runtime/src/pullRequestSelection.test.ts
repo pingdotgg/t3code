@@ -2,7 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   emptySelection,
+  hostLabelQuery,
   isSelected,
+  labelSearchView,
   matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
@@ -36,6 +38,32 @@ describe("pull request selection draft", () => {
     ];
     expect(matchingPullRequestLabels(labels, "ΚΟΣ")).toEqual([labels[0]]);
     expect(matchingPullRequestLabels(labels, "κός")).toEqual([labels[1]]);
+  });
+
+  it("adds what the host finds past its first page, never for text it has not answered yet", () => {
+    const label = (name: string) => ({ name, description: null });
+    const input = {
+      loaded: [label("area/web"), label("bug")],
+      searchable: true,
+      query: "web",
+      debouncedQuery: "web",
+      searched: [label("area/web"), label("website")],
+      search: { isPending: false, error: null },
+    };
+    const names = (change: Partial<typeof input>) =>
+      labelSearchView({ ...input, ...change }).candidates.map((entry) => entry.name);
+    expect(names({})).toEqual(["area/web", "website"]);
+    expect(names({ query: "webs" })).toEqual([]);
+    expect(labelSearchView({ ...input, query: "webs" }).pending).toBe(true);
+    expect(names({ query: "", debouncedQuery: "web" })).toEqual(["area/web", "bug"]);
+
+    const failed = { ...input, loaded: [], searched: undefined };
+    const search = { isPending: false, error: "offline" };
+    expect(labelSearchView({ ...failed, search }).error).toBe("offline");
+
+    expect(hostLabelQuery(true, "web")).toBe("web");
+    expect(hostLabelQuery(true, "")).toBeNull();
+    expect(hostLabelQuery(undefined, "web")).toBeNull();
   });
 
   it("finds labels by names and descriptions typed without their accents", () => {

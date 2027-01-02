@@ -387,9 +387,9 @@ query IssueCommentScope($owner: String!, $name: String!, $number: Int!, $comment
   }
 }
 
-query IssueCandidates($owner: String!, $name: String!) {
+query IssueCandidates($owner: String!, $name: String!, $query: String) {
   repository(owner: $owner, name: $name) {
-    labels(first: 100) {
+    labels(first: 100, query: $query) {
       pageInfo {
         hasNextPage
       }

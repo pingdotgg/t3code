@@ -741,7 +741,11 @@ export interface PullRequestProviderApi {
   ) => Effect.Effect<void, PullRequestProviderError>;
 
   readonly listLabelCandidates?: (
-    input: ProviderRepositoryRef & { readonly number: number },
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      /** Only sent to a host whose list said `searchable`. */
+      readonly query?: string | undefined;
+    },
   ) => Effect.Effect<PullRequestLabelCandidateList, PullRequestProviderError>;
 
   /**

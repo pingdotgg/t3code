@@ -392,6 +392,7 @@ export function toIssueCandidates(
           ],
     ),
     assignees: toActors(assignableUsers.nodes).map((actor) => ({ ...actor, id: actor.login })),
+    labelSearch: labels?.pageInfo.hasNextPage === true,
     truncated:
       labels?.pageInfo.hasNextPage === true || assignableUsers.pageInfo.hasNextPage === true,
   };

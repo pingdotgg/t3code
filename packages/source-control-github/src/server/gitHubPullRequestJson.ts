@@ -2089,6 +2089,7 @@ export function toLabelCandidates(
       ...candidates.values(),
     ],
     truncated: repository.labels?.pageInfo.hasNextPage === true,
+    searchable: repository.labels?.pageInfo.hasNextPage === true,
   };
 }
 

@@ -660,7 +660,9 @@ export const make = Effect.gen(function* () {
     listCandidates: (input) =>
       repository(input.scope, "listCandidates").pipe(
         Effect.flatMap(({ owner, name }) =>
-          client.IssueCandidates({ owner, name }).pipe(graphql(input.host, "listCandidates")),
+          client
+            .IssueCandidates({ owner, name, query: input.query ?? null })
+            .pipe(graphql(input.host, "listCandidates")),
         ),
         Effect.flatMap(({ repository }) =>
           repository === null

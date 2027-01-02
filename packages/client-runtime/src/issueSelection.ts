@@ -5,7 +5,6 @@ import type {
   IssueLabelCandidate,
 } from "@t3tools/contracts/issue";
 import { foldSearchText } from "@t3tools/shared/path";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import {
   isSelected,
@@ -84,18 +83,6 @@ export function issueAssigneeSearchView(input: {
     pending: searching && (!current || input.search.isPending) && candidates.length === 0,
     error: current && candidates.length === 0 ? input.search.error : null,
   };
-}
-
-/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
-export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" | "description">>(
-  labels: ReadonlyArray<T>,
-  query: string,
-): ReadonlyArray<T> {
-  const needle = foldPullRequestCompletionSearch(query.trim());
-  if (needle.length === 0) return labels;
-  return labels.filter((label) =>
-    foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
-  );
 }
 
 /**

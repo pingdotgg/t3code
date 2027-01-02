@@ -10,10 +10,14 @@ import {
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
-  matchingIssueLabels,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
+import {
+  hostLabelQuery,
+  isSelected,
+  labelSearchView,
+  toggleSelection,
+} from "@t3tools/client-runtime/pull-request-selection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -152,7 +156,22 @@ function IssueLabelPicker({
   );
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const applied = new Set(detail.labels.map((label) => label.name));
-  const candidates = matchingIssueLabels(candidatesQuery.data?.labels ?? [], query);
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
+  const searchable = candidatesQuery.data?.labelSearch;
+  const hostQuery = open ? hostLabelQuery(searchable, debouncedQuery) : null;
+  const search = useEnvironmentQuery(
+    hostQuery === null
+      ? null
+      : issueEnvironment.candidates({ environmentId, input: { ...reference, query: hostQuery } }),
+  );
+  const view = labelSearchView({
+    loaded: candidatesQuery.data?.labels,
+    searchable,
+    query,
+    debouncedQuery,
+    searched: search.data?.labels,
+    search,
+  });
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
@@ -195,9 +214,9 @@ function IssueLabelPicker({
       query={query}
       onQueryChange={setQuery}
       searchLabel={gt`Search labels`}
-      isPending={candidatesQuery.isPending && candidatesQuery.data === null}
-      error={candidatesQuery.data === null ? candidatesQuery.error : null}
-      candidates={candidates}
+      isPending={(candidatesQuery.isPending && candidatesQuery.data === null) || view.pending}
+      error={candidatesQuery.data === null ? candidatesQuery.error : view.error}
+      candidates={view.candidates}
       emptyLabel={gt`This tracker has no labels.`}
       noMatchLabel={gt`No label matches that.`}
       errorLabel={gt`The labels could not be read.`}

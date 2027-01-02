@@ -1085,16 +1085,18 @@ export const IssueCandidates = GraphQL.query("IssueCandidates", {
   document: {
     variables: [
       { name: "owner", body: "String!" },
-      { name: "name", body: "String!" }
+      { name: "name", body: "String!" },
+      { name: "query", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){labels(first:100){pageInfo{hasNextPage}nodes{name color description}}assignableUsers(first:100){pageInfo{hasNextPage}nodes{login name avatarUrl}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){labels(first:100 query:$", "query", "){pageInfo{hasNextPage}nodes{name color description}}assignableUsers(first:100){pageInfo{hasNextPage}nodes{login name avatarUrl}}}"] }
     ],
     fragments: []
   },
   variables: {
     owner: Schema.String,
-    name: Schema.String
+    name: Schema.String,
+    query: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */

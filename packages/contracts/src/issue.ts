@@ -107,7 +107,10 @@ export const ISSUE_CANDIDATES_QUERY_MAX_LENGTH = 320;
 
 export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
-  /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
+  /**
+   * A name or email to search people for where the candidates offer `assigneeSearch`, or text to
+   * search labels for where they offer `labelSearch`.
+   */
   query: Schema.optional(
     Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
   ),
@@ -501,6 +504,8 @@ export const IssueCandidates = Schema.Struct({
   assignees: Schema.Array(IssueAssigneeCandidate),
   /** `assignees` is incomplete, and the tracker searches the rest by `IssueCandidatesInput.query`. */
   assigneeSearch: Schema.optional(Schema.Boolean),
+  /** `labels` is incomplete, and the tracker searches the rest by `IssueCandidatesInput.query`. */
+  labelSearch: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */
   truncated: Schema.Boolean,
 });

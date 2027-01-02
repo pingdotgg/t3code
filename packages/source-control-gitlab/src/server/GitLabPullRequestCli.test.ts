@@ -1599,11 +1599,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
         );
         const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
-        const list = yield* cli.listLabelCandidates({
-          cwd: "/w",
-          repository: "acme/web",
-          number: 7,
-        });
+        const target = { cwd: "/w", repository: "acme/web", number: 7 };
+        const list = yield* cli.listLabelCandidates(target);
 
         expect(
           mockedExecute.mock.calls
@@ -1618,7 +1615,13 @@ layer("GitLabPullRequestCli.layer", (it) => {
             { name: "wontfix", color: null, description: null, isApplied: true },
           ],
           truncated: false,
+          searchable: false,
         });
+
+        yield* cli.listLabelCandidates({ ...target, query: "do" });
+        expect(mockedExecute.mock.calls.map(([call]) => call.args[1])).toContain(
+          "projects/acme%2Fweb/labels?per_page=100&include_ancestor_groups=true&search=do",
+        );
       }),
   );
 

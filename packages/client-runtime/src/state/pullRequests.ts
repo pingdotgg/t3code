@@ -1761,6 +1761,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       edit: (value, edits) => edits.reduce(withLabelCandidateEdit, value),
     }),
   );
+  // Apart from `labelCandidates`, whose edits and refreshes are keyed by pull request alone.
+  const labelSearch = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:pull-requests:label-search",
+    tag: WS_METHODS.pullRequestsLabelCandidates,
+    execute: (input) => routedRequest(WS_METHODS.pullRequestsLabelCandidates, input),
+    staleTimeMs: 60_000,
+  });
   const labelEdit = (
     registry: AtomRegistry.AtomRegistry,
     target: {
@@ -2299,6 +2306,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         }),
     }),
     labelCandidates,
+    labelSearch,
     setLabels: showWhileInFlight(
       createEnvironmentRpcCommand(runtime, {
         label: "environment-data:pull-requests:set-labels",

@@ -71,6 +71,7 @@ import {
   type PullRequestReviewerCandidatesInput,
   type PullRequestReviewerRequestInput,
   type PullRequestLabelCandidateList,
+  type PullRequestLabelCandidatesInput,
   type PullRequestLabelChangeInput,
   type PullRequestSetFilesViewedInput,
   type PullRequestState,
@@ -378,7 +379,7 @@ export class PullRequestService extends Context.Service<
       input: PullRequestReviewerRequestInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly labelCandidates: (
-      input: PullRequestRef,
+      input: PullRequestLabelCandidatesInput,
     ) => Effect.Effect<PullRequestLabelCandidateList, PullRequestError>;
     readonly setLabels: (
       input: PullRequestLabelChangeInput,
@@ -3430,7 +3431,15 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        return viewerPermissionsOf(project, input, "labelCandidates").pipe(
+        // A search follows a list that was allowed, and setting a label checks again.
+        const permissions: Effect.Effect<
+          { readonly labels?: boolean | undefined },
+          PullRequestError
+        > =
+          input.query === undefined
+            ? viewerPermissionsOf(project, input, "labelCandidates")
+            : Effect.succeed({});
+        return permissions.pipe(
           Effect.flatMap((viewer): Effect.Effect<PullRequestLabelCandidateList, PullRequestError> =>
             viewer.labels === false
               ? Effect.fail(
@@ -3444,6 +3453,7 @@ const make = Effect.gen(function* () {
                   repository: project.repository,
                   host: project.host,
                   number: input.number,
+                  query: input.query,
                 }).pipe(Effect.mapError(toPullRequestError("labelCandidates"))),
           ),
         );

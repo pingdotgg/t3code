@@ -2,15 +2,20 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   changeBatches,
   emptySelection,
+  hostLabelQuery,
   isSelected,
-  matchingPullRequestLabels,
+  labelSearchView,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestLabelCandidate } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestLabelCandidate,
+  PullRequestLabelCandidateList,
+} from "@t3tools/contracts/pullRequest";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -92,6 +97,8 @@ export function SelectionRow(props: {
   return props.disabled ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
 }
 
+const NO_SEARCH = Atom.make(AsyncResult.initial<PullRequestLabelCandidateList, never>(false));
+
 /** apps/mobile's PullRequestLabelsScreen: picks are sent when the screen closes. */
 export function PullRequestLabelsScreen() {
   const theme = useTheme();
@@ -116,8 +123,26 @@ export function PullRequestLabelsScreen() {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
   const searching = query.trim().length > 0;
+  const hostQuery = hostLabelQuery(data?.searchable, query.trim());
+  const searchAtom =
+    hostQuery === null
+      ? NO_SEARCH
+      : pullRequests.labelSearch({ ...target, input: { ...target.input, query: hostQuery } });
+  const searchResult = useAtomValue(searchAtom);
+  const view = labelSearchView({
+    loaded: data?.candidates,
+    searchable: data?.searchable,
+    query,
+    // The bar's search field waits for a pause, so its text is already the settled query.
+    debouncedQuery: query.trim(),
+    searched: AsyncResult.getOrElse(searchResult, () => null)?.candidates,
+    search: {
+      isPending: searchResult.waiting || searchResult._tag === "Initial",
+      error: searchResult._tag === "Failure" ? formatQueryError(searchResult.cause) : null,
+    },
+  });
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = matchingPullRequestLabels(data?.candidates ?? [], query);
+  const { candidates } = view;
 
   const latest = useRef({ draft, candidates: data?.candidates });
   useLayoutEffect(() => {
@@ -159,7 +184,7 @@ export function PullRequestLabelsScreen() {
   );
 
   const loadError =
-    result._tag === "Failure" && data === null ? formatQueryError(result.cause) : null;
+    result._tag === "Failure" && data === null ? formatQueryError(result.cause) : view.error;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -167,7 +192,11 @@ export function PullRequestLabelsScreen() {
           text: m(msg({ context: "pull request labels sheet title" })`Labels`),
           subtitle: `#${params.number} · ${params.repository}`,
         }}
-        search={{ placeholder: m(msg("Search labels")), onChange: setQuery }}
+        search={{
+          placeholder: m(msg("Search labels")),
+          onChange: setQuery,
+          ...(data?.searchable ? { debounceMs: 250 } : {}),
+        }}
       />
       <ScrollPage gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         {readOnlyReason === null ? null : (
@@ -203,7 +232,7 @@ export function PullRequestLabelsScreen() {
               );
             })}
           </CardGroup>
-        ) : data === null && loadError === null ? (
+        ) : (data === null || view.pending) && loadError === null ? (
           <ListMessage key="loading" icon="ellipsis" title={m(msg("Loading labels"))} />
         ) : (
           <View key="empty">
@@ -226,18 +255,24 @@ export function PullRequestLabelsScreen() {
             {loadError ? (
               <TextButton
                 label={m(msg("Retry"))}
-                onPress={() => appAtomRegistry.refresh(pullRequests.labelCandidates(target))}
+                onPress={() =>
+                  appAtomRegistry.refresh(
+                    data === null ? pullRequests.labelCandidates(target) : searchAtom,
+                  )
+                }
               />
             ) : null}
           </View>
         )}
         {data?.truncated ? (
           <Text key="truncated" fontSize={12} color={theme.secondary} numberOfLines={0}>
-            {m(
-              msg(
-                "This repository has more labels than are listed here. Apply the rest on the provider.",
-              ),
-            )}
+            {data.searchable
+              ? m(msg("More labels exist than are listed here."))
+              : m(
+                  msg(
+                    "This repository has more labels than are listed here. Apply the rest on the provider.",
+                  ),
+                )}
           </Text>
         ) : null}
       </ScrollPage>
