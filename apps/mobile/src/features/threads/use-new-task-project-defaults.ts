@@ -17,19 +17,18 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
 
 /**
- * A project's new-task defaults: server settings merged with its t3.json. The
- * new-task flow and the home pending-drafts list both read the default
- * workspace mode here, so a draft that never picked one shows what it sends.
- * Every read is a shared per-environment or per-project atom.
+ * A project's new-task defaults: server settings merged with its t3.json, from shared atoms. The
+ * new-task flow and the home pending-drafts list both read the default workspace mode here, so a
+ * draft that never picked one shows what it sends. Without `load`, nothing is requested yet.
  */
-export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
+export function useNewTaskProjectDefaults(project: EnvironmentProject | null, load = true) {
   const m = useMessages();
   const serverConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
   const isScratch =
     project !== null && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
   const hasWorkspace = project !== null && project.workspaceRoot !== "";
   const fileAccessSession = useEnvironmentQuery(
-    hasWorkspace ? environmentSession.sessionStateAtom(project.environmentId) : null,
+    hasWorkspace && load ? environmentSession.sessionStateAtom(project.environmentId) : null,
   );
   const fileEnvironment = useEnvironmentConnection(project?.environmentId ?? null);
   const fileAccess = resolveFilesystemReadAccess(

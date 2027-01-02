@@ -217,6 +217,26 @@ describe("V2 client presentation", () => {
     }
   });
 
+  it("counts an active goal from its own start across runs", () => {
+    const goalStartedAt = "2026-06-20T01:00:00.000Z";
+    const runStartedAt = "2026-06-20T03:00:00.000Z";
+    const startedAt = (
+      goal: { status: "active" | "paused"; startedAt?: string },
+      status: "running" | "preparing" = "running",
+    ) =>
+      resolveThreadWorkingStartedAt({
+        latestRun: null,
+        runtime: { status, activeRunId: null, activityStartedAt: runStartedAt },
+        goal,
+      });
+    expect(startedAt({ status: "active", startedAt: goalStartedAt })).toBe(goalStartedAt);
+    expect(startedAt({ status: "active" })).toBe(runStartedAt);
+    expect(startedAt({ status: "paused", startedAt: goalStartedAt })).toBe(runStartedAt);
+    expect(startedAt({ status: "active", startedAt: goalStartedAt }, "preparing")).toBe(
+      runStartedAt,
+    );
+  });
+
   it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {
     const runId = RunId.make("run-background-presentation");
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");

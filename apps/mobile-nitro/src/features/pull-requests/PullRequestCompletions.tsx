@@ -152,6 +152,8 @@ const STATE_LABEL = {
 /** The `@`, `#` and `!` suggestions for a pull request text input, shown just above it. */
 export function PullRequestCompletionSuggestions(props: {
   readonly completions: ReturnType<typeof usePullRequestCompletions>;
+  /** Set while the text is being saved: picking one would change it past the edit guard. */
+  readonly disabled?: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -175,7 +177,9 @@ export function PullRequestCompletionSuggestions(props: {
         completions.candidates.map((completion, index) => (
           <Pressable
             key={completion.token}
-            onPress={() => completions.select(completion)}
+            onPress={() => {
+              if (props.disabled !== true) completions.select(completion);
+            }}
             layout={{
               flexDirection: "row",
               alignItems: "center",

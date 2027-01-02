@@ -181,7 +181,9 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           for (const ancestorId of ancestors) {
             let providers = ancestorProviders.get(ancestorId);
             if (providers === undefined) {
-              const records = yield* projections.getThreadRecords(ancestorId, ["providerThreads"]);
+              const records = yield* projections.getThreadRecords(ancestorId, ["providerThreads"], {
+                providerThreadsWithPendingBackgroundTasksOnly: true,
+              });
               providers = records.providerThreads;
               ancestorProviders.set(ancestorId, providers);
             }
