@@ -1,0 +1,115 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests exercise the real native loopback listener against local sockets.
+import * as NodeHttp from "node:http";
+import { describe, expect, it } from "vite-plus/test";
+import { parseMcpLoopbackAuthorizationRequest } from "@t3tools/shared/oauthCallback";
+import { cancelMcpAuthCallback, receiveMcpAuthCallback } from "./McpAuthCallback.ts";
+
+async function freePort() {
+  const server = NodeHttp.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("address");
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
+
+function authUrl(port: number, opts: { host?: "127.0.0.1" | "localhost"; state?: string } = {}) {
+  const url = new URL("https://accounts.example.com/o/oauth2/v2/auth");
+  url.search = new URLSearchParams({
+    response_type: "code",
+    client_id: "test-client",
+    redirect_uri: `http://${opts.host ?? "127.0.0.1"}:${port}/callback`,
+    state: opts.state ?? "state-token-1234",
+  }).toString();
+  return url.toString();
+}
+
+async function startListener(url: string, signal?: AbortSignal) {
+  const ready = Promise.withResolvers<void>();
+  const pending = receiveMcpAuthCallback(url, signal, { onListening: () => ready.resolve() });
+  await ready.promise;
+  return { pending };
+}
+
+describe("desktop MCP OAuth callback helper", () => {
+  it("parses valid loopback authorization URLs and rejects unsafe targets", () => {
+    expect(parseMcpLoopbackAuthorizationRequest(authUrl(41_234))).toMatchObject({
+      redirectUri: "http://127.0.0.1:41234/callback",
+      host: "127.0.0.1:41234",
+      hostname: "127.0.0.1",
+      port: 41_234,
+      state: "state-token-1234",
+    });
+
+    for (const invalid of [
+      "https://accounts.example.com/auth?response_type=code&state=s&redirect_uri=https://evil.example/callback",
+      "https://accounts.example.com/auth?response_type=code&state=s&redirect_uri=http://127.0.0.1:80/callback",
+      "https://accounts.example.com/auth?response_type=code&redirect_uri=http://127.0.0.1:41234/callback",
+      "http://accounts.example.com/auth?response_type=code&state=s&redirect_uri=http://127.0.0.1:41234/callback",
+    ]) {
+      expect(parseMcpLoopbackAuthorizationRequest(invalid)).toBeUndefined();
+    }
+  });
+
+  it("ignores foreign requests and resolves the validated callback URL without leaking the code", async () => {
+    const port = await freePort();
+    const { pending } = await startListener(authUrl(port, { state: "mcp-state-valid" }));
+
+    expect(
+      (await fetch(`http://127.0.0.1:${port}/callback?code=secret-code&state=wrong-state`)).status,
+    ).toBe(400);
+    expect(
+      (await fetch(`http://127.0.0.1:${port}/favicon.ico?code=secret-code&state=mcp-state-valid`))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`http://127.0.0.1:${port}/callback?code=secret-code&state=mcp-state-valid`, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(400);
+
+    const expected = `http://127.0.0.1:${port}/callback?code=secret-code&state=mcp-state-valid&scope=openid`;
+    const response = await fetch(expected);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const html = await response.text();
+    expect(html).toContain("Return to T3 Code");
+    expect(html).not.toContain("secret-code");
+    expect(await pending).toBe(expected);
+  });
+
+  it("accepts localhost OAuth error callbacks, handles busy ports, and rebinds after cancel", async ({
+    onTestFinished,
+  }) => {
+    const port = await freePort();
+    const { pending: localhostPending } = await startListener(
+      authUrl(port, { host: "localhost", state: "mcp-state-localhost" }),
+    );
+    const errorUrl = `http://localhost:${port}/callback?error=access_denied&state=mcp-state-localhost`;
+    expect((await fetch(errorUrl)).status).toBe(200);
+    expect(await localhostPending).toBe(errorUrl);
+
+    for (const viaSignal of [false, true]) {
+      const url = authUrl(port, { state: viaSignal ? "mcp-cancel-signal" : "mcp-cancel-fn" });
+      const abort = new AbortController();
+      const { pending } = await startListener(url, abort.signal);
+      if (viaSignal) abort.abort();
+      else cancelMcpAuthCallback(url);
+      expect(await pending).toBeNull();
+    }
+
+    const blocker = NodeHttp.createServer();
+    await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
+    onTestFinished(
+      () =>
+        new Promise<void>((resolve) => {
+          blocker.closeAllConnections();
+          blocker.close(() => resolve());
+        }),
+    );
+    expect(await receiveMcpAuthCallback(authUrl(port, { state: "mcp-state-busy" }))).toBeNull();
+  });
+});

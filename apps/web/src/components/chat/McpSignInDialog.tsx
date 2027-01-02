@@ -1,6 +1,7 @@
+import { parseMcpLoopbackAuthorizationRequest } from "@t3tools/shared/oauthCallback";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -28,9 +29,9 @@ type SignIn =
   | { readonly phase: "failed"; readonly url: string | null; readonly message: string };
 
 /**
- * The paste-back sign-in for an MCP server: the user approves in a browser, then pastes the
- * address it lands on, which is often a localhost page on another machine. Callers decide who
- * signs in, the agent or T3.
+ * Signs in to an MCP server: on desktop, catches the loopback callback locally so the browser
+ * finishes sign-in automatically; elsewhere (or if the port is busy), falls back to pasting the
+ * callback address. Callers decide who signs in, the agent or T3.
  */
 export function useMcpSignInDialog(
   options: {
@@ -44,13 +45,39 @@ export function useMcpSignInDialog(
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [signIn, setSignIn] = useState<SignIn | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
+  const [listening, setListening] = useState(false);
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  const finishing = useRef(false);
+  const listeningUrl = useRef<string | null>(null);
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
 
+  const stopListener = (updateState: boolean) => {
+    const url = listeningUrl.current;
+    if (url === null) return;
+    listeningUrl.current = null;
+    if (updateState) setListening(false);
+    void window.desktopBridge?.cancelMcpAuthCallback?.(url).catch(() => undefined);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop loopback listener if the dialog unmounts mid-sign-in
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+      finishing.current = false;
+      const url = listeningUrl.current;
+      listeningUrl.current = null;
+      if (url !== null)
+        void window.desktopBridge?.cancelMcpAuthCallback?.(url).catch(() => undefined);
+    },
+    [],
+  );
+
   const close = () => {
     attempt.current += 1;
+    finishing.current = false;
+    stopListener(true);
     setSignIn(null);
     setActive(null);
   };
@@ -58,9 +85,54 @@ export function useMcpSignInDialog(
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
+  const completeAttempt = async (
+    flow: NonNullable<typeof options>,
+    url: string,
+    receivedCallbackUrl: string,
+    automatic: boolean,
+  ) => {
+    if (finishing.current) return;
+    finishing.current = true;
+    const completion = ++attempt.current;
+    stopListener(true);
+    setSignIn({ phase: "finishing", url });
+    let result: McpSignInStep<unknown>;
+    try {
+      result = await flow.complete(receivedCallbackUrl);
+    } catch (error) {
+      if (completion === attempt.current) finishing.current = false;
+      throw error;
+    }
+    if (completion !== attempt.current) return;
+    finishing.current = false;
+    if (result.ok) done(flow.server);
+    else setSignIn({ phase: "failed", url: automatic ? null : url, message: result.message });
+  };
+  const listenForCallback = async (
+    flow: NonNullable<typeof options>,
+    authorizationUrl: string,
+    current: number,
+  ) => {
+    const receive = window.desktopBridge?.receiveMcpAuthCallback;
+    if (!receive || !parseMcpLoopbackAuthorizationRequest(authorizationUrl)) return;
+    listeningUrl.current = authorizationUrl;
+    setListening(true);
+    let received: string | null = null;
+    try {
+      received = await receive(authorizationUrl);
+    } catch {
+      received = null;
+    }
+    if (current !== attempt.current || listeningUrl.current !== authorizationUrl) return;
+    listeningUrl.current = null;
+    setListening(false);
+    if (received !== null) void completeAttempt(flow, authorizationUrl, received, true);
+  };
   const begin = async () => {
     const flow = active ?? options;
     if (!flow) return;
+    finishing.current = false;
+    stopListener(true);
     const current = ++attempt.current;
     setActive(flow);
     setSignIn({ phase: "starting" });
@@ -73,19 +145,13 @@ export function useMcpSignInDialog(
       done(flow.server);
     } else {
       setSignIn({ phase: "ready", url: result.value });
+      void listenForCallback(flow, result.value, current);
     }
   };
   const finish = async (url: string) => {
-    if (!active || callbackUrl.trim().length === 0) return;
-    const current = attempt.current;
-    setSignIn({ phase: "finishing", url });
-    const result = await active.complete(callbackUrl.trim());
-    if (current !== attempt.current) return;
-    if (!result.ok) {
-      setSignIn({ phase: "failed", url, message: result.message });
-    } else {
-      done(active.server);
-    }
+    const trimmed = callbackUrl.trim();
+    if (!active || finishing.current || signIn?.phase === "finishing" || !trimmed) return;
+    await completeAttempt(active, url, trimmed, false);
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 
@@ -100,10 +166,14 @@ export function useMcpSignInDialog(
         <DialogHeader>
           <DialogTitle>{gt`Sign in to ${{ server: active.server }}`}</DialogTitle>
           <DialogDescription>
-            <T>
-              Approve access in your browser. It then opens a page that may not load: copy that
-              page's address and paste it here.
-            </T>
+            {listening ? (
+              gt`Finish signing in in your browser.`
+            ) : (
+              <T>
+                Approve access in your browser. It then opens a page that may not load: copy that
+                page's address and paste it here.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -125,6 +195,7 @@ export function useMcpSignInDialog(
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={signIn?.phase === "finishing"}
                   onClick={() => void ensureLocalApi().shell.openExternal(url)}
                 >
                   <ExternalLinkIcon aria-hidden />
@@ -135,6 +206,9 @@ export function useMcpSignInDialog(
                   <T>Copy link</T>
                 </Button>
               </div>
+              {signIn?.phase === "finishing" ? (
+                <p className="text-sm text-muted-foreground">{gt`Signing in...`}</p>
+              ) : null}
               <label className="grid gap-1.5 text-sm">
                 <T>Address of the page your browser opened</T>
                 <Input
