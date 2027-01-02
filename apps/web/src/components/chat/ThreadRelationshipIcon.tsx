@@ -84,6 +84,7 @@ export function ThreadRelationshipIcon({
           acpRegistryAgentId={entry?.acpRegistryAgentId}
           acpRegistryIconUrl={entry?.acpRegistryIconUrl ?? provider?.iconUrl}
           showBadge={showInstanceBadge}
+          badgeText={entry?.initials}
           size="compact"
           iconClassName={iconClassName}
           className="z-auto"
