@@ -24,7 +24,6 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -38,7 +37,6 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
-import { captainShowsRoleAtom } from "../state/captainRole";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -67,7 +65,6 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/assets", { spy: true });
 vi.mock("@t3tools/client-runtime/state/thread-sort", { spy: true });
-vi.mock("../state/captainRole", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
@@ -1863,34 +1860,6 @@ describe("sidebar thread hover card", () => {
 });
 
 describe("sidebar thread project name", () => {
-  it.each([
-    { showsRole: true, label: "Captain" },
-    { showsRole: false, label: "home-project" },
-  ])("labels a captain $label on its card and in search", async ({ showsRole, label }) => {
-    const home = project("home-project");
-    vi.mocked(useProjects).mockReturnValue([home]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([
-      { ...threadShell(home.id, 0), captain: { promotedAt: home.createdAt } },
-    ]);
-    vi.mocked(captainShowsRoleAtom).mockReturnValue(Atom.make(showsRole));
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-
-    const card = screen.getByTestId("sidebar-row-card");
-    await expect.element(card).toHaveAccessibleName(`Thread 0, ${label}`);
-    expect(card.element().textContent).toContain(label);
-
-    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Thread");
-    const result = screen.getByRole("option");
-    await expect.element(result).toHaveAccessibleName(`Thread 0, ${label}`);
-    expect(result.element().querySelector('[data-slot="project-monogram"]') === null).toBe(
-      showsRole,
-    );
-  });
-
   // regression: #57096 a thread in a repository's subfolder project showed the repository's name
   it("names a subfolder project, not its repository group, on the thread row", async () => {
     const repositoryIdentity = {

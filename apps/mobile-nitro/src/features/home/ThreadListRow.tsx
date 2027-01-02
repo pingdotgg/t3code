@@ -94,7 +94,7 @@ import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -1866,6 +1866,7 @@ function ThreadListRowView(props: ThreadRowData) {
         color={tone.tertiary}
         opacity={variant === "slim" && !(context.selected && snoozedRow) ? SLIM_ICON_OPACITY : 1}
       />
+      <AccessibilityTitle title={m(msg("Captain"))} />
     </View>
   ) : undefined;
   const replacesProjectIcon =

@@ -34,7 +34,10 @@ import type {
 } from "./threadRequests.ts";
 import { type CaptainMove, type CaptainMoveClient, sendCaptainMoves } from "./captainMoves.ts";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./runtime.ts";
-import { deriveLogicalProjectKeyFromSettings } from "./projectGrouping.ts";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  findSameRepositoryFolderProject,
+} from "./projectGrouping.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 import { isAnsweringChildQuestion } from "./threadShell.ts";
@@ -783,12 +786,16 @@ export function createRunningCaptainAtom(input: {
   return (ref: ScopedThreadRef) => family(threadKey(ref));
 }
 
-/** The same folder of one repository is one project, whichever machine it is on. */
-const projectIdentity = (project: EnvironmentProject) =>
+const projectFolderKey = (project: EnvironmentProject) =>
   deriveLogicalProjectKeyFromSettings(project, {
     sidebarProjectGroupingMode: "repository_path",
     sidebarProjectGroupingOverrides: {},
   });
+
+/** The same folder of one repository, whichever machine it is on. Windows has no letter case. */
+const isSameProject = (left: EnvironmentProject, right: EnvironmentProject) =>
+  projectFolderKey(left) === projectFolderKey(right) ||
+  findSameRepositoryFolderProject(left, [right]) !== undefined;
 
 /**
  * Whether a captain's row names its role instead of its project: it has no project, or an
@@ -808,10 +815,7 @@ export function createCaptainShowsRoleAtom(input: {
       if (!home) return false;
       if (home.isScratch) return true;
       return others.some(
-        (project) =>
-          project !== null &&
-          !project.isScratch &&
-          projectIdentity(project) !== projectIdentity(home),
+        (project) => project !== null && !project.isScratch && !isSameProject(home, project),
       );
     }).pipe(Atom.withLabel(`captain-shows-role:${key}`)),
   );
