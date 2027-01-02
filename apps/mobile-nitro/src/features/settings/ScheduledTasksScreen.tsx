@@ -110,6 +110,7 @@ import {
   updateScheduledTaskEditorDraft,
   withImplicitFastModeSelection,
   type ScheduledTaskDraft,
+  type ScheduledTaskEditorSession,
 } from "./scheduledTaskDraft.ts";
 import {
   DAYS,
@@ -547,6 +548,9 @@ function newTaskDraft(
       };
 }
 
+/** Drafts of editors that closed unsaved, until their task is opened again. */
+const heldSessions = new Map<string, ScheduledTaskEditorSession>();
+
 function ScheduledTaskEditor(props: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
@@ -570,6 +574,14 @@ function ScheduledTaskEditor(props: {
       if (props.task !== null && existing.draft.task !== props.task) {
         setScheduledTaskEditorSession(rebaseScheduledTaskEditorSession(existing, props.task));
       }
+      return;
+    }
+    const held = heldSessions.get(sessionKey);
+    if (held !== undefined) {
+      heldSessions.delete(sessionKey);
+      setScheduledTaskEditorSession(
+        props.task === null ? held : rebaseScheduledTaskEditorSession(held, props.task),
+      );
       return;
     }
     const config = appAtomRegistry.get(
@@ -673,13 +685,18 @@ function ScheduledTaskEditor(props: {
   const submissionPending = useRef(false);
   const guard = useLeaveGuard({
     changed: !saving && hasScheduledTaskDraftChanges(base, draft),
-    hold: () => setScheduledTaskEditorSession(activeSession),
-    reopen: () =>
+    hold: () => {
+      if (activeSession !== null) heldSessions.set(sessionKey, activeSession);
+    },
+    reopen: () => {
+      // Editors share one session, so the draft waits while another task is open.
+      if (readScheduledTaskEditorSession() !== null) return;
       navigation.push("ScheduledTask", {
         environmentId: props.initialEnvironmentId,
         taskId: task?.id ?? null,
         ...(props.template === undefined ? {} : { templateId: props.template.id }),
-      }),
+      });
+    },
   });
 
   const disabled = !canOperate || saving || environmentUnavailable;
