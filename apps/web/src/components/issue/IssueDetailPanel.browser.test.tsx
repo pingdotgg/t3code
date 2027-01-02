@@ -231,6 +231,19 @@ describe("IssueDetailPanel", () => {
     await expect.element(reveal).toHaveStyle({ opacity: "1" });
   });
 
+  it("expands a collapsed description when editing starts", async () => {
+    setComments([]);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const section = page.getByRole("button", { name: "Description", exact: true });
+    await userEvent.click(section);
+    await expect.element(section).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(page.getByRole("button", { name: "Edit description" }));
+    await expect.element(section).toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByRole("textbox", { name: "Description" })).toBeVisible();
+  });
+
   it("leaves focus and a newly opened editor alone when the title finishes saving", async () => {
     setComments([]);
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
