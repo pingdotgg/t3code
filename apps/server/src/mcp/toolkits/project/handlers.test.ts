@@ -62,6 +62,8 @@ const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly pullRequests?: boolean;
   readonly linked?: boolean;
+  /** The linked environment's thread the call is made for. */
+  readonly senderThread?: McpInvocationContext.McpClientCaller["senderThread"];
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly newWorktreesStartFromOrigin?: boolean;
@@ -348,6 +350,7 @@ const clientLaunchHarness = (input: {
               label: "Claude Code",
               access: input.runtimeModeCeiling,
               ...(input.linked ? { linked: true } : {}),
+              senderThread: input.senderThread,
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
@@ -943,10 +946,15 @@ it.effect("a launch binds only an existing checkout that is one of the project's
 
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const { projectId, modelSelection, built, call } = yield* clientLaunchHarness({
-      runtimeModeCeiling: "auto",
+      runtimeModeCeiling: "full-access",
       launched,
       workspaceRoot: repo,
       linked: true,
+      senderThread: {
+        environmentId: EnvironmentId.make("elsewhere"),
+        threadId: ThreadId.make("thread-there"),
+        title: "Agent there",
+      },
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({
@@ -993,6 +1001,15 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       { type: "existing_worktree", worktreePath: repo },
       { type: "existing_worktree", worktreePath: worktree },
     ]);
+
+    // Registering that worktree would duplicate the project; an unrelated folder is fine.
+    const register = (workspaceRoot: string) =>
+      call("t3_project_create", { title: "Second", workspaceRoot });
+    expect((yield* register(worktree)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining(projectId),
+    });
+    expect((yield* register(outside)).at(-1)?.result).toMatchObject({ workspaceRoot: outside });
 
     const imported = yield* call("t3_thread_import", {
       source: {

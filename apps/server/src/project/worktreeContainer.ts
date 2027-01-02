@@ -13,6 +13,44 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
   return target === "" ? undefined : target;
 };
 
+/**
+ * Reads the files Git links worktrees with: `gitDir` is a checkout's own metadata, and
+ * `linkedCommonDir` its repository's when the folder is a linked worktree Git still has registered
+ * there. Anything unreadable or stale answers undefined.
+ */
+export const makeWorktreeLinks = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const read = (file: string) =>
+    fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
+  const realPath = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => undefined));
+
+  const gitDir = Effect.fnUntraced(function* (root: string) {
+    // Git reads a relative link from the real folder, not from a symlink to it.
+    const physicalRoot = yield* realPath(root);
+    if (physicalRoot === undefined) return undefined;
+    const gitfile = yield* read(path.join(physicalRoot, ".git"));
+    const target = gitfile === undefined ? ".git" : parseGitfileTarget(gitfile);
+    return target === undefined ? undefined : yield* realPath(path.resolve(physicalRoot, target));
+  });
+  const linkedCommonDir = Effect.fnUntraced(function* (root: string) {
+    const adminDir = yield* gitDir(root);
+    if (adminDir === undefined) return undefined;
+    const commonDir = yield* read(path.join(adminDir, "commondir"));
+    const registered = yield* read(path.join(adminDir, "gitdir"));
+    if (commonDir === undefined || registered === undefined) return undefined;
+    // A folder moved without Git still points at its registration, which names the old place.
+    const registeredRoot = path.dirname(path.resolve(adminDir, registered.replace(/\r?\n$/u, "")));
+    const physicalRoot = yield* realPath(root);
+    if (physicalRoot === undefined || (yield* realPath(registeredRoot)) !== physicalRoot) {
+      return undefined;
+    }
+    return yield* realPath(path.resolve(adminDir, commonDir.replace(/\r?\n$/u, "")));
+  });
+  return { gitDir, linkedCommonDir };
+});
+
 const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry !== "");
 
 /**
