@@ -1576,7 +1576,7 @@ export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMa
 // A bare URL with Chinese, Japanese or Arabic punctuation right after it. Link labels, link
 // destinations and URLs inside other URLs are not bare.
 const URL_BEFORE_SCRIPT_PUNCTUATION = new RegExp(
-  String.raw`(?=https?:)(?<=^|[\s(*_~|:,;]|[^\0-\x7f])(?<!\[[^\]\n]*|\]\(|\]:[ \t]*)https?:\/\/[\w\-.~:/?#@!$&+,;=%]*[A-Za-z\d\-/?#@$&+=%](?=${SCRIPT_PUNCTUATION.source})`,
+  String.raw`(?=https?:)(?<=^|[\s(*_~|:,;]|[^\0-\x7f])(?<!\[[^\]\n]*|\]\([^\s)]*|\]:[ \t]*(?:https?:\S*)?|<https?:[^\s>]*)https?:\/\/(?:[\w\-.~:/?#@!$&+,;=%]|\[\w*\])*[A-Za-z\d\-/?#@$&+=%](?=${SCRIPT_PUNCTUATION.source})`,
   "gu",
 );
 

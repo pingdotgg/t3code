@@ -289,11 +289,11 @@ describe("markdownWithNativeAutolinks", () => {
 it("ends Android's bare URLs at Chinese and Japanese punctuation", () => {
   expect(
     preparedMarkdown(
-      "看 https://example.com/docs，然后继续 $x$。\n\n**https://example.com/a。**https://example.com/b、",
+      "看 https://example.com/docs，然后继续 $x$。\n\n**https://example.com/a。**[b](https://example.com/b)，https://example.com/c?d[]=e、",
       false,
     ),
   ).toBe(
-    "看 <https://example.com/docs>，然后继续 $x$。\n\n**<https://example.com/a>。**<https://example.com/b>、",
+    "看 <https://example.com/docs>，然后继续 $x$。\n\n**<https://example.com/a>。**[b](https://example.com/b)，<https://example.com/c?d[]=e>、",
   );
   for (const kept of [
     "See https://example.com/docs, then go on.",
@@ -301,6 +301,7 @@ it("ends Android's bare URLs at Chinese and Japanese punctuation", () => {
     "[a](https://example.com/a，b)，<https://example.com/a，b>",
     "**https://example.com/a**，",
     "[见 https://example.com/a，b](https://example.com/c)",
+    "[a](https://example.com/?q=a，https://example.com/b。)，<https://example.com/a，https://example.com/b。>",
   ])
     expect(preparedMarkdown(kept, false)).toBe(kept);
 });
