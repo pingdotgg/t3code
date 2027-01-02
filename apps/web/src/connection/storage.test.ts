@@ -113,6 +113,28 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       });
     }),
   );
+
+  it.effect("recovering a corrupt catalog keeps what another tab saved meanwhile", () =>
+    Effect.gen(function* () {
+      let stored = "{not-json";
+      const backend = {
+        read: Effect.sync(() => stored),
+        write: (raw: string) => Effect.sync(() => void (stored = raw)),
+      };
+      const id = EnvironmentId.make("env");
+      const other = yield* ConnectionStorage.makeCatalogStore(backend);
+      const otherSaves = yield* Effect.cached(
+        other.update((document) => ({ ...document, pinnedEnvironmentIds: [id] })),
+      );
+      const store = yield* ConnectionStorage.makeCatalogStore({
+        ...backend,
+        read: backend.read.pipe(Effect.tap(otherSaves)),
+      });
+
+      expect((yield* store.read).pinnedEnvironmentIds).toEqual([id]);
+      expect(decodeCatalog(stored).pinnedEnvironmentIds).toEqual([id]);
+    }),
+  );
 });
 
 describe("IndexedDB connection recovery", () => {

@@ -657,7 +657,10 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
 
   // Other tabs and windows write this document too. `stored` skips the cached copy, so a write
   // here starts from their changes and does not undo them, such as a removal record.
-  const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* (stored = false) {
+  const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* (
+    stored = false,
+    holdsWriteLock = false,
+  ): Effect.fn.Return<ConnectionCatalogDocumentType, ConnectionTransientError> {
     const cached = yield* Ref.get(state);
     if (!stored && Option.isSome(cached)) {
       return cached.value;
@@ -668,6 +671,8 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
       catalog = yield* decodeCatalog(raw).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
+            // Another tab may have saved a good document since, so look again under the lock.
+            if (!holdsWriteLock) return yield* withCatalogWriteLock(loadUnlocked(true, true));
             yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
               error: error.message,
             });
@@ -703,7 +708,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
     function* (transform, sshTunnelClaim) {
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
-          const next = transform(yield* loadUnlocked(true));
+          const next = transform(yield* loadUnlocked(true, true));
           yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
           yield* Ref.set(state, Option.some(next));
         }).pipe(withCatalogWriteLock),
