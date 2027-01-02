@@ -524,6 +524,7 @@ export interface ThreadManagementServiceShape {
     command:
       | OrchestrationV2ServerCommand
       | Orchestrator.QueuedRunEditCommand
+      | Orchestrator.MessageDispatchCommand
       | Orchestrator.ThreadGroupSetCommand,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,

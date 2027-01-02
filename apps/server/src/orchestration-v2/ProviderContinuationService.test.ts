@@ -20,14 +20,17 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -36,6 +39,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "gpt-5.4" };
 const projectId = ProjectId.make("project:provider-continuation");
 const threadId = ThreadId.make("thread:provider-continuation");
@@ -466,6 +470,104 @@ describe("ProviderContinuationService", () => {
         });
         yield* Deferred.await(cleared);
       }).pipe(Effect.provide(harnessLayer("continuation-generic-failure")), Effect.scoped),
+  );
+
+  it.effect("a wake that meets a full disk is sent once writes work again", () =>
+    Effect.gen(function* () {
+      const exitedThreadId = ThreadId.make("thread:provider-continuation-exited");
+      const stoppedThreadId = ThreadId.make("thread:provider-continuation-stopped");
+      const switchedThreadId = ThreadId.make("thread:provider-continuation-switched");
+      for (const tid of [threadId, exitedThreadId, stoppedThreadId, switchedThreadId]) {
+        yield* createThread(tid);
+      }
+      const sql = yield* SqlClient.SqlClient;
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const cleared: Array<ThreadId> = [];
+      let agentExited = false;
+      const offerRefused = Effect.fnUntraced(function* (tid: ThreadId, isCurrent: () => boolean) {
+        const refused = yield* Deferred.make<void>();
+        yield* requests.offer({
+          threadId: tid,
+          providerThreadId,
+          driver,
+          detail: "Build finished.",
+          dispatchIfCurrent: (dispatch) =>
+            isCurrent()
+              ? Effect.asSome(dispatch).pipe(
+                  Effect.onError(() => Deferred.succeed(refused, undefined)),
+                )
+              : Effect.succeedNone,
+          clearIfCurrent: () => Effect.sync(() => void cleared.push(tid)),
+        });
+        yield* Deferred.await(refused);
+      });
+      // The page cap is clamped to the current size, so the trigger's blob cannot fit.
+      yield* sql`CREATE TABLE full_disk (bytes BLOB)`;
+      yield* sql`CREATE TRIGGER fail_writes BEFORE INSERT ON orchestration_events
+        BEGIN INSERT INTO full_disk VALUES (zeroblob(16777216)); END`;
+      yield* sql`PRAGMA max_page_count = 1`;
+      for (const tid of [stoppedThreadId, switchedThreadId]) {
+        yield* offerRefused(tid, () => true);
+        // Waits behind the first wake, so its first try comes after the Stop or the switch.
+        yield* requests.offer({
+          threadId: tid,
+          providerThreadId,
+          driver,
+          detail: "Tests finished.",
+          clearIfCurrent: () => Effect.sync(() => void cleared.push(tid)),
+        });
+      }
+      yield* offerRefused(exitedThreadId, () => !agentExited);
+      yield* offerRefused(threadId, () => true);
+      yield* sql`PRAGMA max_page_count = 1073741823`;
+      yield* sql`DROP TRIGGER fail_writes`;
+      agentExited = true;
+      yield* TestClock.adjust("500 millis");
+      // With no run to interrupt, this Stop stores no event.
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:continuation-stop"),
+        threadId: stoppedThreadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make("command:continuation-switch"),
+        threadId: switchedThreadId,
+        modelSelection: { ...modelSelection, instanceId: claudeInstanceId },
+      });
+      const runCreated = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.threadId === threadId,
+      );
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(cleared.toSorted(), [
+        stoppedThreadId,
+        stoppedThreadId,
+        switchedThreadId,
+        switchedThreadId,
+      ]);
+      yield* Fiber.join(runCreated);
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        messages.map((message) => message.text),
+        ["Build finished."],
+      );
+      assert.lengthOf((yield* orchestrator.getThreadProjection(exitedThreadId)).messages, 0);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(stoppedThreadId)).messages, 0);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(switchedThreadId)).messages, 0);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "continuation-full-disk" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            { ...idleAdapter, instanceId: claudeInstanceId },
+          ]),
+          { runEffectWorker: false },
+        ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+      ),
+      Effect.scoped,
+    ),
   );
 
   it.effect("does not revive an old request when a later generation is current", () =>

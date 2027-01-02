@@ -639,6 +639,13 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
+export type MessageDispatchCommand = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "message.dispatch" }
+> & {
+  /** A provider's wake, and whether a Stop or a provider switch came after its offer. */
+  readonly isOvertaken?: () => boolean;
+};
 export type ThreadGroupSetCommand = Extract<
   OrchestrationV2Command,
   { readonly type: "thread.group.set" }
@@ -651,12 +658,14 @@ type DispatchCommand =
       OrchestrationV2ServerCommand,
       {
         readonly type:
+          | "message.dispatch"
           | "run.interrupt"
           | "queued-run.edit"
           | "thread.metadata.update"
           | "thread.group.set";
       }
     >
+  | MessageDispatchCommand
   | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
       readonly automaticLimitRecovery?: true;
     })
@@ -4497,6 +4506,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
       );
+      if (queuedRun.providerInstanceId !== projection.thread.providerInstanceId) {
+        continuationRequests.overtake?.(threadId);
+      }
     },
     (effect, threadId, options?) =>
       effect.pipe(
@@ -9839,7 +9851,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: MessageDispatchCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
@@ -9925,7 +9937,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    if (
+      command.isOvertaken?.() === true ||
+      (yield* isStaleQuestionWake(projection, command.messageId, command.notification))
+    ) {
       yield* emit(
         events,
         command,
@@ -23029,11 +23044,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // The steer was already accepted. Its pending message drives recovery until
           // a follow-up commits, so a failed plan must not consume its command ID.
-          // LaunchNotices retries a notice under the same ID after a failed read.
+          // LaunchNotices retries a notice under the same ID after a failed read, and
+          // ProviderContinuationService a wake after refused storage.
           if (
             command.type === "message.dispatch" &&
             (command.steerFollowUpOfRunId !== undefined ||
               (isLaunchCompletion(command) && isPlanningReadFailure(cause)) ||
+              (command.isOvertaken !== undefined &&
+                RunExecutionService.isStorageUnavailable(Cause.fail(cause))) ||
               (command.usageLimitContinuationOfRunId !== undefined &&
                 isTemporaryResumeFailure(cause)))
           ) {
@@ -23370,7 +23388,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // committed move must drop the launch failure of the workspace it left.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
-    const dispatch = dispatchCommandWithReceipt(...args);
+    const dispatch = dispatchCommandWithReceipt(...args).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (result.replayed) return;
+          // A Stop with nothing left to interrupt stores no event, but still ends waiting wakes.
+          if (
+            command.type === "thread.stop" ||
+            command.type === "run.interrupt" ||
+            result.storedEvents.some(({ event }) => event.type === "thread.provider-switched")
+          ) {
+            continuationRequests.overtake?.(commandThreadId(command));
+          }
+        }),
+      ),
+    );
     if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {
