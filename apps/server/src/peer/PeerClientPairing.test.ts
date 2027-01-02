@@ -61,8 +61,8 @@ const makeLaptop = Effect.gen(function* () {
   const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-here-auth-"));
   const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
   const pairing = yield* PeerClientPairing.layer.pipe(
-    Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
+    Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
