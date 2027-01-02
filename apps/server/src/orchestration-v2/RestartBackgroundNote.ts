@@ -780,36 +780,6 @@ export function answeringRestartContinuation(
   return latest;
 }
 
-/** Whether the restart closed an approval of the source's turn that nobody had answered. */
-export function restartClosedApproval(
-  projection: {
-    readonly runtimeRequests: ReadonlyArray<
-      Pick<
-        OrchestrationV2RuntimeRequest,
-        "kind" | "responseCapability" | "status" | "providerTurnId"
-      >
-    >;
-    readonly providerTurns: ReadonlyArray<
-      Pick<OrchestrationV2ProviderTurn, "id" | "runAttemptId" | "ordinal" | "status">
-    >;
-  },
-  source: Pick<OrchestrationV2Run, "activeAttemptId">,
-): boolean {
-  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
-  return (
-    turn !== undefined &&
-    projection.runtimeRequests.some(
-      (request) =>
-        request.kind !== "user_input" &&
-        request.kind !== "dynamic_tool_call" &&
-        request.kind !== "auth_refresh" &&
-        (request.status === "expired" || request.status === "cancelled") &&
-        request.responseCapability.type === "not_resumable" &&
-        request.providerTurnId === turn.id,
-    )
-  );
-}
-
 export function restartContinuationBlockReason(
   projection: {
     readonly thread: Pick<
@@ -848,10 +818,10 @@ export function restartContinuationBlockReason(
     (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
   )
     return "provider-turn-ended";
-  // An open approval does not block: the provider asks for it again once the turn goes on.
   const waitingRequest = projection.runtimeRequests.some(
     (request) =>
-      request.kind === "user_input" &&
+      request.kind !== "dynamic_tool_call" &&
+      request.kind !== "auth_refresh" &&
       request.responseCapability.type !== "message" &&
       (request.status === "pending" ||
         ((request.status === "expired" || request.status === "cancelled") &&
