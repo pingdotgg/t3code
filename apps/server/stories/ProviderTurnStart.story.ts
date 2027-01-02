@@ -854,4 +854,27 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("[#68548] Codex gets a fresh-context message from another thread inline", () => {
+    const thread = Thread.ref("fresh-context-inter-thread-receiver");
+    const senderThreadId = Thread.ref("fresh-context-inter-thread-sender");
+    const freshBody = `FRESH_CONTEXT_BODY ${"execute this task ".repeat(80)}`;
+    const steeringBody = `STEERING_REPLACEMENT_BODY ${"replace this direction ".repeat(80)}`;
+    const agent = { createdBy: "agent", creationSource: "mcp", senderThreadId } as const;
+    return Story.make({
+      name: "fresh-context-inter-thread-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, freshBody, { ...agent, freshContext: true })),
+      Story.turnStarts(thread, /^(?![\s\S]*t3_thread_read )[\s\S]*FRESH_CONTEXT_BODY/),
+      Story.when(Thread.restart(thread, steeringBody, agent)),
+      Story.turnInterrupts(thread),
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*STEERING_REPLACEMENT_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+      ),
+    );
+  });
 });

@@ -13,7 +13,7 @@ import * as NodeZlib from "node:zlib";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as SecretRequest from "@t3tools/contracts/secretRequest";
 import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
@@ -121,6 +121,7 @@ import {
 import { notListedHint } from "../../apps/server/src/peer/PeerForwarding.ts";
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
+import { threadMessageReference } from "../../apps/server/src/orchestration-v2/NotificationMailbox.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import {
   PULL_REQUEST_ENDED_CLOSING,
@@ -450,6 +451,8 @@ export const McpToolUseCase = Schema.Struct({
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     /** The linked thread that delegated here, and this environment's name, for T3's sender note. */
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    /** Another T3 thread sent `prompt`, and the agent gets T3's t3_thread_read reference to it. */
+    referencedSenderThreadId: Schema.optional(Schema.String),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
     /** true: `prompt` is a pull request wake on a thread snoozed with no end, so T3 adds its note. */
@@ -1543,7 +1546,22 @@ export const buildMessages = (sample: Sample) => {
       ? task
       : withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, task);
   };
-  if (testCase.prompt !== "")
+  const sender = testCase.setup.referencedSenderThreadId;
+  if (sender !== undefined) {
+    const reference = threadMessageReference({
+      id: MessageId.make("message:incoming"),
+      threadId: ThreadId.make(uuid(1)),
+    });
+    push(
+      "user",
+      text(
+        withMessageSenderNote(
+          { createdBy: "agent", creationSource: "mcp", senderThreadId: ThreadId.make(sender) },
+          reference,
+        ),
+      ),
+    );
+  } else if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
   if (native && base.subagentContext) {
@@ -2077,6 +2095,15 @@ export const t3Default = (
     }
     case "t3_thread_read": {
       const threadId = valueText(input.threadId);
+      if (sample.testCase.setup.referencedSenderThreadId !== undefined && threadId === uuid(1)) {
+        const text = sample.testCase.prompt;
+        return {
+          thread: { threadId, title: "Prepare the fixtures", status: "running" },
+          items: [{ position: 3, createdBy: "agent", creationSource: "mcp", text }],
+          nextPosition: 4,
+          hasMore: false,
+        };
+      }
       const asking = sample.testCase.setup.world?.pendingQuestions?.[threadId];
       if (asking !== undefined) {
         const pending = pendingQuestion(sample, threadId) !== undefined;
