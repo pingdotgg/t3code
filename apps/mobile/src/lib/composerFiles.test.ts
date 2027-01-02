@@ -73,6 +73,10 @@ vi.mock("expo-file-system", () => {
       return mocks.readBase64(this.uri);
     }
 
+    async text(): Promise<string> {
+      return imageFiles.get(this.uri) ?? "";
+    }
+
     delete(): void {
       mocks.delete(this.uri);
     }
@@ -785,6 +789,23 @@ describe("composer file attachments", () => {
 
     await expect(pickThemeFile()).rejects.toThrow("This file is too large to be a theme.");
     expect(bytesCopied).toBe(0);
+  });
+
+  it("imports a small Android theme file whose provider overstates its size", async () => {
+    vi.stubEnv("EXPO_OS", "android");
+    mocks.copyContentWithinLimit.mockImplementation(async (_uri: string, target: string) => {
+      imageFiles.set(target, '{"name":"Rosewood"}');
+      return true;
+    });
+    mocks.pickFile.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "content://shared/theme", name: "rosewood.json", size: 512 * 1024 }],
+    });
+
+    await expect(pickThemeFile()).resolves.toEqual({
+      name: "rosewood.json",
+      text: '{"name":"Rosewood"}',
+    });
   });
 
   it("deletes app-owned attachments without touching user-owned files", async () => {
