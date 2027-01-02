@@ -255,6 +255,7 @@ export function ChunkedMarkdown(props: {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
+  const [restoredKey, setRestoredKey] = useState<string | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
@@ -294,6 +295,12 @@ export function ChunkedMarkdown(props: {
     </div>
   );
   if (awaitingSaved) return spinner;
+  const initialIndex = saved && Math.min(saved.index, Math.max(pieces.length - 1, 0));
+  // Measure the saved piece even when its estimated bounds end before the saved offset into it.
+  const alwaysRenderIndices =
+    initialIndex !== undefined && restoredKey !== positionKey
+      ? [initialIndex, ...(selectedRows ?? [])]
+      : selectedRows;
 
   const findText = (row: number) => {
     const piece = pieces[row];
@@ -367,12 +374,11 @@ export function ChunkedMarkdown(props: {
         key={positionKey}
         ref={listRef}
         data={pieces}
-        {...(saved && {
-          initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(pieces.length - 1, 0)),
-            viewOffset: saved.viewOffset,
-          },
-        })}
+        {...(saved &&
+          initialIndex !== undefined && {
+            initialScrollIndex: { index: initialIndex, viewOffset: saved.viewOffset },
+          })}
+        onLoad={() => setRestoredKey(positionKey)}
         onScroll={() => {
           const list = listRef.current?.getState();
           if (!list) return;
@@ -383,7 +389,7 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        {...(alwaysRenderIndices && { alwaysRender: { indices: alwaysRenderIndices } })}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
