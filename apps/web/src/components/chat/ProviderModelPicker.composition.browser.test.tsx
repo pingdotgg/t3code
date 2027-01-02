@@ -1,5 +1,7 @@
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { createModelSelection } from "@t3tools/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,6 +11,7 @@ import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
+import { ComposerModelPicker } from "./ComposerFooterControls";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -65,8 +68,9 @@ function Picker({
 }
 
 function DockedPicker() {
-  const [selection, setSelection] = useState({ instanceId, model: "original" });
-  const antigravity = ProviderInstanceId.make("antigravity");
+  const [selection, setSelection] = useState(createModelSelection(instanceId, "original"));
+  const [several, setSeveral] = useState<ReadonlyArray<ModelSelection> | null>(null);
+  const claude = ProviderInstanceId.make("claudeAgent");
   const entry = (id: ProviderInstanceId) => ({
     instanceId: id,
     driver: ProviderDriverKind.make(id),
@@ -81,12 +85,12 @@ function DockedPicker() {
     skills: [],
   });
   return (
-    <ProviderModelPicker
+    <ComposerModelPicker
       environmentId={null}
       activeInstanceId={selection.instanceId}
       model={selection.model}
       lockedProvider={null}
-      instanceEntries={deriveProviderInstanceEntries([entry(instanceId), entry(antigravity)])}
+      instanceEntries={deriveProviderInstanceEntries([entry(instanceId), entry(claude)])}
       modelOptionsByInstance={
         new Map([
           [
@@ -96,13 +100,21 @@ function DockedPicker() {
               { slug: "target", name: "Target model" },
             ],
           ],
-          [antigravity, [{ slug: "only", name: "Only model" }]],
+          [claude, [{ slug: "only", name: "Only model" }]],
         ])
       }
       settingLabel="Model"
-      effortColumn={<output aria-label="Effort for">{selection.model}</output>}
-      onInstanceModelChange={(nextInstanceId, model) =>
-        setSelection({ instanceId: nextInstanceId, model })
+      effortColumn={
+        <output aria-label="Selected models">
+          {(several ?? [selection]).map(({ model }) => model).join(", ")}
+        </output>
+      }
+      multipleModelsEnabled
+      multipleModelSelections={several}
+      onMultipleModelSelectionsChange={setSeveral}
+      selectedModelSelection={selection}
+      onProviderModelSelect={(nextInstanceId, model) =>
+        setSelection(createModelSelection(nextInstanceId, model))
       }
     />
   );
@@ -111,16 +123,31 @@ function DockedPicker() {
 it("selects a provider's only model when its tab opens beside the effort column", async () => {
   await using _screen = await render(<DockedPicker />);
   await page.getByRole("button", { name: "Model: Original model" }).click();
-  const effort = page.getByRole("status", { name: "Effort for" });
+  const selected = page.getByRole("status", { name: "Selected models" });
 
-  await page.getByRole("button", { name: "Antigravity" }).click();
-  await expect.element(effort).toHaveTextContent("only");
+  await page.getByRole("button", { name: "Claude" }).click();
+  await expect.element(selected).toHaveTextContent("only");
   await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
 
   // Two models leave a choice, so browsing back changes nothing.
   await page.getByRole("button", { name: "Codex" }).click();
   await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
-  await expect.element(effort).toHaveTextContent("only");
+  await expect.element(selected).toHaveTextContent("only");
+});
+
+it("keeps the model a tab replaced when Shift-click adds the tab's only model", async () => {
+  await using _screen = await render(<DockedPicker />);
+  await page.getByRole("button", { name: "Model: Original model" }).click();
+  const selected = page.getByRole("status", { name: "Selected models" });
+
+  await page.getByRole("button", { name: "Claude" }).click();
+  await expect.element(selected).toHaveTextContent("only");
+  const only = page.getByRole("option", { name: /Only model/ });
+  await only.click({ modifiers: ["Shift"] });
+  await expect.element(selected).toHaveTextContent("only, original");
+
+  await only.click({ modifiers: ["Shift"] });
+  await expect.element(selected).toHaveTextContent("original");
 });
 
 it("keeps composition, modified and repeated keys out of model selection and dismissal", async () => {

@@ -400,6 +400,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     [view, props.preparing],
   );
   const highlightedModelKeyRef = useRef<string | null>(null);
+  /** The model an opened one-model tab replaced, until the next pick. */
+  const replacedByTabRef = useRef<{ instanceId: ProviderInstanceId; model: string } | null>(null);
   const { favorites, toggle: toggleFavorite } = useEnvironmentModelFavorites(
     props.environmentId,
     props.preparing,
@@ -554,8 +556,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
+    const replaced = replacedByTabRef.current;
+    replacedByTabRef.current = null;
     if (additive && onToggleModel) {
-      onToggleModel(instanceId, resolvedModel);
+      // Its tab already selected this model, so adding it means bringing back the one it replaced.
+      if (replaced && modelPickerModelKey(instanceId, resolvedModel) === activeModelKey) {
+        onToggleModel(replaced.instanceId, replaced.model);
+      } else {
+        onToggleModel(instanceId, resolvedModel);
+      }
     } else {
       onInstanceModelChange(instanceId, resolvedModel);
     }
@@ -658,8 +667,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!props.docked || props.selectedModels !== undefined) return;
     const model = soleSelectableModel(flatModels.filter((item) => item.instanceId === instanceId));
     if (!model || modelPickerModelKey(model.instanceId, model.slug) === activeModelKey) return;
+    const replaced =
+      replacedByTabRef.current ??
+      (activeModelSlug ? { instanceId: props.activeInstanceId, model: activeModelSlug } : null);
     const selectedSlug = handleModelSelect(model.slug, model.instanceId);
-    if (selectedSlug !== null) announceModel(selectedSlug, model.instanceId);
+    if (selectedSlug === null) return;
+    replacedByTabRef.current = replaced;
+    announceModel(selectedSlug, model.instanceId);
   };
 
   const subProvidersByInstance = new Map(
