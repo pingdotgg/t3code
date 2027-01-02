@@ -147,9 +147,13 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
-it.effect.each(["notes", "web"] as const)(
-  "shows a description an agent of a project without a remote edited during its turn (%s ref)",
-  (refProject) =>
+it.effect.each([
+  ["notes", "open"],
+  ["web", "open"],
+  ["web", "merged"],
+] as const)(
+  "shows a description an agent of a project without a remote edited during its turn (%s ref, %s)",
+  ([refProject, state]) =>
     Effect.gen(function* () {
       let body = "Old description";
       const service = yield* makeService({
@@ -159,7 +163,7 @@ it.effect.each(["notes", "web"] as const)(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
+            getChangeRequest: () => Effect.sync(() => ({ ...hostedChangeRequest(body), state })),
           }),
         ],
       });
@@ -2525,6 +2529,107 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
     yield* service.invalidate({ reference });
     yield* service.checks(reference);
     expect(checksReads).toBe(3);
+  }),
+);
+
+it.effect.each(["merged", "closed"] as const)(
+  "keeps an ended (%s) pull request's detail and settled checks",
+  (initialState) =>
+    Effect.gen(function* () {
+      let detailReads = 0;
+      let checksReads = 0;
+      let state: "open" | "closed" | "merged" = initialState;
+      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const bitbucket = project({
+        id: "p1",
+        title: "web",
+        workspaceRoot: "/a",
+        repository: "acme/web",
+        provider: "bitbucket",
+        host: "bitbucket.org",
+      });
+      const service = yield* makeService({
+        projects: [bitbucket],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("bitbucket"), {
+            getChangeRequest: () =>
+              Effect.sync(() => {
+                detailReads += 1;
+                return {
+                  ...hostedChangeRequest("body"),
+                  state,
+                  closedAt: state === "closed" ? "2026-07-02T00:00:00Z" : null,
+                  mergedAt: state === "merged" ? "2026-07-02T00:00:00Z" : null,
+                };
+              }),
+            getChangeRequestSummary: () =>
+              Effect.sync(() => ({ ...changeRequest(1, "2026-07-02T00:00:00Z"), state })),
+            getChangeRequestChecks: () =>
+              Effect.sync(() => {
+                checksReads += 1;
+                return {
+                  state,
+                  checks: [
+                    { name: "ci", status: "success" as const, description: null, url: null },
+                  ],
+                };
+              }),
+          }),
+        ],
+      });
+      yield* TestClock.setTime(Date.parse("2026-07-02T01:00:00Z"));
+      const show = Effect.all([service.detail({ ...ref, allowStale: false }), service.checks(ref)]);
+      yield* show;
+      yield* TestClock.adjust("11 minutes");
+      yield* show;
+      // The detail brought the checks along.
+      expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 0 });
+      yield* service.refreshAfterTurn(ref.projectId, { hostUntouched: true });
+      yield* show;
+      expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 0 });
+      if (initialState === "merged") return;
+      // Reopened on the host, which the next summary of the sync reports.
+      state = "open";
+      yield* service.summary({ ...ref, allowStale: false });
+      const [detail, checks] = yield* show;
+      expect([detail.state, checks?.state]).toEqual(["open", "open"]);
+    }),
+);
+
+it.effect.each([
+  ["pending", { checks: [{ name: "deploy", status: "pending", description: null, url: null }] }],
+  ["unread", { checks: [], checksUnread: true }],
+] as const)("re-reads a merged pull request while its checks are %s", ([, first]) =>
+  Effect.gen(function* () {
+    let detailReads = 0;
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => {
+              detailReads += 1;
+              return {
+                ...hostedChangeRequest("body"),
+                state: "merged" as const,
+                mergedAt: "2026-07-02T00:00:00Z",
+                checks: [
+                  { name: "deploy", status: "success" as const, description: null, url: null },
+                ],
+                ...(detailReads === 1 ? first : {}),
+              };
+            }),
+        }),
+      ],
+    });
+    yield* service.detail({ ...ref, allowStale: false });
+    yield* TestClock.adjust("11 minutes");
+    const settled = yield* service.detail({ ...ref, allowStale: false });
+    expect(settled.checks[0]?.status).toBe("success");
+    yield* TestClock.adjust("11 minutes");
+    yield* service.detail({ ...ref, allowStale: false });
+    expect(detailReads).toBe(2);
   }),
 );
 

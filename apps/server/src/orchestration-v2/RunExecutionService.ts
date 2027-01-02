@@ -64,6 +64,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { mayChangeChangeRequest } from "../sourceControl/sourceControlDefinitions.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
@@ -1566,9 +1567,16 @@ export const layer: Layer.Layer<
           scheduled: input.message.scheduledTaskId !== undefined,
           subagent: input.appThread.lineage.relationshipToParent === "subagent",
         };
+        let hostUntouched = true;
+        let refreshed = false;
         // Startup failure and stream shutdown can report the same attempt.
         const refreshAfterTurn = yield* Effect.cached(
-          finalizationObserver.refreshAfterTurn(input.appThread.projectId).pipe(
+          Effect.suspend(() => {
+            refreshed = true;
+            return finalizationObserver.refreshAfterTurn(input.appThread.projectId, {
+              hostUntouched,
+            });
+          }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("failed to refresh pull requests after run termination", {
                 threadId: input.run.threadId,
@@ -2113,6 +2121,28 @@ export const layer: Layer.Layer<
             });
           }
           if (event.type === "turn_item.updated") {
+            if (
+              (hostUntouched || refreshed) &&
+              (event.turnItem.type === "command_execution" ||
+                event.turnItem.type === "dynamic_tool") &&
+              mayChangeChangeRequest(event.turnItem)
+            ) {
+              hostUntouched = false;
+              // A child can outlive the root turn, whose refresh could not know of this.
+              if (refreshed && isSettledTurnItemStatus(event.turnItem.status)) {
+                yield* finalizationObserver
+                  .refreshAfterTurn(input.appThread.projectId, { hostUntouched })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("failed to refresh pull requests after a late command", {
+                        threadId: input.run.threadId,
+                        runId: input.run.id,
+                        cause,
+                      }),
+                    ),
+                  );
+              }
+            }
             const belongsToRootRun = event.turnItem.runId === input.run.id;
             const belongsToOwnedChildThread =
               event.turnItem.threadId !== input.run.threadId &&

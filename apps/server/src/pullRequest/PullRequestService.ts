@@ -150,6 +150,28 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
+// Ended pull requests rarely change, and a write or refresh drops them sooner. These still expire
+// because hosts answer failed sub-reads with fallbacks, and a closed one can be reopened.
+const SETTLED_MERGED_CACHE_TTL = Duration.hours(6);
+const SETTLED_CLOSED_CACHE_TTL = Duration.hours(1);
+const checksUnread = Symbol("pullRequestChecksUnread");
+type ChecksUnread = { readonly [checksUnread]?: boolean | undefined };
+type DetailRead = PullRequestDetail & ChecksUnread;
+/** Undefined while the pull request or its checks can still be expected to change. */
+const settledTimeToLive = (value: PullRequestChecks & ChecksUnread) =>
+  value.state === "open" ||
+  value[checksUnread] === true ||
+  (value.workflowApprovalsRequired ?? 0) > 0 ||
+  value.checks.some(
+    (check) =>
+      check.placeholder === true ||
+      check.status === "pending" ||
+      check.status === "action-required",
+  )
+    ? undefined
+    : value.state === "merged"
+      ? SETTLED_MERGED_CACHE_TTL
+      : SETTLED_CLOSED_CACHE_TTL;
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const EVERY_READ_SCOPE = "all";
@@ -164,6 +186,8 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
+// Detail and checks are read for every linked pull request shown, which can be hundreds.
+const LINKED_READ_CACHE_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
 const DIFF_CACHE_PATCH_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -278,6 +302,8 @@ export class PullRequestService extends Context.Service<
       projectId: ProjectId,
       options?: {
         readonly pushed?: boolean;
+        /** Nothing the turn ran can have changed a pull request, so ended ones stay cached. */
+        readonly hostUntouched?: boolean;
       },
     ) => Effect.Effect<void>;
     /** Project and remote lookups inside `effect` read once per filter, e.g. across one sync sweep. */
@@ -2496,7 +2522,7 @@ const make = Effect.gen(function* () {
     return stack;
   });
 
-  const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
+  const detailUncached = (input: PullRequestRef) =>
     requireProject(input).pipe(
       // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
       // own copy can be nearly as old again, kept warm by the checks reads that share it.
@@ -2505,6 +2531,7 @@ const make = Effect.gen(function* () {
           project.api.forgetChangeRequestReads?.({
             repository: project.repository,
             number: input.number,
+            keepRunning: true,
           }) ?? Effect.void,
       ),
       Effect.flatMap((project) =>
@@ -2522,7 +2549,8 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          Effect.map(([{ value: changeRequest, observedAt }, viewer]): DetailRead => ({
+            [checksUnread]: changeRequest.checksUnread,
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -3670,8 +3698,8 @@ const make = Effect.gen(function* () {
     };
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
-  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
+  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(LINKED_READ_CACHE_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(LINKED_READ_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
@@ -3719,28 +3747,32 @@ const make = Effect.gen(function* () {
       repo === null ? 0 : (repoEpochs.get(repo) ?? repoEpochFloor),
     );
   };
-  const refEpoch = (ref: PullRequestRef) => {
+  // Only for what `heldKey` reads: a summary of a closed pull request still asks after a turn.
+  const closedEpochs = new Map<string, number>();
+  const refEpoch = (ref: PullRequestRef, keepClosed = false) => {
     const scope = refScope(ref);
     const repoRef = repoRefScope(ref);
     return Math.max(
       everyRefEpoch,
-      mergedEpochs.get(scope) ?? currentProjectOrRepoEpoch(ref),
+      mergedEpochs.get(scope) ??
+        (keepClosed ? closedEpochs.get(scope) : undefined) ??
+        currentProjectOrRepoEpoch(ref),
       refEpochs.get(scope) ?? refEpochFloor,
       repoRef === null ? 0 : (repoRefEpochs.get(repoRef) ?? repoRefEpochFloor),
     );
   };
-  const noteMerged = (ref: PullRequestRef) => {
+  const noteEnded = (epochs: Map<string, number>, ref: PullRequestRef) => {
     const scope = refScope(ref);
-    if (mergedEpochs.has(scope)) return;
-    if (mergedEpochs.size >= REF_EPOCH_CAPACITY) {
-      const oldest = mergedEpochs.keys().next().value;
-      if (oldest !== undefined) mergedEpochs.delete(oldest);
+    if (epochs.has(scope)) return;
+    if (epochs.size >= REF_EPOCH_CAPACITY) {
+      const oldest = epochs.keys().next().value;
+      if (oldest !== undefined) epochs.delete(oldest);
     }
-    mergedEpochs.set(scope, currentProjectOrRepoEpoch(ref));
+    epochs.set(scope, currentProjectOrRepoEpoch(ref));
   };
-  const refCacheKey = (ref: CredentialRef) =>
+  const refCacheKey = (ref: CredentialRef, keepClosed = false) =>
     JSON.stringify([
-      refEpoch(ref),
+      refEpoch(ref, keepClosed),
       ref.projectId,
       ref.host?.toLowerCase() ?? null,
       ref.repository.toLowerCase(),
@@ -3748,6 +3780,8 @@ const make = Effect.gen(function* () {
       ref.expectedAccountId ?? null,
       ref[credentialNamespace] ?? null,
     ]);
+  /** Where detail and checks are held: a turn that left the host alone moves no ended one. */
+  const heldKey = (ref: CredentialRef) => refCacheKey(ref, true);
   const refOfCacheKey = (key: string): PullRequestRef => {
     const [, projectId, host, repository, number, expectedAccountId, fingerprint] = JSON.parse(
       key,
@@ -3949,7 +3983,17 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(held)
       : read.pipe(
           Effect.tap((value) =>
-            shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
+            shouldReplaceHeldSummary(key, value)
+              ? lastGoodSummary.record(key, value).pipe(
+                  Effect.andThen(dropOtherState(detailCache, heldKey(input), value.state)),
+                  Effect.andThen(dropOtherState(checksCache, heldKey(input), value.state)),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      if (value.state !== "closed") closedEpochs.delete(refScope(input));
+                    }),
+                  ),
+                )
+              : Effect.void,
           ),
         );
   };
@@ -4104,6 +4148,17 @@ const make = Effect.gen(function* () {
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
+  /** A newer reading with another state, such as a reopen, outlives what was held before it. */
+  const dropOtherState = <A extends { readonly state: PullRequestState } | null, E, R>(
+    cache: Cache.Cache<string, A, E, R>,
+    key: string,
+    state: PullRequestState,
+  ) =>
+    Effect.flatMap(Cache.getSuccess(cache, key), (held) =>
+      Option.isSome(held) && held.value !== null && held.value.state !== state
+        ? Cache.invalidate(cache, key)
+        : Effect.void,
+    );
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -4137,21 +4192,22 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
+      capacity: LINKED_READ_CACHE_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
-      timeToLive: (exit) =>
-        !Exit.isSuccess(exit)
-          ? Duration.zero
-          : exit.value === null
-            ? CHECKS_CACHE_TTL
-            : Duration.millis(
-                Math.max(
-                  0,
-                  (exit.value[checksAskedAt] ?? exit.value.observedAt) +
-                    Duration.toMillis(CHECKS_CACHE_TTL) -
-                    clock.currentTimeMillisUnsafe(),
-                ),
-              ),
+      timeToLive: (exit) => {
+        if (!Exit.isSuccess(exit)) return Duration.zero;
+        if (exit.value === null) return CHECKS_CACHE_TTL;
+        const settled = settledTimeToLive(exit.value);
+        if (settled !== undefined) return settled;
+        return Duration.millis(
+          Math.max(
+            0,
+            (exit.value[checksAskedAt] ?? exit.value.observedAt) +
+              Duration.toMillis(CHECKS_CACHE_TTL) -
+              clock.currentTimeMillisUnsafe(),
+          ),
+        );
+      },
     },
   );
 
@@ -4181,16 +4237,18 @@ const make = Effect.gen(function* () {
 
   const detailCache = yield* Cache.makeWith(
     (key: string) => {
-      const statsKey = statsCacheKey(key);
       const ref = refOfCacheKey(key);
+      const statsKey = statsCacheKey(refCacheKey(ref));
       return detailUncached(ref).pipe(
         Effect.tap(
-          Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
-            // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
-            // Azure detail answers a failed policy read with no checks, which must not be cached.
+          Effect.fn("PullRequestService.recordDetailStats")(function* (value: DetailRead) {
+            yield* dropOtherState(checksCache, key, value.state);
+            // These details include the same checks; the checks TTL counts from their observation.
             if (
               (value.provider === "github" ||
-                (value.provider === "azure-devops" && value.checks.length > 0)) &&
+                value.provider === "azure-devops" ||
+                value.provider === "bitbucket") &&
+              value[checksUnread] !== true &&
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
             ) {
@@ -4220,9 +4278,11 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
+      capacity: LINKED_READ_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+        Exit.isSuccess(exit)
+          ? (settledTimeToLive(exit.value) ?? detailTimeToLive(exit.value.state))
+          : Duration.zero,
     },
   );
   const summaryFromDetail = (
@@ -4323,16 +4383,21 @@ const make = Effect.gen(function* () {
       ),
     );
   const detail: PullRequestService["Service"]["detail"] = (input) => {
-    const key = refCacheKey(input);
+    const key = heldKey(input);
+    const summaryKey = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
       Effect.tap((value) => {
-        if (value.state === "merged") noteMerged(input);
-        const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
+        if (value.state === "merged") noteEnded(mergedEpochs, input);
+        if (value.state === "closed") noteEnded(closedEpochs, input);
+        else closedEpochs.delete(refScope(input));
+        const summary = summaryFromDetail(value, lastGoodSummary.peek(summaryKey));
         return noteDetailReading(input, summary).pipe(
           Effect.andThen(
-            shouldReplaceHeldSummary(key, summary)
-              ? lastGoodSummary.record(key, summary)
+            // A closed detail kept across a turn is no summary from after it.
+            (key === summaryKey || value.state !== "closed") &&
+              shouldReplaceHeldSummary(summaryKey, summary)
+              ? lastGoodSummary.record(summaryKey, summary)
               : Effect.void,
           ),
         );
@@ -4421,7 +4486,7 @@ const make = Effect.gen(function* () {
   );
   const preview: PullRequestService["Service"]["preview"] = (input) => {
     const key = refCacheKey(input);
-    return Cache.getSuccess(detailCache, key).pipe(
+    return Cache.getSuccess(detailCache, heldKey(input)).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Cache.get(previewCache, key),
@@ -4784,6 +4849,8 @@ const make = Effect.gen(function* () {
     } else if (ref.host !== undefined) {
       addRepository(ref.host, ref.repository);
     }
+    // Before the epoch moves, or a read from after a write could join one from before it.
+    yield* forgetProviderReads({ repository: ref.repository, number: ref.number });
     yield* invalidateRefCache(ref);
     const epoch = bumpRefEpoch(ref);
     const invalidatedRepoRefScopes = new Set<string>();
@@ -4894,6 +4961,8 @@ const make = Effect.gen(function* () {
     yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
     everyRefEpoch = listingsEpoch;
+    yield* Cache.invalidateAll(detailCache);
+    yield* Cache.invalidateAll(checksCache);
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
     viewersByHost = new Map();
@@ -4908,6 +4977,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     options?: {
       readonly pushed?: boolean;
+      readonly hostUntouched?: boolean;
       readonly knownRepository?: PullRequestRefreshRepository & {
         readonly canonicalKey?: string | null;
       };
@@ -4919,7 +4989,10 @@ const make = Effect.gen(function* () {
     yield* forgetProviderReads();
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
-    yield* Cache.invalidateAll(detailCache);
+    if (options?.hostUntouched !== true) {
+      yield* Cache.invalidateAll(detailCache);
+      closedEpochs.clear();
+    }
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
@@ -5382,7 +5455,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) => Cache.get(checksCache, heldKey(input))),
     pollsChecks: (kind) =>
       registry
         .loaded()
