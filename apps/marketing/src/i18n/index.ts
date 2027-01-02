@@ -1,3 +1,4 @@
+import { cs } from "./cs";
 import { de } from "./de";
 import { en, type Messages } from "./en";
 import { es } from "./es";
@@ -20,6 +21,7 @@ const MESSAGES: Record<Locale, Messages> = {
   de,
   ja,
   ko,
+  cs,
   pl,
   ru,
   sv,

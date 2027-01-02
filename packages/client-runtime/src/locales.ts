@@ -5,6 +5,7 @@ const LANGUAGE_NAMES: Readonly<
   Record<string, { readonly native: string; readonly english: string }>
 > = {
   en: { native: "English", english: "English" },
+  cs: { native: "Čeština", english: "Czech" },
   de: { native: "Deutsch", english: "German" },
   es: { native: "Español", english: "Spanish" },
   fr: { native: "Français", english: "French" },

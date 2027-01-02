@@ -17,6 +17,7 @@ const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknow
   "pt-BR": () =>
     import("../../../mobile/src/i18n/translations/pt-BR.json", { with: { type: "json" } }),
   fr: () => import("../../../mobile/src/i18n/translations/fr.json", { with: { type: "json" } }),
+  cs: () => import("../../../mobile/src/i18n/translations/cs.json", { with: { type: "json" } }),
   de: () => import("../../../mobile/src/i18n/translations/de.json", { with: { type: "json" } }),
   ja: () => import("../../../mobile/src/i18n/translations/ja.json", { with: { type: "json" } }),
   ko: () => import("../../../mobile/src/i18n/translations/ko.json", { with: { type: "json" } }),
