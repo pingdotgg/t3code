@@ -1,18 +1,23 @@
 import {
   isSecretRequestFilled,
+  pickedSecretSources,
   secretRequestAnswerInput,
   secretRequestDisplay,
-  secretRequestFailureMessage,
   secretRequestInputs,
+  secretRequestInvalidReference,
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestProblem,
+  secretRequestSource,
   secretRequestText,
   configuredSecretSources,
   secretRequestValue,
   supportsSecretRequestReferences,
   type SecretRequestDraft,
+  type SecretRequestInput,
   type SecretRequestItem,
+  type SecretRequestProblem,
   type SecretRequestReply,
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
@@ -132,8 +137,7 @@ function PendingSecretRequestForm(props: {
     canUseReferences && supportsReferences
       ? configuredSecretSources(secretProviders, m)
       : NO_SOURCES;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [picked, setPicked] = useState<Readonly<Record<string, SecretProviderId | null>>>({});
   const [values, renderValues] = useState<Readonly<Record<string, string>>>({});
   // Two pastes, or typing and a paste, can share a frame; the later one must see the earlier one.
   const latestValues = useRef(values);
@@ -142,17 +146,23 @@ function PendingSecretRequestForm(props: {
     renderValues(next);
   };
   const [references, setReferences] = useState<Readonly<Record<string, string>>>({});
-  const draft: SecretRequestDraft = { source, values, references };
+  const draft: SecretRequestDraft = {
+    values,
+    sources: pickedSecretSources(picked, sources),
+    references,
+  };
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SecretRequestProblem | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string, consume: () => boolean) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current) return false;
     const input = inputs.find(
       (candidate) =>
-        candidate.secret && !secretRequestValue(latestValues.current, candidate.key).trim(),
+        candidate.secret &&
+        secretRequestSource(draft, candidate) === null &&
+        !secretRequestValue(latestValues.current, candidate.key).trim(),
     );
     if (!input) return false;
     if (consume()) {
@@ -194,23 +204,54 @@ function PendingSecretRequestForm(props: {
     }
     setValues(typed);
     if (!isAtomCommandInterrupted(result)) {
-      setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
+      setError(secretRequestProblem(squashAtomCommandFailure(result), inputs, m));
     }
   };
   const save = (current: SecretRequestDraft) => {
-    const reply = { type: "save", ...current } as const;
-    if (
-      source !== null &&
-      isSecretRequestFilled(current, inputs) &&
-      secretRequestAnswerInput(item, reply) === null
-    ) {
-      setError(source.invalidReferenceMessage);
-    } else {
-      void send(reply);
-    }
+    const invalid = isSecretRequestFilled(current, inputs)
+      ? secretRequestInvalidReference(current, inputs)
+      : null;
+    if (invalid !== null) setError(invalid);
+    else void send({ type: "save", ...current });
   };
   const canSave = isSecretRequestFilled(draft, inputs);
   const link = secretRequestLink(item);
+  const errorText =
+    error === null ? null : (
+      <Text
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        className="font-sans text-sm text-danger-foreground"
+      >
+        {error.message}
+      </Text>
+    );
+  const pick = (key: string, id: SecretProviderId | null) => {
+    setPicked((current) => ({ ...current, [key]: id }));
+    setError(null);
+  };
+  const sourceChips = (input: SecretRequestInput, source: SecretRequestSource | null) =>
+    input.secret && sources.length > 0 ? (
+      <View className="flex-row flex-wrap gap-2">
+        <Chip
+          label={gt({ context: "noun, enter the secret value directly" })`Value`}
+          size="small"
+          selected={source === null}
+          disabled={submitting}
+          onPress={() => pick(input.key, null)}
+        />
+        {sources.map((candidate) => (
+          <Chip
+            key={candidate.id}
+            label={candidate.label}
+            size="small"
+            selected={candidate.id === source?.id}
+            disabled={submitting}
+            onPress={() => pick(input.key, candidate.id)}
+          />
+        ))}
+      </View>
+    ) : null;
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -248,36 +289,9 @@ function PendingSecretRequestForm(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
-        <View className="flex-row flex-wrap gap-2">
-          <Chip
-            label={gt({ context: "noun, enter the secret value directly" })`Value`}
-            size="small"
-            selected={source === null}
-            disabled={submitting}
-            onPress={() => {
-              setSourceId(null);
-              setError(null);
-            }}
-          />
-          {sources.map((candidate) => (
-            <Chip
-              key={candidate.id}
-              label={candidate.label}
-              size="small"
-              selected={candidate.id === source?.id}
-              disabled={submitting}
-              onPress={() => {
-                setSourceId(candidate.id);
-                setError(null);
-              }}
-            />
-          ))}
-        </View>
-      ) : null}
       {inputs.map((input, index) => {
         const last = index === inputs.length - 1;
-        const reference = input.secret ? source : null;
+        const reference = secretRequestSource(draft, input);
         // Remounts with the source, so a value that was shown comes back masked.
         const key = `${input.key}\u0000${reference?.id ?? ""}`;
         // A single input is labelled by the card title.
@@ -314,29 +328,25 @@ function PendingSecretRequestForm(props: {
             }}
           />
         );
-        return multiple ? (
-          <View key={key} className="gap-1.5">
-            <Text
-              className="font-t3-medium text-sm text-foreground-muted"
-              style={{ writingDirection: input.labelDirection }}
-            >
-              {withTextDirectionMark(input.label, input.labelDirection)}
-            </Text>
+        return (
+          <View key={input.key} className="gap-1.5">
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
+              {multiple ? (
+                <Text
+                  className="shrink font-t3-medium text-sm text-foreground-muted"
+                  style={{ writingDirection: input.labelDirection }}
+                >
+                  {withTextDirectionMark(input.label, input.labelDirection)}
+                </Text>
+              ) : null}
+              {sourceChips(input, reference)}
+            </View>
             {field}
+            {error?.key === input.key ? errorText : null}
           </View>
-        ) : (
-          field
         );
       })}
-      {error !== null ? (
-        <Text
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="font-sans text-sm text-danger-foreground"
-        >
-          {error}
-        </Text>
-      ) : null}
+      {error?.key === undefined ? errorText : null}
       <Button
         label={gt`Save securely`}
         tone="primary"
