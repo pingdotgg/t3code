@@ -595,6 +595,8 @@ function EnrichedMarkdownBlock(props: SelectableMarkdownTextProps) {
     () => ({
       copy: { label: gt({ context: "verb" })`Copy` },
       copyAsMarkdown: { label: gt`Copy as Markdown` },
+      copyTable: { label: gt`Copy table` },
+      copyTableAsMarkdown: { label: gt`Copy table as Markdown` },
       copyImageUrl: {
         label: gt`Copy Image URL`,
         pluralLabels: { other: gt`Copy ${{ count: "{count}" }} Image URLs` },
