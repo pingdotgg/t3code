@@ -54,6 +54,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2Notification,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
@@ -76,6 +77,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -4166,6 +4168,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         } else {
           assert.equal(projection.thread.settledOverride, "settled");
           assert.isNull(sideChat.archivedAt);
+          // A client that reconnects now still has to tell this from an automatic settle.
+          assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
         }
       }),
   );
@@ -4201,6 +4205,125 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.equal(settled.settledOverride, "settled");
+      }),
+  );
+
+  it.effect.each(["user message", "automatic wake"] as const)(
+    "does not mark a completed %s before the pending close has checked it",
+    (followUp) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const automatic = followUp === "automatic wake";
+        const threadId = ThreadId.make(`runtime-layer-close-mark-${automatic ? "wake" : "user"}`);
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const finish = yield* thread.runFor("finish");
+        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+
+        // Hold the close back, and keep its tracker from checking the follow-up until released.
+        const closing = yield* Deferred.make<void>();
+        const track = yield* Deferred.make<void>();
+        using _pending = vi
+          .spyOn(orchestrator, "restartContinuationPending")
+          .mockImplementation(() =>
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Effect.never)),
+          );
+        const streamStoredEventsFrom = orchestrator.streamStoredEventsFrom;
+        using _events = vi
+          .spyOn(orchestrator, "streamStoredEventsFrom")
+          .mockImplementation((input) => {
+            const events = streamStoredEventsFrom(input);
+            return input?.threadId === threadId && input.reactor === "withTurnItems"
+              ? Stream.unwrap(Effect.as(Deferred.await(track), events))
+              : events;
+          });
+        yield* threadManagement
+          .closeAfterRun({ action: "settle", projectId, threadId, runId: finish.id })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* thread.end("finish", "completed");
+        yield* Deferred.await(closing);
+        assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
+        assert.isTrue(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
+
+        yield* thread.send(
+          "next",
+          automatic ? "agent" : "user",
+          !automatic,
+          automatic
+            ? { source: { kind: "subagent" }, outcome: "completed", summary: "Done" }
+            : undefined,
+        );
+        yield* thread.end("next", "completed");
+        const next = yield* thread.runFor("next");
+        const unchecked = yield* threadManagement.getThreadShell(threadId);
+        assert.equal(unchecked?.latestRunId, next.id);
+        assert.equal(unchecked?.status, "completed");
+        assert.isUndefined(unchecked?.closesAfterRun);
+        assert.isUndefined(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
+        if (!automatic) return;
+
+        // A wake does not supersede the close, so its completion stays quiet once checked.
+        yield* Deferred.succeed(track, undefined);
+        const checked = yield* threadManagement.getThreadShell(threadId).pipe(
+          Effect.tap(() => Effect.yieldNow),
+          Effect.repeat({ until: (shell) => shell?.closesAfterRun === true, times: 1_000 }),
+        );
+        assert.equal(checked?.latestRunId, next.id);
+        assert.isTrue(checked?.closesAfterRun);
+        assert.isTrue(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
+      }),
+  );
+
+  it.effect.each([false, true] as const)(
+    "marks a pending self-close in awareness reads (permissionDenied=%s)",
+    (permissionDenied) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const threadId = ThreadId.make(
+          `runtime-layer-awareness-pending-close-${permissionDenied ? "denied" : "quiet"}`,
+        );
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const finish = yield* thread.runFor("finish");
+        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+
+        const closing = yield* Deferred.make<void>();
+        using _pending = vi
+          .spyOn(orchestrator, "restartContinuationPending")
+          .mockImplementation(() =>
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Effect.never)),
+          );
+        yield* threadManagement
+          .closeAfterRun({ action: "settle", projectId, threadId, runId: finish.id })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* thread.end(
+          "finish",
+          "completed",
+          "",
+          permissionDenied ? { permissionDenied: true } : {},
+        );
+        yield* Deferred.await(closing);
+
+        const awarenessThread = (yield* threadManagement.getAgentAwarenessSnapshot(threadId))
+          .threads[0];
+        assert.isDefined(awarenessThread);
+        assert.isTrue(awarenessThread.closesAfterRun);
+        assert.equal(awarenessThread.latestRunPermissionDenied, permissionDenied);
+
+        const projected = projectThreadAwarenessV2({
+          environmentId: EnvironmentId.make("env-local"),
+          project: { title: "Dispatcher" },
+          thread: awarenessThread,
+        });
+        assert.equal(projected?.phase, permissionDenied ? "completed" : undefined);
       }),
   );
 
@@ -4257,6 +4380,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       yield* Deferred.await(attempted);
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+      // Clients read this mark to stay quiet about a completion the close is about to follow.
+      assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
 
       yield* eventSink.write({
         events: [
@@ -4693,9 +4818,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         branch: null,
         worktreePath: process.cwd(),
       });
-      const send = (key: string, createdBy: "user" | "agent", start: boolean) =>
+      const send = (
+        key: string,
+        createdBy: "user" | "agent",
+        start: boolean,
+        notification?: OrchestrationV2Notification,
+      ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
+          ...(notification === undefined ? {} : { notification }),
           createdBy,
           creationSource: createdBy === "user" ? "web" : "server",
           commandId: CommandId.make(`${threadId}:message:${key}`),

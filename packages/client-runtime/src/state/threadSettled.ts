@@ -601,3 +601,12 @@ export function hasUnseenPermissionDenial(thread: {
   const endedAtMs = Date.parse(thread.latestRun?.completedAt ?? "");
   return !(Date.parse(thread.lastVisitedAt ?? "") >= endedAtMs);
 }
+
+/** The thread's own agent closed it with this completion, so there is nothing to announce. */
+export function closesQuietly(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "source"> & {
+    readonly lastVisitedAt?: string | null | undefined;
+  },
+): boolean {
+  return thread.source.closesAfterRun === true && !hasUnseenPermissionDenial(thread);
+}

@@ -630,6 +630,10 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
+type ThreadSettleCommand = Extract<OrchestrationV2Command, { readonly type: "thread.settle" }> & {
+  /** Server-only provenance set when a thread's own agent closes it after its turn. */
+  readonly byOwnAgent?: true;
+};
 export type ThreadGroupSetCommand = Extract<
   OrchestrationV2Command,
   { readonly type: "thread.group.set" }
@@ -645,6 +649,7 @@ type DispatchCommand =
           | "run.interrupt"
           | "queued-run.edit"
           | "thread.metadata.update"
+          | "thread.settle"
           | "thread.group.set";
       }
     >
@@ -653,6 +658,7 @@ type DispatchCommand =
     })
   | RunInterruptCommand
   | QueuedRunEditCommand
+  | ThreadSettleCommand
   | ThreadGroupSetCommand;
 
 /** Chips that are words of the sentence. Rewording it may drop them, unlike something attached. */
@@ -915,6 +921,7 @@ export interface OrchestratorV2Shape {
     readonly afterSequence?: number;
     readonly throughSequence?: number;
     readonly eventType?: OrchestrationV2DomainEvent["type"];
+    readonly reactor?: ReactorEventStream;
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
@@ -7087,6 +7094,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            settledByOwnAgent:
+              command.byOwnAgent === true || (alreadySettled && thread.settledByOwnAgent === true)
+                ? true
+                : undefined,
             lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -24251,6 +24262,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 commandId: input.commandId,
                 threadId: input.threadId,
                 expectedLatestRunId: input.expectedLatestRunId,
+                byOwnAgent: true,
               });
               return "applied" as const;
             }

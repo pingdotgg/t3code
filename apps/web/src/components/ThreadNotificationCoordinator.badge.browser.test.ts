@@ -4,6 +4,7 @@ import type {
   DesktopThreadNotification,
   DesktopThreadNotificationEvent,
 } from "@t3tools/contracts/ipc";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -834,3 +835,58 @@ it.each(["macOS notification", "toast"])(
     else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
   },
 );
+
+it("stays quiet about a thread its own agent closed, not one settled for another reason", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  const completed = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+    completedAt = "2026-09-13T07:05:00.000Z",
+  ) => ({
+    ...toV2ThreadShell({
+      ...thread,
+      id: ThreadId.make(id),
+      title: id,
+      latestTurn: { turnId: `${id}-${completedAt}`, state: "completed", completedAt },
+    }),
+    ...overrides,
+  });
+  const show = (...threads: ReadonlyArray<ReturnType<typeof completed>>) =>
+    state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
+  const sent = () => TestNotification.sent.map((n) => [n.title, n.options?.body]);
+  const running = shell(
+    { id: "closing", title: "closing" },
+    { id: "self-settled", title: "self-settled" },
+    { id: "auto-settled", title: "auto-settled" },
+    { id: "denied", title: "denied" },
+    { id: "normal", title: "normal" },
+  );
+  state.shells.set("one", running);
+  app.start();
+  // The turns end while disconnected, so the first completed row can already be settled.
+  state.shells.set("one", { ...running, status: "cached" });
+
+  show(
+    completed("closing", { closesAfterRun: true }),
+    completed("self-settled", { settledOverride: "settled", closesAfterRun: true }),
+    completed("auto-settled", { settledOverride: "settled" }),
+    completed("denied", { closesAfterRun: true, latestRunPermissionDenied: true }),
+    completed("normal"),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  expect(sent()).toEqual([
+    ["Thread completed", "auto-settled"],
+    ["Input needed", "denied"],
+    ["Thread completed", "normal"],
+  ]);
+
+  // Unsettling must not replay the completion; the new one on "normal" shows none came before it.
+  show(
+    completed("closing", { settledOverride: "active" }),
+    completed("normal", {}, "2026-09-13T07:06:00.000Z"),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
+  expect(sent()[3]).toEqual(["Thread completed", "normal"]);
+  expect(state.sound).toHaveBeenCalledTimes(4);
+});
