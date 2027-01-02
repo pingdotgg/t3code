@@ -40,9 +40,13 @@ export function isUsagePriceEdit(previous: string, next: string): boolean {
 
 /** `undefined` for a blank rate, `null` for text that is not a non-negative number. */
 export function parseUsagePriceRate(text: string): number | null | undefined {
-  const raw = toAsciiDecimal(text);
+  const raw = text.trim().replace(",", ".");
   if (raw === "") return undefined;
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) {
+    // Every staged rate is parsed on each edit, so only text that is not ASCII is converted.
+    const ascii = toAsciiDecimal(raw);
+    return ascii === raw ? null : parseUsagePriceRate(ascii);
+  }
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0) return null;
   if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
