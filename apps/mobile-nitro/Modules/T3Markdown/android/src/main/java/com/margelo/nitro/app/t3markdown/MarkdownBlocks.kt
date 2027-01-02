@@ -72,11 +72,9 @@ internal fun fitImages(text: CharSequence, availablePx: Int): CharSequence {
   if (spans.isEmpty()) return text
   val result = SpannableString(text)
   for (span in spans) {
-    val start = text.getSpanStart(span)
-    val end = text.getSpanEnd(span)
-    val flags = text.getSpanFlags(span)
     result.removeSpan(span)
-    result.setSpan(span.withAvailableWidth(availablePx), start, end, flags)
+    val fitted = span.withAvailableWidth(availablePx)
+    result.setSpan(fitted, text.getSpanStart(span), text.getSpanEnd(span), text.getSpanFlags(span))
   }
   return result
 }

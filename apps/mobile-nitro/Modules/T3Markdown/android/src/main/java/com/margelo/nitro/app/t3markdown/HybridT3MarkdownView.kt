@@ -978,16 +978,11 @@ private constructor(
           for (level in quoteStarts.indices) {
             applyQuote(level, quoteStarts[level].coerceAtMost(sb.length), sb.length)
           }
-          val foundImages = sb.getSpans(0, sb.length, MarkdownImageSpan::class.java)
-          val images = if (foundImages.isEmpty()) NO_IMAGES else foundImages
+          val images = sb.getSpans(0, sb.length, MarkdownImageSpan::class.java).takeIf { it.isNotEmpty() } ?: NO_IMAGES
           for (image in images) {
             // What the line loses to the quotes and the list item around the image.
             val at = sb.getSpanStart(image)
-            var margin = 0
-            for (span in sb.getSpans(at, at + 1, LeadingMarginSpan::class.java)) {
-              margin += span.getLeadingMargin(false)
-            }
-            image.leadingPx = margin
+            image.leadingPx = sb.getSpans(at, at + 1, LeadingMarginSpan::class.java).sumOf { it.getLeadingMargin(false) }
           }
           val hasMath = context.math?.expand(sb) == true
           emit(TextSegment(SpannedString(sb), images, hasMath))
@@ -2373,8 +2368,7 @@ internal class TaskCheckboxSpan(
 
 /**
  * An image the text draws. One that is all of its paragraph or list item fills the line, up to
- * `maxHeightPx`, at its own aspect ratio; one beside text matches the line's height and clamps to
- * the line width while preserving its aspect ratio.
+ * `maxHeightPx`, at its own aspect ratio; one beside text matches the line's height, clamped to width.
  */
 internal class MarkdownImageSpan(
   val url: String,
@@ -2384,8 +2378,8 @@ internal class MarkdownImageSpan(
   private val maxHeightPx: Float,
   private val inlineSizePx: Float,
   private val density: Float,
-  private val placeholderBg: Int,
-  private val placeholderFg: Int,
+  placeholderBg: Int,
+  placeholderFg: Int,
   private val availablePx: Int = 0,
 ) : ReplacementSpan() {
   /** What its line loses to the margins around it. */
@@ -2401,19 +2395,9 @@ internal class MarkdownImageSpan(
     textPaint.textSize = 12f * density
   }
 
-  fun withAvailableWidth(widthPx: Int): MarkdownImageSpan =
-    MarkdownImageSpan(
-      url = url,
-      alt = alt,
-      bitmap = bitmap,
-      block = block,
-      maxHeightPx = maxHeightPx,
-      inlineSizePx = inlineSizePx,
-      density = density,
-      placeholderBg = placeholderBg,
-      placeholderFg = placeholderFg,
-      availablePx = widthPx,
-    ).also { it.leadingPx = leadingPx }
+  fun withAvailableWidth(widthPx: Int) = MarkdownImageSpan(
+    url, alt, bitmap, block, maxHeightPx, inlineSizePx, density, bgPaint.color, textPaint.color, widthPx,
+  ).also { it.leadingPx = leadingPx }
 
   private fun inlineTop(baseline: Int, paint: Paint, height: Float): Float =
     baseline + (paint.ascent() + paint.descent() - height) / 2f
@@ -2431,8 +2415,7 @@ internal class MarkdownImageSpan(
   private fun loaded(): Bitmap? = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
 
   private fun lineWidth(): Float {
-    if (availablePx <= 0) return 280f * density
-    return (availablePx - leadingPx).coerceAtLeast(1).toFloat()
+    return if (availablePx <= 0) 280f * density else (availablePx - leadingPx).coerceAtLeast(1).toFloat()
   }
 
   private fun displayWidth(): Float {
@@ -2440,7 +2423,6 @@ internal class MarkdownImageSpan(
     val width = lineWidth()
     if (!block) {
       val raw = if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height
-      // Keep a pixel of slack so rounding never overflows the line edge.
       return min((width - 1f).coerceAtLeast(1f), raw)
     }
     if (bmp == null) return min(width, 160f * density)
