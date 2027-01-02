@@ -29,6 +29,7 @@ import {
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
+  COMPACT_SLASH_COMMAND,
   type CommandResult,
   isCommandMissingCause,
   nonEmptyTrimmed,
@@ -140,6 +141,8 @@ const snapshot = (
     enabled: settings.enabled,
     checkedAt,
     models: fxModels(settings, defaultModel, backends),
+    // fx advertises `/compact` on each ACP session; the Compact control reads this snapshot.
+    slashCommands: settings.enabled ? [COMPACT_SLASH_COMMAND] : [],
     probe,
   }),
   ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),

@@ -223,6 +223,8 @@ import { assertTurnInterruptOutput } from "./turn_interrupt/codex_output.ts";
 import { turnInterruptInput } from "./turn_interrupt/input.ts";
 import { fxEarlyStopInput } from "./fx_early_stop/input.ts";
 import { assertFxEarlyStopOutput } from "./fx_early_stop/fx_output.ts";
+import { fxCompactionInput } from "./fx_compaction/input.ts";
+import { assertFxCompactionOutput } from "./fx_compaction/fx_output.ts";
 import { fxSubagentInput } from "./fx_subagent/input.ts";
 import { assertFxSubagentOutput } from "./fx_subagent/fx_output.ts";
 import { fxSubagentStopInput } from "./fx_subagent_stop/input.ts";
@@ -1838,6 +1840,18 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: FX_MODEL_SELECTION,
         runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
         assertOutput: assertFxEarlyStopOutput,
+      },
+    ],
+  },
+  {
+    name: "fx_compaction",
+    buildInput: fxCompactionInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("fx"),
+        transcriptFile: new URL("./fx_compaction/fx_transcript.ndjson", import.meta.url),
+        modelSelection: FX_MODEL_SELECTION,
+        assertOutput: assertFxCompactionOutput,
       },
     ],
   },

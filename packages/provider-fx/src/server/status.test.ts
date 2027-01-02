@@ -15,10 +15,15 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
-import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import {
+  buildInitialFxProviderSnapshot,
+  checkFxProviderStatus,
+  readFxDefaultChoice,
+} from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
+const disabledSettings = Schema.decodeSync(FxSettings)({ enabled: false });
 
 /** Holds stdout and the exit back until `answered` completes, like a CLI slow to answer. */
 function processHandle(
@@ -138,6 +143,13 @@ const check = (
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("checkFxProviderStatus", () => {
+  it.effect("omits compact from the snapshot when fx is disabled", () =>
+    Effect.gen(function* () {
+      const draft = yield* buildInitialFxProviderSnapshot(disabledSettings);
+      assert.deepEqual(draft.slashCommands, []);
+    }),
+  );
+
   it.effect.each([
     {
       label: "never answers",
@@ -209,6 +221,10 @@ describe("checkFxProviderStatus", () => {
       ]);
       assert.equal(draft.status, "ready");
       assert.deepEqual(draft.auth, { status: "authenticated", label: "chatgpt subscription" });
+      assert.deepEqual(
+        draft.slashCommands.map((command) => command.name),
+        ["compact"],
+      );
       assert.deepEqual(
         draft.models.map((model) => [model.slug, model.name, model.subProvider]),
         [

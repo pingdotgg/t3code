@@ -258,6 +258,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },
+    // fx has no `session/compact`; it advertises `/compact` and answers that prompt.
+    compactViaAdvertisedCommand: true,
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
 }
