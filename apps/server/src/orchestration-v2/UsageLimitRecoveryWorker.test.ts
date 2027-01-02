@@ -202,13 +202,14 @@ it.effect.each([
   },
   {
     name: "reads usage itself to find the refill",
-    readings: [[72]],
-    rereads: [[100], [0]],
+    // An empty reading is a failed one.
+    readings: [[]],
+    rereads: [[], [100], [0]],
   },
   {
     name: "resumes early once a full read confirms a streamed refill",
-    // The full reading predates the limit, which only streamed updates showed.
-    readings: [[50]],
+    // No full reading succeeded, so only streamed updates showed the limit.
+    readings: [[]],
     rereads: [[0]],
     streamed: true,
   },
@@ -220,7 +221,7 @@ it.effect.each([
     waits: true,
   },
   {
-    name: "waits when the user snoozed it before the automatic arm",
+    name: "waits out a snooze the user chose before the automatic arm",
     readings: [[100], [20]],
     manualSnooze: true,
     waits: true,
@@ -234,6 +235,13 @@ it.effect.each([
     const driver = ProviderDriverKind.make("codex");
     const instanceId = ProviderInstanceId.make("codex");
     const usage = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([]);
+    const window = (usedPercent: number, index = 0) => ({
+      id: index === 0 ? "primary" : "secondary",
+      kind: index === 0 ? ("session" as const) : ("weekly" as const),
+      label: index === 0 ? "Session" : "Weekly",
+      usedPercent,
+      resetsAt: resetAt,
+    });
     const read = Effect.fnUntraced(function* (
       usedPercents: ReadonlyArray<number>,
       settle = !betweenSweeps,
@@ -254,13 +262,10 @@ it.effect.each([
           skills: [],
           usageLimits: {
             checkedAt,
-            windows: usedPercents.map((usedPercent, index) => ({
-              id: index === 0 ? "primary" : "secondary",
-              kind: index === 0 ? ("session" as const) : ("weekly" as const),
-              label: index === 0 ? "Session" : "Weekly",
-              usedPercent,
-              resetsAt: resetAt,
-            })),
+            windows: usedPercents.map(window),
+            ...(usedPercents.length === 0
+              ? { unavailable: { reason: "probeFailed" as const } }
+              : {}),
           },
         },
       ]);
@@ -268,6 +273,8 @@ it.effect.each([
     });
     const pendingReads = [...(rereads ?? [])];
     let reads = 0;
+    const answer = yield* Deferred.make<void>();
+    if (!streamed) yield* Deferred.succeed(answer, undefined);
     const layerRegistry = Layer.effect(
       ProviderRegistry.ProviderRegistry,
       Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
@@ -277,7 +284,11 @@ it.effect.each([
         refreshUsageLimits: () =>
           Effect.suspend(() => {
             reads++;
-            return rereads ? read(pendingReads.shift() ?? [0], false) : Effect.void;
+            return rereads
+              ? Deferred.await(answer).pipe(
+                  Effect.andThen(read(pendingReads.shift() ?? [0], false)),
+                )
+              : Effect.void;
           }),
       })),
     ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
@@ -389,7 +400,7 @@ it.effect.each([
                 usageLimits: applyUsageLimitsUpdate({
                   previous: provider!.usageLimits,
                   update: {
-                    windows: [{ ...provider!.usageLimits!.windows[0]!, usedPercent }],
+                    windows: [window(usedPercent)],
                   },
                   checkedAt: DateTime.formatIso(yield* DateTime.now),
                 })!,
@@ -397,12 +408,13 @@ it.effect.each([
             ]);
             yield* TestClock.adjust("1 second");
           }
-          yield* TestClock.adjust("30 seconds");
+          yield* TestClock.adjust("10 seconds");
           assert.lengthOf((yield* getThread).runs, 1);
+          yield* Deferred.succeed(answer, undefined);
         }
         yield* TestClock.adjust("2 minutes");
-        if (!streamed) {
-          assert.equal(reads, 1);
+        for (let read = 1; read < rereads.length; read++) {
+          assert.equal(reads, read);
           assert.lengthOf((yield* getThread).runs, 1);
           yield* TestClock.adjust("5 minutes");
         }
@@ -418,6 +430,8 @@ it.effect.each([
       if (manualSnooze) {
         assert.deepInclude(thread.limitRecovery, { autoResume: true, snooze: false });
         assert.deepEqual(thread.snoozedUntil, snoozedUntil);
+        yield* TestClock.adjust("1 hour");
+        assert.lengthOf((yield* getThread).runs, 2);
       }
       if (waits) return;
       assert.isNull(thread.snoozedUntil);

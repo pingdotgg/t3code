@@ -9,7 +9,7 @@ import type {
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { usageProbeTime, usageReports } from "@t3tools/provider-core/server/usageLimits";
+import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
   isRefusedContinuationRetry,
   REFUSED_CONTINUATION_BACKOFF_MINUTES,
@@ -29,6 +29,12 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 // Claude's usage endpoint can take up to two minutes to show the limit that stopped a run.
 const FIRST_REREAD_MS = 2 * MINUTE_MS;
+
+/** The last successful full reading, without the streamed updates merged over it. */
+const fullReading = (provider: ServerProvider) => {
+  const probe = usageReports(provider).find((report) => !report.partial)?.usageLimits;
+  return probe?.unavailable ? undefined : probe;
+};
 
 /**
  * Follows provider readings in memory for used-up windows that clear before their reset, so only
@@ -72,8 +78,7 @@ export const makeRefillTracker = () => {
         for (const [id, window] of seen.usedUp) if (pastReset(window)) seen.usedUp.delete(id);
         for (const [id, { window }] of seen.refilled)
           if (pastReset(window)) seen.refilled.delete(id);
-        const probe = usageReports(provider).find((report) => !report.partial)?.usageLimits;
-        const probed = probe?.unavailable ? [] : (probe?.windows ?? []);
+        const probe = fullReading(provider);
         let unconfirmed = false;
         for (const window of provider.usageLimits?.windows ?? []) {
           if (window.usedPercent >= 100) {
@@ -88,10 +93,11 @@ export const makeRefillTracker = () => {
           // Well below its limit: readings lag, and a refused try would start the next one.
           if (before === undefined || window.usedPercent >= 80) continue;
           // Only a full reading lifts a delegate's quota hold, so an early resume waits for one.
+          const confirmed = probe?.windows.find(({ id }) => id === window.id);
           if (
-            probed.length > 0 &&
-            (probe?.windows === seen.staleProbes.get(window.id) ||
-              (probed.find(({ id }) => id === window.id)?.usedPercent ?? 0) >= 80)
+            confirmed === undefined ||
+            confirmed.usedPercent >= 80 ||
+            probe?.windows === seen.staleProbes.get(window.id)
           ) {
             unconfirmed = true;
             continue;
@@ -123,8 +129,8 @@ export const makeRefillTracker = () => {
         limits.unavailable?.reason === "unsupported"
       )
         return Infinity;
-      const probeTime = usageProbeTime(seen.provider);
-      const probedAtMs = probeTime === undefined ? -Infinity : Date.parse(probeTime);
+      const probe = fullReading(seen.provider);
+      const probedAtMs = probe === undefined ? -Infinity : Date.parse(probe.checkedAt);
       const readAtMs = Math.max(probedAtMs, attemptedAtMs);
       const waitedMs = nowMs - sinceMs;
       // Most limits are lifted soon after they hit. Slower reads later spare rate-limited endpoints.

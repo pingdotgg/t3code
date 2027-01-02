@@ -50,7 +50,8 @@ const makeSweep = Effect.gen(function* () {
   // Early tries per thread, read only while its latest one stands refused ahead of the same reset.
   const earlyTries = new Map<ThreadId, number>();
   let refillsSeen = 0;
-  let refillsHandled = 0;
+  // The refill each thread last tried to resume on. One held back, as by a snooze, tries later.
+  const refillsTried = new Map<ThreadId, number>();
   const due = DueHint.make();
   const followRefills = Effect.gen(function* () {
     if (refills !== null) return;
@@ -110,7 +111,6 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const refill = refillsSeen;
-    const checkRefills = refill > refillsHandled;
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
@@ -134,7 +134,9 @@ const makeSweep = Effect.gen(function* () {
           refilled,
         );
       const command = commandFor(
-        checkRefills && mayResumeEarly && refills?.hasRefilled(thread, nowMs) === true,
+        refill > (refillsTried.get(thread.id) ?? 0) &&
+          mayResumeEarly &&
+          refills?.hasRefilled(thread, nowMs) === true,
       );
       if (command === null) {
         const { providerInstanceId, latestRunCompletedAt } = thread;
@@ -156,6 +158,7 @@ const makeSweep = Effect.gen(function* () {
       const early =
         command.type === "message.dispatch" && Date.parse(thread.usageLimitResetAt ?? "") > nowMs;
       acted ||= !early;
+      if (early) refillsTried.set(thread.id, refill);
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           yield* orchestrator.autoArmLimitRecovery({
@@ -191,7 +194,6 @@ const makeSweep = Effect.gen(function* () {
     }
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
-    refillsHandled = refill;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
     if (wakeAt !== null) yield* followRefills;
     // A thread that began waiting during this sweep keeps its readings.
