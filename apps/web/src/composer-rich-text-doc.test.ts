@@ -748,6 +748,31 @@ describe("inline code entry", () => {
     }
   }
 
+  it("keeps a longer backtick run inside single-backtick code", () => {
+    expect(roundTrip("`a``b` tail").value).toBe("`a``b` tail");
+  });
+
+  const mention = {
+    type: "composer-mention",
+    attrs: { path: "README.md", source: "@README.md" },
+  };
+  it.each([
+    ["inside", [{ type: "text", text: "foo`bar" }], "``foo`bar``"],
+    ["at the edges", [{ type: "text", text: "`users`" }], "`` `users` ``"],
+    [
+      "after a chip",
+      [{ type: "text", text: "see " }, mention, { type: "text", text: " a`b" }],
+      "``see @README.md a`b``",
+    ],
+  ])("preserves literal backticks %s when toggling code", (_, content, expected) => {
+    const editor = editorFor();
+    editor.chain().insertContent(content).selectAll().toggleCode().run();
+    const { doc, selection } = editor.state;
+    expect(serializeEditorDoc(doc).value).toBe(expected);
+    expect(serializeSelection(doc, selection.from, selection.to)).toBe(expected);
+    expect(roundTrip(expected).value).toBe(expected);
+  });
+
   it.each(["prefix "])(
     "formats a filled pair after %j, leaves following text plain, and keeps the normal input rule",
     (prefix) => {

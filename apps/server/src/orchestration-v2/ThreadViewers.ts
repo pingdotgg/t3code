@@ -10,6 +10,7 @@ export class ThreadViewers extends Context.Service<
   {
     /** Counts a client viewing `threadId` until the enclosing scope closes. */
     readonly view: (threadId: string) => Effect.Effect<void, never, Scope.Scope>;
+    readonly onView: (wake: () => void) => Effect.Effect<void, never, Scope.Scope>;
     readonly whenViewed: (threadId: string) => Effect.Effect<void>;
     readonly isViewed: (threadId: string) => boolean;
     readonly previewTheme: (threadId: string) => HtmlPreviewTheme | undefined;
@@ -19,13 +20,26 @@ export class ThreadViewers extends Context.Service<
 
 export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();
+  const opened = new Set<() => void>();
   const waiting = new Map<string, Set<() => void>>();
   const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
   return ThreadViewers.of({
+    onView: Effect.fn("ThreadViewers.onView")((wake) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          opened.add(wake);
+        }),
+        () =>
+          Effect.sync(() => {
+            opened.delete(wake);
+          }),
+      ),
+    ),
     view: Effect.fn("ThreadViewers.view")(function* (threadId: string) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           viewers.set(threadId, (viewers.get(threadId) ?? 0) + 1);
+          for (const wake of opened) wake();
           const listeners = waiting.get(threadId);
           if (listeners) {
             waiting.delete(threadId);
