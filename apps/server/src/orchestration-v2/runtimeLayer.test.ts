@@ -5374,6 +5374,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("[#71728] a planned restart sends a lone unstarted follow-up", () =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const thread = yield* queueTestThread(ThreadId.make("restart-follow-up"));
+      yield* thread.send("earlier", "user", true);
+      yield* thread.end("earlier", "completed");
+      yield* thread.send("follow-up", "user", true);
+      const followUp = yield* thread.runFor("follow-up");
+      assert.include(followUp, { ordinal: 2, status: "starting", startedAt: null });
+      yield* recovery.prepareForShutdown;
+      yield* recovery.reconcile("shutdown");
+      yield* TestClock.adjust("1 second");
+      yield* recovery.recover;
+      assert.deepEqual(yield* thread.runFor("follow-up"), followUp);
+      const resends = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${followUp.id}`),
+      );
+      assert.equal(resends.filter((effect) => effect.status === "pending").length, 1);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect.each([
     "crash",
     "crash-after-restart",
@@ -5381,17 +5403,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "disabled",
     "stop",
     "started",
-    "follow-up",
   ] as const)("keeps an unsent user message held on restart after %s", (scenario) =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const threadId = ThreadId.make(`restart-hold-${scenario}`);
       const thread = yield* queueTestThread(threadId);
-      if (scenario === "follow-up") {
-        yield* thread.send("earlier", "user", true);
-        yield* thread.end("earlier", "completed");
-      }
       yield* thread.send("prompt", "user", true);
       const run = yield* thread.runFor("prompt");
       const now = yield* DateTime.now;
