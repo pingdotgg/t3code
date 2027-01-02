@@ -427,3 +427,117 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
     expect((yield* generate).branch).toContain("named");
   }),
 );
+
+it.effect("a limit that reset early is reread in the background, after any CLI update", () =>
+  Effect.gen(function* () {
+    const primary = ProviderInstanceId.make("codex");
+    const fallback = ProviderInstanceId.make("claude_work");
+    const calls: ModelSelection[] = [];
+    let usedPercent = 100;
+    let rereads = 0;
+    const instances = [primary, fallback].map((instanceId): ProviderInstance => {
+      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const snapshot: ServerProvider = {
+        instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "1970-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      return {
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+        displayName: undefined,
+        enabled: true,
+        snapshot:
+          instanceId === primary
+            ? {
+                ...makeStaticSnapshot(snapshot),
+                getSnapshot: Effect.sync(() => ({
+                  ...snapshot,
+                  usageLimits: {
+                    checkedAt: "1970-01-01T00:00:00Z",
+                    windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent }],
+                  },
+                })),
+                refreshUsage: () =>
+                  Effect.sync(() => {
+                    rereads += 1;
+                    usedPercent = 23;
+                  }),
+              }
+            : makeStaticSnapshot(snapshot),
+        orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
+        textGeneration: makeRecordingTextGeneration(
+          calls,
+          JSON.stringify({ title: "Generated title" }),
+        ),
+      };
+    });
+    const gate = ProviderInstallationGate.make({
+      isInstalling: () => Effect.succeed(false),
+      hold: () => Effect.void,
+    });
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, gate),
+        ).pipe(
+          Layer.provideMerge(
+            ServerSettings.layerTest({
+              defaultModelSelection: { instanceId: fallback, model: "claude-model" },
+              providerInstances: {
+                [fallback]: {
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  config: { customModels: ["claude-model"] },
+                },
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const title = service.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection: { instanceId: primary, model: "chat-model" },
+    });
+    yield* TestClock.adjust("10 minutes");
+    const installing = yield* Deferred.make<void>();
+    const update = yield* gate
+      .update([primary], Deferred.succeed(installing, undefined).pipe(Effect.andThen(Effect.never)))
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(installing);
+
+    yield* Effect.all([title, title], { concurrency: 2 });
+    expect(calls.map((call) => call.instanceId)).toEqual([fallback, fallback]);
+    yield* TestClock.adjust("1 second");
+    expect(rereads).toBe(0);
+
+    yield* Fiber.interrupt(update);
+    yield* TestClock.adjust("1 second");
+    yield* title;
+    expect(calls.at(-1)?.instanceId).toBe(primary);
+    expect(rereads).toBe(1);
+  }),
+);

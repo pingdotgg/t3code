@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -67,13 +68,36 @@ const resolveInstance = (
     ),
   );
 
+// Each Codex usage read can start an app-server, so reread an account at most this often.
+const EXHAUSTED_LIMIT_REREAD_INTERVAL_MS = Duration.toMillis("5 minutes");
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const limitRereadAt = new Map<ProviderInstanceId, number>();
+  // A limit can reset before its saved time, and a skipped provider never runs to report that.
+  // Nothing waits for the read: an agent's first turn waits for its branch name.
+  const rereadStaleLimit = Effect.fn("TextGeneration.rereadStaleLimit")(function* (
+    instanceId: ProviderInstanceId,
+    checkedAt: string,
+    now: number,
+  ) {
+    // A failed read keeps the old checkedAt, so the last attempt counts too.
+    const lastReadAt = Math.max(Date.parse(checkedAt), limitRereadAt.get(instanceId) ?? 0);
+    if (now - lastReadAt < EXHAUSTED_LIMIT_REREAD_INTERVAL_MS) return;
+    limitRereadAt.set(instanceId, now);
+    const instance = yield* registry.getInstance(instanceId);
+    if (!instance?.snapshot.refreshUsage) return;
+    // The read can launch the CLI, which must not happen while an update replaces it.
+    yield* installationGate
+      .execute(instanceId, instance.snapshot.refreshUsage())
+      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
+  });
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -115,7 +139,11 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const exhausted = exhaustedUsageWindow(selected, now, selection.model);
+    if (!unusable && exhausted && selected?.usageLimits) {
+      yield* rereadStaleLimit(selected.instanceId, selected.usageLimits.checkedAt, now);
+    }
+    if (unusable || exhausted) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
