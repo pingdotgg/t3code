@@ -89,7 +89,7 @@ process.on("message", async (message) => {
             const audio = stream.next();
             if (!audio) break;
             spoke = true;
-            encoder ??= new lame.Mp3Encoder(1, audio.sampleRate, mp3Kbps(audio.sampleRate));
+            encoder ??= new lame.Mp3Encoder(1, audio.sampleRate, MP3_KBPS);
             format ??= { sampleRate: audio.sampleRate, channels: audio.channels };
             limiter ??= peakLimiter(audio.sampleRate, audio.channels);
             await emit(limiter.limit(audio.samples));
