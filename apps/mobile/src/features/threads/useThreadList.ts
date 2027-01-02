@@ -210,6 +210,8 @@ export function useThreadList(input: {
     () => ({
       pinned: getThreadListOrderedSection({
         threads,
+        environmentId: input.environmentId,
+        projectRefs: input.projectRefs,
         section: "pinned",
         pendingOrder: input.pendingOrder,
         now: layoutTime,
@@ -219,13 +221,23 @@ export function useThreadList(input: {
         ? []
         : getThreadListOrderedSection({
             threads,
+            environmentId: input.environmentId,
+            projectRefs: input.projectRefs,
             section: "active",
             pendingOrder: input.pendingOrder,
             now: layoutTime,
             queuedThreadKeys: input.queuedThreadKeys,
           }),
     }),
-    [threads, input.pendingOrder, layoutTime, input.queuedThreadKeys, activeReorderDisabled],
+    [
+      threads,
+      input.environmentId,
+      input.projectRefs,
+      input.pendingOrder,
+      layoutTime,
+      input.queuedThreadKeys,
+      activeReorderDisabled,
+    ],
   );
   const pinnedReorderMask =
     input.pendingOrder != null
@@ -246,6 +258,7 @@ export function useThreadList(input: {
         ? []
         : computeThreadMoveAvailability({
             allThreads: threads,
+            scope: { environmentId: input.environmentId, projectRefs: input.projectRefs },
             section,
             pendingOrder: input.pendingOrder,
             reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
@@ -259,6 +272,8 @@ export function useThreadList(input: {
     ]);
   }, [
     threads,
+    input.environmentId,
+    input.projectRefs,
     input.pendingOrder,
     orderedReorderSections,
     pinnedReorderMask,

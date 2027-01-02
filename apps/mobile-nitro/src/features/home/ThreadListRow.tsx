@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
+import type { ThreadListScope } from "@t3tools/client-runtime/state/thread-order";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -422,6 +423,7 @@ export interface ThreadRowContext {
   readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported: boolean;
+  readonly listScope: ThreadListScope;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
   /** The typed search, which titles bold at once; searchQuery lags it until messages answer. */
@@ -1499,10 +1501,10 @@ function ThreadListRowView(props: ThreadRowData) {
         void Actions.setThreadAutoSettle(thread, false);
         return;
       case "move-up":
-        void Actions.moveThread(thread, "up");
+        void Actions.moveThread(thread, "up", context.listScope);
         return;
       case "move-down":
-        void Actions.moveThread(thread, "down");
+        void Actions.moveThread(thread, "down", context.listScope);
         return;
       case "arrange":
         navigation.push("ThreadArrangement", undefined);
