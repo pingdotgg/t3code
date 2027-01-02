@@ -8124,8 +8124,6 @@
   "4f996aafcedee9d2": "Bogen",
   "e98f7296b5da415f": "Umlaufbahn",
   "04834cf12b2dbc90": "Stern",
-  "9881fecb623a48cf": "Funken",
-  "db5ec0c0f52d8a1b": "Mond",
   "9021219beb3264e4": "Captain-Symbol",
   "9fb81fefbf2dd814": "Standardsymbol",
   "f8f6f073d678ce29": "Checkpoint übersprungen: über 256 MB neue Daten in einem Projektordner. Seine Änderungen aus diesem Turn können nicht als Diff angezeigt werden, und beim Zurückspulen wird er möglicherweise nicht wiederhergestellt. Füge große Build- oder Cache-Ordner zu .gitignore hinzu, damit wieder Checkpoints gespeichert werden.",

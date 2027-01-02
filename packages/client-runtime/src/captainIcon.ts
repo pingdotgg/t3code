@@ -37,11 +37,6 @@ const MARKS = {
     tile: NIGHTLY,
     path: "M16 12.5l2.3 5.2L24 20l-5.7 2.3L16 27.5l-2.3-5.2L8 20l5.7-2.3z",
   },
-  sparks: {
-    tile: NIGHTLY,
-    path: "M13 12.7l2.1 5.2 5.2 2.1-5.2 2.1-2.1 5.2-2.1-5.2L5.7 20l5.2-2.1zM22.8 12.5l1 2.7 2.7 1-2.7 1-1 2.7-1-2.7-2.7-1 2.7-1z",
-  },
-  moon: { tile: NIGHTLY, path: "M18.5 12.7a7.4 7.4 0 1 0 5 10.6 6.3 6.3 0 0 1-5-10.6z" },
 };
 
 type CaptainMark = keyof typeof MARKS;
@@ -54,8 +49,6 @@ export const CAPTAIN_MARKS = [
   { name: "arc", label: msg({ context: "name of a captain icon" })`Arc` },
   { name: "orbit", label: msg({ context: "name of a captain icon" })`Orbit` },
   { name: "star", label: msg({ context: "name of a captain icon" })`Star` },
-  { name: "sparks", label: msg({ context: "name of a captain icon" })`Sparks` },
-  { name: "moon", label: msg({ context: "name of a captain icon" })`Moon` },
 ] as const satisfies ReadonlyArray<{ name: CaptainMark; label: unknown }>;
 
 /** The mark a captain has until the user picks an icon. Its id decides, so every client agrees. */

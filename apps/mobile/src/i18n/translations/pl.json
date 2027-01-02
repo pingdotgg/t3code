@@ -8589,8 +8589,6 @@
   "4f996aafcedee9d2": "Łuk",
   "e98f7296b5da415f": "Orbita",
   "04834cf12b2dbc90": "Gwiazda",
-  "9881fecb623a48cf": "Iskry",
-  "db5ec0c0f52d8a1b": "Księżyc",
   "9021219beb3264e4": "Ikona kapitana",
   "9fb81fefbf2dd814": "Domyślna ikona",
   "f8f6f073d678ce29": "Pominięto checkpoint: ponad 256 MB nowych danych w folderze projektu. Jego zmian z tej tury nie można wyświetlić jako diff, a cofnięcie może go nie przywrócić. Aby znów zapisywać checkpointy, dodaj duże foldery kompilacji lub pamięci podręcznej do .gitignore.",

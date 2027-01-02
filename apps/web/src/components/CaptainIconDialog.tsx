@@ -8,7 +8,7 @@ import {
 import type { CaptainIcon as Icon } from "@t3tools/contracts/orchestrationV2";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import { useState } from "react";
 
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -33,15 +33,6 @@ import { toastManager } from "./ui/toast";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 
 const CUSTOM = "custom";
-
-/** The group moves left and right by itself. This moves a row of five up or down. */
-function moveRow(event: KeyboardEvent<HTMLElement>) {
-  const step = { ArrowUp: -5, ArrowDown: 5 }[event.key];
-  if (step === undefined) return;
-  event.preventDefault();
-  const tiles = [...event.currentTarget.querySelectorAll("button")];
-  tiles[tiles.findIndex((tile) => tile === event.target) + step]?.focus();
-}
 
 export default function CaptainIconDialog(props: {
   readonly captain: EnvironmentThreadShell;
@@ -125,9 +116,8 @@ export default function CaptainIconDialog(props: {
               <ToggleGroup
                 aria-label={gt`Captain icon`}
                 variant="default"
-                className="grid w-full grid-cols-5 justify-items-center"
+                className="grid w-full grid-cols-4 justify-items-center sm:grid-cols-8"
                 value={[mark ?? CUSTOM]}
-                onKeyDown={moveRow}
                 onValueChange={([next]) => {
                   // Pressing the chosen one again keeps it.
                   if (next === undefined) return;

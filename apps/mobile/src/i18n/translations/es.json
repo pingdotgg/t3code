@@ -7964,8 +7964,6 @@
   "4f996aafcedee9d2": "Arco",
   "e98f7296b5da415f": "Órbita",
   "04834cf12b2dbc90": "Estrella",
-  "9881fecb623a48cf": "Chispas",
-  "db5ec0c0f52d8a1b": "Luna",
   "9021219beb3264e4": "Icono de capitán",
   "9fb81fefbf2dd814": "Icono predeterminado",
   "f8f6f073d678ce29": "Punto de control omitido: más de 256 MB de datos nuevos en una carpeta del proyecto. Sus cambios de este turno no se pueden mostrar como diff y es posible que no se restaure al volver atrás. Para volver a guardar puntos de control, añade a .gitignore las carpetas grandes de compilación o caché.",
