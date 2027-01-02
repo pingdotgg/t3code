@@ -8,7 +8,7 @@ import {
 } from "../../composerDraftStore";
 import { randomUUID } from "../../lib/utils";
 import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
-import { recordingFile } from "../files/voiceWaveform";
+import { recordingFiles } from "../files/voiceWaveform";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 
 /** Attaches a recording to its own draft while no editor shows it; false when it does not fit. */
@@ -21,8 +21,8 @@ export function attachStoredVoiceRecording(input: {
 }): boolean {
   const target = resolveLiveComposerDraftTarget(input.target);
   if (target === null) return false;
-  const file = recordingFile(input.wav);
-  if (input.fileStagingLimit === null || file.size > input.fileStagingLimit) return false;
+  if (input.fileStagingLimit === null) return false;
+  const files = recordingFiles(input.wav, input.fileStagingLimit);
   const store = useComposerDraftStore.getState();
   const key = composerTargetKey(target);
   const draft = store.getComposerDraft(target);
@@ -31,23 +31,21 @@ export function attachStoredVoiceRecording(input: {
     (draft?.files.length ?? 0) +
     countPreparingComposerImages(key) +
     (input.pendingImports.get(key) ?? 0);
-  if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
+  if (reserved + files.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
 
   const { committedIds } = store.addFiles(
     target,
-    [
-      {
-        type: "file",
-        id: randomUUID(),
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        file,
-      },
-    ],
+    files.map((file) => ({
+      type: "file",
+      id: randomUUID(),
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    })),
     { addition: input.addition, appendReference: true },
   );
   if (committedIds.length === 0) return false;
-  saveVoiceRecording(file);
+  files.forEach(saveVoiceRecording);
   return true;
 }

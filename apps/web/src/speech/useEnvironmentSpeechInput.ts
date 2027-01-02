@@ -296,9 +296,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     { state: snapshot.state, ownerKey: snapshot.target?.ownerKey ?? null },
     input.ownerKey,
   );
+  const retryingAttachment = state.errorCode === "attach-failed";
   const rawAudio = voiceInputBlocksSubmission(state)
     ? Boolean(snapshot.target?.attachRecording)
-    : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
+    : retryingAttachment ||
+      (!retryingDictation && rawAudioChoice === true && input.acceptsAudio === true);
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
@@ -403,7 +405,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
+    // A failed recording waits for Retry until the editor is enabled again.
+    else if (session?.ownerKey === input.ownerKey && session.state.phase !== "error")
+      session.cancel();
   }, [input.ownerKey, input.disabled, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
@@ -638,6 +642,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (latestRef.current.input.disabled) return;
+    if (retryingAttachment) {
+      await session?.start(createTarget());
+      return;
+    }
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());

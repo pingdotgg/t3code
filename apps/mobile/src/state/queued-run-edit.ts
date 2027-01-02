@@ -33,6 +33,7 @@ import {
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
 import {
+  appendComposerDraftAttachments,
   clearComposerDraft,
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
@@ -143,11 +144,13 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     // The merge publishes the draft before writing it, so a failed write only delays persistence to the next one.
     mergeComposerDraftContent(threadKey, {
       text: recoveredText,
-      attachments: editDraft.attachments,
+      attachments: [],
       ...(editDraft.context ? { context: editDraft.context } : {}),
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
+    // The merge caps attachments, which would drop part of a recording; the send guards ask to trim.
+    appendComposerDraftAttachments(threadKey, editDraft.attachments, { restore: true });
     moveComposerAttachmentImports(editDraftKey, threadKey);
   }
   clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });

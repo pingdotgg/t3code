@@ -261,16 +261,16 @@ export class VoiceInputSession {
     return true;
   }
 
-  start(requested: VoiceInputTarget): Promise<void> {
-    const target = retriesKeptDictation(this.snapshot, requested.ownerKey)
-      ? { ...requested, recordingHandler: null }
-      : requested;
-    const rawAudio = Boolean(target.recordingHandler);
+  start(target: VoiceInputTarget): Promise<void> {
+    const recordingHandler = retriesKeptDictation(this.snapshot, target.ownerKey)
+      ? null
+      : (target.recordingHandler ?? this.controller.retryHandler(target.ownerKey));
+    const rawAudio = Boolean(recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
-    this.target = target;
+    this.target = { ...target, recordingHandler };
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({

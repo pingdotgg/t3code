@@ -313,9 +313,14 @@ describe("global voice input", () => {
       await session.retry();
       expect(recorder.record).toHaveBeenCalledOnce();
       if (rawAudio) {
-        // A failed raw recording is never kept: the next start records again.
+        // A recording that fails while raw audio is off is not kept: the next start records again.
         await session.start(target);
         expect(recorder.record).toHaveBeenCalledTimes(2);
+        // Kept while it is on, and still raw audio when retried under a model without audio.
+        await session.controller.stop();
+        await session.start({ ...target, recordingHandler: null });
+        expect(recorder.record).toHaveBeenCalledTimes(2);
+        expect(session.getSnapshot()).toMatchObject({ rawAudio: true, state: { phase: "error" } });
       } else {
         expect(transcribe).toHaveBeenCalledTimes(2);
       }

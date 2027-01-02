@@ -1,11 +1,20 @@
+import { encodeSpeechWavParts } from "@t3tools/shared/speech";
 import { useEffect, useState } from "react";
 
 // Keep just the peaks through the draft → pending → uploaded handoff, never the audio.
 const peaks = new Map<string, number[]>();
 export const waveformBars = Array.from({ length: 36 }, (_, i) => String(i));
 
-export function recordingFile(wav: Uint8Array<ArrayBuffer>) {
-  const name = `recording-${Date.now()}.wav`;
+/** Cuts a recording over the upload limit into several files, so a long one still attaches. */
+export function recordingFiles(wav: Uint8Array<ArrayBuffer>, maxBytes: number) {
+  const recordedAt = Date.now();
+  return Array.from(encodeSpeechWavParts(wav.subarray(44), maxBytes), (part, index) =>
+    recordingFile(part, recordedAt + index),
+  );
+}
+
+function recordingFile(wav: Uint8Array<ArrayBuffer>, recordedAt: number) {
+  const name = `recording-${recordedAt}.wav`;
   const file = new File([wav], name, { type: "audio/wav" });
   peaks.set(name, recordingPeaks(wav.buffer, wav.byteOffset, wav.byteLength));
   if (peaks.size > 64) peaks.delete(peaks.keys().next().value!);
