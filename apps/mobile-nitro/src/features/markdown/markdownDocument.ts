@@ -1034,6 +1034,10 @@ export const markdownParts = cached((markdown) =>
   withReplyDefinitions(markdown, splitImages(markdown)),
 );
 
+// To the end of the line, so a log line such as `[INFO]: Server started` stays text.
+const REPLY_DEFINITION =
+  /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/u;
+
 /** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
 export function markdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
@@ -1055,7 +1059,7 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     }
     if (fence !== null) continue;
     const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
+    if (REPLY_DEFINITION.test(stripped)) {
       definitions.push(stripped.trim());
     }
   }
