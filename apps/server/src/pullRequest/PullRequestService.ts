@@ -120,6 +120,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import { unsentReviewParts } from "./pullRequestReviewRetry.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -703,6 +704,7 @@ function withRateLimitBackoff(
       ? {}
       : { mergeMessageRewrite: api.mergeMessageRewrite }),
     ...(api.readersMayComment === undefined ? {} : { readersMayComment: api.readersMayComment }),
+    ...(api.postsReviewInParts === undefined ? {} : { postsReviewInParts: api.postsReviewInParts }),
     ...(api.unavailableRequirement === undefined
       ? {}
       : { unavailableRequirement: api.unavailableRequirement }),
@@ -3117,6 +3119,39 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /** When each review that has not gone through was first sent, by pull request and head. */
+  const unfinishedReviews = new Map<string, number>();
+
+  const sendReview = Effect.fnUntraced(function* (
+    project: SupportedProject,
+    review: Parameters<PullRequestProviderApi["submitReview"]>[0],
+  ) {
+    const send = (rest: typeof review) =>
+      project.api.submitReview(rest).pipe(Effect.mapError(toPullRequestError("submitReview")));
+    if (project.api.postsReviewInParts !== true) return yield* send(review);
+    const key = [
+      credentialKey(project.host, project.credentialScope),
+      review.repository.toLowerCase(),
+      review.number,
+      review.expectedHeadSha,
+    ].join("\n");
+    const since = unfinishedReviews.get(key);
+    let rest = review;
+    if (since === undefined) {
+      unfinishedReviews.set(key, yield* Clock.currentTimeMillis);
+    } else {
+      const viewer = yield* viewerOf(project);
+      if (viewer !== null) {
+        const activity = yield* project.api
+          .getChangeRequestActivity(review, "conversation")
+          .pipe(Effect.mapError(toPullRequestError("submitReview")));
+        rest = unsentReviewParts(review, activity, viewer, since);
+      }
+    }
+    yield* send(rest);
+    unfinishedReviews.delete(key);
+  });
+
   const submitReview: PullRequestService["Service"]["submitReview"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project): Effect.Effect<void, PullRequestError> => {
@@ -3152,18 +3187,16 @@ const make = Effect.gen(function* () {
             }
             return pinnedHead(project, input, "submitReview", viewer.headSha).pipe(
               Effect.flatMap((expectedHeadSha) =>
-                project.api
-                  .submitReview({
-                    cwd: project.project.workspaceRoot,
-                    repository: project.repository,
-                    host: project.host,
-                    number: input.number,
-                    verdict: input.verdict,
-                    body: input.body,
-                    comments: input.comments,
-                    ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
-                  })
-                  .pipe(Effect.mapError(toPullRequestError("submitReview"))),
+                sendReview(project, {
+                  cwd: project.project.workspaceRoot,
+                  repository: project.repository,
+                  host: project.host,
+                  number: input.number,
+                  verdict: input.verdict,
+                  body: input.body,
+                  comments: input.comments,
+                  ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
+                }),
               ),
             );
           }),

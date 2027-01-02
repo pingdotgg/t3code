@@ -251,6 +251,7 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("bitbucket"),
+    postsReviewInParts: true,
     capabilities: CAPABILITIES,
     servesHost,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,

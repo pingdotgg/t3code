@@ -420,6 +420,8 @@ export interface PullRequestProviderApi {
    * permission read. It must still refuse a number that is not a change request.
    */
   readonly readersMayComment?: true;
+  /** `submitReview` takes several requests, so one that fails may leave its first comments posted. */
+  readonly postsReviewInParts?: true;
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
   readonly repositoryKey?: (input: { readonly canonicalKey: string }) => string;

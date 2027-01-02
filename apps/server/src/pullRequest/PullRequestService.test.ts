@@ -1176,6 +1176,124 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
+it.effect("sending a failed review again posts only the parts the host does not have", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-09-03T00:00:00Z"));
+    const older = "2026-09-01T00:00:00Z";
+    const at = "2026-09-03T00:00:00Z";
+    const me = { login: "bilal", name: "bilal", avatarUrl: null };
+    const line = (newLine: number, body: string) => ({
+      path: "src/a.ts",
+      position: { kind: "added" as const, newLine },
+      body,
+    });
+    const thread = (posted: ReturnType<typeof line>, createdAt: string, author = me) => ({
+      id: `${posted.body}-${createdAt}-${author.login}`,
+      path: posted.path,
+      line: posted.position.newLine,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [{ id: posted.body, author, body: posted.body, createdAt, url: null }],
+    });
+    const summaryNote = (createdAt: string) => ({
+      id: createdAt,
+      kind: "issue-comment" as const,
+      author: me,
+      body: "Summary",
+      createdAt,
+      url: null,
+      path: null,
+      reviewState: null,
+    });
+    const three = line(3, "three");
+    // Neither an older comment nor someone else's stands in for one of this review.
+    let threads = [
+      thread(three, older),
+      thread(three, at, { ...me, login: "someone", name: "someone" }),
+    ];
+    const notes = [summaryNote(older)];
+    let refusals = ["three", "approval"];
+    let reads = 0;
+    const posts: Array<string> = [];
+    const refuse = (what: string) => {
+      if (refusals[0] !== what) return Effect.void;
+      refusals = refusals.slice(1);
+      return Effect.fail(
+        new PullRequestProviderError({
+          provider: SourceControlProviderKind.make("gitlab"),
+          operation: "submitReview",
+          reason: "failed",
+          detail: `${what} refused`,
+        }),
+      );
+    };
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          postsReviewInParts: true,
+          getChangeRequestActivity: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return {
+                comments: notes,
+                commentCount: notes.length,
+                commentsTruncated: false,
+                reviewThreads: threads,
+                commits: [],
+              };
+            }),
+          submitReview: (input) =>
+            Effect.gen(function* () {
+              for (const comment of input.comments) {
+                yield* refuse(comment.body);
+                posts.push(comment.body);
+                if (comment.position.kind === "added") {
+                  threads.push(thread(line(comment.position.newLine, comment.body), at));
+                }
+              }
+              if (input.body !== "") {
+                posts.push(input.body);
+                notes.push(summaryNote(at));
+              }
+              yield* refuse("approval");
+            }),
+        }),
+      ],
+    });
+    const review = {
+      projectId: "p1" as ProjectId,
+      repository: "acme/web",
+      number: 1,
+      verdict: "approve" as const,
+      body: "Summary",
+      comments: [line(1, "one"), line(2, "two"), three],
+    };
+    yield* Effect.flip(service.submitReview(review));
+    assert.deepStrictEqual(posts, ["one", "two"]);
+    assert.strictEqual(reads, 0);
+    // A comment deleted on the host since then is posted again.
+    threads = threads.filter((entry) => entry.comments[0]?.body !== "two");
+    yield* Effect.flip(service.submitReview(review));
+    assert.deepStrictEqual(posts, ["one", "two", "two", "three", "Summary"]);
+    yield* service.submitReview(review);
+    assert.deepStrictEqual(posts, ["one", "two", "two", "three", "Summary"]);
+    // Once sent, the same text is a new review.
+    yield* service.submitReview({ ...review, comments: [] });
+    assert.deepStrictEqual(posts.slice(5), ["Summary"]);
+    assert.strictEqual(reads, 2);
+  }),
+);
+
 it.effect.each([
   { source: "the permission read", withPermissions: true },
   { source: "a read of the change request", withPermissions: false },

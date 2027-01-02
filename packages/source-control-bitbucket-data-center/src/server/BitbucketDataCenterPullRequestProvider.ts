@@ -765,6 +765,7 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: definition.kind,
+    postsReviewInParts: true,
     capabilities: CAPABILITIES,
     unavailableRequirement: { missing: BitbucketDataCenterApi.NOT_CONFIGURED },
 

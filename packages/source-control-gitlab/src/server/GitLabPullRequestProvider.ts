@@ -379,6 +379,7 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("gitlab"),
+    postsReviewInParts: true,
     capabilities: CAPABILITIES,
     mergeMessageRewrite: removeAgentCredits,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
