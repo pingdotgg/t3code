@@ -178,6 +178,8 @@ const extensionTargets = (): Plugin => ({
 });
 
 const STORE_DIRECTORY = "dist-store";
+const STORE_DROPS_UNUSED =
+  /\/PageEngineDom\.ts$|\/packages\/(?:client-runtime|contracts|shared)\/src\//;
 const DYNAMIC_CODE = /\beval\b|\bnew Function\b|\bAsyncFunction\b|\bimportScripts\b/;
 
 /** The Chrome Web Store's package: Chromium only, readable, and with no code made from text. */
@@ -221,9 +223,10 @@ export default defineConfig(({ mode }) => ({
     target: ["chrome125", "firefox128", "safari16.4"],
     modulePreload: false,
     rollupOptions: {
-      // Nothing uses this engine in the store build, so its module goes too.
+      // The store build leaves out the page engine it never picks, and the shared modules it only
+      // reaches through another's imports: less to review, and fewer releases that differ.
       treeshake: {
-        moduleSideEffects: (id) => !(mode === "store" && id.endsWith("/PageEngineDom.ts")),
+        moduleSideEffects: (id) => mode !== "store" || !STORE_DROPS_UNUSED.test(id),
       },
       input: { background: "src/background.ts", popup: "src/popup.ts" },
       output: {

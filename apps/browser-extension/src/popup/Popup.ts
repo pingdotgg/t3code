@@ -21,6 +21,7 @@ import {
   type PopupRequestError,
   PopupSnapshot,
 } from "../shared/PopupRpc.ts";
+import { CONSENT_TEXT } from "./consentText.ts";
 import * as PopupClient from "./PopupClient.ts";
 import { Button, Icon, IconButton, TextInput, Toggle } from "./ui.ts";
 
@@ -563,29 +564,14 @@ const consentView = (h: Html.H<PopupMessage>, busy: boolean) =>
       .class("welcome")
       .children(
         logoView(h),
-        h.h1.class("welcome-title").children("Let T3 Code agents use this browser?"),
-        h.p
-          .class("welcome-body")
-          .children("They get tabs of their own here, where you are already signed in."),
+        h.h1.class("welcome-title").children(CONSENT_TEXT.title),
+        h.p.class("welcome-body").children(CONSENT_TEXT.intro),
       ),
     h.ul
       .class("consent-points")
       .children(
-        h.li.children(
-          h.strong.children("In their tabs, agents see what you would. "),
-          "That includes personal and account information. They can also click, type and run scripts there.",
-        ),
-        h.li.children(
-          h.strong.children("What they see goes to the T3 Code you pair, "),
-          "and from there to the AI provider it uses. The extension sends nothing to T3 Tools.",
-        ),
-        h.li.children(
-          h.strong.children("Your other tabs stay private. "),
-          "The extension looks at pages you open only to spot T3 Code, and that check stays in this browser.",
-        ),
-        h.li.children(
-          h.strong.children("You stay in control. "),
-          "Take back a tab or remove T3 Code here at any time.",
+        CONSENT_TEXT.points.map(([lead, rest]) =>
+          h.li.children(h.strong.children(lead), ` ${rest}`),
         ),
       ),
     Button(h, {
@@ -593,13 +579,13 @@ const consentView = (h: Html.H<PopupMessage>, busy: boolean) =>
       wide: true,
       disabled: busy,
       onPress: Msg.PressedAgree(),
-    }).children("Agree and continue"),
+    }).children(CONSENT_TEXT.agree),
     h.p
       .class("consent-note")
       .children(
-        "Nothing happens until you agree. ",
+        `${CONSENT_TEXT.note} `,
         h.a
-          .attr("href", "https://t3.codes/privacy-policy")
+          .attr("href", CONSENT_TEXT.policy)
           .attr("target", "_blank")
           .attr("rel", "noreferrer")
           .children("Privacy policy"),

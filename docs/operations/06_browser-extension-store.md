@@ -13,9 +13,29 @@ This writes `apps/browser-extension/dist-store.zip`. Build it from a stable rele
 The package differs from the `dist` build that T3 Code hands out:
 
 - It leaves out the page engine for Firefox and Safari, which runs an agent's script with `eval`. The store allows code that is not in the package only [through the `debugger` and `userScripts` APIs](https://developer.chrome.com/docs/webstore/program-policies/mv3-requirements). The build fails if any bundled file could run text as code another way.
-- It is not minified, so reviewers can read it.
+- It leaves out shared modules the extension never uses, and is not minified, so reviewers have less to read and can read it.
 - It asks the user to agree, in a page that opens after the install, before it looks at a page or pairs. The store requires the extension itself to say what it handles and to get agreement [before it handles any](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). If what it handles changes, change that text and ask again.
 - It does not ask for `activeTab`, which access to all sites already covers.
+
+CI builds it with the desktop app. Each stable release carries it as `T3-Code-chrome-web-store-<version>.zip`.
+
+## Decide whether to submit
+
+Shared T3 Code changes in nearly every release, often without changing the extension. Compare the package with the one of the version the store has, both from their GitHub releases:
+
+```sh
+node scripts/compare-extension-packages.ts <live.zip> <next.zip>
+```
+
+It ignores comments and version numbers, and answers:
+
+- `same`: nothing to submit.
+- `submit`: the code changed.
+- `ask`: the manifest or the text users agree to changed. Check the privacy policy and the store's privacy form first. Chrome can turn the extension off until each user accepts a new permission.
+
+Submit only while no version is in review: a later release carries the same changes, and replacing one in review starts the wait again.
+
+Submitting is by hand for now. The store's API cannot create the listing, so automating the rest waits for the first approved version.
 
 ## Before the first submission
 

@@ -320,6 +320,11 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
         run: vp run build:desktop
 
+      # Fails when the package could run text as code, which the store refuses.
+      - name: Build the Chrome Web Store package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: vp run --filter @t3tools/browser-extension build:store
+
       # Chromium for the built web client's boot check, from the cache Test Web shares.
       - name: Resolve Playwright version
         id: playwright_version
