@@ -204,8 +204,8 @@ async function run() {
       directory,
     });
     NodeFS.writeFileSync(NodePath.join(directory, "errors.json"), JSON.stringify(result.errors));
-    print(directory, plan, result.runs, result.discarded, result.errors);
     for (const note of result.notes) log(note);
+    print(directory, plan, result.runs, result.discarded, result.errors);
   } finally {
     await machines?.stop();
   }

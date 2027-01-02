@@ -160,14 +160,17 @@ function addRecorder(root: string, bundle: string) {
   );
 }
 
-/** This worktree's public settings as one file. A later line wins, as `.env.local` does. */
-function envText(): string {
+/**
+ * This worktree's public settings as one file. A later line wins, as `.env.local` does. Read once, so an
+ * edit during a build cannot give the two commits different settings.
+ */
+const SETTINGS = ((): string => {
   const [own, local] = [".env", ".env.local"].map((name) => NodePath.join(REPO, name));
   const base = NodeFS.existsSync(own!) ? own! : NodePath.join(REPO, ".env.example");
   return [base, ...(NodeFS.existsSync(local!) ? [local!] : [])]
     .map((file) => NodeFS.readFileSync(file, "utf8"))
     .join("\n");
-}
+})();
 
 const BUILD_ENV = {
   APP_VARIANT: "development",
@@ -194,7 +197,7 @@ const buildEnv = (): NodeJS.ProcessEnv => {
     ),
   };
 };
-const settingsHash = () => hash(JSON.stringify(BUILD_ENV), envText());
+const settingsHash = () => hash(JSON.stringify(BUILD_ENV), SETTINGS);
 
 export function androidSdk(): string | null {
   const home = NodeOS.homedir();
@@ -543,7 +546,7 @@ export async function build(arms: ReadonlyArray<Arm>, options: ShellOptions): Pr
     const sides = [];
     for (const arm of arms) {
       const root = await checkout(arm.commit);
-      NodeFS.writeFileSync(NodePath.join(root, ".env"), envText());
+      NodeFS.writeFileSync(NodePath.join(root, ".env"), SETTINGS);
       const bundle = await buildBundle(arm, platform, root);
       // The fingerprint and the native build read the checkout with its recorder import in it.
       addRecorder(root, bundle.id);
