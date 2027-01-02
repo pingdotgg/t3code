@@ -166,6 +166,21 @@ describe("fixed-time scheduled tasks", () => {
       updated.schedule,
     );
   });
+
+  it("follows an interval window saved elsewhere while another schedule type is selected", () => {
+    const base = taskToDraft(legacyTask);
+    const updated: ScheduledTask = {
+      ...legacyTask,
+      schedule: {
+        type: "interval",
+        everyMs: 60_000,
+        window: { start: "09:00", end: "17:00", weekdays: [1, 5] },
+      },
+    };
+    const { draft } = rebaseTaskDraft({ base, draft: { ...base, scheduleMode: "fixed" } }, updated);
+    expect(draft.scheduleMode).toBe("fixed");
+    expect(scheduleFromDraft({ ...draft, scheduleMode: "interval" })).toEqual(updated.schedule);
+  });
 });
 
 it("merges days changed elsewhere into an open form unless its days were edited", () => {

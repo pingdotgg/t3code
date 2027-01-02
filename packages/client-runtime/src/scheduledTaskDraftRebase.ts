@@ -113,12 +113,16 @@ export function rebaseScheduledTaskFields<T extends { readonly projectId: unknow
 function belongsToScheduleType(key: PropertyKey, type: unknown) {
   switch (key) {
     case "timeOfDay":
-    case "weekdays":
       return type === "fixed" || type === "fixed_time";
+    case "weekdays":
+      return type === "fixed" || type === "fixed_time" || type === "interval";
     case "runAt":
     case "savedRunAt":
       return type === "once";
     case "intervalMinutes":
+    case "intervalWindowEnabled":
+    case "intervalWindowStart":
+    case "intervalWindowEnd":
       return type === "interval";
     default:
       return type === "webhook";
