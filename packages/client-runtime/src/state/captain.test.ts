@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { groupCaptainThreads, prepareCaptainAvatar } from "./captain.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
@@ -60,15 +60,32 @@ describe("a captain's threads by group", () => {
   });
 });
 
+it("checks the owning machine before opening an avatar picker and after a reconnect", async () => {
+  const ref = { environmentId, threadId: ThreadId.make("captain") };
+  const supported = new Set([EnvironmentId.make("there")]);
+  const canEdit = (id: EnvironmentId) => supported.has(id);
+  const pick = vi.fn(async () => "image");
+  expect(await prepareCaptainAvatar(ref, pick, canEdit)).toBeUndefined();
+  expect(pick).not.toHaveBeenCalled();
+  expect(await prepareCaptainAvatar(ref, null, canEdit)).toBeUndefined();
+  supported.add(environmentId);
+  const pending = prepareCaptainAvatar(ref, pick, canEdit);
+  expect(pick).toHaveBeenCalledOnce();
+  supported.delete(environmentId);
+  expect(await pending).toBeUndefined();
+});
+
 it("discards a slow avatar replacement after a newer edit on the same captain", async () => {
   const ref = { environmentId, threadId: ThreadId.make("captain") };
   const slow = Promise.withResolvers<string>();
-  const first = prepareCaptainAvatar(ref, () => slow.promise);
+  const canEdit = () => true;
+  const first = prepareCaptainAvatar(ref, () => slow.promise, canEdit);
   const other = prepareCaptainAvatar(
     { ...ref, environmentId: EnvironmentId.make("there") },
     () => slow.promise,
+    canEdit,
   );
-  expect(await prepareCaptainAvatar(ref, null)).toBeNull();
+  expect(await prepareCaptainAvatar(ref, null, canEdit)).toBeNull();
   slow.resolve("image");
   expect(await first).toBeUndefined();
   expect(await other).toBe("image");

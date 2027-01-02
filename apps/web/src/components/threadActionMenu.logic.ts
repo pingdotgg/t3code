@@ -151,6 +151,7 @@ export interface ThreadActionMenuState {
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
+    readonly captainAvatars?: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
@@ -248,7 +249,10 @@ export function buildCaptainMoveItems(
 
 /** A captain's tools come with its session, so the role changes only between turns. */
 function captainMenuItems(
-  state: Pick<ThreadActionMenuState, "captain" | "captains" | "canLeaveCaptain" | "isRunning">,
+  state: Pick<
+    SidebarThreadMenuState,
+    "captain" | "captains" | "canLeaveCaptain" | "isRunning" | "supports"
+  >,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
@@ -262,11 +266,13 @@ function captainMenuItems(
           },
         ]
       : []),
-    ...captainAvatarMenu(state.captain, resolve).map(({ id, title }) => ({
-      id,
-      label: title,
-      icon: "image",
-    })),
+    ...captainAvatarMenu(state.captain, state.supports.captainAvatars, resolve).map(
+      ({ id, title }) => ({
+        id,
+        label: title,
+        icon: "image",
+      }),
+    ),
     ...(state.captain === undefined
       ? []
       : [

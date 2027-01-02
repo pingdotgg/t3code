@@ -189,6 +189,7 @@ import {
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
+  readEnvironmentSupportsCaptainAvatars,
 } from "../state/entities";
 import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
@@ -3733,6 +3734,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
                 supports: {
+                  captainAvatars: readEnvironmentSupportsCaptainAvatars(threadRef.environmentId),
                   settlement: configLoaded,
                   snooze: configLoaded,
                   pinning: configLoaded,

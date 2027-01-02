@@ -116,6 +116,7 @@ import {
 } from "./threadGroupActions.ts";
 import {
   captainAvatarMenu,
+  supportsCaptainAvatars,
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -1735,6 +1736,7 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
       captain: captainMenuState(thread, config?.settings.captainsEnabled === true),
+      canEditCaptainAvatar: canOperate && supportsCaptainAvatars(config),
       captainMove:
         canOperate && config?.settings.captainsEnabled === true
           ? captainMoveMenu(
@@ -2237,6 +2239,7 @@ function threadRowMenu(input: {
   readonly canGroupThreads: boolean;
   /** True offers ending the role, false offers taking it. */
   readonly captain: boolean | undefined;
+  readonly canEditCaptainAvatar: boolean;
   readonly captainMove: ReturnType<typeof captainMoveMenu>;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
@@ -2352,7 +2355,7 @@ function threadRowMenu(input: {
             image: "square.stack.3d.up",
           },
         ]),
-    ...captainAvatarMenu(context.canOperate ? thread.captain : null, m).map((item) => ({
+    ...captainAvatarMenu(thread.captain, input.canEditCaptainAvatar, m).map((item) => ({
       ...item,
       image: item.id === "clear-captain-avatar" ? "trash" : "photo",
     })),

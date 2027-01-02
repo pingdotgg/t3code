@@ -8,7 +8,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ThreadCaptain,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { CAPTAIN_ROLE_ITEM_PREFIX, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
@@ -54,15 +54,21 @@ export const captainMenuState = (
       ? false
       : undefined;
 
-/** A later edit from either menu supersedes an unfinished decode. Undefined skips the write. */
+export const supportsCaptainAvatars = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+) => config?.environment.capabilities.captainAvatars === true;
+
+/** The host or permissions can change while the picker is open. A later edit also wins. */
 export async function prepareCaptainAvatar(
   ref: ScopedThreadRef,
   read: (() => Promise<string | null | undefined>) | null,
+  canEdit: (environmentId: EnvironmentId) => boolean,
 ) {
+  if (!canEdit(ref.environmentId)) return undefined;
   const edit = ThreadUndo.begin("captain-avatar", threadKey(ref));
   try {
     const avatar = read ? await read() : null;
-    return edit.isCurrent() ? avatar : undefined;
+    return edit.isCurrent() && canEdit(ref.environmentId) ? avatar : undefined;
   } catch (cause) {
     if (edit.isCurrent()) throw cause;
     return undefined;
@@ -71,8 +77,12 @@ export async function prepareCaptainAvatar(
   }
 }
 
-export function captainAvatarMenu(captain: ThreadCaptain | null | undefined, resolve: M) {
-  if (!captain) return [];
+export function captainAvatarMenu(
+  captain: ThreadCaptain | null | undefined,
+  supported: boolean | undefined,
+  resolve: M,
+) {
+  if (!captain || supported !== true) return [];
   const change = {
     id: "set-captain-avatar" as const,
     title: captain.avatarAttachmentId

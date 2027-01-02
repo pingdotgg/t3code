@@ -3,6 +3,7 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
+import { supportsCaptainAvatars } from "@t3tools/client-runtime/state/captain";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -646,6 +647,12 @@ export function readEnvironmentCaptainsEnabled(environmentId: EnvironmentId): bo
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings
       .captainsEnabled === true
+  );
+}
+
+export function readEnvironmentSupportsCaptainAvatars(environmentId: EnvironmentId): boolean {
+  return supportsCaptainAvatars(
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId),
   );
 }
 

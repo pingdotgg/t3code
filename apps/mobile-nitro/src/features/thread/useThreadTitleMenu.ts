@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { captainAvatarMenu } from "@t3tools/client-runtime/state/captain";
+import { captainAvatarMenu, supportsCaptainAvatars } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -58,7 +58,7 @@ export function useThreadTitleMenu(
     ...(menu.snooze ? [snooze] : []),
     primary,
     ...(menu.settleSnoozed ? [settle] : []),
-    ...captainAvatarMenu(canOperate ? thread.captain : null, m),
+    ...captainAvatarMenu(thread.captain, canOperate && supportsCaptainAvatars(config), m),
   ];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),

@@ -1,5 +1,6 @@
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -28,7 +29,13 @@ const state = vi.hoisted(() => ({
   requests: [] as {
     action: string;
     environmentId: string;
-    input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
+    input: {
+      threadId: string;
+      orderKey?: string;
+      snoozedUntil?: string;
+      reason?: string;
+      restoreUnsettledAt?: string | null;
+    };
   }[],
   dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
   alerts: [] as {
@@ -86,10 +93,6 @@ vi.mock("../../state/preferences", () => ({ readMobilePreferences: () => ({}) })
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
-vi.mock("../../state/preferences", async () => {
-  const { Atom, AsyncResult } = await import("effect/reactivity");
-  return { mobilePreferencesAtom: Atom.make(AsyncResult.success({ captainsShelfEnabled: false })) };
-});
 vi.mock("../../state/startup-shells", () => ({
   startupListSettingsAtom: "startup-list-settings",
 }));
@@ -382,6 +385,60 @@ describe("pinned thread operation permissions", () => {
 });
 
 describe("thread reorder connection availability", () => {
+  it.each(["leader", "sibling"])(
+    "saves the new group order when the %s has a queued reply while settled",
+    async (queued) => {
+      const now = "2026-09-04T00:00:00.000Z";
+      vi.setSystemTime(new Date(now));
+      const group = { id: "g", name: "Group" };
+      const leader = makeThread({
+        id: ThreadId.make("leader"),
+        group,
+        createdAt: "2026-09-01T00:00:00.000Z",
+        settledOverride: queued === "leader" ? "settled" : null,
+      });
+      const sibling = makeThread({
+        id: ThreadId.make("sibling"),
+        environmentId: otherEnvironmentId,
+        group,
+        createdAt: "2026-09-02T00:00:00.000Z",
+        settledOverride: queued === "sibling" ? "settled" : null,
+      });
+      state.shells = [
+        leader,
+        sibling,
+        makeThread({ id: ThreadId.make("unrelated"), settledOverride: "settled" }),
+      ];
+      const queuedRow = queued === "leader" ? leader : sibling;
+      state.queuedThreadKeys.add(`${queuedRow.environmentId}:${queuedRow.id}`);
+      state.queuedThreadKeys.add(`${primaryEnvironmentId}:unrelated`);
+      // The sibling receives the key. A read-only sibling must prevent even the leader's reopen.
+      expect(await useThreadListActions().moveThread(leader, "down")).toBe(false);
+      expect(state.requests).toEqual([]);
+      state.scopes.get(otherEnvironmentId)!.add(AuthOrchestrationOperateScope);
+      expect(await useThreadListActions().moveThread(leader, "down")).toBe(true);
+      expect(state.requests.map(({ action, input }) => [action, input.threadId])).toEqual([
+        ["unsettle", queued],
+        ["reorderActive", "sibling"],
+      ]);
+      const restored = state.requests[0]!.input.restoreUnsettledAt;
+      const saved = [leader, sibling].map((row) => ({
+        ...row,
+        ...(row.id === queued
+          ? {
+              settledOverride: "active" as const,
+              unsettledAt: restored === undefined ? now : restored,
+            }
+          : {}),
+        ...(row.id === "sibling"
+          ? { activeOrderKey: state.requests[1]!.input.orderKey!, activeOrderAt: now }
+          : {}),
+      }));
+      const ordered = getThreadListOrderedSection({ threads: saved, now, section: "active" });
+      expect(ordered.map((row) => row.id)).toEqual(["sibling", "leader"]);
+    },
+  );
+
   it("reopens a settled thread listed in Active by its queued reply before moving it", async () => {
     const moved = makeThread({ settledOverride: "settled", createdAt: "2026-09-01T00:00:00.000Z" });
     state.queuedThreadKeys.add(`${primaryEnvironmentId}:${moved.id}`);

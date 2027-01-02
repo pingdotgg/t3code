@@ -847,12 +847,20 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     ),
   })(threadKey(thread), direction);
   if (assignments === null) return false;
-  const { lifecycle, crossSection } = threadReorderLifecycle(thread, section, nowIso, ordered);
   const shellByKey = new Map(shells.map((shell) => [threadKey(shell), shell]));
+  const targets = [];
   for (const assignment of assignments) {
     const target = shellByKey.get(assignment.id);
-    if (target !== undefined && !checkPermission(target, title)) return false;
+    if (!target || !checkPermission(target, title)) return false;
+    targets.push(target);
   }
+  const { lifecycle, crossSection, reopen } = threadReorderLifecycle(
+    thread,
+    section,
+    nowIso,
+    ordered,
+    targets,
+  );
   impactHaptic();
   appAtomRegistry.set(threadDropBusyAtom, true);
   const pending = crossSection
@@ -890,7 +898,9 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
         }
       } else {
         if (lifecycle.unpin && !(await unpinNow(thread))) return false;
-        if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
+        for (const { target, ...options } of reopen) {
+          if (!(await executeAction("unsettle", liveThread(target), options))) return false;
+        }
         if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
       }
     }

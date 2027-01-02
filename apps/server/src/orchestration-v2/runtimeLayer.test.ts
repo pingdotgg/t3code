@@ -69,6 +69,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -826,41 +827,61 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       const read = () =>
         orchestrator.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.captain));
       const original = (yield* read())!.avatarAttachmentId!;
-      const exists = (id: string) => fs.exists(path.join(attachmentsDir, id + ".png"));
-      assert.isTrue(yield* exists(original));
-      assert.instanceOf(
-        yield* set("wrong-type", image.replace("png", "jpeg")).pipe(Effect.flip),
-        Orchestrator.OrchestratorDispatchError,
-      );
-      assert.instanceOf(
-        yield* set("truncated", image.slice(0, "data:image/png;base64,".length + 32)).pipe(
-          Effect.flip,
-        ),
-        Orchestrator.OrchestratorDispatchError,
-      );
+      const exists = (id: string, extension: string) =>
+        fs.exists(path.join(attachmentsDir, id + extension));
+      assert.isTrue(yield* exists(original, ".png"));
       const bytes = Buffer.from(image.split(",")[1]!, "base64");
       // Keep the valid IHDR and IEND chunks, including their checksums, but strip the pixel data.
       const empty = Buffer.concat([bytes.subarray(0, 33), bytes.subarray(-12)]);
       const corrupt = Buffer.from(bytes);
       corrupt[43] = corrupt[43]! ^ 1;
-      for (const [key, invalid] of [
-        ["empty", empty],
-        ["corrupt", corrupt],
+      const frame = Buffer.from("ffd8ffc0000b080001000101011100ffd9", "hex");
+      // A complete VP8X canvas header with no image or frame chunk.
+      const canvas = Buffer.from(
+        "524946461600000057454250565038580a00000000000000000000000000",
+        "hex",
+      );
+      for (const [key, format, invalid] of [
+        ["wrong-type", "jpeg", bytes],
+        ["truncated", "png", bytes.subarray(0, 24)],
+        ["empty", "png", empty],
+        ["corrupt", "png", corrupt],
+        ["no-scan", "jpeg", frame],
+        ["no-frame", "webp", canvas],
       ] as const) {
         assert.instanceOf(
-          yield* set(key, "data:image/png;base64," + invalid.toString("base64")).pipe(Effect.flip),
+          yield* set(key, `data:image/${format};base64,${invalid.toString("base64")}`).pipe(
+            Effect.flip,
+          ),
           Orchestrator.OrchestratorDispatchError,
         );
       }
-      const frame = Buffer.from("ffd8ffc0000b080001000101011100ffd9", "hex");
-      assert.instanceOf(
-        yield* set("no-scan", "data:image/jpeg;base64," + frame.toString("base64")).pipe(
-          Effect.flip,
-        ),
-        Orchestrator.OrchestratorDispatchError,
-      );
       assert.isTrue((yield* set("first", image)).replayed);
       assert.deepEqual(yield* read(), { ...captain, avatarAttachmentId: original });
+      const interrupted = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method: "write",
+      });
+      const beforeWrite = yield* fs.readDirectory(attachmentsDir);
+      const open = fs.open;
+      const openSpy = vi.spyOn(fs, "open").mockImplementationOnce((file, options) =>
+        open(file, options).pipe(
+          Effect.map((handle) => {
+            const write = handle.writeAll.bind(handle);
+            vi.spyOn(handle, "writeAll").mockImplementationOnce((data) =>
+              write(data.subarray(0, 4)).pipe(Effect.andThen(Effect.fail(interrupted))),
+            );
+            return handle;
+          }),
+        ),
+      );
+      try {
+        yield* set("partial", image).pipe(Effect.flip);
+        assert.sameMembers(yield* fs.readDirectory(attachmentsDir), beforeWrite);
+      } finally {
+        openSpy.mockRestore();
+      }
       const writeError = new EventSink.EventSinkWriteError({ eventCount: 1 });
       const commit = sink.commitCommand;
       const spy = vi.spyOn(sink, "commitCommand");
@@ -872,14 +893,15 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         spy.mockImplementationOnce((input) =>
           commit(input).pipe(Effect.andThen(Effect.fail(writeError))),
         );
-        yield* set("replace", image).pipe(Effect.flip);
+        const webp = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+        yield* set("replace", webp).pipe(Effect.flip);
       } finally {
         spy.mockRestore();
       }
       yield* worker.drain();
       const replacement = (yield* read())!.avatarAttachmentId!;
-      assert.isFalse(yield* exists(original));
-      assert.isTrue(yield* exists(replacement));
+      assert.isFalse(yield* exists(original, ".png"));
+      assert.isTrue(yield* exists(replacement, ".webp"));
       yield* orchestrator.dispatch({
         type: "thread.stop",
         threadId,
@@ -891,7 +913,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       });
       yield* set("clear", null);
       yield* worker.drain();
-      assert.isFalse(yield* exists(replacement));
+      assert.isFalse(yield* exists(replacement, ".webp"));
       assert.deepEqual(yield* read(), { promotedAt: captain.promotedAt });
     }).pipe(Effect.provide(NodeServices.layer)),
   );

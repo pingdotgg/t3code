@@ -602,20 +602,37 @@ export function threadDropLifecycle(
   };
 }
 
-/** A queued reply can put a still-settled thread in Active. Reopening changes its order anchor. */
+/** A group move can assign a key to a sibling instead of the dragged thread. */
 export function threadReorderLifecycle(
   thread: EnvironmentThreadShell,
   section: "pinned" | "active",
   now: string,
   ordered: readonly EnvironmentThreadShell[],
+  targets: readonly EnvironmentThreadShell[],
 ) {
   const lifecycle = threadDropLifecycle(thread, section, now);
-  const crossSection =
-    lifecycle.unpin ||
-    lifecycle.unsettle ||
-    lifecycle.unsnooze ||
-    !ordered.some((row) => row.id === thread.id && row.environmentId === thread.environmentId);
-  return { lifecycle, crossSection };
+  const listed = ordered.some(
+    (row) => row.id === thread.id && row.environmentId === thread.environmentId,
+  );
+  const reopen: { target: EnvironmentThreadShell; restoreUnsettledAt?: string | null }[] = [];
+  // Queued replies already list settled rows in Active. Preserve the timestamps we planned
+  // against, or reopening a group leader can move it back ahead of the sibling we just placed.
+  if (lifecycle.unsettle) {
+    reopen.push(
+      listed
+        ? { target: thread, restoreUnsettledAt: thread.unsettledAt ?? null }
+        : { target: thread },
+    );
+  }
+  if (section === "active") {
+    for (const target of targets) {
+      if (target.settledOverride === "settled" && rowId(target) !== rowId(thread)) {
+        reopen.push({ target, restoreUnsettledAt: target.unsettledAt ?? null });
+      }
+    }
+  }
+  const crossSection = lifecycle.unpin || reopen.length > 0 || lifecycle.unsnooze || !listed;
+  return { lifecycle, crossSection, reopen };
 }
 
 export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";

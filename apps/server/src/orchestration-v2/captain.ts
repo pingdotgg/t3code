@@ -43,6 +43,31 @@ import { delegatedTaskAwaitsWork } from "./RestartBackgroundNote.ts";
 import { isSlashCommandMessage, quoteStoredText } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 
+// VP8X describes only the canvas. Pixel data lives in a VP8/VP8L chunk, inside ANMF for animation.
+function hasWebpImage(bytes: Buffer, start = 12, end = bytes.length): boolean {
+  let found = false;
+  for (let offset = start; offset < end;) {
+    if (offset + 8 > end) return false;
+    const type = bytes.toString("latin1", offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    const data = offset + 8;
+    offset = data + size + (size & 1);
+    if (offset > end) return false;
+    if (type === "VP8 ") {
+      if (size <= 10 || bytes.readUIntBE(data + 3, 3) !== 0x9d012a) return false;
+      found = true;
+    } else if (type === "VP8L") {
+      if (size <= 5 || bytes[data] !== 0x2f) return false;
+      found = true;
+    } else if (type === "ANMF") {
+      // Only the outer container can hold frames. Skip the 16-byte frame header.
+      if (start !== 12 || size <= 16 || !hasWebpImage(bytes, data + 16, data + size)) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
 // A header alone has dimensions. Reject truncated replacements before retiring the previous file.
 function completeAvatar(mimeType: string, bytes: Buffer) {
   if (!matchesImageSignature(mimeType, bytes)) return false;
@@ -52,7 +77,7 @@ function completeAvatar(mimeType: string, bytes: Buffer) {
     case "image/jpeg":
       return bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
     case "image/webp":
-      return bytes.readUInt32LE(4) + 8 === bytes.length;
+      return bytes.readUInt32LE(4) + 8 === bytes.length && hasWebpImage(bytes);
     default:
       return false;
   }

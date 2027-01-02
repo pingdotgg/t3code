@@ -23237,10 +23237,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const upload = plan.avatarUpload;
     const committed = yield* upload
       ? Effect.acquireUseRelease(
-          fileSystem
-            .writeFile(upload.path, upload.bytes, { flag: "wx" })
-            .pipe(mapDispatchError(command)),
-          () => commit,
+          fileSystem.open(upload.path, { flag: "wx" }).pipe(mapDispatchError(command)),
+          (file) =>
+            file.writeAll(upload.bytes).pipe(mapDispatchError(command), Effect.andThen(commit)),
           (_, exit) => {
             const discard = fileSystem.remove(upload.path, { force: true }).pipe(Effect.ignore);
             if (Exit.isSuccess(exit)) return exit.value.committed ? Effect.void : discard;
@@ -23256,7 +23255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.ignore,
             );
           },
-        )
+        ).pipe(Effect.scoped)
       : commit;
 
     if (committed.receipt.status === "rejected") {

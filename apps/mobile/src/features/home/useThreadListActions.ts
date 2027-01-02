@@ -14,7 +14,6 @@ import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
 import { useRef } from "react";
@@ -25,7 +24,6 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { startupListSettingsAtom } from "../../state/startup-shells";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
@@ -940,15 +938,13 @@ export function useThreadListActions(): {
       );
       return false;
     }
-    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    const preferences = readMobilePreferences();
     const nowIso = new Date().toISOString();
     const { ordered, captainCount } = getThreadListMoveOrder({
       threads: shells,
       section,
       captainsShelfEnabled:
-        AsyncResult.isSuccess(preferences) &&
-        preferences.value.captainsShelfEnabled === true &&
-        !preferences.value.boringSidebarEnabled,
+        preferences.captainsShelfEnabled === true && !preferences.boringSidebarEnabled,
       now: nowIso,
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
@@ -962,15 +958,23 @@ export function useThreadListActions(): {
       ),
     })(scopedThreadKey(thread.environmentId, thread.id), direction);
     if (assignments === null) return false;
-    const { lifecycle, crossSection } = threadReorderLifecycle(thread, section, nowIso, ordered);
     const shellByKey = new Map(
       shells.map((shell) => [scopedThreadKey(shell.environmentId, shell.id), shell]),
     );
+    const targets = [];
     for (const assignment of assignments) {
       const target = shellByKey.get(assignment.id);
-      if (target && !checkThreadOperationPermission(m, target, m(msg("Could not move thread"))))
+      if (!target || !checkThreadOperationPermission(m, target, m(msg("Could not move thread"))))
         return false;
+      targets.push(target);
     }
+    const { lifecycle, crossSection, reopen } = threadReorderLifecycle(
+      thread,
+      section,
+      nowIso,
+      ordered,
+      targets,
+    );
     selectionHaptic();
     appAtomRegistry.set(threadDropBusyAtom, true);
     const pending = crossSection
@@ -1005,7 +1009,9 @@ export function useThreadListActions(): {
           }
         } else {
           if (lifecycle.unpin && !(await unpinThread(thread))) return false;
-          if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
+          for (const { target, restoreUnsettledAt } of reopen) {
+            if (!(await unsettleThread(target, restoreUnsettledAt))) return false;
+          }
           if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
         }
       }

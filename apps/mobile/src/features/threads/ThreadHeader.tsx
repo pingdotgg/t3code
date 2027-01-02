@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { captainAvatarMenu } from "@t3tools/client-runtime/state/captain";
+import { captainAvatarMenu, supportsCaptainAvatars } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -143,7 +143,11 @@ export function ThreadHeader(props: {
         onPress: () => void triage.settleThread(thread),
       });
     }
-    for (const item of captainAvatarMenu(canOperate ? thread.captain : null, m)) {
+    for (const item of captainAvatarMenu(
+      thread.captain,
+      canOperate && supportsCaptainAvatars(serverConfig),
+      m,
+    )) {
       titleMenu.push({
         ...item,
         icon: item.id === "clear-captain-avatar" ? "trash" : "photo",

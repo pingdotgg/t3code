@@ -3,6 +3,7 @@ import {
   type CaptainGroupOffer,
   makeCaptain,
   prepareCaptainAvatar,
+  supportsCaptainAvatars,
   moveThreadsWithOneUndo,
 } from "@t3tools/client-runtime/state/captain";
 import {
@@ -50,13 +51,15 @@ type ThreadRef = Pick<EnvironmentThreadShell, "environmentId" | "id">;
 
 export async function changeCaptainAvatar(thread: ThreadRef, clear: boolean, m: M) {
   const { environmentId, id: threadId } = thread;
-  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
   const title = m(msg("Could not update captain avatar"));
   let avatar: string | null | undefined;
   try {
     avatar = await prepareCaptainAvatar(
       { environmentId, threadId },
       clear ? null : pickCaptainAvatar,
+      (id) =>
+        readEnvironmentScope(id, AuthOrchestrationOperateScope) &&
+        supportsCaptainAvatars(appAtomRegistry.get(environmentServerConfigsAtom).get(id)),
     );
   } catch {
     Dialog.alert(title, m(msg("Choose another image and try again.")));

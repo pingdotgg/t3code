@@ -1,4 +1,5 @@
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { supportsCaptainAvatars } from "@t3tools/client-runtime/state/captain";
 import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
@@ -21,6 +22,7 @@ export interface ThreadRowPermissions {
   readonly canGroupThreads: boolean;
   /** The machine has T3 Captains on, so its threads can become captains. */
   readonly captainsEnabled: boolean;
+  readonly canEditCaptainAvatar: boolean;
 }
 
 export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
@@ -30,6 +32,7 @@ export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
   canMoveThreads: false,
   canGroupThreads: false,
   captainsEnabled: false,
+  canEditCaptainAvatar: false,
 };
 
 function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions): boolean {
@@ -39,7 +42,8 @@ function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions
     left.canShareWithGuest === right.canShareWithGuest &&
     left.canMoveThreads === right.canMoveThreads &&
     left.canGroupThreads === right.canGroupThreads &&
-    left.captainsEnabled === right.captainsEnabled
+    left.captainsEnabled === right.captainsEnabled &&
+    left.canEditCaptainAvatar === right.canEditCaptainAvatar
   );
 }
 
@@ -85,6 +89,7 @@ export function createThreadRowPermissionsAtom(input: {
           get(input.moveThreadPermissionAtom(environmentId)) && offersLinkedEnvironments(config),
         canGroupThreads: canOperateThread && config?.settings.threadGroupsEnabled === true,
         captainsEnabled: config?.settings.captainsEnabled === true,
+        canEditCaptainAvatar: canOperateThread && supportsCaptainAvatars(config),
       };
     };
     const next = new Map<EnvironmentId, ThreadRowPermissions>();

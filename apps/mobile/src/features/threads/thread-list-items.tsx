@@ -1613,6 +1613,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** The thread's machine has Thread groups on and this connection may change its threads. */
   readonly canGroupThreads?: boolean;
   readonly captainsEnabled?: boolean;
+  readonly canEditCaptainAvatar?: boolean;
   /** The listed groups by name, for Add to group. */
   readonly threadGroups?: ReadonlyArray<ThreadGroup>;
   readonly reorderSupported?: boolean;
@@ -2097,7 +2098,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(linkedCaptain === null
         ? []
         : [{ id: "leave-captain", title: gt`Remove from captain`, image: "square.stack.3d.up" }]),
-      ...captainAvatarMenu(canOperateThread ? thread.captain : null, m).map((item) => ({
+      ...captainAvatarMenu(thread.captain, props.canEditCaptainAvatar, m).map((item) => ({
         ...item,
         image: item.id === "clear-captain-avatar" ? "trash" : "photo",
       })),
@@ -2113,7 +2114,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ],
     [
       canMarkUnread,
-      canOperateThread,
+      props.canEditCaptainAvatar,
       thread.captain,
       captain,
       captainMove,
