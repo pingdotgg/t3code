@@ -148,7 +148,12 @@ describe("DesktopSettings", () => {
           yield* fileSystem.readFileString(`${environment.desktopSettingsPath}.damaged`),
           malformed,
         );
-        assert.equal((yield* settings.load).mainWindowBounds?.width, 900);
+        assert.deepEqual((yield* settings.load).mainWindowBounds, {
+          x: 10,
+          y: 20,
+          width: 900,
+          height: 600,
+        });
       }),
     ),
   );

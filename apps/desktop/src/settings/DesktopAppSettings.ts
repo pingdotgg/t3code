@@ -431,7 +431,10 @@ function readSettings(
                   .copyFile(settingsPath, `${settingsPath}.damaged`)
                   .pipe(
                     Effect.andThen(
-                      Effect.logWarning("Desktop settings are damaged; kept a copy.", cause),
+                      Effect.logWarning(
+                        "Desktop settings are damaged; kept a copy and using defaults.",
+                        cause,
+                      ),
                     ),
                     Effect.annotateLogs({ settingsPath }),
                     Effect.as(defaultSettings),
