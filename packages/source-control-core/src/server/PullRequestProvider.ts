@@ -15,6 +15,8 @@ import type {
   PullRequestCapabilities,
   PullRequestChecksState,
   PullRequestCheck,
+  PullRequestComment,
+  PullRequestConversationThread,
   PullRequestChecks,
   PullRequestFileViewed,
   PullRequestInvolvement,
@@ -313,6 +315,11 @@ export interface ProviderChangeRequestActivity extends PullRequestActivity {
   readonly nextRemarks?: ProviderRemarkCursor;
 }
 
+export interface ProviderReviewRemarks {
+  readonly comments: ReadonlyArray<PullRequestComment>;
+  readonly threads: ReadonlyArray<PullRequestConversationThread>;
+}
+
 export interface ProviderDiffSlice {
   readonly patch: string;
   /** Content was omitted within this slice. */
@@ -420,8 +427,6 @@ export interface PullRequestProviderApi {
    * permission read. It must still refuse a number that is not a change request.
    */
   readonly readersMayComment?: true;
-  /** `submitReview` takes several requests, so one that fails may leave its first comments posted. */
-  readonly postsReviewInParts?: true;
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
   readonly repositoryKey?: (input: { readonly canonicalKey: string }) => string;
@@ -569,6 +574,15 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly number: number },
     mode?: "conversation" | ProviderRemarkCursor,
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
+
+  /**
+   * Present when `submitReview` takes several requests, so one that fails may leave its first
+   * comments posted. Reads what is there, and fails where `getChangeRequestActivity` may leave
+   * out a part it could not read.
+   */
+  readonly getReviewRemarks?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ProviderReviewRemarks, PullRequestProviderError>;
 
   readonly getChangeRequestArtifacts?: (
     input: ProviderArtifactsInput,

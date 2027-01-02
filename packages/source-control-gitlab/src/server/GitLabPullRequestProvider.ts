@@ -379,7 +379,6 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("gitlab"),
-    postsReviewInParts: true,
     capabilities: CAPABILITIES,
     mergeMessageRewrite: removeAgentCredits,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
@@ -636,6 +635,12 @@ export const make = Effect.gen(function* () {
             };
           },
         ),
+      ),
+
+    getReviewRemarks: (input) =>
+      Effect.all([cli.listNotes(input), cli.listDiscussions(input)], { concurrency: 2 }).pipe(
+        Effect.mapError(fail("getReviewRemarks")),
+        Effect.map(([{ comments }, { threads }]) => ({ comments, threads })),
       ),
 
     // Straight from the host, never the shared read: this is what a write is refused or let

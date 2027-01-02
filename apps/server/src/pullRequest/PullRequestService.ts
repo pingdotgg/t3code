@@ -704,7 +704,6 @@ function withRateLimitBackoff(
       ? {}
       : { mergeMessageRewrite: api.mergeMessageRewrite }),
     ...(api.readersMayComment === undefined ? {} : { readersMayComment: api.readersMayComment }),
-    ...(api.postsReviewInParts === undefined ? {} : { postsReviewInParts: api.postsReviewInParts }),
     ...(api.unavailableRequirement === undefined
       ? {}
       : { unavailableRequirement: api.unavailableRequirement }),
@@ -829,6 +828,9 @@ function withRateLimitBackoff(
       ? {}
       : { updateComment: interactive("updateComment", api.updateComment) }),
     submitReview: interactive("submitReview", api.submitReview),
+    ...(api.getReviewRemarks === undefined
+      ? {}
+      : { getReviewRemarks: interactive("getReviewRemarks", api.getReviewRemarks) }),
     listReviewerCandidates: interactive("listReviewerCandidates", api.listReviewerCandidates),
     setReviewerRequest: interactive("setReviewerRequest", api.setReviewerRequest),
     ...(api.listLabelCandidates === undefined
@@ -3125,28 +3127,36 @@ const make = Effect.gen(function* () {
   const sendReview = Effect.fnUntraced(function* (
     project: SupportedProject,
     review: Parameters<PullRequestProviderApi["submitReview"]>[0],
+    head: string | null | undefined,
   ) {
+    const failed = toPullRequestError("submitReview");
     const send = (rest: typeof review) =>
-      project.api.submitReview(rest).pipe(Effect.mapError(toPullRequestError("submitReview")));
-    if (project.api.postsReviewInParts !== true) return yield* send(review);
+      project.api.submitReview(rest).pipe(Effect.mapError(failed));
+    // Without the head, a comment on older code could stand in for one meant for the new code.
+    if (project.api.getReviewRemarks === undefined || !head) return yield* send(review);
     const key = [
       credentialKey(project.host, project.credentialScope),
       review.repository.toLowerCase(),
       review.number,
-      review.expectedHeadSha,
+      head,
     ].join("\n");
     const since = unfinishedReviews.get(key);
     let rest = review;
     if (since === undefined) {
       unfinishedReviews.set(key, yield* Clock.currentTimeMillis);
     } else {
-      const viewer = yield* viewerOf(project);
-      if (viewer !== null) {
-        const activity = yield* project.api
-          .getChangeRequestActivity(review, "conversation")
-          .pipe(Effect.mapError(toPullRequestError("submitReview")));
-        rest = unsentReviewParts(review, activity, viewer, since);
-      }
+      // Not knowing what was posted, or by whom, stops the retry rather than post it all again.
+      const viewer =
+        (yield* routingCredential)?.viewer ??
+        (yield* resolveViewers([project], new Map(), { allowPaused: true }).pipe(
+          Effect.flatMap(([resolved]) =>
+            resolved!.error === null
+              ? Effect.succeed(resolved!.viewer!)
+              : Effect.fail(failed(resolved!.error)),
+          ),
+        ));
+      const remarks = yield* project.api.getReviewRemarks(review).pipe(Effect.mapError(failed));
+      rest = unsentReviewParts(review, remarks, viewer, since);
     }
     yield* send(rest);
     unfinishedReviews.delete(key);
@@ -3187,16 +3197,20 @@ const make = Effect.gen(function* () {
             }
             return pinnedHead(project, input, "submitReview", viewer.headSha).pipe(
               Effect.flatMap((expectedHeadSha) =>
-                sendReview(project, {
-                  cwd: project.project.workspaceRoot,
-                  repository: project.repository,
-                  host: project.host,
-                  number: input.number,
-                  verdict: input.verdict,
-                  body: input.body,
-                  comments: input.comments,
-                  ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
-                }),
+                sendReview(
+                  project,
+                  {
+                    cwd: project.project.workspaceRoot,
+                    repository: project.repository,
+                    host: project.host,
+                    number: input.number,
+                    verdict: input.verdict,
+                    body: input.body,
+                    comments: input.comments,
+                    ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
+                  },
+                  expectedHeadSha ?? viewer.headSha,
+                ),
               ),
             );
           }),

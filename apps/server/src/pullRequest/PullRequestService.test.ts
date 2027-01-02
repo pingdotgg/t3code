@@ -1214,20 +1214,23 @@ it.effect("sending a failed review again posts only the parts the host does not 
     ];
     const notes = [summaryNote(older)];
     let refusals = ["three", "approval"];
+    let unreadable: "viewer" | "remarks" | null = null;
+    let head = "aaa";
     let reads = 0;
     const posts: Array<string> = [];
+    const refusal = (what: string) =>
+      new PullRequestProviderError({
+        provider: SourceControlProviderKind.make("gitlab"),
+        operation: "submitReview",
+        reason: "failed",
+        detail: `${what} refused`,
+      });
     const refuse = (what: string) => {
       if (refusals[0] !== what) return Effect.void;
       refusals = refusals.slice(1);
-      return Effect.fail(
-        new PullRequestProviderError({
-          provider: SourceControlProviderKind.make("gitlab"),
-          operation: "submitReview",
-          reason: "failed",
-          detail: `${what} refused`,
-        }),
-      );
+      return Effect.fail(refusal(what));
     };
+    const gitlab = fakePullRequestProvider(SourceControlProviderKind.make("gitlab"));
     const service = yield* makeService({
       projects: [
         project({
@@ -1240,17 +1243,19 @@ it.effect("sending a failed review again posts only the parts the host does not 
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
-          postsReviewInParts: true,
-          getChangeRequestActivity: () =>
-            Effect.sync(() => {
+          getViewer: (input) =>
+            Effect.suspend(() =>
+              unreadable === "viewer" ? Effect.fail(refusal("viewer")) : gitlab.getViewer(input),
+            ),
+          getViewerPermissions: (input) =>
+            gitlab
+              .getViewerPermissions(input)
+              .pipe(Effect.map((permissions) => ({ ...permissions, headSha: head }))),
+          getReviewRemarks: () =>
+            Effect.suspend(() => {
+              if (unreadable === "remarks") return Effect.fail(refusal("remarks"));
               reads += 1;
-              return {
-                comments: notes,
-                commentCount: notes.length,
-                commentsTruncated: false,
-                reviewThreads: threads,
-                commits: [],
-              };
+              return Effect.succeed({ comments: notes, threads });
             }),
           submitReview: (input) =>
             Effect.gen(function* () {
@@ -1281,6 +1286,13 @@ it.effect("sending a failed review again posts only the parts the host does not 
     yield* Effect.flip(service.submitReview(review));
     assert.deepStrictEqual(posts, ["one", "two"]);
     assert.strictEqual(reads, 0);
+    // Without knowing what is there, or whose it is, nothing is sent.
+    for (unreadable of ["viewer", "remarks"] as const) {
+      const error = yield* Effect.flip(service.submitReview(review));
+      assert.include(error.message, `${unreadable} refused`);
+      assert.deepStrictEqual(posts, ["one", "two"]);
+    }
+    unreadable = null;
     // A comment deleted on the host since then is posted again.
     threads = threads.filter((entry) => entry.comments[0]?.body !== "two");
     yield* Effect.flip(service.submitReview(review));
@@ -1290,6 +1302,13 @@ it.effect("sending a failed review again posts only the parts the host does not 
     // Once sent, the same text is a new review.
     yield* service.submitReview({ ...review, comments: [] });
     assert.deepStrictEqual(posts.slice(5), ["Summary"]);
+    assert.strictEqual(reads, 2);
+    // So is one sent after a push, which is about other code.
+    refusals = ["approval"];
+    yield* Effect.flip(service.submitReview({ ...review, comments: [] }));
+    head = "bbb";
+    yield* service.submitReview({ ...review, comments: [] });
+    assert.deepStrictEqual(posts.slice(6), ["Summary", "Summary"]);
     assert.strictEqual(reads, 2);
   }),
 );

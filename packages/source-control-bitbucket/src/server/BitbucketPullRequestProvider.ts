@@ -251,7 +251,6 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("bitbucket"),
-    postsReviewInParts: true,
     capabilities: CAPABILITIES,
     servesHost,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
@@ -389,6 +388,9 @@ export const make = Effect.gen(function* () {
         })),
       );
     },
+
+    getReviewRemarks: (input) =>
+      api.listComments(input).pipe(Effect.mapError(fail("getReviewRemarks"))),
 
     getViewerPermissions: (input) =>
       api.getRepositoryPermission({ repository: input.repository }).pipe(

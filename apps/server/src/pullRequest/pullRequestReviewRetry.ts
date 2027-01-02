@@ -1,8 +1,8 @@
-import {
-  type PullRequestActivity,
-  type PullRequestReviewCommentDraft,
-  pullRequestConversationThreads,
+import type {
+  PullRequestReviewCommentDraft,
+  PullRequestThreadComment,
 } from "@t3tools/contracts/pullRequest";
+import type { ProviderReviewRemarks } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 /** How far the host's clock may trail this machine's. */
 const CLOCK_SKEW_MS = 60_000;
@@ -17,14 +17,9 @@ export function unsentReviewParts<
     readonly body: string;
     readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
   },
->(
-  review: Review,
-  activity: Pick<PullRequestActivity, "comments" | "reviewThreads" | "overviewThreads">,
-  viewer: string,
-  since: number,
-): Review {
+>(review: Review, remarks: ProviderReviewRemarks, viewer: string, since: number): Review {
   const isSent = (
-    posted: PullRequestActivity["reviewThreads"][number]["comments"][number] | undefined,
+    posted: Pick<PullRequestThreadComment, "author" | "createdAt" | "body"> | undefined,
     body: string,
   ) =>
     posted !== undefined &&
@@ -32,7 +27,7 @@ export function unsentReviewParts<
     Date.parse(posted.createdAt) >= since - CLOCK_SKEW_MS &&
     posted.body.trim() === body.trim();
 
-  const open = activity.reviewThreads.filter((thread) => !thread.isResolved);
+  const open = remarks.threads.filter((thread) => thread.path !== null && !thread.isResolved);
   const comments = review.comments.filter((comment) => {
     const { position } = comment;
     const index = open.findIndex((thread) => {
@@ -52,8 +47,8 @@ export function unsentReviewParts<
     return false;
   });
   const summarySent = [
-    ...activity.comments.filter((comment) => comment.path === null),
-    ...pullRequestConversationThreads(activity).flatMap((thread) =>
+    ...remarks.comments.filter((comment) => comment.path === null),
+    ...remarks.threads.flatMap((thread) =>
       thread.path === null ? thread.comments.slice(0, 1) : [],
     ),
   ].some((posted) => isSent(posted, review.body));

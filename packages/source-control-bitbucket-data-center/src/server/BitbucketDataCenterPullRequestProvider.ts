@@ -765,7 +765,6 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: definition.kind,
-    postsReviewInParts: true,
     capabilities: CAPABILITIES,
     unavailableRequirement: { missing: BitbucketDataCenterApi.NOT_CONFIGURED },
 
@@ -1012,6 +1011,12 @@ export const make = Effect.gen(function* () {
         commits: commits.items.map((commit) => toCommit(commit, target.baseUrl)).toReversed(),
       };
     }, mapError("getChangeRequestActivity")),
+
+    // This mode leaves nothing out: only the commits can be missing from an activity here.
+    getReviewRemarks: (input) =>
+      provider
+        .getChangeRequestActivity(input, "conversation")
+        .pipe(Effect.map(({ comments, reviewThreads }) => ({ comments, threads: reviewThreads }))),
 
     // Straight from the server: this is what a write is refused or let through on.
     getViewerPermissions: (input) =>
