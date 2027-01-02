@@ -1648,6 +1648,62 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("stores a running command once, however many chunks it prints", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "chatty-tool" });
+      const turn = yield* thread.startTurn("hello");
+      const input = { command: "pnpm test" };
+      const command = (state: ToolPart["state"]) =>
+        ev.tool("call-test", "bash", state, "root", "asst", "part-test");
+      const printed = (output: string, start: number, title?: string) =>
+        command({
+          status: "running",
+          input,
+          metadata: { output },
+          time: { start },
+          ...(title === undefined ? {} : { title }),
+        });
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.asst("asst", "root", promptIds[0]!),
+        printed("one", 1),
+        printed("one two", 2),
+        printed("one two three", 3),
+        printed("one two three", 4, "Run tests"),
+        command({
+          status: "completed",
+          input,
+          output: "one two three four",
+          title: "Run tests",
+          metadata: { output: "one two three four", exit: 0 },
+          time: { start: 4, end: 5 },
+        }),
+        ev.status("idle"),
+      );
+      yield* turn.awaitTerminal();
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "command_execution" ? [turnItem] : []));
+      assert.deepEqual(
+        items.map(({ status, title }) => [status, title]),
+        [
+          ["running", null],
+          ["running", "Run tests"],
+          ["completed", "Run tests"],
+        ],
+      );
+      assert.equal(items.at(-1)?.output, "one two three four");
+      assert.deepEqual(
+        harness
+          .eventsOf("node.updated")
+          .filter(({ node }) => node.id === items[0]?.nodeId)
+          .map(({ node }) => node.status),
+        ["running", "running", "completed"],
+      );
+    }),
+  );
+
   it.effect("settles a running command when an abort ends the session first", () =>
     Effect.gen(function* () {
       const { harness, thread, push } = yield* openHarness({ suffix: "abort-running-tool" });

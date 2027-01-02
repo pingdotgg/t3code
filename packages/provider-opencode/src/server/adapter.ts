@@ -53,6 +53,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2270,9 +2271,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           turn: ActiveOpenCodeTurn,
           part: ToolPart,
         ) {
+          const previous = turn.openTools.get(part.id);
           if (part.state.status === "pending" || part.state.status === "running")
             turn.openTools.set(part.id, part);
           else turn.openTools.delete(part.id);
+          // OpenCode resends a running tool for every chunk it prints, which changes nothing stored.
+          if (
+            previous?.state.status === "running" &&
+            part.state.status === "running" &&
+            toolTitle(previous) === toolTitle(part) &&
+            Equal.equals(toolInput(previous), toolInput(part))
+          )
+            return;
           const now = yield* DateTime.now;
           const status = toolStatus(part);
           const startedAt = toolStartedAt(part, now);
