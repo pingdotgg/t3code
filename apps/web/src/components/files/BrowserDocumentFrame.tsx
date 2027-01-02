@@ -435,12 +435,7 @@ export function HtmlRenderDocument(props: {
     if (progress.current.hasHeight && progress.current.hasLoaded) props.onComplete?.();
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
-  const [followHeight] = useState(() =>
-    htmlRenderHeightFollower((run, ms) => {
-      const id = window.setTimeout(run, ms);
-      return () => window.clearTimeout(id);
-    }),
-  );
+  const [followHeight] = useState(htmlRenderHeightFollower);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };

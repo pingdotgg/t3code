@@ -331,53 +331,38 @@ const FLIP_WINDOW_MS = 1000;
 const FLIP_MAX_HOLD_MS = 30_000;
 
 /**
- * Holds the frame of a page that chases its height until its width changes or it stops flipping:
- * once it keeps changing direction, or until it shrinks once it keeps growing. A chasing page is
- * quiet while the frame pauses and grows right after; the second pause is longer, so steady growth
- * cannot match both.
+ * Holds the frame of a page that chases its height until its width changes: once it keeps changing
+ * direction (until that stops), or until it shrinks once it keeps growing. A chasing page is quiet
+ * while the frame pauses and grows right after; the second pause is longer, so steady growth cannot
+ * match both. It is quiet while held for its flips too, so a hold doubles when they resume after it.
  */
-export function htmlRenderHeightFollower(
-  scheduleTimeout: (run: () => void, ms: number) => () => void,
-) {
+export function htmlRenderHeightFollower() {
   let previous: number | undefined;
   let previousWidth: number | undefined;
   let direction = 0;
   let flips: number[] = [];
   let flipHeld = false;
-  let flipCooldownMs = FLIP_WINDOW_MS;
-  let lastFlipAt = -Infinity;
-  let lastReported: number | undefined;
+  let flipHoldMs = FLIP_WINDOW_MS;
+  let flipHeldUntil = 0;
   let flipReleasedAt = -Infinity;
-  let flipSequenceStartedAt = -Infinity;
+  let flipsResumed = false;
+  let lastReported = 0;
   let grows: number[] = [];
   let chases = 0;
   let resumedAt = -Infinity;
-  let cancelPause: (() => void) | undefined;
-  const resetFlip = () => {
-    flipHeld = false;
-    flips = [];
-    flipSequenceStartedAt = -Infinity;
-    direction = 0;
-    lastReported = undefined;
-  };
-  const schedule = (ms: number, run: () => void) => {
-    cancelPause = scheduleTimeout(() => {
-      cancelPause = undefined;
-      run();
-    }, ms);
-  };
+  let pause: ReturnType<typeof setTimeout> | undefined;
   return (reported: number, width: number, apply: (height: number) => void) => {
     const now = performance.now();
-    const paused = cancelPause !== undefined;
-    cancelPause?.();
-    cancelPause = undefined;
+    const paused = pause !== undefined;
+    clearTimeout(pause);
+    pause = undefined;
     // Changes count as the frame shows them, so a page past the fit cap is never held.
     const height = clampHtmlRenderFitHeight(reported);
     if (width !== previousWidth) {
       previousWidth = width;
-      resetFlip();
-      flipCooldownMs = FLIP_WINDOW_MS;
-      lastFlipAt = -Infinity;
+      direction = 0;
+      flips = [];
+      flipHeld = false;
       flipReleasedAt = -Infinity;
       grows = [];
       chases = 0;
@@ -385,50 +370,43 @@ export function htmlRenderHeightFollower(
       previous = height;
       return apply(height);
     }
-    const scheduleFlipRelease = (ms: number) =>
-      schedule(ms, () => {
-        const settled = lastReported;
-        resetFlip();
+    const releaseFlipsLater = () => {
+      // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
+      pause = setTimeout(() => {
+        pause = undefined;
+        flipHeld = false;
+        flips = [];
+        direction = 0;
+        grows = [];
+        chases = 0;
         flipReleasedAt = performance.now();
-        if (settled !== undefined && settled !== previous) {
-          previous = settled;
-          apply(settled);
-        }
-      });
+        previous = height;
+        apply(height);
+      }, flipHeldUntil - now);
+    };
     if (flipHeld) {
-      if (now - lastFlipAt < flipCooldownMs) {
-        const nextReported = Math.sign(height - (lastReported ?? height));
-        if (nextReported !== 0 && nextReported === -direction) lastFlipAt = now;
-        if (nextReported !== 0) direction = nextReported;
-        lastReported = height;
-        scheduleFlipRelease(flipCooldownMs - (now - lastFlipAt));
-        return apply(previous!);
-      }
-      resetFlip();
-      flipReleasedAt = now;
+      const change = Math.sign(height - lastReported);
+      lastReported = height;
+      if (change !== 0 && change === -direction) flipHeldUntil = now + flipHoldMs;
+      if (change !== 0) direction = change;
+      releaseFlipsLater();
+      return apply(previous!);
     }
     const shown = previous ?? height;
     const next = Math.sign(height - shown);
     if (next !== 0 && next === -direction) {
       flips = flips.filter((at) => now - at < FLIP_WINDOW_MS);
-      if (flips.length === 0) flipSequenceStartedAt = now;
+      if (flips.length === 0) flipsResumed = now - flipReleasedAt < FLIP_WINDOW_MS;
       flips.push(now);
       flipHeld = flips.length >= 4;
     }
     if (next !== 0) direction = next;
     if (flipHeld) {
-      // Check when the continuous flip sequence began, since trimming can drop its first flip.
-      flipCooldownMs =
-        flipSequenceStartedAt - flipReleasedAt < FLIP_WINDOW_MS
-          ? Math.min(FLIP_MAX_HOLD_MS, flipCooldownMs * 2)
-          : FLIP_WINDOW_MS;
-      lastFlipAt = now;
+      flipHoldMs = flipsResumed ? Math.min(FLIP_MAX_HOLD_MS, flipHoldMs * 2) : FLIP_WINDOW_MS;
+      flipHeldUntil = now + flipHoldMs;
       lastReported = height;
-      grows = [];
-      chases = 0;
-      resumedAt = -Infinity;
+      releaseFlipsLater();
       previous = Math.max(height, shown);
-      scheduleFlipRelease(flipCooldownMs);
       return apply(previous);
     }
     if (next < 0 || paused) {
@@ -440,12 +418,17 @@ export function htmlRenderHeightFollower(
       chases = now - resumedAt <= GROWTH_PAUSE_MS ? chases + 1 : 0;
       if (chases > 0 || grows.length >= 8) {
         if (chases < 2) {
-          schedule(GROWTH_PAUSE_MS * (chases + 1), () => {
-            grows = [];
-            resumedAt = performance.now();
-            previous = height;
-            apply(height);
-          });
+          // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
+          pause = setTimeout(
+            () => {
+              pause = undefined;
+              grows = [];
+              resumedAt = performance.now();
+              previous = height;
+              apply(height);
+            },
+            GROWTH_PAUSE_MS * (chases + 1),
+          );
         }
         return apply(shown);
       }

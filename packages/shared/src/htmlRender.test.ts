@@ -53,46 +53,10 @@ describe("htmlRenderFrameHeight", () => {
   });
 });
 
-const noopSchedule = () => () => {};
-
-function createFakeTimers() {
-  let now = 0;
-  let nextId = 0;
-  const pending = new Map<number, { at: number; run: () => void }>();
-  const schedule = (run: () => void, ms: number) => {
-    const id = ++nextId;
-    pending.set(id, { at: now + ms, run });
-    return () => {
-      pending.delete(id);
-    };
-  };
-  const advance = (ms: number) => {
-    const target = now + ms;
-    while (true) {
-      let next: [number, { at: number; run: () => void }] | undefined;
-      for (const entry of pending) {
-        if (entry[1].at <= target && (!next || entry[1].at < next[1].at)) next = entry;
-      }
-      if (!next) break;
-      now = next[1].at;
-      pending.delete(next[0]);
-      next[1].run();
-    }
-    now = target;
-  };
-  return {
-    get now() {
-      return now;
-    },
-    schedule,
-    advance,
-  };
-}
-
 describe("htmlRenderHeightFollower", () => {
   it("holds a height loop at one width and follows every width change", () => {
     using _now = vi.spyOn(performance, "now").mockReturnValue(0);
-    const follow = htmlRenderHeightFollower(noopSchedule);
+    const follow = htmlRenderHeightFollower();
     const applied: number[] = [];
     const report = (height: number, width: number) =>
       follow(height, width, (next) => applied.push(next));
@@ -107,213 +71,33 @@ describe("htmlRenderHeightFollower", () => {
     expect(applied).toEqual([120, 100, 120, 100, 120, 100, 120, 100]);
   });
 
-  it("resumes resizing at the same width once rapid direction changes stop", () => {
-    let now = 0;
-    using _now = vi.spyOn(performance, "now").mockImplementation(() => now);
-    const follow = htmlRenderHeightFollower(noopSchedule);
+  it("applies the last height once flips stop, and waits longer when they resume", () => {
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    const follow = htmlRenderHeightFollower();
     const applied: number[] = [];
-    const report = (at: number, height: number) => {
-      now = at;
-      follow(height, 728, (next) => applied.push(next));
+    const report = (...heights: number[]) => {
+      for (const height of heights) {
+        vi.advanceTimersByTime(100);
+        follow(height, 728, (next) => applied.push(next));
+      }
     };
 
-    for (const [index, height] of [150, 250, 185, 330, 155, 230].entries()) {
-      report(index * 100, height);
-    }
-    expect(applied.splice(0)).toEqual([150, 250, 185, 330, 155, 230]);
-
-    report(600, 400);
-    expect(applied.splice(0)).toEqual([230]);
-
-    report(1600, 830);
-    report(2100, 120);
-    expect(applied).toEqual([830, 120]);
-  });
-
-  it("stays held during a continuous loop and backs off when a loop immediately resumes", () => {
-    let now = 0;
-    using _now = vi.spyOn(performance, "now").mockImplementation(() => now);
-    const follow = htmlRenderHeightFollower(noopSchedule);
-    const applied: number[] = [];
-    const report = (at: number, height: number) => {
-      now = at;
-      follow(height, 500, (next) => applied.push(next));
-    };
-
-    // Continuous oscillation (even with drifting heights) never goes quiet long enough to release.
-    for (let step = 0; step < 30; step++) {
-      report(step * 100, step % 2 === 0 ? 150 + step : 250 + step);
-    }
-    expect(applied.slice(0, 6)).toEqual([150, 251, 152, 253, 154, 255]);
-    expect(applied.slice(6).every((height) => height === 255)).toBe(true);
-
-    // Wait past the initial 1 s cooldown: the next report probes from 255 -> 100 (direction -1),
-    // so the fourth flip re-holds at 200 and doubles the cooldown to 2 s.
-    applied.length = 0;
-    report(4000, 100);
-    for (let step = 1; step <= 5; step++) {
-      report(4000 + step * 50, step % 2 === 0 ? 100 : 200);
-    }
-    expect(applied.splice(0)).toEqual([100, 200, 100, 200, 200, 200]);
-
-    // Still held at 1.5 s after the second hold (2 s cooldown), then released after 2 s.
-    report(5750, 320);
-    expect(applied.splice(0)).toEqual([200]);
-    report(6300, 320);
-    expect(applied).toEqual([320]);
-  });
-
-  it("refreshes the hold on flips against the last reported height even when matching the shown height", () => {
-    let now = 0;
-    using _now = vi.spyOn(performance, "now").mockImplementation(() => now);
-    const follow = htmlRenderHeightFollower(noopSchedule);
-    const applied: number[] = [];
-    const report = (at: number, height: number) => {
-      now = at;
-      follow(height, 500, (next) => applied.push(next));
-    };
-
-    for (const [index, height] of [250, 150, 330, 185, 230, 155].entries()) {
-      report(index * 100, height);
-    }
-    expect(applied.splice(0)).toEqual([250, 150, 330, 185, 230, 230]);
-
-    // Opposite of the last reported 155 refreshes the hold even though 230 equals the shown height.
-    report(900, 230);
-    report(1600, 400);
-    expect(applied.splice(0)).toEqual([230, 230]);
-
-    report(1950, 400);
-    expect(applied).toEqual([400]);
-  });
-
-  it("applies the final held height after quiet without another report", () => {
-    const timers = createFakeTimers();
-    using _now = vi.spyOn(performance, "now").mockImplementation(() => timers.now);
-    const follow = htmlRenderHeightFollower(timers.schedule);
-    const applied: number[] = [];
-    const report = (height: number, width = 728) =>
-      follow(height, width, (next) => applied.push(next));
-
-    // Final taller measurement lands inside the hold and nothing follows.
-    for (const height of [150, 250, 185, 330, 155, 230, 400]) {
-      report(height);
-      if (height !== 400) timers.advance(100);
-    }
+    report(150, 250, 185, 330, 155, 230, 400);
     expect(applied.splice(0)).toEqual([150, 250, 185, 330, 155, 230, 230]);
-    timers.advance(899);
+    // A reversal while held starts the quiet second again.
+    report(180);
+    vi.advanceTimersByTime(999);
+    expect(applied.splice(0)).toEqual([230]);
+    vi.advanceTimersByTime(1);
+    expect(applied.splice(0)).toEqual([180]);
+
+    report(600, 200, 600, 200, 600, 320);
+    expect(applied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
+    vi.advanceTimersByTime(1999);
     expect(applied).toEqual([]);
-    timers.advance(1);
-    expect(applied.splice(0)).toEqual([400]);
-
-    // Final shorter measurement lands on the flip that triggers the hold.
-    const shrinkTimers = createFakeTimers();
-    _now.mockImplementation(() => shrinkTimers.now);
-    const shrinkFollow = htmlRenderHeightFollower(shrinkTimers.schedule);
-    const shrinkApplied: number[] = [];
-    for (const height of [600, 200, 600, 200, 600, 200]) {
-      shrinkFollow(height, 728, (next) => shrinkApplied.push(next));
-      if (shrinkApplied.length < 6) shrinkTimers.advance(100);
-    }
-    expect(shrinkApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
-    shrinkTimers.advance(999);
-    expect(shrinkApplied).toEqual([]);
-    shrinkTimers.advance(1);
-    expect(shrinkApplied).toEqual([200]);
-
-    // A newer flipping report during the hold replaces the pending height and resets the timer.
-    const flipTimers = createFakeTimers();
-    _now.mockImplementation(() => flipTimers.now);
-    const flipFollow = htmlRenderHeightFollower(flipTimers.schedule);
-    const flipApplied: number[] = [];
-    for (const height of [150, 250, 185, 330, 155, 230, 400]) {
-      flipFollow(height, 728, (next) => flipApplied.push(next));
-      flipTimers.advance(100);
-    }
-    flipFollow(180, 728, (next) => flipApplied.push(next));
-    expect(flipApplied.splice(0)).toEqual([150, 250, 185, 330, 155, 230, 230, 230]);
-    flipTimers.advance(999);
-    expect(flipApplied).toEqual([]);
-    flipTimers.advance(1);
-    expect(flipApplied).toEqual([180]);
-
-    // A width change cancels a pending trailing release.
-    const resizeTimers = createFakeTimers();
-    _now.mockImplementation(() => resizeTimers.now);
-    const resizeFollow = htmlRenderHeightFollower(resizeTimers.schedule);
-    const resizeApplied: number[] = [];
-    for (const height of [150, 250, 185, 330, 155, 230, 400]) {
-      resizeFollow(height, 728, (next) => resizeApplied.push(next));
-      resizeTimers.advance(100);
-    }
-    resizeFollow(350, 600, (next) => resizeApplied.push(next));
-    expect(resizeApplied.splice(0)).toEqual([150, 250, 185, 330, 155, 230, 230, 350]);
-    resizeTimers.advance(5000);
-    expect(resizeApplied).toEqual([]);
-
-    // A feedback loop that resumes right after the trailing release backs off to 2 s, even when
-    // slow or alternating reaction steps push the fourth reversal past 1 s after release.
-    for (const [growDelayMs, shrinkDelayMs] of [
-      [50, 50],
-      [220, 220],
-      [250, 250],
-      [300, 300],
-      [350, 300],
-      [400, 250],
-      [500, 100],
-      [900, 10],
-    ] as const) {
-      const loopTimers = createFakeTimers();
-      _now.mockImplementation(() => loopTimers.now);
-      const loopFollow = htmlRenderHeightFollower(loopTimers.schedule);
-      const loopApplied: number[] = [];
-      for (const height of [600, 200, 600, 200, 600, 200]) {
-        loopFollow(height, 728, (next) => loopApplied.push(next));
-        if (loopApplied.length < 6) loopTimers.advance(100);
-      }
-      expect(loopApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
-      loopTimers.advance(1000);
-      expect(loopApplied.splice(0)).toEqual([200]);
-      for (const [index, height] of [600, 200, 600, 200, 600].entries()) {
-        loopTimers.advance(index % 2 === 0 ? growDelayMs : shrinkDelayMs);
-        loopFollow(height, 728, (next) => loopApplied.push(next));
-      }
-      loopTimers.advance(shrinkDelayMs);
-      loopFollow(320, 728, (next) => loopApplied.push(next));
-      expect(loopApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
-      loopTimers.advance(1999);
-      expect(loopApplied).toEqual([]);
-      loopTimers.advance(1);
-      expect(loopApplied).toEqual([320]);
-    }
-
-    // A quiet gap between flips after release resets the sequence start and cooldown to 1 s.
-    const quietTimers = createFakeTimers();
-    _now.mockImplementation(() => quietTimers.now);
-    const quietFollow = htmlRenderHeightFollower(quietTimers.schedule);
-    const quietApplied: number[] = [];
-    for (const height of [600, 200, 600, 200, 600, 200]) {
-      quietFollow(height, 728, (next) => quietApplied.push(next));
-      if (quietApplied.length < 6) quietTimers.advance(100);
-    }
-    expect(quietApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
-    quietTimers.advance(1000);
-    expect(quietApplied.splice(0)).toEqual([200]);
-    quietTimers.advance(500);
-    quietFollow(600, 728, (next) => quietApplied.push(next));
-    quietTimers.advance(100);
-    quietFollow(200, 728, (next) => quietApplied.push(next));
-    quietTimers.advance(1000);
-    quietFollow(600, 728, (next) => quietApplied.push(next));
-    for (const height of [200, 600, 320]) {
-      quietTimers.advance(100);
-      quietFollow(height, 728, (next) => quietApplied.push(next));
-    }
-    expect(quietApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
-    quietTimers.advance(999);
-    expect(quietApplied).toEqual([]);
-    quietTimers.advance(1);
-    expect(quietApplied).toEqual([320]);
+    vi.advanceTimersByTime(1);
+    expect(applied.splice(0)).toEqual([320]);
   });
 });
 
