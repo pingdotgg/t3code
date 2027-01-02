@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
@@ -136,6 +137,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       group?: ThreadGroup;
       /** The draft starts as a captain when sent. An ordinary call opens an ordinary draft. */
       captain?: boolean;
+      /** A model the user picked for this thread, which outranks the project's default. */
+      modelSelection?: ModelSelection;
+      /** Seeds state kept by thread before the draft shows, so it does not render twice. */
+      beforeOpen?: (threadId: ThreadId) => void;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -367,10 +372,10 @@ export function createNewThreadHandler(router: AnyRouter) {
           !isDraftAlreadyOpen ||
           !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
         ) {
-          applyStickyState(emptyStoredDraftThread.draftId);
-          const modelSelectionOverride = resolveModelSelectionOverride(
-            emptyStoredDraftThread.draftId,
-          );
+          applyStickyState(emptyStoredDraftThread.draftId, options?.modelSelection);
+          const modelSelectionOverride = options?.modelSelection
+            ? null
+            : resolveModelSelectionOverride(emptyStoredDraftThread.draftId);
           if (modelSelectionOverride) {
             setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
               replaceOptions: true,
@@ -399,6 +404,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         seedPrompt(emptyStoredDraftThread.draftId);
         seedCaptain(emptyStoredDraftThread.draftId, isDraftAlreadyOpen);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
+        options?.beforeOpen?.(emptyStoredDraftThread.threadId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
           routeTargetAfterWrites?.kind === "draft" &&
@@ -442,6 +448,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
       seedPrompt(currentRouteTarget.draftId);
       seedCaptain(currentRouteTarget.draftId, true);
+      options?.beforeOpen?.(latestActiveDraftThread.threadId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -469,14 +476,17 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
       });
-      applyStickyState(draftId);
-      const modelSelectionOverride = resolveModelSelectionOverride(draftId);
+      applyStickyState(draftId, options?.modelSelection);
+      const modelSelectionOverride = options?.modelSelection
+        ? null
+        : resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
       seedCaptain(draftId, false);
       defaultEnvMode?.applyProjectFile(draftId);
+      options?.beforeOpen?.(threadId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

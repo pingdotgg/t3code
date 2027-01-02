@@ -18,7 +18,7 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
-import { moveDraftToProject } from "~/lib/moveDraftToProject";
+import { moveDraftToProject, openProjectDraftFrom } from "~/lib/moveDraftToProject";
 import { readNewThreadProject } from "~/lib/newThreadProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
@@ -165,8 +165,7 @@ export function DraftHeroHeadline({
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
-      const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
-      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
+      return openProjectDraftFrom(draftId, projectRef, openProjectDraft);
     }
   };
   const startScratch = async (): Promise<boolean> => {
