@@ -691,6 +691,12 @@ const preserveUploadedAttachmentsForEditor = Effect.fn(
 const deliveryInputsAtom = Atom.make((get) => {
   const connectedEnvironments = get(workspaceConnections.environmentsAtom);
   const shellStatuses = get(threadOutboxShellStatusesAtom);
+  const operableEnvironments = environmentsGranting(
+    get,
+    AuthOrchestrationOperateScope,
+    connectedEnvironments.map(({ environmentId }) => environmentId),
+    shellStatuses,
+  );
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
@@ -699,11 +705,11 @@ const deliveryInputsAtom = Atom.make((get) => {
     projects: get(environmentProjects.projectsAtom),
     serverConfigs: get(environmentServerConfigsAtom),
     connectedEnvironments,
-    operableEnvironments: environmentsGranting(
-      get,
-      AuthOrchestrationOperateScope,
-      connectedEnvironments.map(({ environmentId }) => environmentId),
-      shellStatuses,
+    // Between routes the upload limit is the smallest one, which would refuse a large file.
+    operableEnvironments: new Set(
+      [...operableEnvironments].filter(
+        (environmentId) => get(serverEnvironment.fileUploadLimitAtom(environmentId)) !== null,
+      ),
     ),
   };
 }).pipe(Atom.withLabel("mobile:thread-outbox:delivery-inputs"));

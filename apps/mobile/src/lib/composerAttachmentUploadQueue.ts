@@ -1,7 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../i18n/messages";
@@ -73,8 +72,7 @@ export function canUploadComposerAttachment(
     capabilities !== undefined &&
     (attachment.type === "image" ||
       (capabilities.fileAttachments !== undefined &&
-        attachment.sizeBytes <=
-          clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)))
+        attachment.sizeBytes <= capabilities.fileAttachments.maxUploadBytes))
   );
 }
 

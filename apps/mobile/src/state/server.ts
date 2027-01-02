@@ -12,6 +12,7 @@ import { startupListSettingsAtom } from "./startup-shells";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  fileUploadConnectionAtom: environmentSession.preparedConnectionValueAtom,
   omitRefreshedProviders: true,
   startupListSettingsAtom,
 });

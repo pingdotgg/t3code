@@ -1,11 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -152,7 +149,7 @@ export function selectIncomingShareAttachments(
       );
       continue;
     }
-    const maxFileAttachmentBytes = clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
+    const maxFileAttachmentBytes = input.maxFileAttachmentBytes;
     if (attachment.sizeBytes > maxFileAttachmentBytes) {
       warnings.push(fileAttachmentTooLargeMessage(attachment.name, maxFileAttachmentBytes, m));
       continue;
@@ -173,6 +170,7 @@ export function selectIncomingShareAttachmentsForServer(
         };
       };
     } | null;
+    readonly maxFileBytes?: number;
   },
   m: M = mSource,
 ):
@@ -187,7 +185,9 @@ export function selectIncomingShareAttachmentsForServer(
     return { status: "pending" };
   }
   const capabilities = input.serverConfig?.environment.capabilities;
-  const maxFileAttachmentBytes = capabilities?.fileAttachments?.maxUploadBytes ?? null;
+  const maxFileAttachmentBytes = capabilities?.fileAttachments
+    ? (input.maxFileBytes ?? capabilities.fileAttachments.maxUploadBytes)
+    : null;
   return {
     status: "ready",
     ...selectIncomingShareAttachments(
@@ -371,8 +371,11 @@ export async function buildIncomingShareDraft(input: {
           }
           continue;
         }
-        if (sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-          warnings.push(fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m));
+        // No server is chosen yet; selectIncomingShareAttachmentsForServer applies its route's limit.
+        if (sizeBytes > PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES) {
+          warnings.push(
+            fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, m),
+          );
           if (persistedFileUri) {
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
           }
@@ -390,9 +393,9 @@ export async function buildIncomingShareDraft(input: {
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
             continue;
           }
-          if (sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+          if (sizeBytes > PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES) {
             warnings.push(
-              fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m),
+              fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, m),
             );
             await releaseOwnedFiles(input.fileReader, [persistedFileUri]);
             continue;

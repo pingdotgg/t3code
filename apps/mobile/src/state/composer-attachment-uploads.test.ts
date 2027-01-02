@@ -122,7 +122,10 @@ vi.mock("./workspace", async () => {
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) },
+    serverEnvironment: {
+      configValueAtom: Atom.family(() => Atom.make(null)),
+      fileUploadLimitAtom: Atom.family(() => Atom.make(1024)),
+    },
     environmentServerConfigsAtom: Atom.make(
       new Map([["environment-1", { environment: { capabilities: {} } }]]),
     ),

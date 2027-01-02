@@ -1,5 +1,5 @@
 import {
-  clampFileAttachmentUploadBytes,
+  awaitFileUploadLimit,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -14,9 +14,11 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
+import type * as Atom from "effect/reactivity/Atom";
 import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { getMessages, msg } from "gt-react-native";
+import { appAtomRegistry } from "../state/atom-registry";
 import { estimateBase64ByteSize } from "./base64";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
@@ -358,9 +360,19 @@ export async function removePickerCacheFiles(uris: ReadonlyArray<string>): Promi
 /** How many of the prepared attachments take a slot, when the draft's server may refuse some later. */
 type CountAccepted = (attachments: ReadonlyArray<DraftComposerAttachment>) => number;
 
+/** Reads sizes from disk: the camera and some pickers report none, and a large file must wait. */
+async function limitForPicked(
+  assets: ReadonlyArray<{ readonly uri: string }>,
+  limitAtom: Atom.Atom<number | null> | undefined,
+) {
+  const { File } = await import("expo-file-system");
+  const files = assets.map(({ uri }) => ({ sizeBytes: new File(uri).size ?? 0 }));
+  return limitAtom && awaitFileUploadLimit(appAtomRegistry, limitAtom, files);
+}
+
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
-  readonly maxBytes?: number;
+  readonly limitAtom?: Atom.Atom<number | null>;
   readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
@@ -406,9 +418,8 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const maxBytes = clampFileAttachmentUploadBytes(
-      input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-    );
+    const maxBytes =
+      (await limitForPicked(result.assets, input.limitAtom)) ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
@@ -520,7 +531,7 @@ export async function pickComposerImages(input: {
 export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
-  readonly maxVideoBytes?: number;
+  readonly limitAtom?: Atom.Atom<number | null>;
   readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
@@ -545,11 +556,11 @@ export async function pickComposerMedia(input: {
   let result: ImagePickerResult | null;
   try {
     if (source !== "library") {
-      result = await source.captureMedia(clampFileAttachmentUploadBytes(input.maxVideoBytes ?? 0));
+      result = await source.captureMedia((await limitForPicked([], input.limitAtom)) ?? 0);
     } else {
       const imagePicker = await loadImagePicker();
       result = await imagePicker.launchImageLibraryAsync({
-        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+        mediaTypes: input.limitAtom === undefined ? ["images"] : ["images", "videos"],
         allowsMultipleSelection: true,
         selectionLimit: remainingSlots,
         // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
@@ -576,7 +587,7 @@ export async function pickComposerMedia(input: {
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
-      input.maxVideoBytes,
+      await limitForPicked(result.assets, input.limitAtom),
       input.resizeImages,
       input.countAccepted,
     );
@@ -622,7 +633,7 @@ async function prepareComposerMedia(
             name: asset.fileName?.trim() || file.name || "video",
             mimeType: mimeType || file.type || "application/octet-stream",
             sizeBytes: asset.fileSize ?? null,
-            maxBytes: clampFileAttachmentUploadBytes(maxVideoBytes),
+            maxBytes: maxVideoBytes,
           }),
         );
       } catch (cause) {
@@ -782,7 +793,7 @@ export async function convertPastedFilesToAttachments(input: {
           name,
           mimeType: file.type || "application/octet-stream",
           sizeBytes: null,
-          maxBytes: clampFileAttachmentUploadBytes(input.maxBytes),
+          maxBytes: input.maxBytes,
         }),
       );
     } catch (cause) {

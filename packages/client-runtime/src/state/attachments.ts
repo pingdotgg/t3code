@@ -15,9 +15,11 @@ import * as Exit from "effect/Exit";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -226,7 +228,11 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
-/** The largest file a server takes: null when it takes none, the contract's cap until its config is known. */
+/**
+ * The largest file a server takes: null when it takes none, the contract's cap until its config is
+ * known. Mobile configs already follow the route. A null `routeLimit` means the route is not known
+ * yet, so the file is kept: sending checks again.
+ */
 export function serverFileAttachmentLimit(
   config:
     | {
@@ -236,10 +242,15 @@ export function serverFileAttachmentLimit(
       }
     | null
     | undefined,
+  routeLimit?: number | null,
 ): number | null {
-  if (!config) return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-  const advertised = config.environment.capabilities.fileAttachments?.maxUploadBytes;
-  return advertised === undefined ? null : clampFileAttachmentUploadBytes(advertised);
+  const files = config?.environment.capabilities.fileAttachments;
+  if (config && files === undefined) return null;
+  if (routeLimit === null) return PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES;
+  return Math.min(
+    routeLimit ?? Infinity,
+    files?.maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
 }
 
 /**
@@ -253,6 +264,42 @@ export function directFileAttachmentUploadBytes(
   return directRoute
     ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
+/**
+ * The limit for files that just arrived. Android drops the socket while another app covers this one,
+ * so a large file waits for the route. Without one in time it is kept: sending checks again.
+ */
+export async function awaitFileUploadLimit(
+  registry: AtomRegistry.AtomRegistry,
+  limitAtom: Atom.Atom<number | null>,
+  files: ReadonlyArray<{ readonly sizeBytes: number }>,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (files.every(({ sizeBytes }) => sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES)) {
+    return registry.get(limitAtom) ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+  }
+  const limit = await Effect.runPromise(
+    AtomRegistry.toStream(registry, limitAtom).pipe(
+      Stream.filter((limit) => limit !== null),
+      Stream.runHead,
+      Effect.timeoutOption("10 seconds"),
+    ),
+    { signal },
+  );
+  return Option.getOrElse(Option.flatten(limit), () => PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+}
+
+/** Why `files` must not be sent now: too large for the route, or no route yet to judge them by. */
+export function fileUploadRefusal(
+  limit: number | null,
+  files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>,
+  resolve: M,
+): Error | null {
+  const large = files.find((file) => file.sizeBytes > (limit ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES));
+  if (large === undefined) return null;
+  if (limit === null) return notConnected();
+  return new Error(fileAttachmentTooLargeMessage(large.name, limit, resolve));
 }
 
 const kilobyteFormats = new Map<string | undefined, Intl.NumberFormat>();

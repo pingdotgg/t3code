@@ -26,7 +26,7 @@ import {
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   flattenQueuedThreadMessages,
   threadOutboxManager,
@@ -184,15 +184,18 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
 // operate scope re-syncs the queue.
 const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const environments = get(workspaceConnections.environmentsAtom);
+  // A dropped connection loses its route a moment before its state says so.
   const connected = environments.filter(
-    (environment) => environment.connectionState === "connected",
+    ({ environmentId, connectionState }) =>
+      connectionState === "connected" &&
+      get(serverEnvironment.fileUploadLimitAtom(environmentId)) !== null,
   );
   const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
   const connectedEnvironmentIds = new Set(connected.map(({ environmentId }) => environmentId));
   // A switched off environment is "available" and stops its uploads.
   const disconnected = new Set(
     environments
-      .filter(({ connectionState }) => !["connected", "available"].includes(connectionState))
+      .filter((env) => env.connectionState !== "available" && !connected.includes(env))
       .map((environment) => environment.environmentId),
   );
   const requests = composerAttachmentUploadRequests({
