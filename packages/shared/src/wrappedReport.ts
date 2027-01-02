@@ -250,6 +250,7 @@ interface Sent {
   readonly threadId: string;
   readonly sentAt: number;
   readonly fromPhone: boolean;
+  /** Its device is unknown, so it is left out of shares of prompts. */
   readonly serverReply: boolean;
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
@@ -669,11 +670,18 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = dedupe ? new Set<string>() : null;
-  const promptCopiesByKey = dedupe ? new Map<string, number[]>() : null;
+  // The first copy kept can be from an older server, which does not mark replies.
+  const serverReplies = new Set<string>();
+  const promptKey = (threadId: string, at: number) => `${threadId} ${at}`;
+  if (dedupe) {
+    for (const { threads, prompts: sent } of histories) {
+      for (const { t, at, serverReply } of sent) {
+        if (serverReply === 1) serverReplies.add(promptKey(threads[t] ?? "", at));
+      }
+    }
+  }
   for (const history of histories) {
     const own = dedupe ? new Set<string>() : null;
-    const ownPromptIndexes = dedupe ? new Map<string, number[]>() : null;
-    const ownServerReplies = dedupe ? new Map<string, number>() : null;
     const isNew = (...parts: ReadonlyArray<string | number>) => {
       if (!seen || !own) return true;
       const key = parts.join(" ");
@@ -688,48 +696,16 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
     for (const { t, at, f, m, phone, serverReply, untyped } of history.prompts) {
-      const threadId = thread(t);
-      const isReply = serverReply === 1;
-      const key = `prompt ${threadId} ${at}`;
-      if (!isNew("prompt", threadId, at)) {
-        if (isReply && promptCopiesByKey && ownServerReplies) {
-          const copies = promptCopiesByKey.get(key);
-          if (copies) {
-            const replyCount = (ownServerReplies.get(key) ?? 0) + 1;
-            ownServerReplies.set(key, replyCount);
-            const marked = copies.filter((index) => prompts[index]?.serverReply).length;
-            if (marked < replyCount) {
-              // Prefer non-phone copies when two prompts share the same timestamp.
-              const target =
-                copies.find((index) => {
-                  const copy = prompts[index];
-                  return copy !== undefined && !copy.serverReply && !copy.fromPhone;
-                }) ??
-                copies.find((index) => {
-                  const copy = prompts[index];
-                  return copy !== undefined && !copy.serverReply;
-                });
-              const existing = target === undefined ? undefined : prompts[target];
-              if (target !== undefined && existing) {
-                prompts[target] = { ...existing, serverReply: true };
-              }
-            }
-          }
-        }
-        continue;
-      }
-      if (ownPromptIndexes) {
-        const indexes = ownPromptIndexes.get(key);
-        if (indexes) indexes.push(prompts.length);
-        else ownPromptIndexes.set(key, [prompts.length]);
-      }
+      if (!isNew("prompt", thread(t), at)) continue;
+      const fromPhone = phone === 1;
       prompts.push({
-        threadId,
+        threadId: thread(t),
         sentAt: at,
         family: f,
         model: model(m),
-        fromPhone: phone === 1,
-        serverReply: isReply,
+        fromPhone,
+        serverReply:
+          serverReply === 1 || (!fromPhone && serverReplies.has(promptKey(thread(t), at))),
         typed: untyped !== 1,
       });
     }
@@ -779,11 +755,6 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     }
     if (seen && own) {
       for (const key of own) seen.add(key);
-    }
-    if (promptCopiesByKey && ownPromptIndexes) {
-      for (const [key, indexes] of ownPromptIndexes) {
-        if (!promptCopiesByKey.has(key)) promptCopiesByKey.set(key, indexes);
-      }
     }
   }
   return {

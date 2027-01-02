@@ -1975,8 +1975,8 @@ export function createServerEnvironmentAtoms<R, E>(
           complete.value.spend?.byQuarterHour !== undefined
           ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              // A server that cannot load prices now answers without spend. A year that only lacks
-              // quarter hours has nothing else to gain from that answer.
+              // A server that cannot load prices now answers without spend. A saved year
+              // with spend is worth more than the quarter hours or reply marks it lacks.
               Effect.map((history) =>
                 history.spend === undefined ? Option.getOrElse(complete, () => history) : history,
               ),
