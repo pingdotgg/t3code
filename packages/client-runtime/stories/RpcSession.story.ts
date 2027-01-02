@@ -131,6 +131,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (socket, { splitPartCount }) => {
             expect(socket.url).toContain("frameParts=1");
             expect(socket.url).toContain("ackWindow=");
+            expect(socket.url).not.toContain("frameCodecs");
             expect(splitPartCount).toBeGreaterThan(4);
             const configReq = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
             expect(socket.sentAcks(configReq.id)).toHaveLength(0);
@@ -142,6 +143,50 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       );
     },
   );
+
+  it.effect("decodes zstd frames a server accepted, and drops zstd once a frame fails", () => {
+    const wireHost = Rpc.box("rpc-zstd-host", {
+      capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
+    });
+    // Stands in for the platform's decoder: a frame's bytes are its text, and a leading zero byte
+    // is a corrupt stream.
+    const zstdDecoder = async () => ({
+      decode: (frame: Uint8Array) => {
+        if (frame[0] === 0) throw new Error("corrupt");
+        return new TextDecoder().decode(frame);
+      },
+      close: () => undefined,
+    });
+    const offered = (url: string) => new URL(url).searchParams.get("frameCodecs");
+
+    const cwd = `/workspace/${"🚀".repeat(8_000)}`;
+
+    return Story.make({ name: "rpc-zstd-frames", hosts: [wireHost] })(
+      Rpc.serveSplitConfig(wireHost, {
+        cwd,
+        partBytes: 4_000,
+        interval: 0,
+        zstdFrame: (part) => new TextEncoder().encode(part),
+      }),
+      Rpc.openDirect(wireHost, { zstdDecoder }),
+      Rpc.expectSocket(wireHost, "offers zstd", (socket, info) => {
+        expect(offered(socket.url)).toBe("zstd");
+        expect(info.splitPartCount).toBeGreaterThan(4);
+      }),
+      Rpc.expectSession(wireHost, "joins the decoded parts", ({ initialConfig }) => {
+        expect(initialConfig.cwd).toBe(cwd);
+      }),
+      Rpc.sendFrame(wireHost, new Uint8Array([0])),
+      Rpc.expectDirectClosed(wireHost, { tag: "ConnectionTransientError", reason: "transport" }),
+      Rpc.openDirect(wireHost, { reuseFactory: true }),
+      Rpc.expectSocket(wireHost, "stops offering zstd", (socket) => {
+        expect(offered(socket.url)).toBeNull();
+      }),
+      Rpc.expectSession(wireHost, "reads text", ({ initialConfig }) => {
+        expect(initialConfig.cwd).toBe(cwd);
+      }),
+    );
+  });
 
   it.effect("tracks inbound frame telemetry and traced probe awaitingReply state", () => {
     const wireHost = Rpc.box("rpc-telemetry-host");

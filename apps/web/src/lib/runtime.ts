@@ -3,6 +3,7 @@ import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 
+import { HostYield } from "@t3tools/client-runtime/platform";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
 import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient";
@@ -16,6 +17,7 @@ import {
   resolveRelayTracingConfig,
 } from "../cloud/publicConfig";
 import * as ClientTracer from "../observability/clientTracer";
+import { yieldToBrowserTask } from "./yieldToBrowserTask";
 
 function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
@@ -68,6 +70,7 @@ export function __setPrimaryHttpRunnerForTests(runner?: PrimaryHttpEffectRunner)
 }
 
 const layerRuntime = Layer.mergeAll(
+  Layer.succeed(HostYield, yieldToBrowserTask),
   layerHttpClient,
   Dpop.layer,
   Socket.layerWebSocketConstructorGlobal,

@@ -1,4 +1,3 @@
-import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
   holdUpdateGroupsForLaunch,
@@ -29,6 +28,7 @@ import {
   openLaunchPaintGateInBackground,
   shutLaunchPaintGate,
 } from "./lib/launchPaintGate";
+import { letFibersGoFirst, runWhenFibersWait } from "./lib/fiberScheduling";
 import { whenLaunchSplashHidden } from "./lib/launch-splash";
 import { readLaunchURL } from "./lib/launchURL";
 import { readLaunchThreadRowSync } from "./persistence/mobile-database";
@@ -265,6 +265,7 @@ const releaseUpdateGroups = holdUpdateGroupsForLaunch(
   }),
 );
 whenLaunchSplashHidden(() => {
+  letFibersGoFirst();
   // In a turn of its own, so that the first frame is not behind the redraw. What the hosts sent
   // meanwhile goes first, and the one redraw then shows it.
   setTimeout(() => {
