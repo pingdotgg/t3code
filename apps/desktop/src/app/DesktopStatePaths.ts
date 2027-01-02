@@ -12,17 +12,9 @@ function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Optio
   return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
 }
 
-function isAbsoluteBaseDir(baseDir: string, sep: string): boolean {
-  if (sep === "\\") {
-    return baseDir.startsWith("/") || baseDir.startsWith("\\") || /^[a-zA-Z]:[\\/]/u.test(baseDir);
-  }
-  return baseDir.startsWith("/");
-}
-
-function climbsAboveBaseDir(relativePath: string, sep: string): boolean {
+function climbsAbovePosixBaseDir(relativePath: string): boolean {
   let depth = 0;
-  const segments = sep === "\\" ? relativePath.split(/[\\/]+/u) : relativePath.split(/\/+/u);
-  for (const segment of segments) {
+  for (const segment of relativePath.split(/\/+/u)) {
     if (segment.length === 0 || segment === ".") continue;
     if (segment === "..") {
       depth -= 1;
@@ -53,14 +45,16 @@ export function resolveDesktopBaseDir(input: {
         ? input.joinPath(input.homeDirectory, baseDir.slice(2))
         : baseDir;
   const sep = input.joinPath("a", "b").slice(1, -1);
-  // Packaged apps start the backend in homeDirectory; relative paths that climb above a symlinked
-  // home resolve against the backend's physical cwd rather than collapsing '..' against the link spelling.
+  // Packaged apps start the backend in homeDirectory; on POSIX, relative paths that climb above a
+  // symlinked home resolve against the backend's physical cwd rather than collapsing '..' against
+  // the link spelling. Windows preserves junction spelling in cwd.
   let packagedAnchor = input.homeDirectory;
   if (
     input.isPackaged &&
+    sep === "/" &&
     expanded === baseDir &&
-    !isAbsoluteBaseDir(expanded, sep) &&
-    climbsAboveBaseDir(expanded, sep)
+    !expanded.startsWith("/") &&
+    climbsAbovePosixBaseDir(expanded)
   ) {
     try {
       packagedAnchor = input.realPath(input.homeDirectory);

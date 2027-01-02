@@ -5,9 +5,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
+import { resolveDesktopBaseDir } from "./DesktopStatePaths.ts";
 
 const defaultInput = {
   dirname: "/repo/apps/desktop/dist-electron",
@@ -200,6 +202,36 @@ describe("DesktopEnvironment", () => {
         assert.equal(childProfile.baseDir, `${symlinkHome}/work-profile`);
         assert.equal(devParentProfile.baseDir, devParentProfile.path.resolve("../work-profile"));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "keeps packaged relative T3CODE_HOME anchored to the Windows home spelling instead of following a junction",
+    () =>
+      Effect.gen(function* () {
+        const winPath = yield* Path.Path;
+        const junctionHome = "C:\\Users\\alice";
+        const junctionTarget = "D:\\Profiles\\alice";
+        let realPathCalls = 0;
+        const realPath = (path: string) => {
+          realPathCalls += 1;
+          return path === junctionHome ? junctionTarget : path;
+        };
+
+        for (const relativeHome of ["..\\work-profile", "../work-profile"]) {
+          assert.equal(
+            resolveDesktopBaseDir({
+              homeDirectory: junctionHome,
+              isPackaged: true,
+              joinPath: winPath.join,
+              resolvePath: winPath.resolve,
+              realPath,
+              t3Home: Option.some(relativeHome),
+            }),
+            "C:\\Users\\work-profile",
+          );
+        }
+        assert.equal(realPathCalls, 0);
+      }).pipe(Effect.provide(NodePath.layerWin32)),
   );
 
   it.effect("opens the folder picker in a folder whose name ends in a space", () =>
