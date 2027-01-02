@@ -1,8 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -113,6 +115,36 @@ describe("ProviderCommandNotFoundError", () => {
       expect(error.message).not.toContain("secret-token-value");
     });
   });
+});
+
+describe("isCommandMissingCause", () => {
+  // Root searches any directory, so it never gets the EACCES this is about.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "tells a missing command from a refused one when PATH has an unreadable directory",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "snapshot-probe-" });
+        const locked = `${root}/locked`;
+        yield* fileSystem.makeDirectory(locked);
+        yield* fileSystem.makeDirectory(`${root}/bin`);
+        yield* fileSystem.writeFileString(`${root}/bin/refused-cli`, "");
+        yield* fileSystem.chmod(`${root}/bin/refused-cli`, 0o644);
+        yield* fileSystem.makeDirectory(`${root}/bin/directory-cli`);
+        yield* Effect.acquireRelease(fileSystem.chmod(locked, 0o000), () =>
+          fileSystem.chmod(locked, 0o700).pipe(Effect.orDie),
+        );
+        const missing = (command: string) =>
+          spawnAndCollect(
+            command,
+            ChildProcess.make(command, [], { env: { PATH: `${locked}:${root}/bin` } }),
+          ).pipe(Effect.flip, Effect.map(isCommandMissingCause));
+
+        expect(yield* missing("absent-cli")).toBe(true);
+        expect(yield* missing("directory-cli")).toBe(true);
+        expect(yield* missing("refused-cli")).toBe(false);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("resolveProviderProbeTimeoutMs", () => {
