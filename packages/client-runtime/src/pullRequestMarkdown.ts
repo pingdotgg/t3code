@@ -7,14 +7,20 @@ import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contrac
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** The asset to request for media a host keeps behind a credential; null for any other URL. */
-export function pullRequestMediaResource(url: string, cwd: string, repository?: string) {
-  const media = sourceControlClients.mediaUrl(url.startsWith("//") ? `https:${url}` : url);
+export function pullRequestMediaResource(
+  url: string,
+  cwd: string,
+  repository?: string,
+  host?: string,
+) {
+  const media = sourceControlClients.mediaUrl(url.startsWith("//") ? `https:${url}` : url, host);
   return media
     ? ({
         _tag: SOURCE_CONTROL_MEDIA_ASSET,
         cwd,
         url: media.fetchUrl,
         ...(repository ? { repository } : {}),
+        ...(host ? { host } : {}),
       } satisfies AssetResource)
     : null;
 }
@@ -270,6 +276,7 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
 
 function attachmentFromLine(
   line: string,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
@@ -285,7 +292,7 @@ function attachmentFromLine(
     ? "video"
     : IMAGE_EXTENSION_PATTERN.test(path)
       ? "image"
-      : sourceControlClients.mediaUrl(url)?.kind;
+      : sourceControlClients.mediaUrl(url, mediaHost)?.kind;
   if (media === undefined || (isImage && media !== "video")) return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
@@ -326,6 +333,7 @@ type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
 function tableRows(
   html: string,
   htmlOffset: number,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
@@ -345,7 +353,7 @@ function tableRows(
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, mediaHost, resolveUrl),
       });
       cell = null;
     } else {
@@ -380,6 +388,7 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
@@ -394,7 +403,12 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
+  const rows = tableRows(
+    lines.slice(start, end + 1).join("\n"),
+    startOffset,
+    mediaHost,
+    resolveUrl,
+  );
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -459,8 +473,9 @@ export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
   resolveUrl?: (url: string) => string,
+  mediaHost?: string,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0, resolveUrl);
+  const segments = splitBodyAt(body, 0, mediaHost, resolveUrl);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
@@ -486,6 +501,7 @@ export function splitPullRequestBody(
 function splitBodyAt(
   body: string,
   baseOffset: number,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
@@ -636,7 +652,7 @@ function splitBodyAt(
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
+      const table = mediaTableAt(lines, index, lineStart, mediaHost, resolveUrl);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -646,7 +662,7 @@ function splitBodyAt(
       }
     }
 
-    const bareAttachment = attachmentFromLine(line, resolveUrl);
+    const bareAttachment = attachmentFromLine(line, mediaHost, resolveUrl);
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
     // settles it; past its budget the line is lifted as before.

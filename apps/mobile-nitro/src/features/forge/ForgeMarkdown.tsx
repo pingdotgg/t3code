@@ -1,3 +1,4 @@
+import { changeRequestMediaHost } from "@t3tools/client-runtime/source-control-clients";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
@@ -86,7 +87,7 @@ export function ForgeChangeRequest(props: {
   );
 }
 
-function useForgeMediaLocation(): ForgeMediaLocation | null {
+function useForgeMediaLocation(host: string | undefined): ForgeMediaLocation | null {
   const explicit = useContext(ForgeMediaContext);
   const params = useRoute().params as
     | {
@@ -101,11 +102,12 @@ function useForgeMediaLocation(): ForgeMediaLocation | null {
       ? projectAtomOrNone(environmentId, params.projectId)
       : projectAtomOrNone(undefined as unknown as EnvironmentId, undefined),
   );
-  if (explicit !== null) return explicit;
+  if (explicit !== null) return host ? { ...explicit, host } : explicit;
   if (environmentId === undefined || project?.workspaceRoot === undefined) return null;
   return {
     environmentId,
     cwd: project.workspaceRoot,
+    host,
     ...(params?.repository ? { repository: params.repository } : {}),
   };
 }
@@ -299,8 +301,8 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     | undefined;
   const environmentId = params?.environmentId;
   const projectId = params?.projectId;
-  const location = useForgeMediaLocation();
   const changeRequest = useContext(ForgeChangeRequestContext);
+  const location = useForgeMediaLocation(changeRequestMediaHost(changeRequest));
   const resolveUrl = useCallback(
     (url: string) =>
       changeRequest === null ? url : resolveChangeRequestMediaUrl(url, changeRequest),
@@ -327,8 +329,8 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const expanded = useMemo(() => expandGithubEmojiAliasesInMarkdown(props.text), [props.text]);
   const segments = useMemo(
-    () => splitPullRequestBody(expanded, markdownReferenceDefinitions, resolveUrl),
-    [expanded, resolveUrl],
+    () => splitPullRequestBody(expanded, markdownReferenceDefinitions, resolveUrl, location?.host),
+    [expanded, resolveUrl, location?.host],
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 
@@ -373,6 +375,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
               location.environmentId,
               location.cwd,
               location.repository,
+              location.host,
               segment.id,
             ])}
             environmentId={location.environmentId}

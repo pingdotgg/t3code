@@ -469,6 +469,7 @@ const dependencies = Layer.mergeAll(
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     isShown: (key) => shownDesktopTabs.has(key.tabId),
+    shown: Stream.empty,
     isRecording: () => false,
     awaitShown: (key, timeout) =>
       shownDesktopTabs.has(key.tabId)
@@ -1265,6 +1266,87 @@ it.effect.each([
         expect(Exit.isSuccess(yield* Fiber.join(yield* send("recordingStop")))).toBe(recording);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a person keeps control of an agent's tab when its page crashes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const attach = (sessionId: string) =>
+        browser.attachViewer({ ...viewerInput(tabId, true), sessionId });
+      const act = broker.invoke<void>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "1" },
+      });
+      const refused = { reason: "humanControl" };
+      yield* (yield* attach("person")).input({ type: "takeControl" });
+      contexts[0]!.page.emit("crash");
+      expect(yield* act.pipe(Effect.flip)).toMatchObject(refused);
+
+      yield* (yield* attach("someone-else")).input({ type: "takeControl" });
+      const returned = yield* attach("person");
+      expect(yield* act.pipe(Effect.flip)).toMatchObject(refused);
+
+      yield* returned.input({ type: "releaseControl" });
+      expect(Exit.isSuccess(yield* act.pipe(Effect.exit))).toBe(true);
+
+      // An agent's close that ran out of time must not close the page that comes back later.
+      desktopRendersNext = true;
+      const desktopTab = PreviewTabId.make(
+        (yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { open: false, reuseExistingTab: false },
+        })).tabId!,
+      );
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopConnections[0]!.context.page.emit("crash");
+      const closing = yield* broker
+        .invoke<void>({ scope, tabId: desktopTab, operation: "close", input: {}, timeoutMs: 1 })
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(1);
+      // "Not found" would make the broker forget a tab that is still open.
+      expect(yield* Fiber.join(closing)).toMatchObject({ _tag: "PreviewAutomationTimeoutError" });
+      // So would a status without the tab, and the next open would add a second one.
+      expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toMatchObject({
+        tabId: desktopTab,
+      });
+      const key = { threadId: scope.thread.threadId, tabId: desktopTab };
+      desktopDetaches.emit("detach", key);
+      desktopDetaches.emit("attach", key);
+      yield* broker.invoke<void>({
+        scope,
+        tabId: desktopTab,
+        operation: "evaluate",
+        input: { expression: "1" },
+      });
+      const manager = yield* Manager.PreviewManager;
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toContain(desktopTab);
+
+      // Closing the tab while an agent waits for its next page must not set it up again.
+      desktopConnections.at(-1)!.context.page.emit("crash");
+      const connections = desktopConnections.length;
+      const waiting = yield* broker
+        .invoke<void>({
+          scope,
+          tabId: desktopTab,
+          operation: "evaluate",
+          input: { expression: "1" },
+        })
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* broker.invoke({ scope, tabId: desktopTab, operation: "status", input: {} });
+      yield* manager.close(key);
+      desktopDetaches.emit("detach", key);
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        _tag: "PreviewAutomationTabNotFoundError",
+      });
+      expect(desktopConnections).toHaveLength(connections);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
@@ -4273,6 +4355,43 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
       expect(opened.visible).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+// regression: #70895 an open that had just asked for a reveal said that reopening would not show the tab
+it.effect.each([{ open: undefined }, { open: false }])(
+  "preview_open says a tab may still be opening only when it did not wait: $open",
+  ({ open }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker } = yield* ready;
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, ...(open === undefined ? {} : { open }) },
+        });
+        const tabId = PreviewTabId.make(opened.tabId!);
+        const readStatus = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        const status = yield* readStatus;
+        // The first reply sends the agent to preview_status, so both must agree.
+        for (const { visible, notVisibleReason } of [opened, status]) {
+          expect(visible).toBe(false);
+          expect(notVisibleReason?.includes("may still be opening")).toBe(open === undefined);
+          expect(notVisibleReason?.includes("will not show it")).toBe(open !== undefined);
+        }
+
+        // Once the user has seen the tab, hiding it does not mean it is still opening.
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.setPaused(true);
+        const hidden = yield* readStatus;
+        expect(hidden.visible).toBe(false);
+        expect(hidden.notVisibleReason).toContain("will not show it");
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("browser automation stays available without an open tab", () =>

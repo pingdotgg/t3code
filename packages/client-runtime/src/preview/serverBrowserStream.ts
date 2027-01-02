@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindingMatching";
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
@@ -217,20 +218,14 @@ export const previewStreamModifiers = (event: {
  * Whether a key held with Ctrl or Cmd would edit the hidden input that forwards keys to the page.
  * That edit puts the input's sentinel in its undo history, and undo then types it into the page.
  */
-export const previewStreamShortcutEditsInput = (event: {
-  readonly key: string;
-  readonly altKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-  readonly shiftKey: boolean;
-}): boolean =>
+export const previewStreamShortcutEditsInput = (event: ShortcutEventLike): boolean =>
   (event.ctrlKey || event.metaKey) &&
   (event.key === "Backspace" ||
     event.key === "Delete" ||
-    (event.key.toLowerCase() === "z" &&
-      event.ctrlKey !== event.metaKey &&
+    (event.ctrlKey !== event.metaKey &&
       !event.altKey &&
-      !event.shiftKey));
+      !event.shiftKey &&
+      resolveEventKeys(event).has("z")));
 
 export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;

@@ -795,6 +795,22 @@ it.effect("resolves reused attachment references from stored metadata", () =>
   }),
 );
 
+it.effect("names the upload tool when an attachment belongs to another thread", () =>
+  Effect.gen(function* () {
+    const attachment = yield* decodeMcpAttachmentInput({
+      type: "file",
+      id: "sent-in-another-thread",
+      name: "note.txt",
+      mimeType: "text/plain",
+      sizeBytes: 12,
+    });
+    const failure = yield* AttachmentHandlers.resolveAttachmentReferences([attachment], []).pipe(
+      Effect.flip,
+    );
+    expect(failure.message).toContain("t3_attachment_prepare_upload");
+  }),
+);
+
 it.effect(
   "a client caller targets any thread within its ceiling and cannot act as a thread",
   () => {
