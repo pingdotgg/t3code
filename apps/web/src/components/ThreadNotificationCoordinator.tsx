@@ -590,13 +590,13 @@ export function startThreadNotifications(
             status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       const runId = thread.latestRun?.runId ?? "";
-      // Every turn of a captain brings back what its threads still ask. Only another request is
-      // news, or a turn that did not end quietly and has not alerted yet.
+      // A captain's next turn brings open requests back. News is another one, or a turn that spoke.
       const spoke = RESTING_STATUSES.has(rawThread.status) && rawThread.latestRunQuiet !== true;
       const captainAsks: ReadonlyArray<string> =
         rawThread.captain && subagentRequest !== null && requestId === null
           ? registry
               .get(captainRequestThreadsAtom({ environmentId, threadId: rawThread.id }))
+              .concat(thread)
               .flatMap(({ id, source }) => [
                 ...(source.pendingRuntimeRequest ? [source.pendingRuntimeRequest.id] : []),
                 ...(source.pendingBackgroundTasks ?? []).flatMap((task) =>

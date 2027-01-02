@@ -348,11 +348,18 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   await using app = setup();
   app.setEnvironmentIds(["one"]);
   app.start();
-  const turn = (turnId: string, asks: ReadonlyArray<string>, quiet = true) => {
+  const turn = (
+    turnId: string,
+    asks: ReadonlyArray<string>,
+    { quiet = true, approval = false, own = [] as ReadonlyArray<object> } = {},
+  ) => {
     for (const done of [false, true]) {
       const latestTurn = { turnId, state: done ? "completed" : "running", completedAt: null };
       const row = toV2ThreadShell({ ...thread, latestTurn });
-      const threads = [{ ...row, captain: {}, latestRunQuiet: done && quiet }];
+      const captain = { captain: {}, latestRunQuiet: done && quiet, pendingBackgroundTasks: own };
+      const threads = [{ ...row, ...captain }];
+      // A question comes back once the captain's turn is over, an approval stays all the time.
+      const request = approval ? "approval" : done ? "user_input" : null;
       Atom.batch(() => {
         registry.set(
           captainAsksAtom,
@@ -366,7 +373,7 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
             },
           })),
         );
-        registry.set(noRequestsAtom, new Map(done ? [["thread", "user_input"]] : []));
+        registry.set(noRequestsAtom, new Map(request ? [["thread", request]] : []));
         state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
       });
     }
@@ -393,8 +400,14 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   turn("turn-7", ["command"]);
   await alerts(3);
   // A turn that told the user something still notifies.
-  turn("turn-8", ["command"], false);
+  turn("turn-8", ["command"], { quiet: false });
   await alerts(4);
+  // The captain can wait for the user itself while an approval is open.
+  turn("turn-9", ["command", "approval"], { approval: true });
+  await alerts(5);
+  const own = [{ taskId: "own", kind: "command", needsUserAction: true }];
+  turn("turn-10", ["command", "approval"], { approval: true, own });
+  await alerts(6);
 });
 
 it("uses native Windows completion notifications without a persistent browser banner", async () => {
