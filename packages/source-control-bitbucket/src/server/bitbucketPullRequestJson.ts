@@ -246,6 +246,11 @@ function toActor(raw: typeof RawUserSchema.Type | null | undefined) {
       };
 }
 
+/** Two accounts can share a nickname, so the UUID tells people apart when it is sent. */
+function toAccountKey(raw: typeof RawUserSchema.Type | null | undefined): string | null {
+  return trimmed(raw?.uuid) ?? toActor(raw)?.login ?? null;
+}
+
 function toState(raw: typeof RawPullRequestSchema.Type): PullRequestState {
   switch (raw.state?.trim().toUpperCase()) {
     case "MERGED":
@@ -273,12 +278,19 @@ function toBuildStatus(value: string | null | undefined): PullRequestCheckStatus
   }
 }
 
+/** Null until the participant approves or asks for changes. */
+function toVote(participant: {
+  readonly state?: string | null | undefined;
+  readonly approved?: boolean | undefined;
+}): string | null {
+  return trimmed(participant.state) ?? (participant.approved === true ? "approved" : null);
+}
+
 function toReviews(raw: typeof RawPullRequestSchema.Type): ReadonlyArray<PullRequestComment> {
   return (raw.participants ?? []).flatMap((participant): ReadonlyArray<PullRequestComment> => {
     const author = toActor(participant.user);
     const votedAt = trimmed(participant.participated_on);
-    const reviewState =
-      trimmed(participant.state) ?? (participant.approved === true ? "approved" : null);
+    const reviewState = toVote(participant);
     if (author === null || votedAt === null || reviewState === null) return [];
     return [
       {
@@ -300,6 +312,12 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
     const actor = toActor(reviewer);
     return actor === null ? [] : [actor];
   });
+  // Bitbucket keeps a reviewer in `reviewers` after their vote.
+  const voted = new Set(
+    (raw.participants ?? []).flatMap((participant) =>
+      toVote(participant) === null ? [] : (toAccountKey(participant.user) ?? []),
+    ),
+  );
   return {
     number: raw.id,
     title: raw.title,
@@ -317,7 +335,9 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
     updatedAt: toIsoUtc(raw.updated_on),
     closedAt: raw.closed_on == null ? null : toIsoUtc(raw.closed_on),
     body: raw.description ?? "",
-    reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
+    reviewRequestLogins: (raw.reviewers ?? []).flatMap((reviewer) =>
+      voted.has(toAccountKey(reviewer) ?? "") ? [] : (toActor(reviewer)?.login ?? []),
+    ),
     reviewers,
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) => trimmed(reviewer.uuid) ?? []),
     reviews: toReviews(raw),

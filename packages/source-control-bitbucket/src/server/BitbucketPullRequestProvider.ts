@@ -133,6 +133,21 @@ function viewerRole(input: {
     : undefined;
 }
 
+/** Bitbucket's reviewer filter also answers with pull requests the viewer has voted on. */
+function awaitingReview(rows: ReadonlyArray<BitbucketPullRequest>, viewer: string) {
+  const login = viewer.toLowerCase();
+  const isAwaited = (row: BitbucketPullRequest) =>
+    row.reviewRequestLogins.some((requested) => requested.toLowerCase() === login);
+  const items = rows.filter(isAwaited);
+  const dropped = rows.filter((row) => !isAwaited(row));
+  // A short page can be carried on from; only an empty one is worth reading further for.
+  return {
+    items,
+    dropped: dropped.map(({ number, updatedAt }) => ({ number, updatedAt })),
+    thinned: items.length === 0 && dropped.length > 0,
+  };
+}
+
 function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeRequest {
   return {
     number: pullRequest.number,
@@ -271,11 +286,18 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
-          Effect.map((batch) => ({
-            items: batch.items.map(toChangeRequest),
-            truncated: batch.truncated,
-            continues: true,
-          })),
+          Effect.map((batch) => {
+            const page =
+              input.involvement === "reviewing"
+                ? awaitingReview(batch.items, input.viewer)
+                : { items: batch.items };
+            return {
+              ...page,
+              items: page.items.map(toChangeRequest),
+              truncated: batch.truncated,
+              continues: true,
+            };
+          }),
         ),
 
     getChangeRequestChecks: (input) =>
