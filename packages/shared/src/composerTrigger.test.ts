@@ -162,8 +162,11 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length, "!")).toMatchObject({ kind, query });
   });
 
-  it("opens change requests only on the host's own sigil", () => {
-    expect(detectComposerTrigger("see #12", 7, "!")).toBeNull();
+  it.each(["see #12", "Merci !"])("with GitLab's ! sigil, opens nothing on %s", (text) => {
+    expect(detectComposerTrigger(text, text.length, "!")).toBeNull();
+  });
+
+  it("leaves ! alone where the host writes #", () => {
     expect(detectComposerTrigger("see !12", 7)).toBeNull();
   });
 

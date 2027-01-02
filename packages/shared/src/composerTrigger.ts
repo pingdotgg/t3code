@@ -108,7 +108,7 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
-const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
+const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)`;
 
 // In a word that starts with a mention or path, a bracket may belong to the name still being
 // spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
@@ -116,6 +116,8 @@ const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
 const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
 
 function mentionPatterns(sigil: PullRequestReferenceSigil) {
+  // A lone `!` ends a sentence (`Merci !`), so it opens nothing until a query follows.
+  const pullRequestQuery = `${PULL_REQUEST_QUERY}${sigil === "!" ? "" : "?"}$`;
   const separatedPullRequest = `${sigil}(?<=${MENTION_SEPARATOR}${sigil})`;
   // Each branch reads its own character first, so long words are scanned quickly.
   const separatedReference = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${separatedPullRequest}`;
@@ -123,10 +125,10 @@ function mentionPatterns(sigil: PullRequestReferenceSigil) {
   return {
     // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
     pullRequest: new RegExp(
-      String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})${sigil}${PULL_REQUEST_QUERY}`,
+      String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})${sigil}${pullRequestQuery}`,
       "u",
     ),
-    separatedPullRequest: new RegExp(`${separatedPullRequest}${PULL_REQUEST_QUERY}`, "u"),
+    separatedPullRequest: new RegExp(`${separatedPullRequest}${pullRequestQuery}`, "u"),
     /** An `@` or pull request mention that starts right after full-width punctuation inside a word. */
     separatedReference: new RegExp(separatedReference, "u"),
     /**
