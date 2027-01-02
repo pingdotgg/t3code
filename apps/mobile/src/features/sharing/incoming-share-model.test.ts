@@ -6,6 +6,7 @@ import {
   buildIncomingShareDraft,
   hasIncomingShareContent,
   isOwnedShareFileUri,
+  replayedShareFileUris,
   isShareFileUriUnderOwnedRoots,
   selectIncomingShareAttachments,
   selectIncomingShareAttachmentsForServer,
@@ -414,6 +415,19 @@ describe("incoming native shares", () => {
 });
 
 describe("share cleanup ownership", () => {
+  it("leaves the files of a share that replaced an already imported one", () => {
+    const photo = (name: string) =>
+      ({
+        shareType: "image",
+        value: `shared/${name}`,
+        mimeType: "image/png",
+        contentUri: `file:///group/${name}`,
+      }) as ResolvedSharePayload;
+    const first = photo("first.png");
+    expect([...replayedShareFileUris([first], [first])]).toEqual([first.value, first.contentUri]);
+    expect([...replayedShareFileUris([first], [photo("second.png")])]).toEqual([first.value]);
+  });
+
   const ownedRoots = [
     "file:///var/mobile/Containers/Data/Application/APP/Documents/",
     "file:///var/mobile/Containers/Shared/AppGroup/GROUP",

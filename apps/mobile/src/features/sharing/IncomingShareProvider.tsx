@@ -20,6 +20,7 @@ import { CommonActions } from "@react-navigation/native";
 import {
   buildIncomingShareDraft,
   isOwnedShareFileUri,
+  replayedShareFileUris,
   selectIncomingShareAttachmentsForServer,
   type IncomingShareDestination,
   type IncomingShareDraft,
@@ -127,13 +128,7 @@ async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
 }
 
 async function removeReplayedPayloadFiles(payloads: ReadonlyArray<SharePayload>): Promise<void> {
-  const uris = new Set<string>();
-  for (const payload of payloads) {
-    if (["image", "file", "audio", "video"].includes(payload.shareType)) {
-      uris.add(payload.value);
-    }
-  }
-  if (uris.size === 0) {
+  if (replayedShareFileUris(payloads, []).size === 0) {
     return;
   }
   const resolvedPayloads = payloads.some((payload) =>
@@ -141,12 +136,9 @@ async function removeReplayedPayloadFiles(payloads: ReadonlyArray<SharePayload>)
   )
     ? []
     : await resolvedPayloadsForFiles();
-  for (const payload of resolvedPayloads) {
-    if (["image", "file", "audio", "video"].includes(payload.shareType) && payload.contentUri) {
-      uris.add(payload.contentUri);
-    }
-  }
-  await Promise.all([...uris].map((uri) => removeOwnedFile(uri)));
+  await Promise.all(
+    [...replayedShareFileUris(payloads, resolvedPayloads)].map((uri) => removeOwnedFile(uri)),
+  );
 }
 
 // Share the queue across remounts so lifecycle notifications cannot ingest one handoff twice.

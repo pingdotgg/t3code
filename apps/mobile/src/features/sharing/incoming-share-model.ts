@@ -217,6 +217,31 @@ function sharedText(payloads: ReadonlyArray<SharePayload>): string {
   return values.join("\n\n");
 }
 
+const isSharedFile = ({ shareType }: SharePayload) =>
+  ["image", "file", "audio", "video"].includes(shareType);
+
+/**
+ * The files of a batch that was already imported. A newer share can have replaced the batch the
+ * system resolves, and its files are still to be read.
+ */
+export function replayedShareFileUris(
+  payloads: ReadonlyArray<SharePayload>,
+  resolvedPayloads: ReadonlyArray<ResolvedSharePayload>,
+): ReadonlySet<string> {
+  const files = payloads.filter(isSharedFile);
+  return new Set([
+    ...files.map(({ value }) => value),
+    ...resolvedPayloads.flatMap((resolved) =>
+      resolved.contentUri &&
+      files.some(
+        ({ shareType, value }) => shareType === resolved.shareType && value === resolved.value,
+      )
+        ? [resolved.contentUri]
+        : [],
+    ),
+  ]);
+}
+
 function resolvedImageFor(
   payload: SharePayload,
   index: number,
