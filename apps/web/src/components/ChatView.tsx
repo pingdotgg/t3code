@@ -4728,9 +4728,15 @@ export default function ChatView(props: ChatViewProps) {
                                   activeThread !== undefined &&
                                   canRemoveFromCaptain(activeThread.source, runningCaptain.id)
                                     ? () =>
-                                        moveToCaptain([scopeThreadRef(environmentId, threadId)], {
-                                          from: runningCaptain.id,
-                                        })
+                                        void moveToCaptain(
+                                          [scopeThreadRef(environmentId, threadId)],
+                                          {
+                                            from: scopeThreadRef(
+                                              runningCaptain.environmentId,
+                                              runningCaptain.id,
+                                            ),
+                                          },
+                                        )
                                     : undefined
                                 }
                               />
