@@ -681,11 +681,9 @@ export const noteSpanEnd = (spanId: string, endedAtMs: number): void => {
 };
 
 /**
- * Spans for a stall record: every span still running when the gap closed — the stall
- * suspects, newest first, capped at half the limit so long-lived spans cannot hide the
- * recent ones or the ended ones — plus every ended span that overlapped the
- * `[fromMs, toMs]` window (a span that started before it and ended inside it covered the
- * stall too), most recent first, capped at `limit`.
+ * Spans for a stall record: spans still running when the gap closed, newest first, capped at
+ * half the limit (the cap sheds the oldest first), plus every ended span that overlapped the
+ * `[fromMs, toMs]` window, newest first, capped at `limit`.
  */
 export const recentSpanActivity = (
   fromMs: number,
