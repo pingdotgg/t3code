@@ -1508,6 +1508,7 @@ const make = Effect.gen(function* () {
     const failedUrl = adopted
       ? (await cdp.send("Page.getFrameTree")).frameTree.frame.unreachableUrl
       : undefined;
+    const errorPageUrl = page.url();
     const retryUrl = failedUrl && (await rebaseAssetUrl(failedUrl)) ? failedUrl : undefined;
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
@@ -1743,7 +1744,10 @@ const make = Effect.gen(function* () {
       snapshot.navStatus._tag === "Loading" &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
         ? snapshot.navStatus.url
-        : retryUrl;
+        : // The opener can have sent the popup elsewhere during setup. Keep that newer page.
+          tab.navigationGeneration === 0 && page.url() === errorPageUrl
+          ? retryUrl
+          : undefined;
     if (url !== undefined) {
       tab.loading = true;
       const initialUrl = URL.parse(url);

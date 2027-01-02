@@ -51,9 +51,11 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
+let duringTabSetup: (() => Promise<void>) | undefined;
+
 const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
   grantPreviewPermissions: async () => {},
-  presentAsChrome: async () => {},
+  presentAsChrome: async () => duringTabSetup?.(),
   create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
       if (realContextOverride) return realContextOverride;
@@ -5075,6 +5077,21 @@ it.live("a server tab loads this server's files behind an address only the clien
         navStatus: { url: report.replace("report.html", "popup.html"), title: "popup.html" },
       });
 
+      // The opener can send a popup elsewhere before its tab is ready. The failed link stays failed.
+      const newer = report.replace("report.html", "newer.html");
+      duringTabSetup = async () => {
+        await context.pages().at(-1)!.goto(newer);
+      };
+      yield* Effect.promise(() => page.evaluate(`document.querySelector("a").click()`));
+      popup = yield* PubSub.take(events);
+      while (popup.type !== "navigated" || popup.snapshot.navStatus._tag !== "Success")
+        popup = yield* PubSub.take(events);
+      duringTabSetup = undefined;
+      const moved = PreviewTabId.make(popup.tabId);
+      expect(
+        yield* broker.invoke({ scope, tabId: moved, operation: "status", input: {} }),
+      ).toMatchObject({ url: newer, title: "newer.html" });
+
       // A page knows its own token, but cannot show its files under an address nobody opened.
       const disguised = report.replace(clientOrigin, "https://trusted.invalid");
       yield* Effect.promise(() => page.evaluate(`location.href = "${disguised}"`));
@@ -5148,12 +5165,13 @@ it.live("a server tab loads this server's files behind an address only the clien
       // Only this server's own links load again in a popup.
       expect(requests.filter((url) => url === unsigned)).toHaveLength(1);
       expect(received).toEqual(
-        ["report.html", "popup.html", "report.html", "signed-in.html"].flatMap((page) =>
-          [page, "style.css"].map((file) => ({
-            file,
-            authorization: undefined,
-            cookie: undefined,
-          })),
+        ["report.html", "popup.html", "newer.html", "report.html", "signed-in.html"].flatMap(
+          (page) =>
+            [page, "style.css"].map((file) => ({
+              file,
+              authorization: undefined,
+              cookie: undefined,
+            })),
         ),
       );
     }),
