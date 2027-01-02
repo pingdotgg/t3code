@@ -794,13 +794,11 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
             : Effect.succeed(remoteStatusDetails());
         }),
     });
+    const fs = FileSystem.layerNoop({ realPath: Effect.succeed });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
+      Layer.provide([git, layerStubVcsDriverRegistry, fs]),
     );
+    const dependencies = Layer.mergeAll(git, workflow, fs, Path.layer);
     const projects = ["/slow", "/fast"].map((workspaceRoot) => ({
       id: ProjectId.make(workspaceRoot),
       workspaceRoot,
@@ -813,7 +811,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       projects,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(Effect.provide([git, workflow]));
+    ).pipe(Effect.provide(dependencies));
     const passAfter = (seconds: number) =>
       Effect.gen(function* () {
         attempts.length = 0;
@@ -839,7 +837,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       projectsBig,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(Effect.provide([git, workflow]));
+    ).pipe(Effect.provide(dependencies));
     const bigPassAfter = (seconds: number) =>
       Effect.gen(function* () {
         attempts.length = 0;
@@ -876,12 +874,9 @@ it.effect("automatic pull backs off a project folder that is gone or not a repos
           });
         }),
     });
+    const fs = FileSystem.layerNoop({ realPath: Effect.succeed });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
+      Layer.provide([git, layerStubVcsDriverRegistry, fs]),
     );
     const pacing: ServerRuntimeStartup.AutoPullPacing = {
       interval: Duration.seconds(30),
@@ -891,7 +886,7 @@ it.effect("automatic pull backs off a project folder that is gone or not a repos
       [{ id: ProjectId.make("/gone"), workspaceRoot: "/gone" }],
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(Effect.provide([git, workflow]));
+    ).pipe(Effect.provide([git, workflow, fs, Path.layer]));
 
     yield* pass;
     for (let i = 0; i < 5; i++) {
@@ -905,10 +900,12 @@ it.effect("automatic pull backs off a project folder that is gone or not a repos
 
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
+    const fetched: string[] = [];
     const pulled: string[] = [];
     const workingTreeReads: string[] = [];
     const remoteFacts = (cwd: string) =>
       remoteStatusDetails({
+        isRepo: cwd !== "/plain",
         branch: cwd === "/feature" ? "feature" : "main",
         isDefaultBranch: cwd !== "/feature",
         aheadCount: cwd === "/ahead" ? 1 : 0,
@@ -919,6 +916,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         Effect.gen(function* () {
           // Ahead/behind must come from the fetch this pass waits for, not old references.
           assert.isTrue(yield* GitVcsDriver.AwaitStatusFetch);
+          fetched.push(cwd);
           return remoteFacts(cwd);
         }),
       // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
@@ -940,13 +938,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
     });
+    const fs = FileSystem.layerNoop({
+      realPath: (cwd) => Effect.succeed(cwd === "/opted-out" ? "/other" : cwd),
+    });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
+      Layer.provide([git, layerStubVcsDriverRegistry, fs]),
     );
+    const dependencies = Layer.mergeAll(git, workflow, fs, Path.layer);
     const project = (workspaceRoot: string) => ({
       id: ProjectId.make(workspaceRoot),
       workspaceRoot,
@@ -980,17 +978,47 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/switched": true,
         "/disabled": false,
       }),
-    ).pipe(Effect.provide([git, workflow]));
+    ).pipe(Effect.provide(dependencies));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
     // Roots are checked concurrently, so the read order is not fixed.
     assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
-    yield* ServerRuntimeStartup.autoPullProjects(
-      [project("/inherited"), project("/opted-out"), project("/dirty")],
+    fetched.length = 0;
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      [
+        project("/inherited"),
+        project("/opted-out"),
+        project("/dirty"),
+        {
+          ...project("/plain"),
+          trackedFolders: [
+            { path: "/repo", name: "repo" },
+            { path: "/repo ", name: "trailing space" },
+            { path: "/other", name: "opted-out via symlink" },
+            { path: "/parent/docs", name: "docs" },
+            { path: "/plain/stale", name: "stale", discovered: true },
+          ],
+        },
+      ],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provide([git, workflow]));
-    assert.deepStrictEqual(pulled, ["/inherited"]);
+      { interval: Duration.seconds(30), roots: new Map() },
+    ).pipe(
+      Effect.updateService(GitWorkflowService.GitWorkflowService, (service) => ({
+        ...service,
+        repositoryRoot: (cwd) => Effect.succeed(cwd === "/parent/docs" ? "/parent" : cwd),
+      })),
+      Effect.provide(dependencies),
+    );
+    yield* pass;
+    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/plain", "/repo", "/repo "]);
+    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo", "/repo "]);
+
+    fetched.length = 0;
+    pulled.length = 0;
+    yield* pass;
+    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/repo", "/repo "]);
+    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo", "/repo "]);
   }),
 );

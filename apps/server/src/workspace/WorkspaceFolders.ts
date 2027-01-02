@@ -465,6 +465,8 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     ),
   );
+  // Ignoring a link to the project or a parent must not exclude every checkout inside it.
+  const ignoredTargets = realIgnored.filter((entry) => !isWithinRoot(path, realRoot, entry));
   const resolved = yield* Effect.forEach(
     [
       ...(listed ?? []).map((folder) => ({ ...folder, source: "code-workspace" as const })),
@@ -477,6 +479,8 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const candidates = resolved.flatMap(({ folder, real }) => {
     // The scanned folder and its parents are never tracked, however a symlink names them.
     if (seen.has(real) || isWithinRoot(path, realRoot, real)) return [];
+    if (isIgnored(folder.path) || ignoredTargets.some((entry) => isWithinRoot(path, real, entry)))
+      return [];
     seen.add(real);
     // Submodules follow their parent repository.
     return submodules.has(path.relative(root, folder.path).split(path.sep).join("/"))
@@ -539,11 +543,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   if (Option.isNone(scan)) return [];
   const realRoot = yield* realPath(root);
   const inside = yield* Effect.filter(
-    scan.value.folders.filter(
-      (folder) =>
-        folder.isGitRepository &&
-        !ignored.some((entry) => folder.path === entry || isWithinRoot(path, folder.path, entry)),
-    ),
+    scan.value.folders.filter((folder) => folder.isGitRepository),
     // A link to a repository elsewhere is not inside the project, whatever its name says, and a
     // worktree a workspace file lists follows another repository.
     (folder) =>
@@ -557,6 +557,10 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
 });
 
+/** Identifies a resolved folder path. Trimming would merge distinct folder names. */
+export const resolvedFolderKey = (path: string) =>
+  isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+
 /**
  * The found repositories, then the folders someone added. Someone chose the added ones, so the
  * found ones give way when both do not fit.
@@ -565,9 +569,7 @@ export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  // Both lists already use resolved paths. Trimming would merge distinct folder names.
-  const key = ({ path }: ProjectTrackedFolder) =>
-    isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+  const key = (folder: ProjectTrackedFolder) => resolvedFolderKey(folder.path);
   const added = new Map<string, ProjectTrackedFolder>();
   for (const folder of trackedFolders) {
     if (added.size === PROJECT_TRACKED_FOLDERS_MAX) break;
