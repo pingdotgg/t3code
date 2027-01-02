@@ -94,6 +94,38 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     }),
   );
 
+  // regression: #67963
+  it.effect("does not inherit the config directory of the Claude session that launched T3", () =>
+    Effect.gen(function* () {
+      const config = { homePath: "", enabled: false };
+      const environment = yield* makeClaudeEnvironment(
+        config,
+        yield* mergeClaudeProcessEnvironment(config, undefined, {
+          CLAUDECODE: "1",
+          CLAUDE_CONFIG_DIR: "/tmp/claude-b",
+        }),
+      );
+      expect(environment.CLAUDE_CONFIG_DIR).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps a config directory the user exported or set on the instance", () =>
+    Effect.gen(function* () {
+      const config = { homePath: "", enabled: false };
+      const exported = yield* mergeClaudeProcessEnvironment(config, undefined, {
+        CLAUDE_CONFIG_DIR: "/tmp/claude-exported",
+      });
+      expect(exported.CLAUDE_CONFIG_DIR).toBe("/tmp/claude-exported");
+
+      const instance = yield* mergeClaudeProcessEnvironment(
+        config,
+        [{ name: "CLAUDE_CONFIG_DIR", value: "/tmp/claude-instance", sensitive: false }],
+        { CLAUDECODE: "1", CLAUDE_CONFIG_DIR: "/tmp/claude-b" },
+      );
+      expect(instance.CLAUDE_CONFIG_DIR).toBe("/tmp/claude-instance");
+    }),
+  );
+
   it.effect(
     "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t3-code unless overridden, without reading settings while turned off",
     () =>

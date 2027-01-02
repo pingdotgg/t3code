@@ -11,7 +11,7 @@ import * as CliError from "effect/cli/CliError";
 import packageJson from "../package.json" with { type: "json" };
 import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import * as ServerConfig from "./config.ts";
-import { fixPath } from "./os-jank.ts";
+import { dropLaunchingClaudeConfigDir, fixPath } from "./os-jank.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as ProcessRunner from "./processRunner.ts";
@@ -28,6 +28,8 @@ const layerServer = Layer.unwrap(
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
     // Before fixPath: its login shell probe inherits PATH.
     yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
+    // Sign-in terminals, usage, and session import read the server's environment, not the Claude driver's.
+    dropLaunchingClaudeConfigDir(yield* HostProcess.Environment);
     // The login shell runs while the application's modules load. Nothing in the application may be
     // built before both finish: its services copy the environment.
     const modulesLoaded = yield* Deferred.make<void>();
