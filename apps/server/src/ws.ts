@@ -148,6 +148,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as CaptainClaims from "./peer/CaptainClaims.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -3258,7 +3259,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
       [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
         Stream.unwrap(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(threadViewers.view(input.threadId)),
+            Effect.andThen(input.background ? Effect.void : threadViewers.view(input.threadId)),
             Effect.andThen(subscribeOrchestrationV2Thread(input, providers.preloadAdapter)),
           ),
         ),
@@ -3577,6 +3578,7 @@ const layerWsRpc = (
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
         const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
         const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+        const captainClaims = yield* CaptainClaims.CaptainClaims;
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -4509,6 +4511,10 @@ const layerWsRpc = (
               Effect.andThen(threadHandoff.adopt(threadId)),
               Effect.as({}),
             ),
+          [WS_METHODS.captainsMoveLinkedThread]: (input) =>
+            Effect.annotateCurrentSpan({
+              "orchestration_v2.thread_id": input.captainThreadId,
+            }).pipe(Effect.andThen(captainClaims.move(input))),
           [WS_METHODS.threadHandoffCancel]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadHandoff.cancel(input)),
@@ -5362,6 +5368,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const captainClaims = yield* CaptainClaims.CaptainClaims;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5413,6 +5420,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(CaptainClaims.CaptainClaims, captainClaims)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
