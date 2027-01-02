@@ -1198,6 +1198,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Closing a socket mid-handshake can take a second. Once the live socket answers,
   // let its attempt own that cleanup without holding up the resume probe.
   const cancelLosingReplacement = Effect.gen(function* () {
+    silentAtFrames = undefined;
     const losing = replacement;
     if (losing === undefined || upgradeConnected()) return;
     replacement = undefined;
@@ -1548,7 +1549,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
-      const probeTimeoutNanos = Duration.toNanosUnsafe(probeTimeout);
+      let probeTimeoutNanos = Duration.toNanosUnsafe(probeTimeout);
       yield* Ref.set(probeUnanswered, true);
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
@@ -1565,27 +1566,26 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let recheck = false;
       let longResume = isLongResume(next);
       let resuming = isResume(next);
-      const startSilentSocketCheck = Effect.gen(function* () {
-        silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease, routeKind, longResume));
-        recheck = false;
-      });
       // The web and desktop foreground probe allows a busy host 15 seconds,
       // and a busy host can answer a fresh request before a queued probe.
-      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
-        if (isForegroundProbe(signal)) return;
+      const armSilentSocketCheck = Effect.gen(function* () {
         if (silentSocket !== undefined) {
           recheck = true;
           return;
         }
-        yield* startSilentSocketCheck;
+        silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease, routeKind, longResume));
+        recheck = false;
       });
-      yield* armSilentSocketCheck(next);
+      if (!isForegroundProbe(next)) yield* armSilentSocketCheck;
       let replacementDue: Fiber.Fiber<void> | undefined;
       let failedReplacements = 0;
       let leftNetwork = false;
-      const startReplacement = Effect.gen(function* () {
+      const cancelReplacementDue = Effect.gen(function* () {
         if (replacementDue !== undefined) yield* Fiber.interrupt(replacementDue);
         replacementDue = undefined;
+      });
+      const startReplacement = Effect.gen(function* () {
+        yield* cancelReplacementDue;
         if (yield* restsWhileClosed) return;
         // A ready route takes over. A failed resume dial can be replaced once silence is confirmed.
         const exit = replacement?.fiber.pollUnsafe();
@@ -1636,7 +1636,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ),
           (awaited ? Fiber.await(awaited.fiber) : Effect.never).pipe(
             Effect.flatMap((exit) =>
-              Exit.isFailure(exit) && silentAtFrames !== undefined && !leftNetwork
+              Exit.isFailure(exit) && !leftNetwork && !resuming
                 ? Effect.never
                 : Effect.succeed({ _tag: "ReplacementEnded" as const, exit }),
             ),
@@ -1650,13 +1650,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (
           (probeEvent._tag === "TimedOut" ||
             (probeEvent._tag === "ReplacementEnded" && Exit.isSuccess(probeEvent.exit))) &&
-          !longResume &&
           silentAtFrames !== undefined &&
           silentAtFrames !== (yield* lease.session.inboundFrames) &&
           !upgradeConnected()
         ) {
-          silentAtFrames = undefined;
           yield* cancelLosingReplacement;
+          yield* cancelReplacementDue;
           if (probeEvent._tag === "TimedOut") {
             deadline = (yield* Clock.monotonicTimeNanos) + probeTimeoutNanos;
           }
@@ -1680,19 +1679,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         if (probeEvent._tag === "SocketAlive") {
           silentSocket = undefined;
-          silentAtFrames = undefined;
-          if (replacementDue !== undefined) {
-            yield* Fiber.interrupt(replacementDue);
-            replacementDue = undefined;
-          }
           yield* cancelLosingReplacement;
+          yield* cancelReplacementDue;
           // A frame shows the socket still works, so its probe gets the usual resume time.
           if (longResume) {
             const aliveDeadline =
               longResumeStartedAt + Duration.toNanosUnsafe(QUICK_CONNECTION_PROBE_TIMEOUT);
             if (aliveDeadline > deadline) deadline = aliveDeadline;
           }
-          if (recheck) yield* startSilentSocketCheck;
+          if (recheck) yield* armSilentSocketCheck;
           continue;
         }
         if (probeEvent._tag === "SocketSilent") {
@@ -1730,9 +1725,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ProbeCompleted") {
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
-            silentAtFrames = undefined;
-            yield* Ref.set(probeUnanswered, false);
             yield* cancelLosingReplacement;
+            yield* Ref.set(probeUnanswered, false);
             if (resuming) yield* confirmResume;
           }
           yield* probeEvent.exit;
@@ -1746,19 +1740,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (mayOpenBetterRoute(probeEvent.signal)) yield* restartBetterRouteCheck(lease);
         resuming ||= isResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
-        if (signalTimeout !== undefined) {
+        if (signalTimeout !== undefined && !isForegroundProbe(probeEvent.signal)) {
           // A retry or network signal wants a definite answer, even when its
           // own deadline lands after the foreground one.
-          if (!isForegroundProbe(probeEvent.signal)) toleratesMiss = false;
+          toleratesMiss = false;
           if (isLongResume(probeEvent.signal) && !longResume) {
             longResume = true;
             longResumeStartedAt = yield* Clock.monotonicTimeNanos;
           }
-          yield* armSilentSocketCheck(probeEvent.signal);
+          if (silentAtFrames !== undefined) {
+            yield* cancelLosingReplacement;
+            yield* cancelReplacementDue;
+          }
+          yield* armSilentSocketCheck;
           yield* armReplacement(probeEvent.signal);
-          const signalDeadline =
-            (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(signalTimeout);
+          const signalTimeoutNanos = Duration.toNanosUnsafe(signalTimeout);
+          const signalDeadline = (yield* Clock.monotonicTimeNanos) + signalTimeoutNanos;
           if (signalDeadline < deadline) deadline = signalDeadline;
+          if (signalTimeoutNanos < probeTimeoutNanos) probeTimeoutNanos = signalTimeoutNanos;
         }
       }
     }
