@@ -61,12 +61,17 @@ it("tells browsers apart by their own id, and an installed one by its product", 
     ],
   );
   expect(
-    rows.map((row) => [row.name, row.source?.id, row.connections.map(({ host }) => host.clientId)]),
+    rows.map((row) => [
+      row.name,
+      row.detail,
+      row.source?.id,
+      row.connections.map(({ host }) => host.clientId),
+    ]),
   ).toEqual([
-    ["Chrome", "chrome", ["work", "work-there"]],
-    ["Firefox", "firefox", []],
-    ["Work", undefined, ["twin"]],
-    ["Firefox", undefined, ["firefox"]],
+    ["Chrome", "Work", "chrome", ["work", "work-there"]],
+    ["Firefox", null, "firefox", []],
+    ["Work", "Chrome · macOS", undefined, ["twin"]],
+    ["Firefox", "macOS", undefined, ["firefox"]],
   ]);
 });
 

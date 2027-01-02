@@ -32,7 +32,7 @@ export const isConnectedHost = (host: PairedHost): host is ExternalBrowserHostSu
 export interface BrowserEntry {
   readonly key: string;
   readonly name: string;
-  /** Tells apart browsers on other machines, such as the name the user gave it there. */
+  /** What `name` leaves out: the name the user gave it, or which browser it is and where. */
   readonly detail: string | null;
   /** Set for a browser installed on this computer, which T3 Code can open a page in. */
   readonly source: InstalledBrowser | null;
@@ -98,7 +98,7 @@ export function groupBrowsers(
     return {
       key: `host:${id}`,
       name: host.browserName,
-      detail: host.label === host.browserName ? host.os : host.label,
+      detail: chosenNameOf(host) === null ? host.os : `${productOf(host)} · ${host.os}`,
       source: null,
       connections: hosts,
     };

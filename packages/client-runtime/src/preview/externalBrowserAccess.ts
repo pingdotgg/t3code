@@ -11,7 +11,6 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { mSource, msg } from "gt-i18n";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import { resolveDirectPairingUrl } from "../environmentAccess.ts";
@@ -40,7 +39,8 @@ export async function createBrowserPairingLink(
     command,
     {
       environmentId,
-      input: { label: mSource(msg("Browser extension")), scopes: [AuthBrowserHostServeScope] },
+      // No label: the session would take it in place of the name the browser gives.
+      input: { scopes: [AuthBrowserHostServeScope] },
     },
     { reportFailure: false },
   );
