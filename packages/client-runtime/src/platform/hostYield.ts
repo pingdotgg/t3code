@@ -6,7 +6,6 @@ import { runIsolated } from "./runEach.ts";
 
 /** React Native's own task queue, the one React renders from. Other hosts do not have it. */
 interface NativeRuntimeScheduler {
-  readonly unstable_UserBlockingPriority: number;
   readonly unstable_NormalPriority: number;
   readonly unstable_LowPriority: number;
   readonly unstable_scheduleCallback: (priority: number, task: () => void) => unknown;
@@ -72,26 +71,28 @@ const runFiberTask = (task: () => void) => {
   runIsolated(task);
   const end = performance.now();
   creditFullAt = Math.min(
-    end + 2 * FIBER_CREDIT_MS,
+    end + 1.5 * FIBER_CREDIT_MS,
     Math.max(creditFullAt, start) + 2 * (end - start),
   );
 };
 
-const askForFiberTurn = () => {
-  const native = nativeRuntimeScheduler();
-  if (native === undefined) setTimeout(runWaitingFibers, FIBER_CREDIT_MS / 2);
-  // React Native runs this within a quarter of a second, also while renders keep coming.
-  else native.unstable_scheduleCallback(native.unstable_UserBlockingPriority, runWaitingFibers);
-};
+let creditTimer: ReturnType<typeof setTimeout> | undefined;
 
-function runWaitingFibers() {
-  // At least half: a shorter turn only adds a redraw of half-finished work.
-  creditFullAt = Math.min(creditFullAt, performance.now() + FIBER_CREDIT_MS / 2);
+const runWaitingFibers = () => {
+  clearTimeout(creditTimer);
+  if (waitingFibers.length === 0) return;
+  creditFullAt = Math.min(creditFullAt, performance.now() + FIBER_CREDIT_MS - FIBER_SLICE_MS);
   let index = 0;
   do runFiberTask(waitingFibers[index++]!);
   while (index < waitingFibers.length && creditLeft(performance.now()) > 0);
   waitingFibers = waitingFibers.slice(index);
   if (waitingFibers.length > 0) askForFiberTurn();
+};
+
+function askForFiberTurn() {
+  // Renders that wait go first. If more keep coming, fibers go on once half their credit is back.
+  runInHostTurn(runWaitingFibers);
+  creditTimer = setTimeout(runWaitingFibers, FIBER_CREDIT_MS / 2 - creditLeft(performance.now()));
 }
 
 const runFirstOrWait = (task: () => void) => {

@@ -10,7 +10,6 @@ import {
   yieldToHostTimer,
 } from "./hostYield.ts";
 
-const USER_BLOCKING_PRIORITY = 2;
 const NORMAL_PRIORITY = 3;
 
 /** React Native's queue: tasks of one priority run in the order they came, and React renders there. */
@@ -128,14 +127,9 @@ describe("yields on React Native", () => {
   });
 
   // Last: fibers go first from here on.
-  it("runs fibers ahead of renders after the launch, until their credit is spent", async () => {
-    const turns: Array<{ priority: number; task: () => void }> = [];
-    vi.stubGlobal("nativeRuntimeScheduler", {
-      unstable_UserBlockingPriority: USER_BLOCKING_PRIORITY,
-      unstable_NormalPriority: NORMAL_PRIORITY,
-      unstable_scheduleCallback: (priority: number, task: () => void) =>
-        turns.push({ priority, task }),
-    });
+  it("runs fibers ahead of renders after the launch, and shares the thread once credit is spent", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const host = stubReactNativeHost();
     let now = 3_000_000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const settle = async () => {
@@ -148,21 +142,23 @@ describe("yields on React Native", () => {
       if (wakes > 0) scheduleFiberTask(fiber(wakes - 1));
     };
     letFibersGoFirst();
+    host.render();
 
     scheduleFiberTask(fiber(9));
     await settle();
     expect(ran).toBe(5);
-    expect(turns.map(({ priority }) => priority)).toEqual([USER_BLOCKING_PRIORITY]);
+    await host.runTurn();
+    expect(host.ran).toEqual(["render"]);
 
-    turns.shift()!.task();
+    // The host's turn for fibers never comes, as while renders keep coming.
+    now += 200;
+    vi.advanceTimersByTime(200);
     await settle();
     expect(ran).toBe(8);
 
-    // The host ran for a while, so the rest has its full credit.
     now += 1_000;
-    turns.shift()!.task();
+    vi.advanceTimersByTime(1_000);
     await settle();
     expect(ran).toBe(10);
-    expect(turns).toEqual([]);
   });
 });
