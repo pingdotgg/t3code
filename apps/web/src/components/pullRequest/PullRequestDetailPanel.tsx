@@ -89,6 +89,7 @@ import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import {
+  changeRequestMediaHost,
   changeRequestSigil,
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
@@ -366,13 +367,13 @@ function pullRequestMarkdownContext(
   threadRef: ScopedThreadRef | null,
   projectId: ProjectId,
 ) {
+  const changeRequest = provider === null || url === null ? null : { provider, url };
   return {
-    extensions: pullRequestMarkdownExtensions(
-      provider === null || url === null ? null : { provider, url },
-    ),
+    extensions: pullRequestMarkdownExtensions(changeRequest),
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    host: changeRequestMediaHost(changeRequest),
     projectId,
   };
 }
