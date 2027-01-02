@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   connectionErrorText,
   connectionRouteId,
@@ -152,7 +152,10 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
         diagnosis,
         label,
         onRemoved: () => {
-          if (navigation.isFocused()) navigation.goBack();
+          // A link opens this page without the list under it, so Back alone could miss the list.
+          if (navigation.isFocused()) {
+            navigation.dispatch(StackActions.popTo("SettingsEnvironments"));
+          }
         },
       }),
   }));

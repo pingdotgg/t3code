@@ -184,7 +184,8 @@ function EnvironmentBar() {
               void runEnvironmentAction(action, environmentId, {
                 mcpUrl,
                 onRemoved: () => {
-                  if (navigation.isFocused()) navigation.goBack();
+                  // A link opens this page without the list under it, so Back alone could miss the list.
+                  if (navigation.isFocused()) navigation.popTo("Environments");
                 },
               });
             },
