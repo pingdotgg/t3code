@@ -19,6 +19,7 @@ import {
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
+import { threadKey } from "./entities.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mSource } from "gt-i18n";
@@ -35,14 +36,27 @@ type SubagentsProjection = Pick<Projection, "runs" | "subagents"> & {
   readonly thread?: LinkedThreadsOwner;
 };
 
+/**
+ * An excluded linked child was archived or deleted on its machine, unless it works again. One the
+ * captain took over stays: its row is where the user takes it back.
+ */
+const isGoneRemoteSubagent = (
+  { remoteChild, status }: Subagent,
+  excludedChildIds: ReadonlySet<string>,
+): boolean =>
+  remoteChild !== undefined &&
+  remoteChild.claimId === undefined &&
+  excludedChildIds.has(threadKey(remoteChild)) &&
+  !isOrchestrationV2WorkActive(normalizeSubagentStatus(status));
+
 /** An excluded child was archived or deleted, unless its shell returned or it works again. */
 function isGoneChildSubagent(
   subagent: Subagent,
-  excludedChildIds: ReadonlySet<ThreadId>,
+  excludedChildIds: ReadonlySet<string>,
   shellIds: ReadonlySet<ThreadId>,
 ): boolean {
+  if (subagent.childThreadId === null) return isGoneRemoteSubagent(subagent, excludedChildIds);
   return (
-    subagent.childThreadId !== null &&
     excludedChildIds.has(subagent.childThreadId) &&
     !shellIds.has(subagent.childThreadId) &&
     !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
@@ -407,7 +421,8 @@ export function hasSettledDelegatedChild(
 ): boolean {
   return partitionProjectionSubagents(projection).eligible.some(
     (subagent) =>
-      subagent.childThreadId !== null &&
+      (subagent.childThreadId !== null ||
+        (subagent.remoteChild !== undefined && subagent.remoteChild.claimId === undefined)) &&
       !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status)),
   );
 }
@@ -417,7 +432,7 @@ export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: SubagentsProjection | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
+  readonly excludedChildIds?: ReadonlySet<string> | null;
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
@@ -557,7 +572,7 @@ export function deriveThreadSubagentsOverview(input: {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
-  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
+  readonly excludedChildIds?: ReadonlySet<string> | null;
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
@@ -625,6 +640,12 @@ export function deriveThreadSubagentsOverview(input: {
   for (const subagent of eligible) {
     if (subagent.childThreadId !== null) continue;
     if (subagent.remoteChild !== undefined) {
+      if (
+        input.excludedChildIds != null &&
+        isGoneRemoteSubagent(subagent, input.excludedChildIds)
+      ) {
+        continue;
+      }
       let candidate: Subagent = subagent;
       if (input.reopenedRemoteTaskIds?.has(subagent.id) === true) {
         const { progress: _progress, ...rest } = subagent;

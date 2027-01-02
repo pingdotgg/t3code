@@ -60,9 +60,7 @@ export function createThreadActiveAgentCountAtom(input: {
   readonly descendantSubagentsAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
-  readonly excludedSubagentIdsAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<ReadonlySet<ThreadId> | null>;
+  readonly excludedSubagentIdsAtom: (ref: ScopedThreadRef) => Atom.Atom<ReadonlySet<string> | null>;
 }) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);

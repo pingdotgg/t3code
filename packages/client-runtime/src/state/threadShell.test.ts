@@ -1,12 +1,15 @@
 import {
   EnvironmentId,
+  NodeId,
   ProjectId,
   RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2Run,
   OrchestrationV2ShellSnapshot,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -21,7 +24,7 @@ import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { presentThreadShell } from "./models.ts";
+import { presentThreadShell, type ThreadStructure } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -31,6 +34,11 @@ import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadSta
 import { createCaptainRequestAtoms, pickCaptainRequest } from "./captain.ts";
 import { threadKey } from "./entities.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
+import {
+  deriveThreadSubagentsOverview,
+  hasAnyThreadSubagents,
+  hasSettledDelegatedChild,
+} from "./threadSubagents.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -67,6 +75,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const hiddenThreadTagsUnreadAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make(false),
   );
+  const subagentsSourceAtom = Atom.family((_key: string) =>
+    Atom.make<Pick<ThreadStructure, "runs" | "subagents"> | null>(null),
+  );
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -92,6 +103,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     connectionPhaseAtom,
     shellStateAtom,
     threadFamilyAtom,
+    subagentsSourceAtom,
     threadGroupsEnabledAtom,
     hiddenThreadTagsAtom,
     hiddenThreadTagsUnreadAtom,
@@ -101,6 +113,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       connectionPhaseAtom,
       shellStateAtom,
       threadFamilyAtom,
+      subagentsSourceAtom: (ref) => subagentsSourceAtom(threadKey(ref)),
       hiddenThreadTagsAtom,
       hiddenThreadTagsUnreadAtom,
       threadGroupsEnabledAtom,
@@ -261,6 +274,12 @@ describe("v2 thread shell lists", () => {
         AsyncResult.initial(true),
       );
       expectListed([]);
+      // Nor does a failed read show that the conversation is back.
+      registry.set(
+        threadFamilyAtom(remoteEnvironmentId, continuationId),
+        AsyncResult.fail("unreachable"),
+      );
+      expectListed([]);
 
       // Still active below the cut, the conversation keeps its row.
       family([continuation]);
@@ -273,6 +292,140 @@ describe("v2 thread shell lists", () => {
       entries.set(remoteEnvironmentId, { ...entries.get(remoteEnvironmentId)!, enabled: false });
       registry.set(catalogValueAtom, { ...catalog, entries });
       expectListed(["thread-left-behind"]);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
+  it("drops a finished linked agent only once its machine shows the thread is archived or deleted", () => {
+    const {
+      registry,
+      threads,
+      snapshotAtom,
+      shellStateAtom,
+      threadFamilyAtom,
+      subagentsSourceAtom,
+      catalogValueAtom,
+    } = makeHarness([environmentId, remoteEnvironmentId]);
+    const captainRef = { environmentId, threadId: v2ThreadShell.id };
+    const childId = ThreadId.make("linked-child");
+    const child = { ...v2ThreadShell, id: childId };
+    const task = (overrides: Partial<OrchestrationV2Subagent> = {}) =>
+      ({
+        id: NodeId.make("linked-task"),
+        threadId: captainRef.threadId,
+        runId: null,
+        origin: "app_owned",
+        childThreadId: null,
+        remoteChild: { environmentId: remoteEnvironmentId, threadId: childId, label: "Box" },
+        title: "Linked task",
+        status: "failed",
+        startedAt: v2Now,
+        completedAt: v2Now,
+        updatedAt: v2Now,
+        ...overrides,
+      }) as OrchestrationV2Subagent;
+    let projection: Parameters<typeof deriveThreadSubagentsOverview>[0]["projection"];
+    const show = (subagent: OrchestrationV2Subagent, more?: Partial<typeof projection>) => {
+      projection = { runs: [], ...more, subagents: [subagent, ...(more?.subagents ?? [])] };
+      registry.set(subagentsSourceAtom(threadKey(captainRef)), projection);
+    };
+    const remote = (listed: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: listed });
+    const shell = (status: EnvironmentShellState["status"], removed = false) =>
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status,
+        removedAt: new Map(removed ? [[childId, 1]] : []),
+      });
+    const family = (read: AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>) =>
+      registry.set(threadFamilyAtom(remoteEnvironmentId, childId), read);
+    const familyOf = (listed: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      AsyncResult.success({ snapshotSequence: 1, threads: listed });
+    const excludedAtom = threads.excludedSubagentIdsAtom(captainRef);
+    const expectRows = (count: number) => {
+      const input = {
+        currentThreadId: captainRef.threadId,
+        projection,
+        shells: [],
+        excludedChildIds: registry.get(excludedAtom),
+      };
+      expect(deriveThreadSubagentsOverview(input).rows).toHaveLength(count);
+      expect(hasAnyThreadSubagents(input)).toBe(count > 0);
+    };
+    const dispose = registry.mount(excludedAtom);
+    try {
+      show(task());
+      // A failure whose thread is there stays, also when older settled threads are left out.
+      remote([child]);
+      expectRows(1);
+      remote([]);
+      family(familyOf([child]));
+      expectRows(1);
+
+      // Archived while connected: the removal decides over the older read. Then unarchived.
+      shell("live", true);
+      expectRows(0);
+      // A new snapshot forgets the removal, and neither a pending nor a failed read takes it back.
+      family(AsyncResult.initial(true));
+      shell("live");
+      expectRows(0);
+      family(AsyncResult.fail("unreachable"));
+      expectRows(0);
+      remote([child]);
+      expectRows(1);
+
+      // After a reload, nothing proves the thread is gone while its machine is offline or has not answered.
+      remote([]);
+      family(familyOf([]));
+      shell("cached");
+      expectRows(1);
+      family(AsyncResult.initial(true));
+      shell("live");
+      expectRows(1);
+      family(AsyncResult.fail("unreachable"));
+      expectRows(1);
+
+      family(familyOf([]));
+      expectRows(0);
+      // The web app asks this before it looks for children that are gone.
+      expect(hasSettledDelegatedChild(projection)).toBe(true);
+
+      // A task at work stays, and so does a thread the user can still take back from the captain.
+      show(task({ status: "running", completedAt: null }));
+      expectRows(1);
+      const claim = {
+        claimId: "claim",
+        environmentId: remoteEnvironmentId,
+        threadId: ThreadId.make("claimed-thread"),
+        label: "Box",
+        title: "Linked task",
+        modelSelection: v2ThreadShell.modelSelection,
+      };
+      const undone = { ...claim, claimId: undefined, threadId: ThreadId.make("undone-thread") };
+      const runId = RunId.make("undone-run");
+      show(task({ remoteChild: claim }), {
+        thread: { id: captainRef.threadId, createdAt: v2Now, linkedThreads: [claim] },
+        runs: [{ id: runId, status: "rolled_back" } as OrchestrationV2Run],
+        subagents: [task({ runId, remoteChild: undone })],
+      });
+      expectRows(1);
+      // No read can change either row, so none is made.
+      expect(hasSettledDelegatedChild(projection)).toBe(false);
+      for (const { threadId } of [claim, undone]) {
+        expect(registry.getNodes().has(threadFamilyAtom(remoteEnvironmentId, threadId))).toBe(
+          false,
+        );
+      }
+
+      // Turned off, its machine cannot say.
+      show(task());
+      expectRows(0);
+      const catalog = registry.get(catalogValueAtom);
+      const entries = new Map(catalog.entries);
+      entries.set(remoteEnvironmentId, { ...entries.get(remoteEnvironmentId)!, enabled: false });
+      registry.set(catalogValueAtom, { ...catalog, entries });
+      expectRows(1);
     } finally {
       dispose();
       registry.dispose();
