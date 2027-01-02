@@ -13,7 +13,11 @@ import { ServerProvider } from "@t3tools/contracts/server";
 import { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import { UsageProviderKind } from "@t3tools/contracts/usage";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 
 import { storedJson } from "../../lib/storage.ts";
 import { UsagePriceRow } from "./usagePrices.ts";
@@ -98,6 +102,32 @@ export const DEFAULT_USAGE_PREFERENCES: typeof UsagePreferences.Type = {
   metric: "limits",
   windowDays: 30,
 };
+
+/**
+ * apps/web's saveUsagePagePreferences: writes only the fields picked here, over what storage holds
+ * now, so a filter another tab saved meanwhile stays.
+ */
+export const SaveUsagePreferences = Command.make(
+  "t3/usage/SaveUsagePreferences",
+  {
+    args: {
+      patch: Schema.Struct({
+        metric: Schema.optionalKey(UsageMetric),
+        windowDays: Schema.optionalKey(UsageWindowDays),
+        hiddenProviders: Schema.optionalKey(Schema.Array(UsageProviderKind)),
+      }),
+    },
+  },
+  ({ patch }) =>
+    Effect.gen(function* () {
+      const current = Option.getOrElse(
+        yield* usagePreferences.get,
+        () => DEFAULT_USAGE_PREFERENCES,
+      );
+      yield* usagePreferences.set({ ...current, ...patch });
+      return Component.noop;
+    }),
+);
 
 /** An environment the prices dialog can write to; `unavailable` says why it can't yet. */
 export const PriceTarget = Schema.Struct({
