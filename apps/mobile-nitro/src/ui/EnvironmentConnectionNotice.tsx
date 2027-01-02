@@ -131,10 +131,22 @@ export function EnvironmentConnectionNotice(props: {
           size={24}
           color={theme.iconMuted}
         />
-        <Text fontSize={18} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
+        <Text
+          fontSize={18}
+          fontWeight="bold"
+          color={theme.foreground}
+          textAlign="center"
+          numberOfLines={0}
+        >
           {noticeTitle(connection.phase, props.environmentLabel, awaitingApproval, m)}
         </Text>
-        <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={0}>
+        <Text
+          fontSize={14}
+          lineHeight={20}
+          color={theme.secondary}
+          textAlign="center"
+          numberOfLines={0}
+        >
           {noticeDetail(
             connection.phase,
             props.resource,
