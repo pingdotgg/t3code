@@ -238,7 +238,7 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  it("reports failures on the first read only when CI was pending at the start", () => {
+  it("reports failures on the first read only when CI was pending or unknown at the start", () => {
     const red = detail({ checks: [check("lint", "failure"), check("test", "pending")] });
     const pending = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all", checksPending: true }),
@@ -283,6 +283,26 @@ describe("evaluatePullRequestWatch", () => {
         { kind: "checks-failed", failed: [check("gated", "failure")] },
         { kind: "checks-finished", passed: 1, failing: [check("gated", "failure")] },
       ],
+    );
+    const unknown = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksUnknown: true }),
+      detail({ checks: [check("lint", "success"), { ...placeholder, status: "success" }] }),
+      noRemarks,
+    );
+    assert.deepEqual(unknown.changes, []);
+    const green = detail({ checks: [check("lint", "success")] });
+    const passed = evaluatePullRequestWatch(unknown.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+    const redUnknown = detail({ checks: [check("lint", "success"), check("gated", "failure")] });
+    const failedUnknown = evaluatePullRequestWatch(unknown.next, redUnknown, noRemarks);
+    assert.deepEqual(failedUnknown.changes, [
+      { kind: "checks-failed", failed: [check("gated", "failure")] },
+      { kind: "checks-finished", passed: 1, failing: [check("gated", "failure")] },
+    ]);
+    assert.deepEqual(
+      evaluatePullRequestWatch(failedUnknown.next, redUnknown, noRemarks).changes,
+      [],
     );
   });
 

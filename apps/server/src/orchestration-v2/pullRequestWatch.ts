@@ -283,9 +283,11 @@ export function evaluatePullRequestWatch(
     checksPending =
       checks.some((check) => check.status === "pending") ||
       (checksBaseline && unread && watch.checksPending === true);
-    // The baseline hides failures from before the watch, but CI running at the start can fail
-    // before the first read.
-    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    // The baseline hides failures from before the watch, but CI running or unknown at the start
+    // can fail before the first read.
+    toldFailed =
+      newlyFailed.length > 0 &&
+      (!checksBaseline || watch.checksPending === true || watch.checksUnknown === true);
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
@@ -371,11 +373,12 @@ export function evaluatePullRequestWatch(
     // A read can miss a hold, so nothing owed is dropped while one is known.
     owedChecks = !gateFailed && told.length > 0 && awaitingApproval.length > 0 ? owedChecks : owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
-      // CI running at the start that has since settled green is news. The start rollup can be
-      // pending only on optional checks, so a passed gate alone is not.
+      // CI running or unknown at the start that has since settled green is news. The start rollup
+      // can be pending only on optional checks, so a passed gate alone is not.
       const ranBefore = watch.checksPending === true || failedBefore.length > 0;
       const news = checksBaseline
-        ? watch.checksPending === true && (required.length === 0 || settled)
+        ? (watch.checksPending === true || watch.checksUnknown === true) &&
+          (required.length === 0 || settled)
         : required.length > 0 || ranBefore || !passedEarlier;
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
@@ -541,6 +544,7 @@ export function evaluatePullRequestWatch(
       ...(checksBaseline &&
         (unread || (detail.headSha === undefined && checks.length === 0)) && {
           awaitingBaseline: "checks" as const,
+          ...(watch.checksUnknown && { checksUnknown: true }),
         }),
       checksAwaitedSince,
       checksPending,

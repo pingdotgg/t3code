@@ -136,6 +136,11 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
   ].flatMap((crateDirectory) =>
     cargoOutputDirectories.map((directory) => path.join(crateDirectory, directory, executableName)),
   );
+  // Desktop builds ship the monitor beside the archive the server runs from: app.asar, or
+  // server.asar on Windows. The t3 CLI shim starts that server without config.resourceMonitorPath.
+  const desktopResourcesDir = /^(.*)[\\/](?:app|server)\.asar[\\/]/.exec(
+    path.resolve(import.meta.dirname),
+  )?.[1];
   const bundledCandidates =
     platformKey === undefined || rustTarget === undefined
       ? []
@@ -143,6 +148,9 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
           path.resolve(import.meta.dirname, "resource-monitor", platformKey, executableName),
           path.resolve(import.meta.dirname, "resource-monitor", executableName),
           path.resolve(import.meta.dirname, "../resource-monitor", executableName),
+          ...(desktopResourcesDir === undefined
+            ? []
+            : [path.join(desktopResourcesDir, "resource-monitor", executableName)]),
           ...sourceCandidates,
         ];
   if (overrideCandidates.length === 0 && bundledCandidates.length === 0) {

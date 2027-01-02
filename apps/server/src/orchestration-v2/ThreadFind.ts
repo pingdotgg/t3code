@@ -1,5 +1,7 @@
+import * as ProgressBuffer from "./ProgressBuffer.ts";
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  isCompactionCommandMessage,
   OrchestrationV2TurnItemJson,
   OrchestrationV2SearchThreadInput,
   type OrchestrationV2ProjectedTurnItem,
@@ -484,12 +486,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           JOIN source_threads s ON s.thread_id = source.thread_id
           WHERE json_extract(source.payload_json, '$.forkedFrom.type') = 'run'
         )
-        SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
-        -- The planner otherwise walks every V2 event backwards from the newest,
-        -- which takes seconds for a thread that has been idle a long time.
-        INDEXED BY idx_orchestration_events_agent_stream_sequence
-        WHERE application_event_version = 2 AND aggregate_kind = 'thread'
-          AND stream_id IN (SELECT thread_id FROM source_threads)
+        SELECT COALESCE(MAX(last_sequence), 0) FROM orchestration_v2_projection_threads
+        WHERE thread_id IN (SELECT thread_id FROM source_threads)
       ) AS sequence
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
       WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL AND p.deleted_at IS NULL
@@ -635,7 +633,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         documentKey,
       };
     },
-    (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
+    (effect, input) =>
+      ProgressBuffer.flush(sql, input.threadId).pipe(
+        Effect.andThen(sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly)),
+      ),
     (effect, input) =>
       effect.pipe(
         Effect.mapError((cause) =>
@@ -825,10 +826,16 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const { count: _count, ...entry } = documentFor(decoded, 0);
+            // The timeline shows a run's /compact prompt as a compaction divider.
+            const compactPrompt =
+              decoded.item.type === "user_message" &&
+              decoded.item.runId !== null &&
+              isCompactionCommandMessage({ ...decoded.item, role: "user" });
             rendered =
-              decoded.item.type === "assistant_message" &&
-              row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
+              compactPrompt ||
+              (decoded.item.type === "assistant_message" &&
+                row.emptyText &&
+                embeddedResultRunIds.has(decoded.item.runId))
                 ? { ...entry, segments: [], sourceLength: key.text.length }
                 : yield* render(entry, key);
           }
