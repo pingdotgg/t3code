@@ -3,7 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -14,6 +14,10 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import {
+  cancelledTurnItemWork,
+  restartCancelledBackgroundWorkNote,
+} from "./RestartBackgroundNote.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -37,6 +41,37 @@ const startsLimitWait = (event: OrchestrationV2DomainEvent) =>
 
 // A reading can clear before the provider accepts work again, but must not start a retry loop.
 const MAX_EARLY_TRIES = 3;
+
+/** Claude's own subagents have no run to resume, so the parent's resume must name them. */
+const stoppedSubagentsNote = Effect.fn("UsageLimitRecoveryWorker.stoppedSubagentsNote")(function* (
+  projections: ProjectionStore.ProjectionStoreV2Shape,
+  threadId: ThreadId,
+  limitedRunId: RunId,
+) {
+  const { runs, turnItems } = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"], {
+    turnItemTypes: ["subagent"],
+    turnItemStatuses: ["failed"],
+  });
+  // A background subagent keeps the run that launched it, so match on when it failed instead.
+  const previousRunEndedAt = runs.reduce(
+    (latest, run) =>
+      run.id === limitedRunId || run.startedAt === null || run.completedAt === null
+        ? latest
+        : Math.max(latest, DateTime.toEpochMillis(run.completedAt)),
+    0,
+  );
+  const work = turnItems.flatMap((item) =>
+    item.type === "subagent" &&
+    item.status === "failed" &&
+    item.origin === "provider_native" &&
+    item.driver === "claudeAgent" &&
+    item.completedAt !== null &&
+    DateTime.toEpochMillis(item.completedAt) >= previousRunEndedAt
+      ? (cancelledTurnItemWork(item) ?? [])
+      : [],
+  );
+  return work.length === 0 ? null : restartCancelledBackgroundWorkNote(work, "usage_limit");
+});
 
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -172,7 +207,23 @@ const makeSweep = Effect.gen(function* () {
             limitRecovery: command.limitRecovery,
           });
         } else {
-          yield* threads.dispatch(command);
+          // The resume matters more than the note, so a failed read only drops the note.
+          const note =
+            command.type === "message.dispatch" && thread.latestRunId !== null
+              ? yield* stoppedSubagentsNote(projections, thread.id, thread.latestRunId).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("orchestration-v2.limit-recovery.subagents-unread", {
+                      threadId: thread.id,
+                      cause,
+                    }).pipe(Effect.as(null)),
+                  ),
+                )
+              : null;
+          yield* threads.dispatch(
+            command.type === "message.dispatch" && note !== null
+              ? { ...command, text: `${note}\n\n${command.text}` }
+              : command,
+          );
           if (early) earlyTries.set(thread.id, tries + 1);
         }
       }).pipe(
