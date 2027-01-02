@@ -31,6 +31,7 @@ import {
 import type { VcsError } from "@t3tools/contracts/vcs";
 
 import * as GitManager from "./GitManager.ts";
+import { parseRemoteNames } from "./remoteRefs.ts";
 import { gitBool } from "../vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -416,13 +417,38 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                 cwd: input.cwd,
                 args: [
                   "for-each-ref",
-                  "--count=1",
+                  // Lists every match: a longer name with this suffix can sort before the exact one.
                   "--format=%(refname)",
                   `refs/**/${input.refName}`,
                 ],
               }),
             ),
-            Effect.map((result) => result.stdout.trim().length > 0),
+            Effect.flatMap(({ stdout }) => {
+              const refs = stdout.split(/\r?\n/).filter(Boolean);
+              const named = refs.some((ref) => {
+                const [, namespace, ...rest] = ref.split("/");
+                if (namespace === "heads" || namespace === "tags")
+                  return rest.join("/") === input.refName;
+                // Custom namespaces have no known prefix to strip; Git decides on those.
+                return namespace !== "remotes" || rest.slice(1).join("/") === input.refName;
+              });
+              if (named || !refs.some((ref) => ref.startsWith("refs/remotes/")))
+                return Effect.succeed(named);
+              // Only a remote whose own name contains a slash can still hold the branch.
+              return git
+                .execute({
+                  operation: "GitWorkflowService.hasRefNamed",
+                  cwd: input.cwd,
+                  args: ["remote"],
+                })
+                .pipe(
+                  Effect.map((result) =>
+                    parseRemoteNames(result.stdout).some((remote) =>
+                      refs.includes(`refs/remotes/${remote}/${input.refName}`),
+                    ),
+                  ),
+                );
+            }),
           );
     }),
     status: Effect.fn("GitWorkflowService.status")(function (input) {
