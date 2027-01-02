@@ -4,3 +4,8 @@ export function toAsciiDigits(value: string): string {
     String(digit.charCodeAt(0) & 0xf),
   );
 }
+
+/** A typed decimal as `Number` reads it: ASCII digits, and a point for a decimal comma or Arabic mark. */
+export function toAsciiDecimal(value: string): string {
+  return toAsciiDigits(value.trim()).replace(/[,\u066b]/, ".");
+}

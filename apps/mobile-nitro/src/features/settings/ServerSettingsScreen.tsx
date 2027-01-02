@@ -5,6 +5,7 @@ import {
   projectToolApprovals,
   revokeToolApprovalWrites,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { toAsciiDecimal } from "@t3tools/client-runtime/ascii-digits";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
@@ -246,7 +247,7 @@ function AutoSettleDaysField(props: {
       confirmText: m(msg("Save")),
     });
     if (raw === undefined) return;
-    const parsed = Number(raw.trim());
+    const parsed = Number(toAsciiDecimal(raw));
     if (!Number.isFinite(parsed)) return;
     const clamped = clampAutoSettleDays(parsed);
     if (clamped !== props.value) props.onValueChange(clamped);
