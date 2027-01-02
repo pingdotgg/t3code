@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import {
   isOrchestrationV2WorkActive,
   OrchestrationV2CommandOutputError,
@@ -215,11 +216,11 @@ export const make = Effect.gen(function* () {
             subscriber.needsReplace = true;
             return Queue.offer(wake, undefined);
           });
-        const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });
+        const ready = yield* Deferred.make<void>();
         yield* eventSink
           .stream({
             threadId: target.threadId,
-            afterSequence: fromSequence,
+            liveOnly: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
             eventType: "turn-item.updated",
           })
           .pipe(
@@ -234,8 +235,10 @@ export const make = Effect.gen(function* () {
                 lost = cause;
               }).pipe(Effect.andThen(Queue.offer(wake, undefined))),
             ),
+            Effect.ensuring(Deferred.succeed(ready, undefined)),
             Effect.forkScoped,
           );
+        yield* Deferred.await(ready);
         const item = yield* projections.getTurnItem(target);
         // Non-command rows would hold output subscriptions open forever.
         if (item === null || item.type !== "command_execution") {
