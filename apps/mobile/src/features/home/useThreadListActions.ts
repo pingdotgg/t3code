@@ -166,18 +166,18 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
  * whose update takes the side chats out of the shell.
  */
 function threadDraftKeys(thread: EnvironmentThreadShell): ReadonlyArray<string> {
-  const sideChatIds =
-    thread.archivedAt === null
-      ? appAtomRegistry
-          .get(
-            environmentThreadShells.sideChatsAtom({
-              environmentId: thread.environmentId,
-              threadId: thread.id,
-            }),
-          )
-          .map(({ id }) => id)
-      : readArchivedSideChatIds(thread);
-  return [thread.id, ...sideChatIds].map((id) => scopedThreadKey(thread.environmentId, id));
+  const sideChats = appAtomRegistry.get(
+    environmentThreadShells.sideChatsAtom({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    }),
+  );
+  return [
+    thread.id,
+    ...sideChats.map(({ id }) => id),
+    // Archiving a thread leaves a side chat at work active, so an archived one can have both kinds.
+    ...(thread.archivedAt === null ? [] : readArchivedSideChatIds(thread)),
+  ].map((id) => scopedThreadKey(thread.environmentId, id));
 }
 
 function useThreadActionExecutor(

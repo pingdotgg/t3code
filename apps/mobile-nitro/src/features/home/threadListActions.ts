@@ -126,7 +126,7 @@ function liveThread(thread: Thread): Thread {
  * A thread and the side chats the server deletes with it. Read before the delete, whose update
  * takes the side chats out of the shell.
  */
-function threadIdsDeletedWith(thread: Thread): ReadonlyArray<ThreadId> {
+export function threadIdsDeletedWith(thread: Thread): ReadonlyArray<ThreadId> {
   const sideChats = appAtomRegistry.get(
     environmentThreadShells.sideChatsAtom({
       environmentId: thread.environmentId,

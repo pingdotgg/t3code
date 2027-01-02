@@ -29,6 +29,7 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addSharedAttachmentFiles,
+  clearDeletedThreadDrafts,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -45,6 +46,7 @@ import {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
+import { addReviewComment, readPendingReviewComments } from "./reviewComments.ts";
 
 const {
   registry,
@@ -424,6 +426,51 @@ it("saves a thread's unsent file with its draft until the message has left", asy
   expect(readComposerDraft(key).files?.attachments).toEqual([...attachments, ...added]);
   release();
   expect(readComposerDraft(key).files?.attachments).toEqual(added);
+});
+
+it("drops the unsent text, files and review comments of deleted threads only", async () => {
+  const { environmentId } = environment("deleted-thread", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const target = {
+    sectionId: "file:README.md",
+    sectionTitle: "File",
+    filePath: "README.md",
+    startIndex: 0,
+    endIndex: 0,
+    lines: [
+      {
+        change: "add" as const,
+        oldLineNumber: null,
+        newLineNumber: 1,
+        oldPosition: 1,
+        newPosition: 1,
+        content: "a line",
+      },
+    ],
+  };
+  const ids = ["deleted", "side-chat", "fork"].map((id) => ThreadId.make(id));
+  for (const threadId of ids) {
+    const key = `${environmentId}:${threadId}`;
+    await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+    setComposerDraftText(key, "unsent");
+    expect(addReviewComment({ environmentId, threadId }, target, "Fix this")).toBe(true);
+  }
+
+  clearDeletedThreadDrafts(environmentId, ids.slice(0, 2));
+  const left = ids.map((threadId) => {
+    const key = `${environmentId}:${threadId}`;
+    return [
+      readComposerDraft(key).text,
+      readDraftAttachments(key).length,
+      readPendingReviewComments({ environmentId, threadId }).length,
+    ];
+  });
+  expect(left).toEqual([
+    ["", 0, 0],
+    ["", 0, 0],
+    ["unsent", 1, 1],
+  ]);
 });
 
 it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {

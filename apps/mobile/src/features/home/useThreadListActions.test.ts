@@ -327,6 +327,7 @@ describe("thread list operation permissions", () => {
     const drafts = {
       "primary:thread": draft,
       "primary:side-chat": draft,
+      "primary:archived-side-chat": draft,
       "primary:fork": draft,
     };
     const remaining = () => Object.keys(appAtomRegistry.get(composerDraftsAtom));
@@ -350,19 +351,22 @@ describe("thread list operation permissions", () => {
       useThreadListActions().confirmDeleteThreads([thread], undefined, resolve);
       state.dialogs.at(-1)!.onConfirm();
     });
-    expect(remaining()).toEqual(["primary:fork"]);
+    expect(remaining()).toEqual(["primary:archived-side-chat", "primary:fork"]);
 
     for (const archivedAt of [null, "2026-01-01T00:00:00.000Z"]) {
       reset();
       if (archivedAt !== null) {
-        state.shells = [];
-        state.archivedSideChatIds = ["side-chat"];
+        // The shell has no archived threads, but the side chat that was at work stayed active.
+        state.shells = [child("side-chat", true)];
+        state.archivedSideChatIds = ["archived-side-chat"];
       }
       const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
       useThreadListActions().confirmDeleteThread({ ...thread, archivedAt });
       state.dialogs.at(-1)!.onConfirm();
       await deleted;
-      expect(remaining()).toEqual(["primary:fork"]);
+      expect(remaining()).toEqual(
+        archivedAt === null ? ["primary:archived-side-chat", "primary:fork"] : ["primary:fork"],
+      );
     }
   });
 });

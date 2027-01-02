@@ -75,6 +75,7 @@ import {
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { clearReviewComments } from "./reviewComments.ts";
 import {
   environmentSession,
   readEnvironmentScope,
@@ -516,6 +517,7 @@ export function clearDeletedThreadDrafts(
     const key = `${environmentId}:${threadId}`;
     clearDraftAttachments(key, environmentId);
     clearComposerDraft(key);
+    clearReviewComments({ environmentId, threadId });
   }
 }
 
