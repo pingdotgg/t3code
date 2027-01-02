@@ -3723,6 +3723,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("does not share a skipped-only detail when GitHub reports success", () =>
+    Effect.gen(function* () {
+      const statusCheckRollup = {
+        state: "SUCCESS",
+        contexts: {
+          nodes: [checkRun({ name: "build", conclusion: "SKIPPED" })],
+          pageInfo: lastPage,
+        },
+      };
+      const answer = coreResponse({
+        reviewDecision: "APPROVED",
+        commits: { nodes: [{ commit: { statusCheckRollup } }] },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.checksState).toBeNull();
+      expect(detail.summaryStack).toBeUndefined();
+    }),
+  );
+
   it.effect("keeps missing required matrix jobs pending across detail and checks refreshes", () =>
     Effect.gen(function* () {
       const shards = ["Test Server 1", "Test Server 2", "Test Server 3"];

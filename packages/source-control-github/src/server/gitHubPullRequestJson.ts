@@ -1367,7 +1367,7 @@ export function toPullRequestCore(
       ? missingRequiredChecks(pr.baseRef, reported)
       : [];
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
-  return {
+  const detail: GitHubPullRequestCore = {
     ...(removal === undefined || !("id" in removal)
       ? {}
       : {
@@ -1447,19 +1447,25 @@ export function toPullRequestCore(
             behindBy: pr.baseRef.compare.behindBy,
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
-    // Detail only asks for a stack's base. Without a decisive verdict the summary also
-    // consults individual reviews, which can change the answer.
-    ...("stack" in pr &&
-    pr.stack === null &&
-    pr.state === "OPEN" &&
-    (pr.reviewDecision === "APPROVED" || pr.reviewDecision === "CHANGES_REQUESTED") &&
-    !checksTruncated &&
-    (rollup == null || contexts != null)
-      ? { summaryStack: null }
-      : {}),
     checksTruncated,
     ...(merge == null ? {} : { checksMergeSha: merge.oid }),
   };
+  // Detail only asks for a stack's base. Without a decisive verdict the summary also
+  // consults individual reviews, which can change the answer.
+  if (
+    !("stack" in pr) ||
+    pr.stack !== null ||
+    pr.state !== "OPEN" ||
+    (pr.reviewDecision !== "APPROVED" && pr.reviewDecision !== "CHANGES_REQUESTED") ||
+    checksTruncated ||
+    (rollup != null && contexts == null)
+  )
+    return detail;
+
+  // GitHub can report SUCCESS even when every individual check was skipped.
+  const aggregate = rollupChecksState(rollupStates([{ statusCheckRollup: rollup ?? null }]));
+  const summaryState = missing.length > 0 && aggregate !== "failing" ? "pending" : aggregate;
+  return detail.checksState === summaryState ? { ...detail, summaryStack: null } : detail;
 }
 
 export interface GitHubWorkflowRunPage {
