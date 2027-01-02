@@ -806,6 +806,7 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
+  error.type === "provider.go-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
@@ -819,12 +820,40 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.getOrNull,
   );
 
-const executionFailure = (error: EventOf<"session.execution.failed">["data"]["error"]) =>
+// A Go refusal inside a response stream has no retryAfterMs; its body repeats the headers instead.
+const decodeStreamRetryAfter = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ headers: Schema.Struct({ "retry-after": Schema.FiniteFromString }) }),
+  ),
+);
+// The schema patch decodes retryAfterMs, but the event declarations inline the unpatched type.
+type ExecutionError = EventOf<"session.execution.failed">["data"]["error"] & {
+  readonly retryAfterMs?: number | undefined;
+};
+const goLimitResetAt = ({ type, retryAfterMs, response }: ExecutionError, failedAt: number) =>
+  type !== "provider.go-limit"
+    ? null
+    : Option.fromUndefinedOr(retryAfterMs).pipe(
+        Option.orElse(() =>
+          Option.map(
+            decodeStreamRetryAfter(response?.body),
+            ({ headers }) => headers["retry-after"] * 1000,
+          ),
+        ),
+        Option.flatMap((wait) => DateTime.make(failedAt + wait)),
+        Option.map(DateTime.formatIso),
+        Option.getOrNull,
+      );
+
+const executionFailure = (error: ExecutionError, failedAt: number) =>
   makeProviderFailure({
     message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
     code: error.type,
     class: isUsageLimit(error) ? "usage_limit" : "provider_error",
-    resetAt: claudeUsageLimit(error.message)?.resetAt ?? usageLimitResetAt(error.response?.body),
+    resetAt:
+      claudeUsageLimit(error.message)?.resetAt ??
+      usageLimitResetAt(error.response?.body) ??
+      goLimitResetAt(error, failedAt),
   });
 
 const INTERRUPT_TIMEOUT = 10_000;
@@ -4313,7 +4342,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(
             state,
             turn,
-            { status: "failed", failure: executionFailure(event.data.error) },
+            { status: "failed", failure: executionFailure(event.data.error, event.created) },
             { idleID: SessionMessage.ID.fromEvent(event.id), seq: event.durable.seq },
           );
         default:
@@ -5527,6 +5556,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : {
                 outcome: idle.outcome,
                 idleID: idle.id,
+                endedAt: idle.time.created,
                 error: idle.error,
                 // A message newer than the idle entry belongs to a later run the server's exit cut off.
                 cutOff:
@@ -5722,7 +5752,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                                 "OpenCode ended the turn with an error while T3 Code was reconnecting.",
                               class: "provider_error",
                             })
-                          : executionFailure(ended.error),
+                          : executionFailure(ended.error, DateTime.toEpochMillis(ended.endedAt)),
                     }
                   : { status: "interrupted" });
             if (

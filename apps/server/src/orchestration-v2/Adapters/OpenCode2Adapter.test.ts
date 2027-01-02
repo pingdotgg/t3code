@@ -1075,6 +1075,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     ],
     [
       "usage_limit",
+      {
+        type: "provider.go-limit",
+        message: "OpenCode Go 5 hour usage limit reached.",
+        status: 429,
+        retryAfterMs: 16_942_000,
+      },
+      "1970-01-01T04:42:22.001Z",
+    ],
+    [
+      "usage_limit",
+      {
+        type: "provider.go-limit",
+        message: "OpenCode Go monthly usage limit reached.",
+        response: {
+          body: JSON.stringify({
+            type: "error",
+            status: 429,
+            error: { type: "GoUsageLimitError", code: "GoUsageLimitError" },
+            headers: { "retry-after": "12625" },
+          }),
+        },
+      },
+      "1970-01-01T03:30:25.001Z",
+    ],
+    [
+      "usage_limit",
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
@@ -4268,18 +4294,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect(
+  it.effect.each([
+    [
+      {
+        type: "provider.quota",
+        message: "The usage limit has been reached",
+        status: 429,
+        response: {
+          body: JSON.stringify({ error: { type: "usage_limit_reached", resets_at: 1793114741 } }),
+        },
+      },
+      "2026-10-27T15:25:41.000Z",
+    ],
+    [
+      {
+        type: "provider.go-limit",
+        message: "OpenCode Go weekly usage limit reached.",
+        status: 429,
+        retryAfterMs: 60_000,
+      },
+      "1970-01-01T00:01:00.003Z",
+    ],
+  ] as const)(
     "keeps the usage limit and its reset time when the turn failed while disconnected",
-    () =>
+    ([error, resetAt]) =>
       Effect.gen(function* () {
-        const error = {
-          type: "provider.quota",
-          message: "The usage limit has been reached",
-          status: 429,
-          response: {
-            body: JSON.stringify({ error: { type: "usage_limit_reached", resets_at: 1793114741 } }),
-          },
-        };
         const { thread } = yield* openResumed([
           ...promptSeq("<any>", PROMPT_ID),
           ...reconnected({}, "failed", { content: [], finish: "error", error }),
@@ -4290,7 +4329,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           class: "usage_limit",
           message: error.message,
           code: error.type,
-          resetAt: "2026-10-27T15:25:41.000Z",
+          resetAt,
         });
       }),
   );

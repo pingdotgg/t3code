@@ -1,0 +1,20 @@
+diff --git a/dist/session-error.d.ts b/dist/session-error.d.ts
+index 7a95ea65f98244f68a1145488195ad5265522c55..481f307de8e56d0b4b2b35de6a9e5780dfc86176 100644
+--- a/dist/session-error.d.ts
++++ b/dist/session-error.d.ts
+@@ -11,4 +11,5 @@ export declare const Error: Schema.Struct<{
+     }>>>, Schema.optionalKey<Schema.Struct<{
+         readonly body: Schema.String;
+     }>>, never, never>;
++    readonly retryAfterMs: Schema.decodeTo<Schema.optional<Schema.toType<Schema.Finite>>, Schema.optionalKey<Schema.Finite>, never, never>;
+ }>;
+diff --git a/dist/session-error.js b/dist/session-error.js
+index 395f43fe1c12c51e1701cd6cd6f1dd61e53b2645..fefdee5b838f29000f7c04f8e87d66a388d8a3e7 100644
+--- a/dist/session-error.js
++++ b/dist/session-error.js
+@@ -6,4 +6,5 @@ export const Error = Schema.Struct({
+     message: Schema.String,
+     status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })).pipe(optional),
+     response: Schema.Struct({ body: Schema.String }).pipe(optional),
++    retryAfterMs: Schema.Finite.pipe(optional),
+ }).annotate({ identifier: "Session.StructuredError" });

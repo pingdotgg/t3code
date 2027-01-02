@@ -466,6 +466,7 @@ patchedDependencies:
   '@microsoft/copilot-sdk@2.0.16': 574004af7bf5ac3f41b5f6fec93d45c670e6415c02dcbbb0e31fb6a80e8288bc
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
+  '@opencode/schema@2.0.28': a4be61c2ad62b191213d572d164e0e7250c43c98cc82090c0b51373b91f1078c
   '@pierre/diffs@1.7.0-beta.4': 774d9be6be98c4a7e4e002ff7cc341e8bcfd9d1d7f04b6b4a75083c299700136
   '@pierre/trees@1.0.0': 0c01b47b4b1c43f5e2b22b87bc709cf1c84794ff5739a159c87d7857f1644ce8
   '@react-native-menu/menu@2.0.0': 931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3
@@ -2437,7 +2438,7 @@ importers:
         version: 2.0.28
       '@opencode/schema':
         specifier: 2.0.28
-        version: 2.0.28
+        version: 2.0.28(patch_hash=a4be61c2ad62b191213d572d164e0e7250c43c98cc82090c0b51373b91f1078c)
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -19644,16 +19645,16 @@ snapshots:
   '@opencode/client@2.0.28(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
     dependencies:
       '@opencode/protocol': 2.0.28
-      '@opencode/schema': 2.0.28
+      '@opencode/schema': 2.0.28(patch_hash=a4be61c2ad62b191213d572d164e0e7250c43c98cc82090c0b51373b91f1078c)
     optionalDependencies:
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
 
   '@opencode/protocol@2.0.28':
     dependencies:
-      '@opencode/schema': 2.0.28
+      '@opencode/schema': 2.0.28(patch_hash=a4be61c2ad62b191213d572d164e0e7250c43c98cc82090c0b51373b91f1078c)
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
 
-  '@opencode/schema@2.0.28':
+  '@opencode/schema@2.0.28(patch_hash=a4be61c2ad62b191213d572d164e0e7250c43c98cc82090c0b51373b91f1078c)':
     dependencies:
       '@standard-schema/spec': 1.1.0
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
