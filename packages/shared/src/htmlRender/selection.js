@@ -3,6 +3,9 @@ import { SELECTION_METHOD } from "./protocol.ts";
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = 0;
   let shown = false;
+  let changed = false;
+  let release = null;
+  let touch = false;
   // Escape can come before the event that reports the selection it closed.
   let dismissed = null;
   function ends() {
@@ -43,6 +46,8 @@ if (window.parent !== window || window.ReactNativeWebView) {
         top: rect?.top ?? 0,
         bottom: rect?.bottom ?? 0,
         scrolled,
+        releaseX: release?.clientX,
+        releaseY: release?.clientY,
       },
     };
     if (window.parent !== window) window.parent.postMessage(message, "*");
@@ -72,8 +77,31 @@ if (window.parent !== window || window.ReactNativeWebView) {
     },
     true,
   );
-  window.addEventListener("pointerdown", () => (dismissed = null), true);
-  document.addEventListener("selectionchange", () => {
+  function schedule() {
     pending ||= requestAnimationFrame(report);
+  }
+  document.addEventListener("selectionchange", () => {
+    changed = true;
+    schedule();
   });
+  // The menu follows the text during a drag and can end up under the cursor once it lets go.
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      touch = event.pointerType === "touch";
+      changed = false;
+      release = null;
+      dismissed = null;
+    },
+    true,
+  );
+  window.addEventListener(
+    "mouseup",
+    (event) => {
+      if (event.button !== 0 || touch) return;
+      release = event;
+      if (changed) schedule();
+    },
+    true,
+  );
 }

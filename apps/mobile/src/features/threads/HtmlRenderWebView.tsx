@@ -1,6 +1,8 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
   HTML_RENDER_CITE_HEIGHT,
+  HTML_RENDER_CITE_RIGHT,
+  htmlRenderCiteRight,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -126,7 +128,10 @@ export function HtmlRenderWebView(props: {
   const [selected, setSelected] = useState("");
   const barOverlap = useBarOverlap();
   const bottomInset = useUnadjustedBottomInset();
-  const [citeTop, setCiteTop] = useState(8);
+  const [citePlacement, setCitePlacement] = useState<
+    Omit<Parameters<typeof htmlRenderCiteRight>[0], "cite">
+  >({ top: 8, frameWidth: 0, release: null });
+  const [citeSize, setCiteSize] = useState<{ width: number; height: number } | null>(null);
   const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -229,14 +234,16 @@ export function HtmlRenderWebView(props: {
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
           if (selection && props.nested) {
-            container.current?.measureInWindow((_x, top, _width, height) =>
-              setCiteTop(
-                htmlRenderCiteTop({
+            container.current?.measureInWindow((_x, top, width, height) =>
+              setCitePlacement({
+                frameWidth: width,
+                release: selection.release,
+                top: htmlRenderCiteTop({
                   selection,
                   frame: { top, height },
                   screen: { top: 0, height: Dimensions.get("window").height },
                 }),
-              ),
+              }),
             );
           }
           const next = props.nested ? readOverflowMessage(message) : null;
@@ -247,11 +254,15 @@ export function HtmlRenderWebView(props: {
       {props.onCite && selected ? (
         <Pressable
           accessibilityRole="button"
-          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          className="absolute justify-center rounded-lg bg-card px-4 py-2"
           style={{
-            top: props.nested ? citeTop : barOverlap + 8,
+            top: props.nested ? citePlacement.top : barOverlap + 8,
+            right: props.nested
+              ? htmlRenderCiteRight({ ...citePlacement, cite: citeSize })
+              : HTML_RENDER_CITE_RIGHT,
             minHeight: HTML_RENDER_CITE_HEIGHT,
           }}
+          onLayout={(event) => setCiteSize(event.nativeEvent.layout)}
           onPress={() => {
             if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
               Dialog.alert(

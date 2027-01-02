@@ -1,5 +1,7 @@
 import {
   HTML_RENDER_CITE_HEIGHT,
+  HTML_RENDER_CITE_RIGHT,
+  htmlRenderCiteRight,
   htmlRenderCitation,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
@@ -100,7 +102,24 @@ function HtmlRenderFrame(props: {
   const [selected, setSelected] = useState("");
   const { top } = useSafeArea("top");
   const bottomInset = useUnadjustedBottomInset();
-  const [citeTop, setCiteTop] = useState(8);
+  const [citePlacement, setCitePlacement] = useState<
+    Omit<Parameters<typeof htmlRenderCiteRight>[0], "cite">
+  >({ top: 8, frameWidth: 0, release: null });
+  const [citeSize, setCiteSize] = useState<{ width: number; height: number } | null>(null);
+  const citeRef = useRef<ViewRef>(null);
+  // Nitro views report no layout events, so read Cite's frame after it is shown.
+  useEffect(() => {
+    if (!selected) return;
+    const request = requestAnimationFrame(() => {
+      const frame = citeRef.current?.getFrame();
+      if (!frame) return;
+      const { width, height } = frame;
+      setCiteSize((size) =>
+        size?.width === width && size.height === height ? size : { width, height },
+      );
+    });
+    return () => cancelAnimationFrame(request);
+  }, [selected]);
   const container = useRef<ViewRef>(null);
   const root = useRootContext();
   const theme = useHtmlRenderTheme();
@@ -172,13 +191,15 @@ function HtmlRenderFrame(props: {
           if (selection && props.nested && container.current) {
             const frame = container.current.getFrameInWindow();
             const screen = root.view.getFrameInWindow();
-            setCiteTop(
-              htmlRenderCiteTop({
+            setCitePlacement({
+              frameWidth: frame.width,
+              release: selection.release,
+              top: htmlRenderCiteTop({
                 selection,
                 frame: { top: frame.y, height: frame.height },
                 screen: { top: screen.y, height: screen.height },
               }),
-            );
+            });
           }
           const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
@@ -186,10 +207,13 @@ function HtmlRenderFrame(props: {
       />
       {props.onCite && selected ? (
         <Pressable
+          ref={citeRef}
           layout={{
             position: "absolute",
-            top: props.nested ? citeTop : top + 8,
-            right: 12,
+            top: props.nested ? citePlacement.top : top + 8,
+            right: props.nested
+              ? htmlRenderCiteRight({ ...citePlacement, cite: citeSize })
+              : HTML_RENDER_CITE_RIGHT,
             padding: 10,
             minHeight: HTML_RENDER_CITE_HEIGHT,
             justifyContent: "center",

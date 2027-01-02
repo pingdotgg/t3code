@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { observeSelectionActions } from "./selectionActions";
+import { observeSelectionActions, type SelectionRelease } from "./selectionActions";
 
 describe("observeSelectionActions", () => {
   it("consumes Escape only while an action element is shown", () => {
@@ -131,13 +131,13 @@ describe("observeSelectionActions", () => {
     const text = element.firstChild!;
     const selection = window.getSelection()!;
     let shown: string | null = null;
-    let placement: { releaseX: number | null; touchClearance: number } | null = null;
+    let placement: { release: SelectionRelease | null; touchClearance: number } | null = null;
     const actions = observeSelectionActions({
       element,
       canHandleTouchSelection: () => true,
-      onSelection: (releaseX, touchClearance) => {
+      onSelection: (release, touchClearance) => {
         shown = selection.toString();
-        placement = { releaseX, touchClearance };
+        placement = { release, touchClearance };
       },
       onDismiss: () => {
         shown = null;
@@ -175,8 +175,10 @@ describe("observeSelectionActions", () => {
     await select(19);
     expect(actions.pending).toBe(false);
     element.dispatchEvent(new PointerEvent("pointerup", mouse));
-    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1, clientX: 120 }));
+    element.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, detail: 1, clientX: 120, clientY: 40 }),
+    );
     await expect.poll(() => shown).toBe("Selected reply text");
-    expect(placement).toEqual({ releaseX: 120, touchClearance: 0 });
+    expect(placement).toEqual({ release: { x: 120, y: 40 }, touchClearance: 0 });
   });
 });
