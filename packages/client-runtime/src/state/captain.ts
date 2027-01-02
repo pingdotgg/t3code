@@ -31,11 +31,8 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "./threadRequests.ts";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "./runtime.ts";
+import { type CaptainMove, type CaptainMoveClient, sendCaptainMoves } from "./captainMoves.ts";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./runtime.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 import { isAnsweringChildQuestion } from "./threadShell.ts";
@@ -71,6 +68,18 @@ type MovableThread = Pick<
   | "archivedAt"
 >;
 
+/**
+ * Whether a captain on `captainEnvironmentId` can run threads of `environmentId`: always on its
+ * own machine, and elsewhere when both servers can hand a thread over (`claims`).
+ */
+const reaches = (
+  captainEnvironmentId: EnvironmentId,
+  environmentId: EnvironmentId,
+  claims: ReadonlySet<EnvironmentId>,
+) =>
+  captainEnvironmentId === environmentId ||
+  (claims.has(captainEnvironmentId) && claims.has(environmentId));
+
 /** Whether a captain can take this thread over. The server checks the same rules. */
 const canMoveToCaptain = (thread: MovableThread) =>
   thread.captain == null &&
@@ -87,29 +96,29 @@ const canMoveToCaptain = (thread: MovableThread) =>
 export function captainsFor(
   threads: ReadonlyArray<MovableThread>,
   captains: ReadonlyArray<ListedCaptain>,
+  claims: ReadonlySet<EnvironmentId>,
 ): ReadonlyArray<ListedCaptain> {
   const moving = threads.filter((thread) => thread.captain == null);
-  const [first] = moving;
-  const movable = moving.every(
-    (thread) => thread.environmentId === first?.environmentId && canMoveToCaptain(thread),
-  );
-  return first !== undefined && movable
-    ? captains.filter((captain) => captain.environmentId === first.environmentId)
+  return moving.length > 0 && moving.every(canMoveToCaptain)
+    ? captains.filter((captain) =>
+        moving.every((thread) => reaches(captain.environmentId, thread.environmentId, claims)),
+      )
     : [];
 }
 
 /**
- * The threads of a group that this captain can take over. A group can span machines, so unlike a
- * selection it gives what fits and leaves the rest where it is.
+ * The threads of a group that this captain can take over. Unlike a selection it gives what fits and
+ * leaves the rest where it is, such as threads on a machine with an older version.
  */
 export const groupThreadsFor = <Thread extends MovableThread>(
   members: ReadonlyArray<Thread>,
   captain: Pick<ListedCaptain, "environmentId" | "id">,
+  claims: ReadonlySet<EnvironmentId>,
 ): Thread[] =>
   members.filter(
     (thread) =>
-      thread.environmentId === captain.environmentId &&
-      thread.id !== captain.id &&
+      reaches(captain.environmentId, thread.environmentId, claims) &&
+      !(thread.id === captain.id && thread.environmentId === captain.environmentId) &&
       canMoveToCaptain(thread),
   );
 
@@ -125,11 +134,12 @@ export function groupThreadsForNewCaptain<Thread extends GroupedThread>(
   thread: GroupedThread,
   threads: ReadonlyArray<Thread>,
   now: string,
+  claims: ReadonlySet<EnvironmentId>,
 ): Thread[] {
   const groupId = thread.group?.id;
   if (groupId === undefined || thread.settledOverride === "settled") return [];
   const snoozed = effectiveSnoozed(thread, { now });
-  return groupThreadsFor(threads, thread).filter(
+  return groupThreadsFor(threads, thread, claims).filter(
     (member) =>
       member.group?.id === groupId &&
       member.settledOverride !== "settled" &&
@@ -172,6 +182,7 @@ export async function makeCaptain<Thread extends GroupedThread>(
   input: {
     readonly ref: ScopedThreadRef;
     readonly readThreads: () => ReadonlyArray<Thread>;
+    readonly claims: ReadonlySet<EnvironmentId>;
     /** Null cancels. */
     readonly ask: (offer: CaptainGroupOffer) => Promise<"move" | "alone" | null>;
     readonly promote: () => Promise<boolean>;
@@ -189,7 +200,8 @@ export async function makeCaptain<Thread extends GroupedThread>(
     const now = new Date().toISOString();
     return {
       group: thread?.group,
-      others: thread === undefined ? [] : groupThreadsForNewCaptain(thread, threads, now),
+      others:
+        thread === undefined ? [] : groupThreadsForNewCaptain(thread, threads, now, input.claims),
     };
   };
   const { group, others } = read();
@@ -199,16 +211,18 @@ export async function makeCaptain<Thread extends GroupedThread>(
   if (!(await input.promote())) return false;
   if (answer === "move") {
     // Only what the user was asked about and is still in that group.
-    const offered = new Set(others.map(({ id }) => id));
+    const offered = threadKeys(others);
     const current = read();
     const moving =
-      current.group?.id === group.id ? current.others.filter(({ id }) => offered.has(id)) : [];
+      current.group?.id === group.id
+        ? current.others.filter(({ environmentId, id }) =>
+            offered.has(threadKey({ environmentId, threadId: id })),
+          )
+        : [];
     if (moving.length > 0) input.move(moving);
   }
   return true;
 }
-
-type CaptainMove = { readonly to: ThreadId } | { readonly from: ThreadId };
 
 /**
  * Moves threads to a captain, or takes them back, for clients that show one undo notice and one
@@ -218,10 +232,7 @@ export async function moveThreadsWithOneUndo(
   threads: ReadonlyArray<ScopedThreadRef>,
   move: CaptainMove,
   client: {
-    readonly send: (
-      thread: ScopedThreadRef,
-      move: CaptainMove,
-    ) => Promise<AtomCommandResult<unknown, unknown>>;
+    readonly moves: CaptainMoveClient;
     readonly alert: (title: string, message: string) => void;
     readonly showUndo: (notice: {
       readonly action: "MovedToCaptain" | "RemovedFromCaptain";
@@ -235,7 +246,7 @@ export async function moveThreadsWithOneUndo(
   const moves = "to" in move;
   const sequence = ThreadUndo.nextSequence();
   const send = async (batch: ReadonlyArray<ScopedThreadRef>, direction: CaptainMove) => {
-    const results = await Promise.all(batch.map((thread) => client.send(thread, direction)));
+    const results = await sendCaptainMoves(batch, direction, client.moves);
     const failure = results.find(
       (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
     );
@@ -300,8 +311,28 @@ export function captainMoveMenu(captains: ReadonlyArray<ListedCaptain>, resolve:
 export const captainOfMenu = (action: string, captains: ReadonlyArray<ListedCaptain>) =>
   captains.find(({ id }) => action === `captain:${id}`);
 
+/**
+ * The captain on another machine that took this thread over, which its user can always undo, also
+ * when that captain is gone.
+ */
+export const linkedCaptainOf = (thread: {
+  readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"] | null;
+}): ScopedThreadRef | null =>
+  thread.delegatedFrom?.claimId === undefined
+    ? null
+    : {
+        environmentId: thread.delegatedFrom.environmentId,
+        threadId: thread.delegatedFrom.threadId,
+      };
+
 /** Whether this captain can give the thread back: one it runs itself, not one of a thread it runs. */
 export const canRemoveFromCaptain = (
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource" | "delegatedFrom">,
+  captainThreadId: ThreadId,
+): boolean =>
+  linkedCaptainOf(thread)?.threadId === captainThreadId || isRunHereBy(thread, captainThreadId);
+
+const isRunHereBy = (
   thread: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource">,
   captainThreadId: ThreadId,
 ): boolean =>
@@ -775,6 +806,22 @@ export function captainRowThreadKey(
     : threadKey({ environmentId: remote.environmentId, threadId: remote.threadId });
 }
 
+/** The thread a captain's row can give back to the user, or null. */
+export function captainRowRemoval(
+  row: Pick<ThreadSubagentOverviewRow, "childShell" | "subagent" | "rawSubagent">,
+  captain: ScopedThreadRef,
+): ScopedThreadRef | null {
+  if (row.childShell !== null) {
+    return canRemoveFromCaptain(row.childShell, captain.threadId)
+      ? { environmentId: captain.environmentId, threadId: row.childShell.id }
+      : null;
+  }
+  const remote = (row.rawSubagent ?? row.subagent)?.remoteChild;
+  return remote?.claimId === undefined
+    ? null
+    : { environmentId: remote.environmentId, threadId: remote.threadId };
+}
+
 /** What a request asks, for the one line its thread has in the captain's list. */
 export function captainRequestText(request: CaptainRequest, resolve: M): string {
   switch (request.kind) {
@@ -951,7 +998,9 @@ export const CAPTAIN_THREAD_GROUPS = [
 ] as const;
 export type CaptainThreadGroup = (typeof CAPTAIN_THREAD_GROUPS)[number];
 
-const threadKeys = (threads: ReadonlyArray<EnvironmentThreadShell>): ReadonlySet<string> =>
+const threadKeys = (
+  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id">>,
+): ReadonlySet<string> =>
   new Set(threads.map(({ environmentId, id }) => threadKey({ environmentId, threadId: id })));
 
 function captainThreadGroup(
