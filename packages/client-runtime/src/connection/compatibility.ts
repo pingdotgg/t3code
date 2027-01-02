@@ -8,6 +8,7 @@ import {
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts/environment";
+import { withSearchParams } from "@t3tools/shared/url";
 
 import { ConnectionBlockedError } from "./model.ts";
 
@@ -44,11 +45,11 @@ function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
 }
 
 export function appendOrchestrationProtocol(socketUrl: string): string {
-  const url = new URL(socketUrl);
-  url.searchParams.set(ORCHESTRATION_PROTOCOL_QUERY_PARAM, String(ORCHESTRATION_PROTOCOL_VERSION));
-  url.searchParams.set(
-    CLIENT_CAPABILITIES_QUERY_PARAM,
-    [SETTINGS_SECRET_REFERENCES_CAPABILITY, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY].join(","),
-  );
-  return url.toString();
+  return withSearchParams(socketUrl, {
+    [ORCHESTRATION_PROTOCOL_QUERY_PARAM]: String(ORCHESTRATION_PROTOCOL_VERSION),
+    [CLIENT_CAPABILITIES_QUERY_PARAM]: [
+      SETTINGS_SECRET_REFERENCES_CAPABILITY,
+      HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
+    ].join(","),
+  });
 }
