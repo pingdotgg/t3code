@@ -296,7 +296,7 @@ parentPort.on("message", (request) => {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
     if (request.atomic) {
-      db.exec("BEGIN IMMEDIATE");
+      db.exec(request.atomic === "read" ? "BEGIN" : "BEGIN IMMEDIATE");
       atomic = true;
     }
     if (sql === "ROLLBACK") refused = undefined;
@@ -371,7 +371,7 @@ parentPort.on("message", (request) => {
       db.exec("COMMIT");
       atomic = false;
     }
-    if (counts) parentPort.postMessage({ id, rows, counts });
+    if (counts) parentPort.postMessage({ id, rows: canceled() ? [] : rows, counts });
     else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
@@ -412,9 +412,11 @@ const deferredBegins = new WeakMap<
     onFailure: (error: SqlError.SqlError) => void,
   ) => Effect.Effect<void, SqlError.SqlError>
 >();
-const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicWrite", {
-  defaultValue: () => false,
-});
+// The worker wraps a marked batch in its own BEGIN and COMMIT.
+const AtomicBatch = Context.Reference<"read" | "write" | undefined>(
+  "@t3tools/shared/nodeSqliteClient/AtomicBatch",
+  { defaultValue: () => undefined },
+);
 
 /** Hold one writer reservation across a failed batch and any ordered retries. */
 export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(function* <A, E, R>(
@@ -439,10 +441,26 @@ export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(fun
           .batch(statements)
           .pipe(
             Effect.provideService(sql.transactionService, [connection, 0]),
-            Effect.provideService(AtomicWrite, true),
+            Effect.provideService(AtomicBatch, "write"),
           ),
       ),
     ),
+  );
+});
+
+/**
+ * Run read-only statements on one snapshot. A worker answers them in one round trip and ends the
+ * transaction itself, so unlike `withTransaction` the batch can share a reader with other reads.
+ */
+export const atomicReadBatch = Effect.fn("SqliteClient.atomicReadBatch")(function* <
+  const Statements extends ReadonlyArray<Statement.Statement<any>>,
+>(sql: Client.SqlClient, statements: Statements) {
+  const batch = sql.batch(statements);
+  if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) return yield* batch;
+  return yield* readOnly(
+    workerClients.has(sql)
+      ? Effect.provideService(batch, AtomicBatch, "read")
+      : sql.withTransaction(batch),
   );
 });
 
@@ -454,7 +472,10 @@ interface WorkerStatement {
 
 type WorkerRequest =
   | (WorkerStatement & { readonly values: boolean; readonly raw: boolean })
-  | { readonly batch: ReadonlyArray<WorkerStatement>; readonly atomic?: boolean };
+  | {
+      readonly batch: ReadonlyArray<WorkerStatement>;
+      readonly atomic?: "read" | "write";
+    };
 
 interface WorkerFailure {
   readonly message: string;
@@ -813,13 +834,14 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       },
       // SqlClient.batch already owns a span for the group.
       executeBatch: Effect.fnUntraced(function* (statements) {
-        if (yield* AtomicWrite) {
+        const atomic = yield* AtomicBatch;
+        if (atomic !== undefined) {
           const batch = statements.map(([sql, params]) => ({
             sql,
             params,
             cached: !hasLargeBinding(params),
           }));
-          return yield* request({ batch, atomic: true });
+          return yield* request({ batch, atomic });
         }
         let batch: WorkerStatement[] = [];
         const groups = [batch];
@@ -1369,7 +1391,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
   interface ReaderClaim {
     /** Sent behind another read, so it may have to move to a free reader. */
     readonly follows: boolean;
-    /** Canceling a batch partway could leave a transaction it began open on the reader. */
+    /** Canceling a batch partway could leave a transaction it began open, unless the worker owns it. */
     batch?: boolean;
     move?: () => void;
   }
@@ -1401,7 +1423,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         )
       : [];
   type Reader = (typeof readers)[number];
-  // Standalone statements share a reader. Transactions and reservations own one.
+  // Standalone statements and atomic read batches share a reader. Transactions and reservations own one.
   interface ReaderWaiter {
     readonly mode: "shared" | "exclusive";
     readonly resume: (reader: Reader, claim: ReaderClaim) => void;
@@ -1585,10 +1607,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
               if (!claim?.follows || executeBatch === undefined) return use(connection);
               return use({
                 ...connection,
-                executeBatch: (statements) => {
-                  claim.batch = true;
-                  return executeBatch(statements);
-                },
+                executeBatch: (statements) =>
+                  Effect.withFiber((fiber) => {
+                    if (Context.get(fiber.context, AtomicBatch) !== "read") claim.batch = true;
+                    return executeBatch(statements);
+                  }),
               });
             },
             start,
@@ -1606,7 +1629,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
-    // Only single standalone reads move, and repeating one is harmless.
+    // Only single standalone reads and atomic read batches move, and repeating one is harmless.
     return Effect.flatMap(
       borrow,
       Option.match({

@@ -1,5 +1,5 @@
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
+import { settingAvailability, settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { ComponentProps } from "react";
 
@@ -15,6 +15,12 @@ type BooleanSettingKey = {
 export function SettingSwitch(
   props: Pick<ComponentProps<typeof ScopedToggleRow>, "icon" | "title" | "description"> & {
     readonly page: ScopedSettings;
+    /** The page's targets that offer the setting, when not all of them do. */
+    readonly targets?: ScopedSettings["targets"];
+    /** Why a target can't turn it on. Turning it off still works there. */
+    readonly denied?: (target: ScopedSettings["targets"][number]) => string | undefined;
+    /** Asks before turning it on, on the environments it names. */
+    readonly confirmOn?: (environments: ReadonlyArray<string>, turnOn: () => void) => void;
   } & (
       | { readonly setting: BooleanSettingKey }
       | {
@@ -25,14 +31,16 @@ export function SettingSwitch(
     ),
 ) {
   const m = useMessages();
-  const { page, setting } = props;
+  const { page, setting, confirmOn, denied } = props;
+  const targets = props.targets ?? page.targets;
   const state = scopedSwitch(
     settingSwitchTargets(
-      page.targets,
+      targets,
       [setting],
       "isOn" in props ? props.isOn : (settings) => settings[setting] === true,
       page.access,
       m,
+      denied,
     ),
     m,
   );
@@ -43,11 +51,21 @@ export function SettingSwitch(
       {...(props.description === undefined ? {} : { description: props.description })}
       state={state}
       saving={false}
-      onChange={(on) =>
-        void page.write(
-          "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
-        )
-      }
+      onChange={(on) => {
+        const open = settingAvailability(targets, [setting], page.access, m).targets.filter(
+          (target) => !on || denied?.(target) === undefined,
+        );
+        const save = () =>
+          void page.write(
+            "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+            open,
+          );
+        if (!on || confirmOn === undefined) return save();
+        confirmOn(
+          open.map(({ environment }) => environment.label),
+          save,
+        );
+      }}
     />
   );
 }
