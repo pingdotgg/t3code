@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopThreadNotification,
   DesktopThreadNotificationEvent,
@@ -110,6 +110,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
+import { guideRunKey, useGuideRunStore } from "./pullRequest/guide/guideRunStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -347,7 +348,7 @@ it("uses native Windows completion notifications without a persistent browser ba
     async () => true,
   );
   const revealWindow = vi.fn(async () => undefined);
-  const close = vi.fn(async () => undefined);
+  const close = vi.fn<(id: string) => Promise<void>>(async () => undefined);
   let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
@@ -404,6 +405,25 @@ it("uses native Windows completion notifications without a persistent browser ba
     "thread:side-chat",
   );
   expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  const guide = {
+    id: "5b0c9c0e-3f2a-4d0e-9a55-0f2f6f7f3c11",
+    environmentId: shown.environmentId,
+    reference: { projectId: ProjectId.make("project"), repository: "acme/app", number: 1 },
+  };
+  const guideClosed = Promise.withResolvers<string>();
+  close.mockImplementationOnce(async (id) => guideClosed.resolve(id));
+  emit!({ type: "activated", target: guide });
+  expect(await guideClosed.promise).toBe(guide.id);
+  expect(revealWindow).toHaveBeenCalledTimes(2);
+  expect(state.navigate).toHaveBeenLastCalledWith({
+    to: "/pull-requests",
+    search: expect.objectContaining({ repository: "acme/app", number: 1 }),
+  });
+  expect(useGuideRunStore.getState().pageDetailTabs).toEqual({
+    [guideRunKey(guide.environmentId, guide.reference)]: "guide",
+  });
+  close.mockClear();
 
   const retained = { ...shown, id: "36dd0c75-70bf-4123-a79f-53444c5b3ab7" };
   emit!({ type: "restore", notifications: [retained] });

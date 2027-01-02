@@ -1,7 +1,7 @@
 import * as NodeEvents from "node:events";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopGuideNotification, DesktopThreadNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -255,3 +255,36 @@ it.effect(
     ).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("reopens a review guide from its toast and leaves it out of the restored threads", () => {
+  const { notifications, native, sent, layer } = setup();
+  const guide: DesktopGuideNotification = {
+    id: input.id,
+    tag: input.tag,
+    environmentId: input.environmentId,
+    reference: {
+      projectId: ProjectId.make("project-1"),
+      host: "github.example.com",
+      repository: "acme/app & co",
+      number: 12,
+    },
+    title: "Review guide ready",
+    body: "Add a feature",
+  };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
+      yield* service.register;
+      yield* service.show(guide);
+      notifications[0]!.emit("close", { reason: "timedOut" });
+      yield* service.setRendererReady(true);
+      assert.deepStrictEqual(sent, [{ type: "restore", notifications: [] }]);
+      native.activate!(activationFor(notifications[0]!));
+      const { id, environmentId, reference } = guide;
+      assert.deepStrictEqual(sent[1], {
+        type: "activated",
+        target: { id, environmentId, reference },
+      });
+    }),
+  ).pipe(Effect.provide(layer));
+});

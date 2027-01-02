@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
+import { insertLocalizedDigits } from "@t3tools/client-runtime/localized-digits";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -616,6 +617,9 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   input.placeholder = placeholder;
   input.style.paddingRight = "30px";
   input.dataset.unit = unit;
+  input.addEventListener("beforeinput", (event) => {
+    if (!event.isComposing) insertLocalizedDigits(input, event);
+  });
   return input;
 }
 
