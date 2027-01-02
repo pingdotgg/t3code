@@ -9821,6 +9821,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 notification.update.sessionUpdate === "current_mode_update"
               ) {
                 yield* publishSessionConfiguration(runtime);
+                // The thread's report outranks the catalog, so it follows the session's values
+                // as they change, during a turn and after it.
+                if (notification.sessionId === (yield* Ref.get(activeSessionId))) {
+                  const turn = yield* Ref.get(activeTurn);
+                  const context =
+                    turn !== null &&
+                    !turn.finalized &&
+                    turn.nativeThreadId === notification.sessionId
+                      ? turn
+                      : null;
+                  if (yield* recordSessionSelection(notification.sessionId, context)) {
+                    yield* publishProviderThreadState(notification.sessionId, context);
+                  }
+                }
               }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
               // Turn projection misses compactions that finish while idle or after settlement.
@@ -11489,30 +11503,58 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         // The catalog is shared by every thread of the instance, so the values this session runs
-        // with go on its own provider thread. Read when the turn's own updates are built, so the
-        // report always names the model the thread has just adopted.
-        const recordSessionSelection = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+        // with go on its own provider thread. Turn updates read it as they are built, so the
+        // report names the model the thread has just adopted. Returns whether it changed.
+        let reportedFrom: {
+          readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+          readonly modeState: AcpSessionModeState | undefined;
+          readonly options: NonNullable<ModelSelection["options"]>;
+        } | null = null;
+        const recordSessionSelection = Effect.fnUntraced(function* (
+          sessionId: string,
+          context: ActiveAcpTurn | null,
+        ) {
           const selection = yield* Ref.get(activeSelection);
-          if (flavor.onSessionConfigurationUpdate === undefined || selection === null) return;
-          const options = acpProviderOptionDescriptors({
-            configOptions: yield* runtime.getConfigOptions,
-            modeState: yield* runtime.getModeState,
-          }).flatMap(({ id, currentValue }) =>
-            currentValue === undefined ? [] : [{ id, value: currentValue }],
-          );
-          const modelSelection = {
+          if (flavor.onSessionConfigurationUpdate === undefined || selection === null) return false;
+          const configOptions = yield* runtime.getConfigOptions;
+          const modeState = yield* runtime.getModeState;
+          // The runtime replaces these only when the agent changes them, so an unchanged
+          // session is not normalized again.
+          if (
+            reportedFrom?.configOptions !== configOptions ||
+            reportedFrom.modeState !== modeState
+          ) {
+            reportedFrom = {
+              configOptions,
+              modeState,
+              options: acpProviderOptionDescriptors({ configOptions, modeState }).flatMap(
+                ({ id, currentValue }) =>
+                  currentValue === undefined ? [] : [{ id, value: currentValue }],
+              ),
+            };
+          }
+          const modelSelection: ModelSelection = {
             instanceId: selection.instanceId,
             model: selection.model,
-            options,
+            options: reportedFrom.options,
           };
-          context.nativeMetadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
-            const merged = {
-              ...context.nativeMetadata,
-              ...current.get(context.nativeThreadId),
-              modelSelection,
-            };
-            return [merged, new Map(current).set(context.nativeThreadId, merged)] as const;
-          });
+          const known =
+            (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
+            context?.nativeMetadata ??
+            (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId)?.nativeMetadata ??
+            null;
+          if (
+            known?.modelSelection !== undefined &&
+            modelSelectionsEqual(known.modelSelection, modelSelection)
+          ) {
+            return false;
+          }
+          const metadata = { ...known, modelSelection };
+          yield* Ref.update(nativeMetadataBySessionId, (current) =>
+            new Map(current).set(sessionId, metadata),
+          );
+          if (context !== null) context.nativeMetadata = metadata;
+          return true;
         });
 
         /** Runs after the turn has ended and released the thread, so the turn does not wait for it. */
@@ -11794,7 +11836,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
-          yield* recordSessionSelection(context);
+          yield* recordSessionSelection(context.nativeThreadId, context);
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -13553,7 +13595,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
                     ? turnInput.providerThread.goal
                     : null;
-            yield* recordSessionSelection(context);
+            yield* recordSessionSelection(requestedSessionId, context);
             const activeProviderThread: OrchestrationV2ProviderThread = {
               ...resolvedProviderThread,
               providerSessionId: input.providerSessionId,

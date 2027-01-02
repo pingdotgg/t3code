@@ -50,6 +50,7 @@ export function withKnownOptionValues(
   options: ReadonlyArray<ProviderOptionDescriptor>,
   known: ReadonlyArray<ProviderOptionDescriptor>,
 ): ReadonlyArray<ProviderOptionDescriptor> {
+  if (options.every((option) => option.currentValue !== undefined)) return options;
   return options.map((option): ProviderOptionDescriptor => {
     if (option.currentValue !== undefined) return option;
     const previous = known.find((candidate) => candidate.id === option.id);

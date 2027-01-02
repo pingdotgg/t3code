@@ -2,7 +2,13 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
+import {
+  buildModelOptions,
+  groupByProvider,
+  optionDescriptors,
+  shownOptionValue,
+  type ModelOption,
+} from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -90,5 +96,54 @@ describe("buildModelOptions", () => {
       ["acpRegistry_devin", iconUrl],
       ["codex", null],
     ]);
+  });
+});
+
+// regression: #71137 an untouched thread showed the values another thread's session published
+describe("the options a thread's picker shows", () => {
+  const levels = ["low", "high"].map((id) => ({ id, label: id }));
+  // The shared catalog as thread B's session left it.
+  const model = {
+    capabilities: {
+      optionDescriptors: [
+        { id: "autonomy", label: "Autonomy", type: "select", options: levels, currentValue: "low" },
+        { id: "effort", label: "Effort", type: "select", options: levels, currentValue: "low" },
+        { id: "search", label: "Search", type: "boolean", currentValue: true },
+      ],
+    },
+  } as unknown as ModelOption;
+  const reportOfA = {
+    ...select("a"),
+    options: [
+      { id: "autonomy", value: "high" },
+      { id: "effort", value: "low" },
+      { id: "search", value: false },
+    ],
+  } as ModelSelection;
+  const shown = (selection: ModelSelection, reported: ModelSelection | null) =>
+    Object.fromEntries(
+      optionDescriptors(model, selection, reported).map((descriptor) => [
+        descriptor.id,
+        shownOptionValue(descriptor, selection, reported),
+      ]),
+    );
+
+  it("shows what the thread's own session runs for options it never set", () => {
+    expect(shown(select("a"), reportOfA)).toEqual({
+      autonomy: "high",
+      effort: "low",
+      search: false,
+    });
+  });
+
+  it("keeps the thread's own pick, and the catalog where its session reports nothing", () => {
+    const picked = {
+      ...select("a"),
+      options: [{ id: "autonomy", value: "low" }],
+    } as ModelSelection;
+    expect(shown(picked, reportOfA).autonomy).toBe("low");
+    expect(shown(select("a"), null)).toEqual({ autonomy: "low", effort: "low", search: true });
+    // A report for another model says nothing about this one.
+    expect(shown(select("b"), reportOfA).autonomy).toBe("low");
   });
 });

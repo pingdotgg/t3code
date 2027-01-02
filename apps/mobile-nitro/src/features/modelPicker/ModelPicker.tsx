@@ -15,6 +15,7 @@ import {
   shownModelFavorites,
 } from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
+import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
@@ -23,11 +24,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import {
-  getProviderOptionCurrentLabel,
-  getProviderOptionCurrentValue,
-  normalizeSelectionOptions,
-} from "@t3tools/shared/model";
+import { getProviderOptionCurrentLabel, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { resolveModelFavoriteSlug, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
@@ -78,6 +75,7 @@ import {
   type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
+  environmentThreadDetails,
   environmentThreadShells,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
@@ -94,6 +92,7 @@ import {
   groupByProvider,
   type ModelOption,
   optionDescriptors,
+  shownOptionValue,
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
@@ -192,20 +191,35 @@ export function useThreadPicks(ref: ThreadRef | null) {
   };
 }
 const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
+
+/** The option values the thread's own session reports. `ref` is null until the thread exists. */
+export function useThreadReportedSelection(ref: ThreadRef | null) {
+  return useAtomValue(
+    ref ? environmentThreadDetails.threadOutlineAtom(ref) : NO_SHELL,
+    reportedSelectionOf,
+  );
+}
+const reportedSelectionOf = (
+  thread: { readonly projection: Parameters<typeof deriveReportedModelSelection>[0] } | null,
+) => (thread ? deriveReportedModelSelection(thread.projection) : null);
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
 /** What the composer chip shows: the model's short name and its reasoning effort. */
-export function useModelSummary(current: ModelOption | null, selection: ModelSelection | null) {
+export function useModelSummary(
+  current: ModelOption | null,
+  selection: ModelSelection | null,
+  reported: ModelSelection | null,
+) {
   const m = useMessages();
-  const effort = optionDescriptors(current, selection).find(isReasoningSelect);
+  const effort = optionDescriptors(current, selection, reported).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
     iconUrl: current?.providerIconUrl ?? null,
     badge: current?.providerBadge,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
-    effortLabel: getProviderOptionCurrentLabel(effort, selection),
+    effortLabel: getProviderOptionCurrentLabel(effort, selection, reported),
   };
 }
 
@@ -269,6 +283,7 @@ type PickerActions = {
 type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly selection: ModelSelection | null;
+  readonly reported: ModelSelection | null;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly currentModelLabel: string | null;
@@ -658,7 +673,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   const rows: Array<{ readonly key: string; readonly node: ReactNode }> = [];
   for (const item of state.descriptors) {
     if (item.type === "select" && item.options.length > 0) {
-      const selectedValue = getProviderOptionCurrentValue(item, state.selection) as
+      const selectedValue = shownOptionValue(item, state.selection, state.reported) as
         | string
         | undefined;
       const valueLabel =
@@ -679,7 +694,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
         ),
       });
     } else if (item.type === "boolean") {
-      const value = getProviderOptionCurrentValue(item, state.selection) === true;
+      const value = shownOptionValue(item, state.selection, state.reported) === true;
       rows.push({
         key: `bool:${item.id}`,
         node: (
@@ -873,7 +888,8 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const descriptors = optionDescriptors(current, selection);
+  const reported = useThreadReportedSelection(threadPicks.stored ? threadTarget : null);
+  const descriptors = optionDescriptors(current, selection, reported);
   const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
       (current?.supportedRuntimeModes === undefined ||
@@ -1037,7 +1053,7 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
     descriptors
-      .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
+      .map((item) => `${item.id}=${String(shownOptionValue(item, selection, reported) ?? "")}`)
       .join("|"),
   ].join("\0");
   const hasOptions = runtimeMode !== undefined || descriptors.length > 0;
@@ -1049,6 +1065,7 @@ function ModelPickerContent() {
   const optionsState: OptionsState = {
     descriptors,
     selection,
+    reported,
     runtimeMode,
     runtimeModes,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,

@@ -1,3 +1,4 @@
+import { withReportedToggles } from "@t3tools/client-runtime/model-traits";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
   createProviderInstanceBadgeResolver,
@@ -6,7 +7,11 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
-import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type {
+  ModelCapabilities,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
+} from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -14,6 +19,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import {
   compatibleProviderOptionSelections,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
 
@@ -207,11 +213,32 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
   return [...groups.values()];
 }
 
-/** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
-export function optionDescriptors(option: ModelOption | null, selection: ModelSelection | null) {
+/**
+ * The model's option descriptors (effort, fast mode, ultracode…) with the selection's values.
+ * `reported` is what the thread's own session runs with: the catalog is shared by every thread
+ * of the provider, so it cannot say that for an option this thread never set.
+ */
+export function optionDescriptors(
+  option: ModelOption | null,
+  selection: ModelSelection | null,
+  reported: ModelSelection | null = null,
+) {
   return option?.capabilities
-    ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
+    ? withReportedToggles(
+        getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options }),
+        selection,
+        reported,
+      )
     : [];
+}
+
+/** The value the picker shows for an option: the thread's pick, else its session's, else the catalog's. */
+export function shownOptionValue(
+  descriptor: ProviderOptionDescriptor,
+  selection: ModelSelection | null,
+  reported: ModelSelection | null,
+) {
+  return getProviderOptionCurrentValue(descriptor, selection, reported);
 }
 
 /** `selection` with option `id` set to `value`. Other options the model cannot run with it move. */

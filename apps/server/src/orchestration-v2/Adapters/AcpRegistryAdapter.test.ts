@@ -787,30 +787,30 @@ describe("AcpRegistryAdapter", () => {
     );
 
     // github/copilot-cli#5363: session/new reports built-in defaults, so selected model + shown effort must be written.
-    it.effect(
-      "writes the selected Copilot model and the shown effort when session/new reports defaults",
-      () =>
+    it.effect.each(["a session's own value", "a thread that chose the same value"] as const)(
+      "writes the selected Copilot model and the shown effort when session/new reports defaults: published by %s",
+      (publisher) =>
         Effect.gen(function* () {
-          const { controller } = yield* openPicks({
+          const known: AcpRegistryLiveConfiguration = {
+            models: [],
+            currentModelId: null,
+            configOptions: [
+              {
+                id: "reasoning_effort",
+                label: "Reasoning effort",
+                type: "select",
+                role: "reasoning",
+                currentValue: "xhigh",
+                options: [
+                  { id: "medium", label: "medium" },
+                  { id: "xhigh", label: "xhigh" },
+                ],
+              },
+            ],
+          };
+          const copilot = {
             agentId: "github-copilot-cli",
             storedModel: "claude-sonnet-5.5",
-            liveConfiguration: {
-              models: [],
-              currentModelId: null,
-              configOptions: [
-                {
-                  id: "reasoning_effort",
-                  label: "Reasoning effort",
-                  type: "select",
-                  role: "reasoning",
-                  currentValue: "xhigh",
-                  options: [
-                    { id: "medium", label: "medium" },
-                    { id: "xhigh", label: "xhigh" },
-                  ],
-                },
-              ],
-            },
             runtime: {
               configOptions: [
                 selectOpt("model", "model", "claude-sonnet-5.5", [
@@ -820,7 +820,17 @@ describe("AcpRegistryAdapter", () => {
                 selectOpt("reasoning_effort", "thought_level", "medium", ["medium", "xhigh"]),
               ],
             },
-          });
+          };
+          const published =
+            publisher === "a session's own value"
+              ? known
+              : (yield* openPicks({
+                  ...copilot,
+                  liveConfiguration: known,
+                  storedOptions: [{ id: "reasoning_effort", value: "xhigh" }],
+                })).configurations[0];
+          assert.isDefined(published);
+          const { controller } = yield* openPicks({ ...copilot, liveConfiguration: published });
           assert.deepEqual(controller.configWrites(), [
             { configId: "model", value: "claude-sonnet-5.5" },
             { configId: "reasoning_effort", value: "xhigh" },
@@ -870,36 +880,57 @@ describe("AcpRegistryAdapter", () => {
           ...(category === undefined ? {} : { category }),
           options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
         });
-        const reg = yield* openRegistryHarness({
-          settings: { agentId: "fixture-agent", authMethodId: "test" },
-          storedModel: "a",
-          storedOptions: [{ id: "effort", value: "low" }],
-          runtime: {
-            sessionId: "agent-session",
-            initializeResult: defaultAcpInitializeResult({
-              protocolVersion: 1,
-              agentCapabilities: { loadSession: false },
-              authMethods: [{ id: "test", name: "Test" }],
-            }),
-            configOptions: [
-              modelOpt("model", "a", false, ["a", "b"]),
-              select("autonomy", "high"),
-              select("effort", "medium", "thought_level"),
-            ],
-            // The agent moves to another model and lowers autonomy while the prompt runs.
-            onPrompt: (_p, _o, ctrl) =>
-              ctrl
-                .emitSessionUpdate({
-                  sessionUpdate: "config_option_update",
-                  configOptions: [
-                    modelOpt("model", "b", false, ["a", "b"]),
-                    select("autonomy", "low"),
-                    select("effort", "low", "thought_level"),
-                  ],
-                })
-                .pipe(Effect.as(END_TURN)),
-          },
-        });
+        const midTurn: Array<ModelSelection | undefined> = [];
+        const reg: Effect.Success<ReturnType<typeof openRegistryHarness>> =
+          yield* openRegistryHarness({
+            settings: { agentId: "fixture-agent", authMethodId: "test" },
+            storedModel: "a",
+            storedOptions: [{ id: "effort", value: "low" }],
+            runtime: {
+              sessionId: "agent-session",
+              initializeResult: defaultAcpInitializeResult({
+                protocolVersion: 1,
+                agentCapabilities: { loadSession: false },
+                authMethods: [{ id: "test", name: "Test" }],
+              }),
+              configOptions: [
+                modelOpt("model", "a", false, ["a", "b"]),
+                select("autonomy", "high"),
+                select("effort", "medium", "thought_level"),
+              ],
+              // The agent moves to another model and lowers autonomy while the prompt runs.
+              onPrompt: (_p, _o, ctrl) =>
+                ctrl
+                  .emitSessionUpdate({
+                    sessionUpdate: "config_option_update",
+                    configOptions: [
+                      modelOpt("model", "b", false, ["a", "b"]),
+                      select("autonomy", "low"),
+                      select("effort", "low", "thought_level"),
+                    ],
+                  })
+                  .pipe(
+                    // The prompt stays open until the thread's report follows the update.
+                    Effect.andThen(
+                      reg.harness.awaitEventOf(
+                        "provider_thread.updated",
+                        (event) =>
+                          event.providerThread.nativeMetadata?.modelSelection?.options?.some(
+                            (option) => option.id === "autonomy" && option.value === "low",
+                          ) === true,
+                        "mid-turn report",
+                      ),
+                    ),
+                    Effect.tap((event) =>
+                      Effect.sync(() => {
+                        midTurn.push(event.providerThread.nativeMetadata?.modelSelection);
+                      }),
+                    ),
+                    Effect.orDie,
+                    Effect.as(END_TURN),
+                  ),
+            },
+          });
         const { terminal } = yield* reg.thread.turn("test prompt");
         assert.equal(terminal.status, "completed", terminal.failure?.message);
 
@@ -920,6 +951,17 @@ describe("AcpRegistryAdapter", () => {
             { id: "effort", value: "low" },
           ],
         });
+        // Until the turn settles the thread is still on the model it was sent with.
+        assert.deepEqual(midTurn, [
+          {
+            instanceId: reg.instanceId,
+            model: "a",
+            options: [
+              { id: "autonomy", value: "low" },
+              { id: "effort", value: "low" },
+            ],
+          },
+        ]);
         // The closing report names the model the thread adopted, with that session's values.
         assert.deepEqual(reports.at(-1), {
           instanceId: reg.instanceId,

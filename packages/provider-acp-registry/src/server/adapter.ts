@@ -49,6 +49,7 @@ import {
   normalizeAcpRegistryWebUrl,
   withoutAcpRegistryThreadOptionValues,
 } from "./probe.ts";
+import { withKnownOptionValues } from "./learnedModelOptions.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import { ACP_QUOTA_EXCEEDED } from "./requestRefusal.ts";
@@ -416,13 +417,25 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             const catalogKey = acpRegistryLiveCatalogKey(normalized);
             const includeCatalog =
               catalogKey.length > 0 && catalogKey !== updateOptions?.lastCatalogKey;
-            return runtimeCoordinator
-              .publishLiveConfiguration(options.instanceId, {
-                ...normalized,
-                ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
-                supportsAudioInput: updateOptions?.supportsAudioInput === true,
-              })
-              .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));
+            // What is published is what the composer shows and what a new session starts with,
+            // so an option the thread chose keeps the value published before it.
+            return runtimeCoordinator.getLiveConfiguration(options.instanceId).pipe(
+              Effect.flatMap((published) =>
+                runtimeCoordinator.publishLiveConfiguration(options.instanceId, {
+                  ...normalized,
+                  configOptions: withKnownOptionValues(
+                    normalized.configOptions,
+                    Option.match(published, {
+                      onNone: () => [],
+                      onSome: ({ configOptions }) => configOptions,
+                    }),
+                  ),
+                  ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
+                  supportsAudioInput: updateOptions?.supportsAudioInput === true,
+                }),
+              ),
+              Effect.as(catalogKey.length > 0 ? catalogKey : null),
+            );
           },
           onUrlElicitation: ({ elicitationId, url, message }) => {
             const normalizedUrl = normalizeAcpRegistryWebUrl(url);
