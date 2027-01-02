@@ -42,10 +42,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import {
-  SHARED_THREAD_REPLIES_PER_SHARE_LIMIT,
-  SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT,
-} from "./guestAttachments.ts";
+import { SHARED_THREAD_REPLY_CHARS_LIMIT } from "./guestAttachments.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -1409,56 +1406,30 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     yield* sentItem("item:later-image");
     assert.equal((yield* Effect.flip(guestShares.media(session, later))).reason, "unavailable");
 
-    // While the stream stays open, the share forgets its oldest replies past each limit, but not
-    // one the page keeps loading.
-    const image = (name: string) => `${directory}/${name}.png`;
-    for (const name of ["oldest", "used", "long-old", "long-new"]) {
-      yield* fileSystem.writeFile(image(name), PNG);
-    }
-    const sendReplies = (ordinal: number, replies: ReadonlyArray<readonly [string, string]>) =>
-      eventSink
-        .write({
-          events: replies.map(([name, text], index) =>
-            item(
-              `item:${name}`,
-              ordinal + index,
-              { type: "assistant_message", text: `${text}![Shot](${image(name)})` },
-              inFork,
-            ),
-          ),
-        })
-        .pipe(Effect.andThen(sentItem(`item:${replies.at(-1)![0]}`)));
-    const loads = (name: string) =>
-      guestShares
-        .media(session, image(name))
-        .pipe(
-          Effect.as(true),
-          Effect.catchTags({ GuestShareAccessError: () => Effect.succeed(false) }),
-        );
-
-    yield* sendReplies(1_000, [
-      ["oldest", ""],
-      ["used", ""],
-    ]);
-    assert.isTrue(yield* loads("used"));
-    yield* sendReplies(
-      2_000,
-      Array.from(
-        { length: SHARED_THREAD_REPLIES_PER_SHARE_LIMIT - 1 },
-        (_, index) => [`fill-${index}`, ""] as const,
+    // Past the limit the share releases the oldest text, and the image still loads.
+    const longReplies = ["long-old", "long-new"].map((name) => ({
+      id: `item:${name}`,
+      path: `${directory}/${name}.png`,
+    }));
+    for (const { path } of longReplies) yield* fileSystem.writeFile(path, PNG);
+    const long = "x".repeat(SHARED_THREAD_REPLY_CHARS_LIMIT * 0.6);
+    yield* eventSink.write({
+      events: longReplies.map(({ id, path }, index) =>
+        item(
+          id,
+          1_000 + index,
+          { type: "assistant_message", text: `${long}\n![Long](${path})` },
+          inFork,
+        ),
       ),
-    );
-    assert.isFalse(yield* loads("oldest"));
-    assert.isTrue(yield* loads("used"));
-
-    const long = `${"x".repeat(SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT * 0.6)}\n`;
-    yield* sendReplies(3_000, [
-      ["long-old", long],
-      ["long-new", long],
-    ]);
-    assert.isFalse(yield* loads("long-old"));
-    assert.isTrue(yield* loads("long-new"));
-    assert.isTrue(yield* loads("used"));
+    });
+    yield* sentItem("item:long-new");
+    for (const { path } of longReplies) {
+      assert.deepStrictEqual(yield* guestShares.media(session, path), {
+        path,
+        mimeType: "image/png",
+      });
+    }
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

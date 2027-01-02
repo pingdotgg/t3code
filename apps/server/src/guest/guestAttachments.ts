@@ -36,11 +36,11 @@ export interface GuestAttachmentDraft {
 /** Bytes of the file the signature check reads. */
 export const GUEST_UPLOAD_HEADER_BYTES = 12;
 
-/** Replies with images kept per guest share. Past it, the least recently used go first. */
-export const SHARED_THREAD_REPLIES_PER_SHARE_LIMIT = 256;
+/** Characters of reply text and parsed image paths kept per guest share. */
+export const SHARED_THREAD_REPLY_CHARS_LIMIT = 4 * 1024 * 1024;
 
-/** Reply text kept per guest share until a media request parses it. Past it, the oldest go first. */
-export const SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT = 4 * 1024 * 1024;
+/** Ids kept per guest share of replies past that limit, a backstop against an endless thread. */
+export const SHARED_THREAD_RELEASED_REPLIES_LIMIT = 20_000;
 
 const startsWith = (header: Uint8Array, bytes: ReadonlyArray<number>, offset = 0) =>
   bytes.every((byte, index) => header[offset + index] === byte);
