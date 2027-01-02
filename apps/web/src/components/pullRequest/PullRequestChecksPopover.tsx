@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { pullRequestCheckCapabilities } from "@t3tools/client-runtime/pull-request-checks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -12,6 +13,7 @@ import { useState } from "react";
 import { useOpenLink } from "~/browser/useOpenLink";
 
 import { cn } from "~/lib/utils";
+import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -34,12 +36,15 @@ function LazyChecksBody({
   environmentId,
   reference,
   threadRef,
+  onViewLogs,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   threadRef: ScopedThreadRef | null;
+  onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
 }) {
   const gt = useGT();
+  const serverCapabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: reference }),
     useMessages(),
@@ -54,15 +59,28 @@ function LazyChecksBody({
       </p>
     );
   }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
+  const { canReadCheckLogs } = pullRequestCheckCapabilities({
+    detail: detailQuery.data,
+    serverCapabilities,
+    canRerunScope: false,
+  });
+  return (
+    <ChecksBody
+      checks={detailQuery.data.checks}
+      threadRef={threadRef}
+      onViewLogs={canReadCheckLogs ? onViewLogs : undefined}
+    />
+  );
 }
 
 function ChecksBody({
   checks,
   threadRef,
+  onViewLogs,
 }: {
   checks: ReadonlyArray<PullRequestCheck>;
   threadRef: ScopedThreadRef | null;
+  onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -71,7 +89,10 @@ function ChecksBody({
   const { attention, running, completed } = groupPullRequestChecks(checks);
   const canCollapse = attention.length + running.length > 0 && completed.length > 0;
   const visibleChecks = [...attention, ...running, ...(showAll || !canCollapse ? completed : [])];
+  const hasLogs =
+    onViewLogs !== undefined && visibleChecks.some((check) => check.placeholder !== true);
   const hasDetails = visibleChecks.some((check) => check.url !== null);
+  const hasActions = hasLogs || hasDetails;
   if (checks.length === 0) {
     return (
       <p className="text-muted-foreground text-xs">
@@ -85,7 +106,7 @@ function ChecksBody({
         <ul
           className={cn(
             "grid gap-x-2 gap-y-1 pe-3",
-            hasDetails
+            hasActions
               ? "grid-cols-[auto_minmax(0,1fr)_auto_auto]"
               : "grid-cols-[auto_minmax(0,1fr)_auto]",
           )}
@@ -108,24 +129,33 @@ function ChecksBody({
                 <span className="justify-self-end whitespace-nowrap text-muted-foreground">
                   {pullRequestCheckStatusLabel(check, resolve)}
                 </span>
-                {check.url === null ? null : (
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => {
-                      if (!check.url) return;
-                      void openLink(check.url).catch((error: unknown) => {
-                        console.error(error);
-                        toastManager.add({
-                          type: "error",
-                          title: resolve(msg("Unable to open check details")),
-                        });
-                      });
-                    }}
-                  >
-                    <T>Details</T>
-                  </button>
-                )}
+                {hasActions ? (
+                  <span className="inline-flex items-center justify-end gap-1">
+                    {onViewLogs && check.placeholder !== true ? (
+                      <Button variant="link" size="xs" onClick={() => onViewLogs(check)}>
+                        <T context="noun, CI check logs button">Logs</T>
+                      </Button>
+                    ) : null}
+                    {check.url === null ? null : (
+                      <button
+                        type="button"
+                        className="text-primary hover:underline"
+                        onClick={() => {
+                          if (!check.url) return;
+                          void openLink(check.url).catch((error: unknown) => {
+                            console.error(error);
+                            toastManager.add({
+                              type: "error",
+                              title: resolve(msg("Unable to open check details")),
+                            });
+                          });
+                        }}
+                      >
+                        <T>Details</T>
+                      </button>
+                    )}
+                  </span>
+                ) : null}
               </li>
             ) /* oxlint-enable react/no-array-index-key */,
           )}
@@ -152,6 +182,7 @@ export function PullRequestChecksPopover({
   environmentId,
   reference,
   threadRef = null,
+  onViewLogs,
   variant = "icon",
   align = "start",
   label,
@@ -164,6 +195,7 @@ export function PullRequestChecksPopover({
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
+  onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
   align?: "start" | "end";
   variant?: "icon" | "count";
   /** Words beside the icon, for a list row that states its status instead of only showing it. */
@@ -173,6 +205,7 @@ export function PullRequestChecksPopover({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const [open, setOpen] = useState(false);
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const summary =
@@ -181,10 +214,18 @@ export function PullRequestChecksPopover({
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
       : null;
+  const handleViewLogs = onViewLogs
+    ? (check: PullRequestCheck) => {
+        setOpen(false);
+        onViewLogs(check);
+      }
+    : undefined;
   return (
     <Popover
-      onOpenChange={(open, details) => {
-        if (!open || !details.trigger) return;
+      open={open}
+      onOpenChange={(nextOpen, details) => {
+        setOpen(nextOpen);
+        if (!nextOpen || !details.trigger) return;
         // The initial loading row can fit below the trigger even when the expanded checks cannot.
         const view = details.trigger.ownerDocument.defaultView;
         if (!view) return;
@@ -259,12 +300,13 @@ export function PullRequestChecksPopover({
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
         ) : checks !== undefined ? (
-          <ChecksBody checks={checks} threadRef={threadRef} />
+          <ChecksBody checks={checks} threadRef={threadRef} onViewLogs={handleViewLogs} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <LazyChecksBody
             environmentId={environmentId}
             reference={reference}
             threadRef={threadRef}
+            onViewLogs={handleViewLogs}
           />
         ) : null}
       </PopoverPopup>

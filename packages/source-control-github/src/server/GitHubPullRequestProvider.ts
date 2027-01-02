@@ -124,6 +124,7 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
       ? { updateMethods: access.mergeOnlyUpdate ? ["merge"] : CAPABILITIES.updateMethods }
       : {}),
     labels: access.canTriage,
+    rerunChecks: access.canWrite,
   };
 }
 

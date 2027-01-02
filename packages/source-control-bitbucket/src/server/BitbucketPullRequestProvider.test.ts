@@ -335,6 +335,7 @@ describe("bitbucketViewerPermissions", () => {
       resolve: true,
       verdicts: ["comment", "approve", "request-changes"],
       requestReviewers: true,
+      rerunChecks: false,
     });
   });
 });

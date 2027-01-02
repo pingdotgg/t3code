@@ -46,6 +46,7 @@ it.effect.each(["merge"] as const)(
                             },
                             mergeRequest: {
                               userPermissions: { adminMergeRequest: true },
+                              headPipeline: { userPermissions: { updatePipeline: false } },
                               diffStatsSummary: { fileCount: 1 },
                               diffStats: [{ path: "src/a.ts", additions: 2, deletions: 1 }],
                             },
@@ -94,6 +95,7 @@ it.effect.each(["merge"] as const)(
         number: 7,
       };
       const detail = yield* provider.getChangeRequest(reference);
+      expect(detail.viewerPermissions.rerunChecks).toBe(false);
       expect({ additions: detail.additions, deletions: detail.deletions }).toEqual({
         additions: 2,
         deletions: 1,

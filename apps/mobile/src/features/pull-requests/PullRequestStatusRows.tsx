@@ -1,5 +1,11 @@
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import {
+  isFailingPullRequestCheck,
+  isRerunningCheck,
+  pullRequestCheckCapabilities,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { usePullRequestConnected } from "./usePullRequestConnected";
+import { usePullRequestRerun } from "./usePullRequestRerun";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
@@ -14,6 +20,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCardRow } from "./PullRequestControls";
 import { PullRequestAgentRow } from "./PullRequestAgentRow";
@@ -24,7 +31,6 @@ import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-re
 import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import {
   checkStatus,
-  isFailingCheck,
   pullRequestBranchSummary,
   pullRequestChecksSummary,
   pullRequestReviewSummary,
@@ -131,11 +137,27 @@ export function PullRequestChecksRow(props: RowProps) {
     setSeenNavigation(props.params.navigationId);
     if (linked) setExpanded(true);
   }
+  const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const target = pullRequestTarget(props.params);
+  const connected = usePullRequestConnected(props.params.environmentId);
+  const serverCapabilities = useEnvironmentServerConfig(target.environmentId)?.environment
+    .capabilities;
+  const canRerunScope = useAtomValue(
+    composerPullRequests.rerunChecks.permissionAtom(target.environmentId),
+  );
+  const { canReadCheckLogs: canViewLogs, canRerunChecks } = pullRequestCheckCapabilities({
+    detail: props.pr,
+    serverCapabilities,
+    canRerunScope,
+    connected,
+  });
+  const { openRerun, rerun } = usePullRequestRerun(props.params);
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
+  const hasFailingChecks = props.pr.checks.some(isFailingPullRequestCheck);
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
@@ -155,8 +177,19 @@ export function PullRequestChecksRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
-          {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
+          {props.pr.state === "open" && hasFailingChecks ? (
             <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
+          ) : null}
+          {canRerunChecks && hasFailingChecks ? (
+            <PullRequestCardRow
+              title={
+                isRerunningCheck(openRerun, null)
+                  ? gt`Re-running failed checks…`
+                  : gt`Re-run failed checks`
+              }
+              icon="arrow.clockwise"
+              onPress={openRerun === null ? () => void rerun(null) : undefined}
+            />
           ) : null}
           {action.available("approve-workflows") ? (
             <PullRequestCardRow
@@ -190,6 +223,7 @@ export function PullRequestChecksRow(props: RowProps) {
             .map((check) => {
               const status = checkStatus(check, m);
               const url = check.url;
+              const openLogs = canViewLogs && check.placeholder !== true;
               return (
                 <PullRequestCardRow
                   key={`${check.name}:${url}`}
@@ -198,7 +232,20 @@ export function PullRequestChecksRow(props: RowProps) {
                   tint={status.tint}
                   value={status.label}
                   detail={check.description ?? undefined}
-                  onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
+                  onPress={
+                    openLogs
+                      ? () =>
+                          navigation.navigate("PullRequestCheckLogs", {
+                            ...props.params,
+                            checkName: check.name,
+                            checkStatus: check.status,
+                            ...(check.description ? { checkDescription: check.description } : {}),
+                            ...(url ? { checkUrl: url } : {}),
+                          })
+                      : url
+                        ? () => void tryOpenExternalUrl(url, "pull-request")
+                        : undefined
+                  }
                 />
               );
             })}

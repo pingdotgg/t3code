@@ -256,6 +256,8 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly viewerCanDeleteBranch?: boolean;
   /** Set by the detail read, which asks GraphQL; REST carries no label permission. */
   readonly viewerCanEditLabels?: boolean;
+  /** Absent without a pipeline, or when GraphQL gave no answer. */
+  readonly viewerCanRerunChecks?: boolean | undefined;
   /** Every reviewer id, even one without a username to show, since writes replace the set. */
   readonly reviewerIds: ReadonlyArray<number>;
   /** The candidate list leads with these, since one page of project users need not reach them. */
@@ -2196,6 +2198,7 @@ export const LABEL_PERMISSION_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: Strin
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
       userPermissions { adminMergeRequest }
+      headPipeline { userPermissions { updatePipeline } }
       labels(first: 100) { nodes { title color description } }
     }
   }
@@ -2209,6 +2212,13 @@ const decodeLabelPermission = decodeJsonResult(
           mergeRequest: Schema.NullOr(
             Schema.Struct({
               userPermissions: Schema.Struct({ adminMergeRequest: Schema.Boolean }),
+              headPipeline: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    userPermissions: Schema.Struct({ updatePipeline: Schema.Boolean }),
+                  }),
+                ),
+              ),
               labels: Schema.optional(
                 Schema.NullOr(
                   Schema.Struct({
@@ -2238,6 +2248,7 @@ const decodeLabelPermission = decodeJsonResult(
 
 export interface GitLabLabelPermission {
   readonly viewerCanEditLabels: boolean;
+  readonly viewerCanRerunChecks?: boolean | undefined;
   readonly labels: ReadonlyArray<PullRequestLabel> | null;
 }
 
@@ -2251,6 +2262,7 @@ export function decodeLabelPermissionJson(
   const mergeRequest = decoded.success.data.project?.mergeRequest;
   return Result.succeed({
     viewerCanEditLabels: mergeRequest?.userPermissions.adminMergeRequest === true,
+    viewerCanRerunChecks: mergeRequest?.headPipeline?.userPermissions.updatePipeline,
     labels:
       mergeRequest?.labels == null
         ? null

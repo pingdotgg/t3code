@@ -163,6 +163,7 @@ describe("gitHubViewerPermissions", () => {
       verdicts: ["comment", "approve", "request-changes"],
       requestReviewers: true,
       labels: true,
+      rerunChecks: true,
     });
   });
 
@@ -182,6 +183,7 @@ describe("gitHubViewerPermissions", () => {
       verdicts: ["comment", "approve", "request-changes"],
       requestReviewers: false,
       labels: false,
+      rerunChecks: false,
     });
   });
 
@@ -201,6 +203,7 @@ describe("gitHubViewerPermissions", () => {
       verdicts: ["comment"],
       requestReviewers: false,
       labels: false,
+      rerunChecks: false,
     });
   });
 
@@ -222,6 +225,7 @@ describe("gitHubViewerPermissions", () => {
         verdicts: ["comment", "approve", "request-changes"],
         requestReviewers: false,
         labels: false,
+        rerunChecks: false,
       });
       expect(detail.workflowApprovalsRequired).toBeUndefined();
       expect(detail.checks).toContainEqual({
