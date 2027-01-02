@@ -17310,6 +17310,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       endedAt,
     });
     const emitEvent = emit(events, command);
+    // A steer the captain never read waits in the queue with the moves it carried.
+    if (queuedMessage !== undefined) {
+      const itemId = idAllocator.derive.userTurnItem({ messageId: queuedMessage.id });
+      yield* Effect.forEach(
+        yield* untellMoves(projectionStore, command.threadId, [itemId], now).pipe(
+          mapDispatchError(command),
+        ),
+        emitEvent,
+        { discard: true },
+      );
+    }
     const guest = queuedMessage?.context?.guest;
     if (guest !== undefined) {
       const thread = guestShareAfterCancelledSend(currentThread, guest, now);

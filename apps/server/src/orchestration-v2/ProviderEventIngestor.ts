@@ -1071,6 +1071,15 @@ export const layer: Layer.Layer<
           ),
       );
 
+    const publishError = (input: ProviderEventIngestInput, cause: EventSink.EventSinkV2Error) =>
+      Effect.fail(
+        new ProviderEventPublishError({
+          providerSessionId: input.providerSessionId,
+          eventCount: 1,
+          cause,
+        }),
+      );
+
     return ProviderEventIngestorV2.of({
       normalize,
       ingestNormalized:
@@ -1153,6 +1162,17 @@ export const layer: Layer.Layer<
               .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
             return result.storedEvents;
           },
+          // A captain can be recorded as told while its unread steer is cancelled. One transaction
+          // reads and resets that.
+          (effect, input) =>
+            input.event.type === "steer.updated" && input.event.status === "cancelled"
+              ? eventSink.withProviderBatch(effect).pipe(
+                  Effect.catchTags({
+                    EventSinkWriteError: (cause) => publishError(input, cause),
+                    EventSinkStreamError: (cause) => publishError(input, cause),
+                  }),
+                )
+              : effect,
           (effect, input) =>
             effect.pipe(
               Effect.tap((storedEvents) =>

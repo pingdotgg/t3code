@@ -213,7 +213,7 @@ export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
   );
   return untold.filter(({ captainThread: { said, threadId } }) => {
     const last = latest.get(threadId);
-    return said !== undefined || last === undefined || isUntold(last);
+    return last === undefined || isUntold(last) || (said !== undefined && last.captainThread.taken);
   });
 });
 
