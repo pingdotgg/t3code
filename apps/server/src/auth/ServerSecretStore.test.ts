@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -157,12 +158,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
   );
 });
 
-it.live("saves a renewed secret once Windows stops holding the old file", () =>
+it.effect("saves a renewed secret once Windows stops holding the old file", () =>
   Effect.gen(function* () {
     const secretStore = yield* ServerSecretStore.ServerSecretStore;
     const text = (value: string) => new TextEncoder().encode(value);
     yield* secretStore.set("token", text("spent"));
-    yield* secretStore.set("token", text("renewed"));
+    const clock = yield* Clock.Clock;
+    let waits = 0;
+    yield* secretStore.set("token", text("renewed")).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        sleep: () =>
+          Effect.sync(() => {
+            waits += 1;
+          }),
+      }),
+    );
+    assert.equal(waits, 2);
     const saved = Option.getOrThrow(yield* secretStore.get("token"));
     assert.equal(new TextDecoder().decode(saved), "renewed");
   }).pipe(
