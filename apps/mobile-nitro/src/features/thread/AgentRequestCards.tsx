@@ -251,7 +251,7 @@ function PendingSecretRequest(props: {
   const { url } = item;
   const alertTitle = withTextDirectionMark(item.label);
 
-  // A field keeps its own text and remounts empty with its source, so what it held goes too.
+  // A reference belongs to the source it was entered for, so switching clears it.
   const pickSource = (key: string, id: SecretProviderId | null) => {
     if (id === (draft.sources?.[key]?.id ?? null)) return;
     const next = { ...picked, [key]: id };
@@ -421,6 +421,7 @@ function PendingSecretRequest(props: {
                   <RequestField
                     key={source?.id ?? ""}
                     placeholder={source?.referencePlaceholder ?? input.placeholder}
+                    defaultValue={secretRequestText(draft, input)}
                     editable={!submitting}
                     onChange={(text) => {
                       const set = source === null ? setValues : setReferences;
