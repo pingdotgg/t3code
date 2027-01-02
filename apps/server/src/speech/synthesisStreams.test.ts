@@ -249,6 +249,32 @@ it.effect("starts audio picked up mid-sentence at its word, keeping the lead-in 
   }),
 );
 
+it.effect("reports waveform levels without aligning PCM timed by the provider", () => {
+  const session = vi.fn(() => Effect.undefined);
+  const words = [{ start: 0, end: 4, startSeconds: 0.1, endSeconds: 0.2 }];
+  const source = Stream.fromIterable<CloudSpeech.SpeechSynthesisPart>([
+    {
+      pcm: new Int16Array(2400).fill(0x7fff),
+      rate: 24000,
+      startSeconds: 0,
+      span: { start: 0, end: request.text.length },
+      providerTimed: true,
+    },
+    Uint8Array.of(1, 2),
+    { words },
+  ]);
+  return Effect.gen(function* () {
+    const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+    const token = yield* streams.start("openrouter", request);
+    expect((yield* streams.timings(token, words.length)).done).toBe(true);
+    yield* Stream.runDrain((yield* streams.read(token))!);
+    const timings = yield* streams.timings(token, 0, 0);
+    expect(timings.words).toEqual(words);
+    expect(timings.levels?.map((level) => level.level)).toEqual([1, 1]);
+    expect(session).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(withSource(source, { session })));
+});
+
 it.effect("reports the loudness of PCM audio on the MP3's clock, shifted with a lead-in", () =>
   Effect.gen(function* () {
     const rate = 15_000;
