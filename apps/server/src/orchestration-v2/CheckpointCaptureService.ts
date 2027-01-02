@@ -253,7 +253,7 @@ export const layer: Layer.Layer<
       yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
-          const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
+          const { thread, runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
             runIds: [run.id],
           });
           const currentRun = runs[0];
@@ -288,6 +288,8 @@ export const layer: Layer.Layer<
           const settlesRun = legacyWaiting || stopRequest !== undefined;
           // The run ended when its terminal was written, however late this capture commits.
           const endedAt = currentRun.completedAt ?? capturedAt;
+          // Keep capture times on the records, but never rewind the thread's activity time.
+          const eventOccurredAt = DateTime.max(capturedAt, thread.updatedAt);
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
@@ -299,7 +301,9 @@ export const layer: Layer.Layer<
             effects: [],
             events: [
               // Root records come last: a client that takes the latest ordinal-0 baseline gets the thread's.
-              ...repositoryEvents.flat(),
+              ...repositoryEvents
+                .flat()
+                .map((event) => ({ ...event, occurredAt: eventOccurredAt })),
               ...(threadStartCheckpoint === null
                 ? []
                 : [
@@ -310,7 +314,7 @@ export const layer: Layer.Layer<
                       nodeId: threadStartCheckpoint.nodeId,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: capturedAt,
+                      occurredAt: eventOccurredAt,
                       payload: threadStartCheckpoint,
                     },
                   ]),
@@ -324,7 +328,7 @@ export const layer: Layer.Layer<
                       nodeId: baselineCheckpoint.nodeId,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: capturedAt,
+                      occurredAt: eventOccurredAt,
                       payload: baselineCheckpoint,
                     },
                   ]),
@@ -336,7 +340,7 @@ export const layer: Layer.Layer<
                 nodeId: rootNode.id,
                 driver: providerThread.driver,
                 providerInstanceId: run.providerInstanceId,
-                occurredAt: capturedAt,
+                occurredAt: eventOccurredAt,
                 payload: checkpoint,
               },
               {
@@ -347,7 +351,7 @@ export const layer: Layer.Layer<
                 nodeId: rootNode.id,
                 driver: providerThread.driver,
                 providerInstanceId: run.providerInstanceId,
-                occurredAt: capturedAt,
+                occurredAt: eventOccurredAt,
                 payload: makeCheckpointTurnItem({
                   idAllocator: ids,
                   run,
@@ -368,7 +372,7 @@ export const layer: Layer.Layer<
                       nodeId: rootNode.id,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: capturedAt,
+                      occurredAt: eventOccurredAt,
                       payload: {
                         id: ids.derive.runSignalTurnItem({
                           runId: run.id,
@@ -403,7 +407,7 @@ export const layer: Layer.Layer<
                       runId: run.id,
                       nodeId: rootNode.id,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: capturedAt,
+                      occurredAt: eventOccurredAt,
                       payload: makeInterruptResultTurnItem({
                         idAllocator: ids,
                         run,
@@ -421,7 +425,7 @@ export const layer: Layer.Layer<
                 runId: run.id,
                 nodeId: rootNode.id,
                 providerInstanceId: run.providerInstanceId,
-                occurredAt: capturedAt,
+                occurredAt: eventOccurredAt,
                 payload: settlesRun
                   ? {
                       ...runWithoutDelegatedCompletion,
@@ -441,7 +445,7 @@ export const layer: Layer.Layer<
                       runId: run.id,
                       nodeId: rootNode.id,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: capturedAt,
+                      occurredAt: eventOccurredAt,
                       payload: {
                         ...rootNode,
                         status: settledStatus,

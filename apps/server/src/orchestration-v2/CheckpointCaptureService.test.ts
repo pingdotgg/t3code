@@ -5,6 +5,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   MessageId,
   NodeId,
   ProjectId,
@@ -652,6 +653,242 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         DateTime.formatIso(cancelledAt),
       );
     }),
+  );
+
+  it.effect.each(["completed", "waiting"] as const)(
+    "preserves a newer thread rename time when a slow capture commits for a %s run",
+    (status) =>
+      Effect.gen(function* () {
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const threadManagement = yield* ThreadManagement.ThreadManagementService;
+        const sql = yield* SqlClient.SqlClient;
+        const renameProjectId = ProjectId.make(`project:checkpoint-capture-rename:${status}`);
+        const threadAId = ThreadId.make(`thread:checkpoint-capture-rename-a:${status}`);
+        const threadBId = ThreadId.make(`thread:checkpoint-capture-rename-b:${status}`);
+        const runId = RunId.make(`run:checkpoint-capture-rename:${status}`);
+        const scopeId = CheckpointScopeId.make(`scope:checkpoint-capture-rename:${status}`);
+        const rootNodeId = NodeId.make(`node:checkpoint-capture-rename-root:${status}`);
+        const providerThreadId = ProviderThreadId.make(
+          `provider-thread:checkpoint-capture-rename:${status}`,
+        );
+        const startAt = yield* DateTime.now;
+        const runCompletedAt = status === "completed" ? startAt : null;
+
+        const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          threadCreatedEvent(
+            `event:rename-${status}:thread-a`,
+            makeThread(threadAId, startAt, { projectId: renameProjectId, title: "Thread A" }),
+          ),
+          threadCreatedEvent(
+            `event:rename-${status}:thread-b`,
+            makeThread(threadBId, startAt, { projectId: renameProjectId, title: "Thread B" }),
+          ),
+          runEvent(
+            `event:rename-${status}:run`,
+            "run.updated",
+            makeRun(threadAId, runId, startAt, {
+              providerThreadId,
+              rootNodeId,
+              status,
+              completedAt: runCompletedAt,
+            }),
+            startAt,
+          ),
+          nodeUpdatedEvent(
+            `event:rename-${status}:node`,
+            makeRootTurnNode(threadAId, runId, rootNodeId, scopeId, providerThreadId, startAt, {
+              status,
+              ...(runCompletedAt === null ? {} : { completedAt: runCompletedAt }),
+            }),
+            startAt,
+          ),
+          providerThreadUpdatedEvent(
+            `event:rename-${status}:provider-thread`,
+            makeProviderThread(threadAId, providerThreadId, startAt, {
+              ownerNodeId: rootNodeId,
+              lastRunOrdinal: 1,
+            }),
+          ),
+          checkpointScopeCreatedEvent(
+            `event:rename-${status}:scope`,
+            makeCheckpointScope(threadAId, scopeId, startAt, {
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId,
+            }),
+            startAt,
+          ),
+          checkpointCapturedEvent(
+            `event:rename-${status}:baseline`,
+            makeCheckpoint(threadAId, scopeId, 0, startAt, {
+              id: CheckpointId.make(`checkpoint:rename-${status}-baseline-0`),
+              nodeId: rootNodeId,
+              ref: CheckpointRef.make(`checkpoint-ref:rename-${status}-baseline-0`),
+            }),
+            startAt,
+          ),
+        ];
+        yield* Effect.forEach(seedEvents, (event) => projectionStore.apply(event));
+
+        yield* TestClock.adjust("1 second");
+        const capturedAt = yield* DateTime.now;
+        const captured = makeCheckpoint(threadAId, scopeId, 1, capturedAt, {
+          id: CheckpointId.make(`checkpoint:rename-${status}-captured-1`),
+          runId,
+          nodeId: rootNodeId,
+          parentCheckpointId: CheckpointId.make(`checkpoint:rename-${status}-baseline-0`),
+          appRunOrdinal: 1,
+          ref: CheckpointRef.make(`checkpoint-ref:rename-${status}-captured-1`),
+        });
+        let renamedBAt: DateTime.Utc | undefined;
+        let renamedAAt: DateTime.Utc | undefined;
+
+        const realEventSink = yield* EventSink.EventSinkV2;
+        const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+        const storedEvents: Array<
+          Effect.Success<ReturnType<typeof realEventSink.commitCommand>>["storedEvents"][number]
+        > = [];
+        const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              decoratedCheckpointServiceLayer({
+                materializeBaselineCheckpoint: () =>
+                  Effect.die("baseline materialization must be skipped when ordinal 0 is ready"),
+                capture: () =>
+                  Effect.gen(function* () {
+                    yield* TestClock.adjust("1 second");
+                    renamedBAt = yield* DateTime.now;
+                    const renamedB = yield* threadManagement.dispatch({
+                      type: "thread.metadata.update",
+                      commandId: CommandId.make(`command:rename-${status}:b`),
+                      threadId: threadBId,
+                      title: "Thread B renamed",
+                    });
+                    storedEvents.push(...renamedB.storedEvents);
+                    yield* TestClock.adjust("1 second");
+                    renamedAAt = yield* DateTime.now;
+                    const renamedA = yield* threadManagement.dispatch({
+                      type: "thread.metadata.update",
+                      commandId: CommandId.make(`command:rename-${status}:a`),
+                      threadId: threadAId,
+                      title: "Thread A renamed",
+                    });
+                    storedEvents.push(...renamedA.storedEvents);
+                    const beforeCommit = yield* projectionStore.listActiveThreadPage({
+                      projectId: renameProjectId,
+                      archived: false,
+                      cursor: 0,
+                      limit: 1,
+                      excludeLocalSubagents: true,
+                    });
+                    assert.deepEqual(
+                      beforeCommit.threads.map((thread) => thread.id),
+                      [threadAId],
+                    );
+                    return captured;
+                  }).pipe(Effect.orDie),
+              }),
+              Layer.succeed(EventSink.EventSinkV2, {
+                ...realEventSink,
+                commitCommand: (input) =>
+                  realEventSink
+                    .commitCommand(input)
+                    .pipe(
+                      Effect.tap((result) =>
+                        Ref.set(committed, input.events).pipe(
+                          Effect.andThen(
+                            Effect.sync(() => storedEvents.push(...result.storedEvents)),
+                          ),
+                        ),
+                      ),
+                    ),
+              }),
+            ),
+          ),
+        );
+
+        yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
+          service.execute({ threadId: threadAId, runId, scopeId }),
+        ).pipe(Effect.provide(layerCapture));
+
+        assert.isDefined(renamedBAt);
+        assert.isDefined(renamedAAt);
+        const expectedA = DateTime.formatIso(renamedAAt!);
+        const expectedB = DateTime.formatIso(renamedBAt!);
+        const expectedCompletedAt = DateTime.formatIso(runCompletedAt ?? capturedAt);
+
+        const assertOrdered = (label: string) =>
+          Effect.gen(function* () {
+            const page = yield* projectionStore.listActiveThreadPage({
+              projectId: renameProjectId,
+              archived: false,
+              cursor: 0,
+              limit: 2,
+              excludeLocalSubagents: true,
+            });
+            assert.deepEqual(
+              page.threads.map((thread) => thread.id),
+              [threadAId, threadBId],
+              label,
+            );
+            const first = yield* projectionStore.listActiveThreadPage({
+              projectId: renameProjectId,
+              archived: false,
+              cursor: 0,
+              limit: 1,
+              excludeLocalSubagents: true,
+            });
+            assert.deepEqual(
+              first.threads.map((thread) => thread.id),
+              [threadAId],
+              label,
+            );
+            const projectionA = yield* projectionStore.getThreadProjection(threadAId);
+            assert.equal(projectionA.thread.title, "Thread A renamed", label);
+            assert.equal(DateTime.formatIso(projectionA.thread.updatedAt), expectedA, label);
+            const projectionB = yield* projectionStore.getThreadProjection(threadBId);
+            assert.equal(projectionB.thread.title, "Thread B renamed", label);
+            assert.equal(DateTime.formatIso(projectionB.thread.updatedAt), expectedB, label);
+            const run = projectionA.runs.find((entry) => entry.id === runId);
+            assert.equal(
+              run?.completedAt ? DateTime.formatIso(run.completedAt) : run?.completedAt,
+              expectedCompletedAt,
+              label,
+            );
+            const checkpoint = projectionA.checkpoints.find((entry) => entry.id === captured.id);
+            assert.equal(
+              checkpoint ? DateTime.formatIso(checkpoint.capturedAt) : checkpoint,
+              DateTime.formatIso(capturedAt),
+              label,
+            );
+          });
+
+        yield* assertOrdered("live projection");
+        const committedEvents = yield* Ref.get(committed);
+        assert.isNotEmpty(committedEvents);
+        for (const event of committedEvents) {
+          assert.equal(DateTime.formatIso(event.occurredAt), expectedA, event.type);
+        }
+
+        const replayEvents = storedEvents.toSorted((left, right) => left.sequence - right.sequence);
+        for (const table of [
+          "orchestration_v2_projection_turn_items",
+          "orchestration_v2_projection_checkpoints",
+          "orchestration_v2_projection_checkpoint_scopes",
+          "orchestration_v2_projection_provider_threads",
+          "orchestration_v2_projection_nodes",
+          "orchestration_v2_projection_runs",
+          "orchestration_v2_projection_threads",
+        ]) {
+          yield* sql.unsafe(
+            `DELETE FROM ${table} WHERE thread_id IN ('${threadAId}', '${threadBId}')`,
+          );
+        }
+        yield* Effect.forEach(seedEvents, (event) => projectionStore.apply(event));
+        yield* projectionStore.applyStoredEvents(replayEvents);
+        yield* assertOrdered("replayed projection");
+      }),
   );
 
   // A thread on real Git checkouts: `folders` is what the project tracks, read at each turn.
