@@ -450,12 +450,16 @@ export function evaluatePullRequestWatch(
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
+  const startedAt = Date.parse(watch.startedAt);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  // remarksThrough starts at the watch's whole second; a stamp with milliseconds is exact, so one
+  // before the start is old.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
+      (at >= startedAt || at % 1000 === 0) &&
       remark.author?.login.toLowerCase() !== own
     );
   });
@@ -747,6 +751,10 @@ const WATCHING_CLOSING_PLURAL =
 /** Only the agent knows whether its reply leaves something open once the thread can settle. */
 export const PULL_REQUEST_ENDED_CLOSING =
   "A merged or closed PR can settle this thread when your turn ends. If you leave work unfinished or need the user's answer, first call t3_thread_organize with action unsettle to keep it open. A later wake clears that, so call it again if that turn also leaves something open.";
+
+/** Sent only on an indefinite snooze: a timed one brings the thread back by itself. */
+export const SNOOZED_WAKE_NOTE =
+  "This thread is snoozed with no end time, and this wake does not end the snooze, so the user will not see your reply. If what they are waiting for happened, you changed something, or you need them, call t3_thread_organize with action unsnooze before you reply. Otherwise leave it snoozed, and do not snooze it again.";
 
 export interface PullRequestWatchWake {
   readonly text: string;
