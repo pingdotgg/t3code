@@ -2363,11 +2363,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <Suspense
           fallback={
             // Plain text looks the same once highlighted. While streaming, the highlighted block
-            // fades in, so showing this first would flash.
+            // fades in, so showing this first would flash. Copying a long selection mounts code
+            // and reads it before the highlighter loads, and copies skip hidden elements.
             !isStreaming && isPlainTextFence(language) ? (
               <pre {...props}>{children}</pre>
             ) : (
-              <pre {...props} className="invisible" aria-hidden>
+              <pre {...props} className="opacity-0">
                 {children}
               </pre>
             )

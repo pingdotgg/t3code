@@ -125,7 +125,6 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
-  timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
   type MessagesTimelineRowsInput,
@@ -133,6 +132,7 @@ import {
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
+import { usePinnedSelectionIndices } from "./usePinnedSelectionIndices";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -1079,9 +1079,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
   const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
+  const pinnedSelectionIndices = usePinnedSelectionIndices(rows, selectedRowIds);
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
-    ...timelineRowSpanIndices(rows, selectedRowIds),
+    ...pinnedSelectionIndices,
   ];
   // Screen readers can only reach headings in the DOM. Keeping the first and
   // last messages mounted lets heading navigation wrap to either end.
