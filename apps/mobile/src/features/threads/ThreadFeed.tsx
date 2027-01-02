@@ -1948,6 +1948,7 @@ function ThreadAutomationMessageRow(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { scheduledTaskId } = props;
   const tasks = useEnvironmentQuery(
     props.scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
@@ -2021,11 +2022,16 @@ function ThreadAutomationMessageRow(props: {
       {props.note}
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
-          {props.scheduledTaskId ? (
+          {scheduledTaskId ? (
             <Pressable
               accessibilityRole="link"
               hitSlop={6}
-              onPress={() => openSettings(navigation, "SettingsScheduledTasks")}
+              onPress={() =>
+                openSettings(navigation, "SettingsScheduledTasks", {
+                  environmentId: props.environmentId,
+                  taskId: scheduledTaskId,
+                })
+              }
             >
               <Text className="font-t3-medium text-xs text-foreground-secondary">
                 <T>Open automation</T>
