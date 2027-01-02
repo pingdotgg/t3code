@@ -21,6 +21,10 @@ import type { ComposerDraft } from "../../state/use-composer-drafts";
 const mocks = vi.hoisted(() => ({
   restoreModelOptions: vi.fn((value: unknown) => value),
   projects: vi.fn(),
+  threadShells: vi.fn(),
+  connectedEnvironments: vi.fn(),
+  serverConfigs: vi.fn(),
+  dialogAlert: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
   launchFresh: vi.fn(),
@@ -51,7 +55,7 @@ vi.mock("../../state/atom-registry", () => ({
 vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
-  useServerConfigs: () => new Map(),
+  useServerConfigs: () => mocks.serverConfigs(),
 }));
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
@@ -67,14 +71,19 @@ vi.mock("../../state/presentation", () => ({
   useEnvironmentConnection: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+vi.mock("../../state/threads", () => ({
+  olderSettledThreads: {},
+  threadFamilies: {},
+  environmentThreadShells: {
+    threadShellsAtom: Atom.make(() => mocks.threadShells()),
+  },
+}));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.dialogAlert }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
-  useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
-  useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
+  useRemoteConnectionStatus: () => ({ connectedEnvironments: mocks.connectedEnvironments() }),
   setPendingConnectionError: vi.fn(),
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
@@ -157,6 +166,9 @@ function setup() {
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
+  mocks.threadShells.mockReturnValue([]);
+  mocks.connectedEnvironments.mockReturnValue([]);
+  mocks.serverConfigs.mockReturnValue(new Map());
   mocks.presentation.mockReturnValue({
     isReady: true,
     connection: { phase: "connected", error: null },
@@ -478,7 +490,7 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.current.prompt).toBe("keep this draft");
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.events).toEqual(["start:/a", "start:/b"]);
-  await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
+  await act(async () => void (await screen.current.switchEnvironment(EnvironmentId.make("two"))));
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.snapshot(draftKey).project).toEqual({
     environmentId: "two",
@@ -551,4 +563,98 @@ it("saves the effort chosen in the picker over the previously remembered effort"
     ...selection,
     options,
   });
+});
+
+it("lists all enabled environments and switches across unrelated, scratch, and offline hosts", async () => {
+  using screen = setup();
+  const envOne = EnvironmentId.make("one");
+  const envTwo = EnvironmentId.make("two");
+  const envEmpty = EnvironmentId.make("empty");
+  const envOffline = EnvironmentId.make("offline");
+  const envDisabled = EnvironmentId.make("disabled");
+  const env = (
+    environmentId: EnvironmentId,
+    environmentLabel: string,
+    connectionState: string,
+    isEnabled = true,
+  ) => ({
+    environmentId,
+    environmentLabel,
+    isEnabled,
+    isPinned: false,
+    connectionState,
+  });
+  const alpha = project("one", "alpha");
+  const beta = project("two", "beta");
+  const betaActive = project("two", "beta-active");
+  const emptyScratch = project("empty", "scratch");
+  mocks.projects.mockReturnValue([alpha, beta, betaActive]);
+  mocks.threadShells.mockReturnValue([
+    {
+      environmentId: envTwo,
+      projectId: betaActive.id,
+      archivedAt: null,
+      updatedAt: "2026-10-27T00:00:00Z",
+    },
+  ]);
+  mocks.connectedEnvironments.mockReturnValue([
+    env(envOne, "Mac", "offline"),
+    env(envTwo, "Linux", "connected"),
+    env(envEmpty, "Fresh", "connected"),
+    env(envOffline, "Offline", "offline"),
+    env(envDisabled, "Disabled", "connected", false),
+  ]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([[envEmpty, { scratchWorkspaceRoot: emptyScratch.workspaceRoot }]]),
+  );
+  await screen.render(true, alpha);
+  expect(mocks.threadShells).not.toHaveBeenCalled();
+
+  expect(
+    screen.current.environments.map(({ environmentId, canSwitch }) => ({
+      environmentId,
+      canSwitch,
+    })),
+  ).toEqual([
+    { environmentId: envOne, canSwitch: true },
+    { environmentId: envTwo, canSwitch: true },
+    { environmentId: envEmpty, canSwitch: true },
+    { environmentId: envOffline, canSwitch: false },
+  ]);
+
+  let switched = false;
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(envTwo);
+  });
+  expect(switched).toBe(true);
+  expect(screen.current.selectedProject).toEqual(betaActive);
+
+  mocks.openScratch.mockImplementation(async () => {
+    mocks.projects.mockReturnValue([alpha, beta, betaActive, emptyScratch]);
+    mocks.serverConfig.mockReturnValue({
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [],
+      scratchWorkspaceRoot: emptyScratch.workspaceRoot,
+    });
+    return { _tag: "Success", value: emptyScratch };
+  });
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(envEmpty);
+  });
+  expect(switched).toBe(true);
+  await screen.render(true);
+  expect(screen.current.selectedProject).toEqual(emptyScratch);
+  expect(screen.current.isScratchDraft).toBe(true);
+
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(envOne);
+  });
+  expect(switched).toBe(true);
+  expect(screen.current.selectedProject).toEqual(alpha);
+
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(envOffline);
+  });
+  expect(switched).toBe(false);
+  expect(mocks.dialogAlert).toHaveBeenCalledTimes(1);
 });
