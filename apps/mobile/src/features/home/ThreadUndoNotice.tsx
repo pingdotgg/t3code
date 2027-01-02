@@ -1,5 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { type ReactNode, use, useRef, useState } from "react";
+import { type ReactNode, use, useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,6 +22,7 @@ import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
+  registerUndoNoticeList,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
@@ -68,8 +69,11 @@ export function ThreadUndoNotice(props: {
   // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
   const pillHeight = useRef<number | null>(null);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
-  if (!props.visible) return null;
   const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
+  const showsNotice = props.visible && !hasSelectionBar;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells screens beside the list that the module-level notice already shows here
+  useEffect(() => (showsNotice ? registerUndoNoticeList() : undefined), [showsNotice]);
+  if (!props.visible) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -141,7 +145,11 @@ export function ThreadUndoNotice(props: {
           ? gt`Settled thread`
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
-            : gt`Unpinned thread`;
+            : notice.action === "MovedToCaptain"
+              ? gt`Moved to captain`
+              : notice.action === "RemovedFromCaptain"
+                ? gt`Removed from captain`
+                : gt`Unpinned thread`;
   return (
     <View
       key={hasSelectionBar ? "selection-bar" : instance.key}

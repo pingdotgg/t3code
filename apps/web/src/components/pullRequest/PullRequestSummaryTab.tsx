@@ -483,7 +483,7 @@ export function PullRequestSection({
   openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
-  /** Reopens the section each time a link reveals it. */
+  /** Reopens the section each time it increases. */
   revealCount?: number;
   actions?: ReactNode;
   children: ReactNode;
@@ -529,7 +529,7 @@ export function PullRequestSection({
     >
       <div
         ref={headingRef}
-        className="sticky top-0 z-10 flex w-full items-center bg-background pr-4"
+        className="group sticky top-0 z-10 flex w-full items-center bg-background pr-4"
       >
         <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
           <span>{title}</span>
