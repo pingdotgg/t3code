@@ -863,6 +863,25 @@ export const make = Effect.gen(function* () {
     yield* assertKnownAddress(route);
   });
 
+  const withRegistrationLock = Effect.fn("EnvironmentRegistry.withRegistrationLock", {
+    attributes: routineSpan,
+  })(function* <E>(
+    environmentId: EnvironmentId,
+    options: RegistrationOptions | undefined,
+    save: Effect.Effect<boolean, E>,
+  ) {
+    if (options?.adopt === undefined && options?.directPairing === undefined) {
+      // Unlisting can defer cleanup while this registration waits for the lease.
+      // To restore a relay route, release the lease and take the sign-out lock first.
+      const saved = yield* withLeaseLock(
+        environmentId,
+        Effect.suspend(() => (deferredDrops.has(environmentId) ? Effect.undefined : save)),
+      );
+      if (saved !== undefined) return saved;
+    }
+    return yield* relayAdoptionLock.withPermits(1)(withLeaseLock(environmentId, save));
+  });
+
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
     options?: RegistrationOptions,
@@ -872,8 +891,9 @@ export const make = Effect.gen(function* () {
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     // A registration's label is the name the server reported.
     const reported = registered.target.label;
-    const save = withLeaseLock(
+    return yield* withRegistrationLock(
       environmentId,
+      options,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
           return false;
@@ -937,13 +957,6 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
-    // A retry can restore a relay route saved by another window. Like adoption,
-    // it must run entirely before or after the sign-out cleanup.
-    const mayRestoreRelay =
-      options?.adopt !== undefined ||
-      options?.directPairing !== undefined ||
-      deferredDrops.has(environmentId);
-    return yield* mayRestoreRelay ? relayAdoptionLock.withPermits(1)(save) : save;
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (

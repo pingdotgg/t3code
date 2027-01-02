@@ -12,6 +12,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
+import { ConnectionPersistenceError } from "../src/platform/persistence.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import { createAuthEnvironmentAtoms } from "../src/state/auth.ts";
 import {
@@ -553,19 +554,18 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       label: "Other address",
       httpBaseUrl: "https://other-address.example.test",
     });
+    const oldRelay = new RelayConnectionTarget({
+      environmentId,
+      label: "Office",
+      relayUrl: "https://other.example.test",
+    });
     return Story.make({ name: "relay-migration-pairing", hosts: [box, otherAddress] })(
       Story.Client.registerBearer(box),
       Story.Client.awaitConnected(box, { minGeneration: 1 }),
       Story.Connection.setPinned(box, true),
       Story.do("open a mixed catalog before discovery", ({ storage, relay }) => {
         relay.listFails = true;
-        storage.targetsByEnv.get(environmentId)!.unshift(
-          new RelayConnectionTarget({
-            environmentId,
-            label: "Office",
-            relayUrl: "https://other.example.test",
-          }),
-        );
+        storage.targetsByEnv.get(environmentId)!.unshift(oldRelay);
       }),
       Story.Connection.injectStorageFault({
         hook: "registrationRemove",
@@ -593,33 +593,55 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         : []),
       ...(action === "cross-window sign-out"
         ? [
-            Story.Client.registerRelay(otherAddress),
-            Story.do("re-pair while sign-out removes a second machine", (state) =>
+            Story.Client.registerRelay(box),
+            Story.do("queue a pairing during unlisting, then sign out", (state) =>
               Effect.gen(function* () {
-                // Another window has replaced the old relay with the current one.
-                state.storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
-                  environmentId,
-                  label: "Current relay",
-                });
+                const registry = state.registry();
+                const { storage } = state;
+                const current = storage.targetsByEnv.get(environmentId)!;
                 const removing = yield* Deferred.make<void>();
                 const release = yield* Deferred.make<void>();
-                state.storage.beforeRegistrationRemove = (id) =>
-                  id === otherAddress.environmentId
-                    ? Deferred.succeed(removing, undefined).pipe(
-                        Effect.andThen(Deferred.await(release)),
-                      )
-                    : Effect.void;
-                const signOut = yield* Story.Relay.signOut()
-                  .run(state)
+                storage.beforeRegistrationRemove = () =>
+                  Deferred.succeed(removing, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  );
+                const dropping = yield* registry
+                  .dropUnlisted(new Set(), { adopt: yield* registry.relayGeneration })
                   .pipe(Effect.forkChild({ startImmediately: true }));
                 yield* Deferred.await(removing);
                 const registration = yield* Story.Client.registerBearer(box)
                   .run(state)
                   .pipe(Effect.forkChild({ startImmediately: true }));
+                // Another window saves the old relay during unlisting, then restores
+                // the current one as the migration write fails.
+                storage.targetsByEnv.set(environmentId, [oldRelay]);
+                const reading = yield* Deferred.make<void>();
+                const resume = yield* Deferred.make<void>();
+                storage.beforeRegistrationRemove = () => {
+                  storage.beforeRegistrationRemove = undefined;
+                  storage.targetsByEnv.set(environmentId, current);
+                  storage.beforeProfileGet = () =>
+                    Deferred.succeed(reading, undefined).pipe(
+                      Effect.andThen(Deferred.await(resume)),
+                    );
+                  return Effect.fail(
+                    new ConnectionPersistenceError({
+                      operation: "remove-connection",
+                      message: "catalog read only",
+                    }),
+                  );
+                };
                 yield* Deferred.succeed(release, undefined);
+                yield* Fiber.join(dropping);
+                yield* Deferred.await(reading);
+                storage.beforeProfileGet = undefined;
+                const signOut = yield* Story.Relay.signOut()
+                  .run(state)
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                yield* Deferred.succeed(resume, undefined);
                 yield* Fiber.join(signOut);
                 yield* Fiber.join(registration);
-                expect(state.storage.targetsByEnv.get(environmentId)?.map((t) => t._tag)).toEqual([
+                expect(storage.targetsByEnv.get(environmentId)?.map((t) => t._tag)).toEqual([
                   "BearerConnectionTarget",
                 ]);
               }),
