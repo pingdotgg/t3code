@@ -1,5 +1,6 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -21,6 +22,8 @@ import {
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import { beginQueuedRunEdit, endQueuedRunEdit } from "./queued-run-edit";
+import type { QueuedThreadMessage } from "./thread-outbox-model";
+import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/models";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import * as DateTime from "effect/DateTime";
@@ -40,8 +43,9 @@ const state = vi.hoisted(() => ({
   },
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
+  outboxMessages: {} as Record<string, ReadonlyArray<QueuedThreadMessage>>,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
-  enqueue: vi.fn(async () => undefined),
+  enqueue: vi.fn(async (_message: QueuedThreadMessage) => undefined),
   editQueuedRun: vi.fn(),
   freshPending: false,
   compactModel: null as string | null,
@@ -75,7 +79,7 @@ const state = vi.hoisted(() => ({
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
     interactionMode: "default",
-    runtime: null,
+    runtime: null as ThreadRuntimeSummary | null,
     latestRun: null as unknown,
   },
 }));
@@ -202,7 +206,10 @@ vi.mock("./threads", async () => {
 });
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
+  return {
+    dispatchingQueuedMessageIdsAtom: Atom.make({}),
+    useThreadOutboxMessages: () => state.outboxMessages,
+  };
 });
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
 vi.mock("./composer-attachment-uploads", async () => {
@@ -286,7 +293,9 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
+  state.thread.runtime = null;
   state.projection = null;
+  state.outboxMessages = {};
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
     environment: { capabilities: {} },
@@ -460,6 +469,53 @@ describe("mobile task permissions", () => {
       expect.not.objectContaining({ compactBeforeSend: true }),
     );
     expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
+  });
+
+  it("keeps a queued follow-up's model when an undelivered outbox message ahead changes the thread model", async () => {
+    state.grantedEnvironments.add("secondary");
+    const threadModel = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    };
+    const aheadModel = {
+      instanceId: ProviderInstanceId.make("claude"),
+      model: "claude-sonnet",
+    };
+    state.thread.runtime = {
+      status: "running",
+      activeRunId: RunId.make("active"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: null,
+      lastError: null,
+      updatedAt: "2026-09-05T00:00:00.000Z",
+    };
+    state.draft = { ...state.draft, modelSelection: threadModel };
+    state.outboxMessages = {
+      "secondary:thread": [
+        {
+          environmentId: EnvironmentId.make("secondary"),
+          threadId: ThreadId.make("thread"),
+          messageId: MessageId.make("queued-ahead"),
+          commandId: CommandId.make("queued-ahead-command"),
+          text: "Queued ahead",
+          attachments: [],
+          modelSelection: aheadModel,
+          dispatchMode: "queue",
+          createdAt: "2026-09-04T00:00:00.000Z",
+        },
+      ],
+    };
+
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    await composer.onSendMessage();
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dispatchMode: "queue", modelSelection: threadModel }),
+    );
+
+    state.outboxMessages = {};
+    const nextComposer = useThreadComposerState(NO_SIDE_CHATS);
+    await nextComposer.onSendMessage();
+    expect(state.enqueue.mock.calls.at(-1)?.[0]).not.toHaveProperty("modelSelection");
   });
 
   it("starts a side chat for /side instead of sending to the thread", async () => {

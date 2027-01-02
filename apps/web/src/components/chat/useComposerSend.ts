@@ -247,6 +247,7 @@ interface ComposerSendInput {
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadKey: string | null;
   readonly activeThreadBranch: string | null;
+  readonly activeThreadQueuedModelSelections: ReadonlyArray<ModelSelection>;
   readonly activeProject: EnvironmentProject | null;
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
@@ -356,6 +357,7 @@ export function useComposerSend(input: ComposerSendInput) {
     activeThread,
     activeThreadKey,
     activeThreadBranch,
+    activeThreadQueuedModelSelections,
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
@@ -1778,7 +1780,11 @@ export function useComposerSend(input: ComposerSendInput) {
           : undefined;
       const modelSelection =
         isServerThread && turnDispatchMode === "queue" && !compactBeforeSend
-          ? composerModelSelectionOverride(ctxSelectedModelSelection, activeThread.modelSelection)
+          ? composerModelSelectionOverride(
+              ctxSelectedModelSelection,
+              activeThread.modelSelection,
+              activeThreadQueuedModelSelections,
+            )
           : ctxSelectedModelSelection;
       const launch = startThreadTurn({
         environmentId,

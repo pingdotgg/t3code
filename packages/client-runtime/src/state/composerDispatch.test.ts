@@ -1,6 +1,12 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
-import { compactionBlocksSteering, composerRunsDraftLocally } from "./composerDispatch.ts";
+import {
+  compactionBlocksSteering,
+  composerModelSelectionOverride,
+  composerRunsDraftLocally,
+  queuedRunModelSelections,
+} from "./composerDispatch.ts";
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
   const during = (
@@ -82,4 +88,35 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, text: "/captain fix the bug" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
+});
+
+it("keeps a queued pick when a queued run ahead selects another model", () => {
+  const threadModel = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+  };
+  const aheadModel = {
+    instanceId: ProviderInstanceId.make("claude"),
+    model: "claude-sonnet",
+  };
+
+  expect(composerModelSelectionOverride(threadModel, threadModel)).toBeUndefined();
+  expect(composerModelSelectionOverride(aheadModel, threadModel)).toEqual(aheadModel);
+  expect(composerModelSelectionOverride(threadModel, threadModel, [threadModel])).toBeUndefined();
+  expect(composerModelSelectionOverride(threadModel, threadModel, [aheadModel])).toEqual(
+    threadModel,
+  );
+});
+
+it("collects only queued runs when checking models ahead", () => {
+  const queued = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const running = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
+
+  expect(
+    queuedRunModelSelections([
+      { status: "completed", modelSelection: running },
+      { status: "running", modelSelection: running },
+      { status: "queued", modelSelection: queued },
+    ]),
+  ).toEqual([queued]);
 });

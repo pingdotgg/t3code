@@ -19,12 +19,28 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
-/** An omitted model lets the server use the thread's selection when a queued turn starts. */
+/** A queued run can move the thread to its model before a turn queued behind it starts. */
+export function queuedRunModelSelections(
+  runs: ReadonlyArray<{ readonly status: string; readonly modelSelection: ModelSelection }>,
+): ReadonlyArray<ModelSelection> {
+  return runs.flatMap((run) => (run.status === "queued" ? [run.modelSelection] : []));
+}
+
+/**
+ * An omitted model lets the server use the thread's selection when a queued turn starts.
+ * Keep the pick explicit when a queued run ahead selects a different model, because that run
+ * changes the thread selection before this turn starts.
+ */
 export function composerModelSelectionOverride(
   selection: ModelSelection | undefined,
   threadSelection: ModelSelection,
+  queuedModelSelections: ReadonlyArray<ModelSelection> = [],
 ): ModelSelection | undefined {
-  return selection && !modelSelectionsEqual(selection, threadSelection) ? selection : undefined;
+  if (!selection) return undefined;
+  if (!modelSelectionsEqual(selection, threadSelection)) return selection;
+  return queuedModelSelections.some((queued) => !modelSelectionsEqual(queued, threadSelection))
+    ? selection
+    : undefined;
 }
 
 export function resolveComposerDispatchMode(input: {
