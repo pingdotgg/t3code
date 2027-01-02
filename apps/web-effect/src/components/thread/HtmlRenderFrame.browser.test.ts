@@ -249,6 +249,43 @@ it.live(
     ),
 );
 
+const openFullScreen = (html: string) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    const services = yield* Layer.build(appLayer(html));
+    yield* Layer.build(BrowserHost.mount(SelectionHost, {}, container)).pipe(
+      Effect.provide(services),
+    );
+    yield* Effect.promise(() => page.getByRole("button", { name: "Open full screen" }).click());
+  });
+
+it.live(
+  "Escape closes a full-screen page right after it opens, and the page takes focus once it reports its height, as apps/web (#69677)",
+  () =>
+    Effect.gen(function* () {
+      // No page script reports a height or hands Escape back, so the dialog must keep focus.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* openFullScreen("<p>Quarterly revenue grew</p>");
+          const dialog = page.getByRole("dialog");
+          yield* Effect.promise(() => expectElement.element(dialog).toHaveFocus());
+          yield* Effect.promise(() => userEvent.keyboard("{Escape}"));
+          yield* Effect.promise(() => expectElement.element(dialog).not.toBeInTheDocument());
+        }),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* openFullScreen(measuredPage);
+          const frame = page.getByRole("dialog").getByTitle("Report");
+          yield* Effect.promise(() => expectElement.element(frame).toHaveFocus());
+        }),
+      );
+    }),
+);
+
 it.live(
   "a modified Escape leaves the full-screen page open and a plain one closes it, as apps/web (#69842)",
   () =>

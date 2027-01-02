@@ -411,7 +411,8 @@ export const HtmlRenderFrame = Html.component({
                     )
                     .children(
                       dialog
-                        .popup(h.div.class(MEDIA_POPUP))
+                        // The popup holds focus until the page reports its height; then the frame takes it.
+                        .popup(dialog.initialFocus(h.div.class(MEDIA_POPUP)))
                         // A modified Escape is another shortcut, so the dialog stays open for it.
                         .on(
                           "keydown",
