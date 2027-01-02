@@ -1,4 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  CommandId,
+  EnvironmentId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -20,7 +25,19 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { settleThread, snoozeThread, withCommandDispatch } from "../operations/commands.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import {
+  dismissThreadUserInput,
+  respondToThreadApproval,
+  respondToThreadUserInput,
+  settleThread,
+  snoozeThread,
+  withCommandDispatch,
+} from "../operations/commands.ts";
+import type {
+  PendingThreadRequestResponse,
+  ThreadRequestOutboxStorageError,
+} from "../platform/threadRequestOutboxStore.ts";
 import type {
   PendingThreadTriage,
   PendingThreadTriages,
@@ -29,6 +46,8 @@ import type {
 import { request } from "../rpc/client.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
+import { makeThreadRequestOutbox, type QueuedThreadRequests } from "./threadRequestOutbox.ts";
+import type { QUEUED_OFFLINE } from "./threadRequests.ts";
 import {
   applyQueuedTriages,
   type CANCELLED_ON_DEVICE,
@@ -130,6 +149,23 @@ export class ThreadCommandQueue extends Context.Service<
     ) => Effect.Effect<A | typeof CANCELLED_ON_DEVICE, E | ThreadTriageOutboxStorageError, R>;
     /** The environment's changes kept on the device, then each change. */
     readonly queued: (environmentId: EnvironmentId) => Stream.Stream<PendingThreadTriages>;
+    /**
+     * Sends a response to a runtime request, or keeps it on the device when the environment has no
+     * session. A null `action` is never kept.
+     */
+    readonly queueRequestWhenOffline: <A, E, R>(
+      thread: ScopedThreadRef,
+      requestId: RuntimeRequestId,
+      action: PendingThreadRequestResponse["action"] | null,
+      send: (commandId: CommandId) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A | typeof QUEUED_OFFLINE, E, R>;
+    /** Drops a response still on the device; false when the server may already have it. */
+    readonly cancelQueuedRequest: (
+      thread: ScopedThreadRef,
+      requestId: RuntimeRequestId,
+    ) => Effect.Effect<boolean, ThreadRequestOutboxStorageError>;
+    /** The responses kept on the device for any environment, then each change. */
+    readonly queuedRequests: Stream.Stream<QueuedThreadRequests>;
     /** The environment's updates its shell may not reflect yet, then each change. */
     readonly pending: (
       environmentId: EnvironmentId,
@@ -291,6 +327,46 @@ const make = Effect.gen(function* () {
       ),
   });
 
+  const requestOutbox = yield* makeThreadRequestOutbox({
+    shells,
+    isRegistered: (environmentId) => SubscriptionRef.getUnsafe(registry.entries).has(environmentId),
+    runInLane: serial,
+    awaitSession: (environmentId) =>
+      registry.run(
+        environmentId,
+        EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+          Effect.flatMap((supervisor) =>
+            SubscriptionRef.changes(supervisor.session).pipe(
+              Stream.filter(Option.isSome),
+              Stream.runHead,
+              Effect.asVoid,
+            ),
+          ),
+        ),
+      ),
+    send: ({ environmentId, threadId, requestId, commandId, action }) => {
+      const command = { threadId, requestId, commandId };
+      const operation = (() => {
+        switch (action.type) {
+          case "user-input.respond":
+            return respondToThreadUserInput({
+              ...command,
+              answers: action.answers,
+              ...(action.modelSelection ? { modelSelection: action.modelSelection } : {}),
+            });
+          case "user-input.dismiss":
+            return dismissThreadUserInput(command);
+          case "approval.respond":
+            return respondToThreadApproval({ ...command, decision: action.decision });
+        }
+      })();
+      return registry.run(
+        environmentId,
+        Effect.provideService(operation, SecureRandom.SecureRandom, random),
+      );
+    },
+  });
+
   const pending = (environmentId: EnvironmentId) =>
     SubscriptionRef.changes(pendingByEnvironment).pipe(
       Stream.map((current) => current.get(environmentId) ?? EMPTY_PENDING),
@@ -303,6 +379,9 @@ const make = Effect.gen(function* () {
     queueWhenOffline: outbox.queueWhenOffline,
     cancelQueued: outbox.cancelQueued,
     queued: outbox.queued,
+    queueRequestWhenOffline: requestOutbox.queueWhenOffline,
+    cancelQueuedRequest: requestOutbox.cancelQueued,
+    queuedRequests: requestOutbox.queued,
     pending,
     snapshots: (environmentId) =>
       shells.changes(environmentId).pipe(

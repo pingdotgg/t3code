@@ -1571,12 +1571,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         {approval ? (
-          <PendingApprovalCard
-            key={approval.requestId}
-            threadRef={threadRef}
-            approval={approval}
-            canOperate={canOperate}
-          />
+          <PendingApprovalCard key={approval.requestId} threadRef={threadRef} approval={approval} />
         ) : null}
       </>
     ),

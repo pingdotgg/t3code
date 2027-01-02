@@ -8397,6 +8397,7 @@
   "2489aef3d8315cca": "Visar dess begäran i kaptenens chatt",
   "883a983b7d95bde8": "Leder den här tråden",
   "62231e7cc643ba4d": "Starta en vanlig tråd",
+  "8411f9fef4a210c3": "I kö för att skickas vid återanslutning",
   "78f1a93496fc08c7": "Inställningen gäller hela miljön och kan inte åsidosättas av ett projekt.",
   "2cd5344147152fed": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att spara en projektåsidosättning.",
   "7adfab5b775b2fbe": ["Anslut ", ["environment"], " för att spara inställningen."],

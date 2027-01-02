@@ -274,6 +274,8 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  /** Sent with a message whose text the composer still holds, so it fails offline like the message. */
+  readonly fromComposer?: boolean;
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {

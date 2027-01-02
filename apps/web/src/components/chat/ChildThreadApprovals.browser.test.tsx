@@ -12,11 +12,15 @@ const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unkno
 vi.mock("../../state/session", async (original) => ({
   ...(await original<typeof import("../../state/session")>()),
   useEnvironmentScope: () => true,
+  useEnvironmentScopeDenied: () => false,
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
-vi.mock("../../state/threads", () => ({
+vi.mock("../../state/threads", async () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
-  threadEnvironment: { respondToApproval: {} },
+  threadEnvironment: {
+    respondToApproval: {},
+    queuedRequestsAtom: (await import("effect/reactivity/Atom")).make([]),
+  },
 }));
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";

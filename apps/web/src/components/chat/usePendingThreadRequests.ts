@@ -15,6 +15,7 @@ import {
   questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -63,10 +64,14 @@ import {
   derivePendingUserInputs,
   type PendingUserInput,
 } from "../../session-logic";
-import { readEnvironmentScope } from "../../state/session";
+import { useQueuedRequestResponse } from "./QueuedRequestResponse";
+import { readEnvironmentScopeDenied } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import {
+  threadTriagePermitted,
+  useOrchestrationCommand,
+} from "../../state/use-orchestration-command";
 import { toastManager } from "../ui/toast";
 
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -198,9 +203,18 @@ function deriveActivePendingDraft(
  */
 export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
   const { requestKey, questionKeys: keys } = pendingUserInputDraftKeys(scope);
-  const storedPendingAnswerDrafts = usePendingUserInputAnswers(
-    (state) => state[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
+  const queuedAnswer = useQueuedRequestResponse(
+    scope.environmentId,
+    scope.activePendingUserInput?.requestId,
   );
+  const draftAnswers = usePendingUserInputAnswers((state) => state[requestKey]);
+  // The queued answer is what will be sent, even when this tab holds another draft.
+  const storedPendingAnswerDrafts =
+    withQueuedAnswerDrafts({}, queuedAnswer, scope.activePendingUserInput?.questions ?? [])[
+      requestKey
+    ] ??
+    draftAnswers ??
+    EMPTY_PENDING_USER_INPUT_ANSWERS;
   const activePendingQuestionIndex = usePendingUserInputQuestionIndex(
     (state) => state[requestKey] ?? 0,
   );
@@ -293,6 +307,7 @@ export function usePendingThreadRequests(input: {
   /** The thread's pending requests, read apart from `serverProjection` so tool calls leave it be. */
   readonly pendingRequests: PendingThreadRequests | null;
   readonly supportsQuestionAttachments: boolean;
+  readonly environmentUnavailable: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
   readonly promptRef: { current: string };
@@ -306,18 +321,23 @@ export function usePendingThreadRequests(input: {
     serverProjection,
     pendingRequests: threadPendingRequests,
     supportsQuestionAttachments,
+    environmentUnavailable,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
     composerRef,
     setThreadError,
   } = input;
-  const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
-    reportFailure: false,
-  });
-  const respondToThreadUserInput = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
-    reportFailure: false,
-  });
+  const respondToThreadApproval = useOrchestrationCommand(
+    threadEnvironment.respondToApproval,
+    { reportFailure: false },
+    threadTriagePermitted,
+  );
+  const respondToThreadUserInput = useOrchestrationCommand(
+    threadEnvironment.respondToUserInput,
+    { reportFailure: false },
+    threadTriagePermitted,
+  );
   const dismissThreadUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
@@ -380,9 +400,9 @@ export function usePendingThreadRequests(input: {
   const onRespondToApproval = async (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
-    feedback?: string,
+    fromComposer?: { readonly feedback?: string },
   ) => {
-    if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    if (!activeThreadId || readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope))
       return;
     if (
       pendingApprovals.find((approval) => approval.requestId === requestId)?.responseCapability !==
@@ -399,7 +419,7 @@ export function usePendingThreadRequests(input: {
         threadId: activeThreadId,
         requestId,
         decision,
-        ...(feedback === undefined ? {} : { feedback }),
+        ...(fromComposer ? { ...fromComposer, fromComposer: true } : {}),
       },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -418,7 +438,7 @@ export function usePendingThreadRequests(input: {
     requestId: RuntimeRequestId,
     answers: Record<string, unknown>,
   ) => {
-    if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    if (!activeThreadId || readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope))
       return;
     const pendingInput = pendingUserInputs.find((input) => input.requestId === requestId);
     if (!pendingInput || pendingInput.responseCapability === "not_resumable") return;
@@ -457,6 +477,11 @@ export function usePendingThreadRequests(input: {
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];
         if (attachments.length === 0) continue;
+        // Offline the check below would mark the uploads as failed.
+        if (environmentUnavailable) {
+          setThreadError(activeThreadId, m(msg("This environment is not connected.")));
+          return;
+        }
         await refreshExpiredAttachmentUploads({
           environmentId,
           images: attachments,
@@ -530,7 +555,8 @@ export function usePendingThreadRequests(input: {
   };
 
   const onDismissUserInput = async (requestId: RuntimeRequestId) => {
-    if (!activeThreadId) return;
+    if (!activeThreadId || readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope))
+      return;
 
     setRespondingUserInputRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],

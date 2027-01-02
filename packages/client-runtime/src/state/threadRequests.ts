@@ -20,17 +20,26 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import type { PendingThreadRequestResponse } from "../platform/threadRequestOutboxStore.ts";
+import {
+  draftsFromAnswers,
+  type PendingUserInputDraftAnswer,
+  type PendingUserInputQuestion,
+} from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+/** The reply to a response that waits on the device; the server has not given it a sequence. */
+export const QUEUED_OFFLINE = { sequence: 0, queuedOffline: true } as const;
+
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
-  feedback?: string,
+  /** Set when a message in the composer answers the approval. */
+  fromComposer?: { readonly feedback?: string },
 ) => Promise<AtomCommandResult<unknown, unknown> | undefined>;
 
 /** Feedback belongs to the displayed request, which may be a native child's tool call. */
@@ -41,7 +50,8 @@ export async function sendApprovalFeedback(
 ): Promise<boolean> {
   if (!approval.supportsFeedback || approval.responseCapability !== "live" || !feedback.trim())
     return false;
-  return (await respond(approval.requestId, "decline", feedback.trim()))?._tag === "Success";
+  const response = await respond(approval.requestId, "decline", { feedback: feedback.trim() });
+  return response?._tag === "Success";
 }
 
 /** Declines every approval a redirect replaces; any one still pending would block the agent. */
@@ -52,7 +62,7 @@ export async function declinePendingApprovals(
   for (const approval of approvals) {
     // A request the provider can no longer answer has nothing to decline.
     if (approval.responseCapability !== "live") continue;
-    if ((await respond(approval.requestId, "decline"))?._tag !== "Success") return false;
+    if ((await respond(approval.requestId, "decline", {}))?._tag !== "Success") return false;
   }
   return true;
 }
@@ -427,6 +437,22 @@ export function pruneResolvedUserInputDrafts<T>(
   return retained.length === Object.keys(draftsByRequestKey).length
     ? draftsByRequestKey
     : Object.fromEntries(retained);
+}
+
+/**
+ * The drafts with a queued answer's own, to show it and to take it back: drafts live in memory, so
+ * after a restart only the queue has them. Returns the input itself when the drafts are still there.
+ */
+export function withQueuedAnswerDrafts(
+  draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
+  entry: PendingThreadRequestResponse | null,
+  questions: ReadonlyArray<PendingUserInputQuestion>,
+): Record<string, Record<string, PendingUserInputDraftAnswer>> {
+  if (entry?.action.type !== "user-input.respond") return draftsByRequestKey;
+  const key = userInputDraftKey(entry.environmentId, entry.threadId, entry.requestId);
+  return Object.hasOwn(draftsByRequestKey, key)
+    ? draftsByRequestKey
+    : { ...draftsByRequestKey, [key]: draftsFromAnswers(questions, entry.action.answers) };
 }
 
 /** Custom answers typed for `unansweredRequestIds`, which closed unsent. */

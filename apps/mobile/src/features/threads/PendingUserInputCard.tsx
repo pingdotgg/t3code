@@ -1,3 +1,4 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
@@ -37,6 +38,9 @@ import {
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useEnvironmentScopeDenied } from "../../state/session";
+import { restoreQueuedAnswerDrafts } from "../../state/use-selected-thread-requests";
+import { QueuedRequestResponse, useQueuedRequestResponse } from "./QueuedRequestResponse";
 import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -50,7 +54,6 @@ interface PendingUserInputBodyProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
-  readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
   /** The most room the card around the questions may take. */
   readonly maxHeight: DerivedValue<number>;
@@ -78,6 +81,7 @@ interface PendingUserInputBodyProps {
 }
 
 export interface PendingUserInputCardProps extends PendingUserInputBodyProps {
+  readonly canOperateThread: boolean;
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onStopThread?: () => void;
@@ -188,9 +192,17 @@ export function PendingUserInputBody(
 ) {
   const gt = useGT();
   const footerHeight = useSharedValue(0);
+  const queuedResponse = useQueuedRequestResponse(
+    props.environmentId,
+    props.pendingUserInput.requestId,
+  );
+  const operateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
-  const responseDisabled = !canRespond || isResponding;
+  const responseDisabled = !canRespond || isResponding || queuedResponse !== null;
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -328,7 +340,8 @@ export function PendingUserInputBody(
               </ListSection>
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
-                  key={`${props.pendingUserInput.requestId}:${question.id}`}
+                  // The input reads its text once, so it starts over with a queued answer.
+                  key={`${props.pendingUserInput.requestId}:${question.id}:${queuedResponse?.commandId ?? ""}`}
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   requestId={props.pendingUserInput.requestId}
@@ -350,32 +363,49 @@ export function PendingUserInputBody(
         className="gap-2.5"
         onLayout={(event) => footerHeight.set(event.nativeEvent.layout.height)}
       >
-        <View className="flex-row items-center gap-3">
-          {props.leading}
-          <View className="min-w-0 flex-1">
-            <Button
-              label={
-                props.pendingUserInput.questions.length === 1
-                  ? gt`Submit answer`
-                  : gt`Submit answers`
-              }
-              fullWidth
-              tone={props.answers ? "primary" : "secondary"}
-              disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-              onPress={() => void props.onSubmit()}
-            />
+        {queuedResponse ? (
+          <View className="flex-row items-center gap-3">
+            {props.leading}
+            <View className="min-w-0 flex-1">
+              <QueuedRequestResponse
+                response={queuedResponse}
+                onCancel={() =>
+                  restoreQueuedAnswerDrafts(queuedResponse, props.pendingUserInput.questions)
+                }
+              />
+            </View>
+            {props.trailing}
           </View>
-          {props.trailing}
-        </View>
-        {props.pendingUserInput.dismissible && props.onDismiss ? (
-          <Button
-            label={gt`Dismiss without answering`}
-            tone="text"
-            disabled={isResponding}
-            onPress={() => void props.onDismiss?.()}
-          />
-        ) : null}
-        {!props.canOperateThread ? (
+        ) : (
+          <>
+            <View className="flex-row items-center gap-3">
+              {props.leading}
+              <View className="min-w-0 flex-1">
+                <Button
+                  label={
+                    props.pendingUserInput.questions.length === 1
+                      ? gt`Submit answer`
+                      : gt`Submit answers`
+                  }
+                  fullWidth
+                  tone={props.answers ? "primary" : "secondary"}
+                  disabled={operateDenied || responseDisabled || props.answers === null}
+                  onPress={() => void props.onSubmit()}
+                />
+              </View>
+              {props.trailing}
+            </View>
+            {props.pendingUserInput.dismissible && props.onDismiss ? (
+              <Button
+                label={gt`Dismiss without answering`}
+                tone="text"
+                disabled={operateDenied || isResponding}
+                onPress={() => void props.onDismiss?.()}
+              />
+            ) : null}
+          </>
+        )}
+        {operateDenied ? (
           <Text className="font-sans text-xs text-foreground-tertiary">
             <T>This connection cannot submit answers.</T>
           </Text>

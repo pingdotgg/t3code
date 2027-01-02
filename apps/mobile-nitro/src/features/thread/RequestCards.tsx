@@ -9,9 +9,12 @@ import {
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { PendingThreadRequestResponse } from "@t3tools/client-runtime/platform";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
@@ -29,8 +32,9 @@ import {
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/server.ts";
 import {
+  cancelQueuedResponse,
   dismissUserInput,
   respondingRequestsAtom,
   respondToApproval,
@@ -40,6 +44,7 @@ import {
   userInputDrafts,
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
+import { threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -217,11 +222,59 @@ export function RequestField(props: {
   );
 }
 
+/** The response to `requestId` that waits on this device for a connection. */
+export function useQueuedRequestResponse(
+  environmentId: EnvironmentId,
+  requestId: RuntimeRequestId | undefined,
+): PendingThreadRequestResponse | null {
+  return useAtomValue(
+    threadEnvironment.queuedRequestsAtom,
+    (queued) =>
+      queued.find(
+        (entry) => entry.environmentId === environmentId && entry.requestId === requestId,
+      ) ?? null,
+  );
+}
+
+/** apps/mobile's QueuedRequestResponse: a waiting response, with the way to take it back. */
+function QueuedResponse(props: {
+  readonly response: PendingThreadRequestResponse;
+  readonly questions?: ThreadPendingUserInput["questions"];
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        paddingLeft: 14,
+        paddingRight: 10,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+      style={{ background: theme.subtle, cornerRadius: 16 }}
+    >
+      <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ flex: 1 }}>
+        {m(msg("Queued to send on reconnect"))}
+      </Text>
+      {props.response.attempted ? null : (
+        <Button
+          label={m(msg("Cancel"))}
+          tone="text"
+          onPress={() => void cancelQueuedResponse(props.response, props.questions)}
+        />
+      )}
+    </View>
+  );
+}
+
 /** apps/mobile's PendingApprovalCard: what the agent asks to do and the provider's choices. */
 export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
-  readonly canOperate: boolean;
   /** What to do about an approval nobody can answer any more. */
   readonly staleNote?: string;
 }) {
@@ -232,6 +285,14 @@ export function PendingApprovalCard(props: {
   const canRememberApproval = useEnvironmentScope(
     props.threadRef.environmentId,
     AuthSettingsWriteScope,
+  );
+  const operateDenied = useEnvironmentScopeDenied(
+    props.threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const queuedResponse = useQueuedRequestResponse(
+    props.threadRef.environmentId,
+    approval.requestId,
   );
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
@@ -310,33 +371,37 @@ export function PendingApprovalCard(props: {
           {warning}
         </Text>
       ) : null}
-      <View layout={{ gap: 8 }}>
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
-            <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
-              disabled={!canRespond || responding || !props.canOperate}
-              onPress={() =>
-                void respondToApproval(props.threadRef, approval.requestId, option.decision)
-              }
-              fullWidth
-            />
-          ))}
-      </View>
-      {props.canOperate ? null : (
+      {queuedResponse ? (
+        <QueuedResponse response={queuedResponse} />
+      ) : (
+        <View layout={{ gap: 8 }}>
+          {options
+            .filter((option) => option.scope !== "project" || canRememberApproval)
+            .map((option) => (
+              <Button
+                key={option.decision}
+                label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+                tone={
+                  option.decision === "accept"
+                    ? "primary"
+                    : option.decision === "decline"
+                      ? "danger"
+                      : "secondary"
+                }
+                disabled={!canRespond || responding || operateDenied}
+                onPress={() =>
+                  void respondToApproval(props.threadRef, approval.requestId, option.decision)
+                }
+                fullWidth
+              />
+            ))}
+        </View>
+      )}
+      {operateDenied ? (
         <Text fontSize={12} color={theme.muted}>
           {m(msg("This connection cannot respond to approvals."))}
         </Text>
-      )}
+      ) : null}
     </Card>
   );
 }
@@ -390,11 +455,20 @@ export function PendingUserInputCard(props: {
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
   const footer = useRef<ViewRef>(null);
-  const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
+  const operateDenied = useEnvironmentScopeDenied(
+    props.threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const queuedResponse = useQueuedRequestResponse(props.threadRef.environmentId, request.requestId);
+  const drafts = userInputDrafts(
+    withQueuedAnswerDrafts(useAtomValue(userInputDraftsAtom), queuedResponse, request.questions),
+    props.threadRef,
+    request,
+  );
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
-  const disabled = !canRespond || responding;
+  const disabled = !canRespond || responding || queuedResponse !== null;
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -555,7 +629,14 @@ export function PendingUserInputCard(props: {
                     );
                   })}
                 </GroupedSection>
-                {question.allowCustomAnswer !== false ? (
+                {queuedResponse ? (
+                  // TextInput has no read-only state, and edits here would not be sent.
+                  draft?.customAnswer ? (
+                    <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
+                      {draft.customAnswer}
+                    </Text>
+                  ) : null
+                ) : question.allowCustomAnswer !== false ? (
                   <TextInput
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
@@ -606,32 +687,38 @@ export function PendingUserInputCard(props: {
             </View>
           )}
           <View layout={{ flex: 1 }}>
-            <Button
-              label={
-                request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
-              }
-              fullWidth
-              tone={answers ? "primary" : "secondary"}
-              disabled={!props.canOperate || disabled || answers === null}
-              onPress={() => void submitUserInput(props.threadRef, request)}
-            />
+            {queuedResponse ? (
+              <QueuedResponse response={queuedResponse} questions={request.questions} />
+            ) : (
+              <Button
+                label={
+                  request.questions.length === 1
+                    ? m(msg("Submit answer"))
+                    : m(msg("Submit answers"))
+                }
+                fullWidth
+                tone={answers ? "primary" : "secondary"}
+                disabled={operateDenied || disabled || answers === null}
+                onPress={() => void submitUserInput(props.threadRef, request)}
+              />
+            )}
           </View>
           {stop}
         </View>
-        {request.dismissible && !props.embedded ? (
+        {request.dismissible && !props.embedded && !queuedResponse ? (
           <Button
             label={m(msg("Dismiss without answering"))}
             tone="text"
             fullWidth
-            disabled={responding}
+            disabled={operateDenied || responding}
             onPress={() => void dismissUserInput(props.threadRef, request)}
           />
         ) : null}
-        {props.canOperate ? null : (
+        {operateDenied ? (
           <Text fontSize={12} color={theme.tertiary}>
             {m(msg("This connection cannot submit answers."))}
           </Text>
-        )}
+        ) : null}
       </View>
     </ScreenBoundCard>
   );

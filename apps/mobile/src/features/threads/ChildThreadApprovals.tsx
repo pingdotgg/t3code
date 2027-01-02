@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -8,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
-import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
 import { AppText } from "../../components/ui/AppText";
@@ -25,7 +23,6 @@ export function ChildApproval({
   staleNote?: string;
 }) {
   const gt = useGT();
-  const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,11 +31,10 @@ export function ChildApproval({
       <PendingApprovalCard
         staleNote={staleNote}
         environmentId={entry.thread.environmentId}
-        canOperateThread={canRespond}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
-          if (!canRespond || responding) return;
+          if (responding) return;
           setResponding(true);
           setError(null);
           const result = await respond({

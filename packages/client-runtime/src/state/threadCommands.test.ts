@@ -5,6 +5,7 @@ import {
   MessageId,
   RunId,
   ProjectId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -27,9 +28,11 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -37,7 +40,12 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import {
+  makeThreadRequestOutboxStore,
+  ThreadRequestOutboxStore,
+} from "../platform/threadRequestOutboxStore.ts";
 import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStore,
@@ -111,6 +119,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  readonly requestStorage?: { value: string | null };
   /** Another tab's writes to `storage`. */
   readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
@@ -163,6 +172,14 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       }),
     options?.changes,
   );
+  const requestStorage = options?.requestStorage ?? { value: null };
+  const requestStore = makeThreadRequestOutboxStore(
+    (next) =>
+      Effect.sync(() => {
+        requestStorage.value = next(requestStorage.value) ?? requestStorage.value;
+      }),
+    options?.changes,
+  );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
   );
@@ -172,6 +189,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const history = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellState["commandHistory"]>(undefined),
   );
+  const registered = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(new Map([[ENVIRONMENT_ID, {} as ConnectionCatalogEntry]]));
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   // The environment's shell as the tests set it through the atoms above.
@@ -197,6 +217,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       Layer.provideMerge(
         Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            entries: registered,
             run: (_environmentId, effect) =>
               Effect.provideService(
                 effect,
@@ -216,6 +237,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
             SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
           ),
           Layer.succeed(ThreadTriageOutboxStore, store),
+          Layer.succeed(ThreadRequestOutboxStore, requestStore),
           Layer.succeed(
             EnvironmentThreads.EnvironmentThreads,
             EnvironmentThreads.EnvironmentThreads.of({
@@ -236,6 +258,10 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
   registry.mount(pendingSyncAtom);
+  const queuedRequestsAtom = commands.queuedRequestsAtom;
+  registry.mount(queuedRequestsAtom);
+  const sentRequestSequencesAtom = commands.sentRequestSequencesAtom;
+  registry.mount(sentRequestSequencesAtom);
   const reconnect = (status: EnvironmentShellStatus = "live") =>
     SubscriptionRef.set(session, liveSession).pipe(
       Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
@@ -248,8 +274,12 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     history,
     visibleAtom,
     pendingSyncAtom,
+    queuedRequestsAtom,
+    sentRequestSequencesAtom,
     reconnect,
     store,
+    requestStore,
+    registered,
     requests,
     cancelled,
     reconciled,
@@ -815,6 +845,185 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(live);
       yield* expectNothingSent(live);
+    }),
+  );
+});
+
+describe("responses while the environment is offline", () => {
+  const requestId = RuntimeRequestId.make("req-1");
+  const request = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID, requestId } };
+  const lostReply = new RpcClientError.RpcClientError({
+    reason: new RpcClientError.RpcClientDefect({ message: "Socket closed", cause: null }),
+  });
+  const answer = {
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: THREAD_ID, requestId, answers: { q1: "Option A" } },
+  };
+
+  it.effect("sends the first response once after a restart, under its own command id", () =>
+    Effect.gen(function* () {
+      const requestStorage = { value: null as string | null };
+      const before = yield* makeHarness({ connected: false, requestStorage });
+      expect(yield* before.commands.respondToUserInput.run(before.registry, answer)).toMatchObject({
+        queuedOffline: true,
+      });
+      // The queued answer stands: a dismissal must not replace it.
+      yield* before.commands.dismissUserInput.run(before.registry, request);
+
+      const h = yield* makeHarness({ connected: false, requestStorage });
+      yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length > 0);
+      const [entry] = h.registry.get(h.queuedRequestsAtom);
+      // The shell can turn live before the session is published; the response waits for it.
+      yield* Effect.sync(() => h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live"));
+      yield* h.reconnect();
+      const sent = yield* Queue.take(h.requests);
+      expect(sent.command).toMatchObject({
+        type: "runtime-request.respond",
+        commandId: entry!.commandId,
+        answers: { q1: "Option A" },
+      });
+      yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items[0]?.attempted === true);
+      expect(yield* h.commands.cancelQueuedRequest.run(h.registry, request)).toBe(false);
+      // An app that closes here leaves the claim behind, and must not send it again either.
+      const reopened = yield* makeHarness({ requestStorage: { ...requestStorage } });
+      yield* Effect.forkChild(reopened.commands.dismissUserInput.run(reopened.registry, request));
+      expect((yield* Queue.take(reopened.requests)).command.type).toBe("thread.user-input.dismiss");
+      // The server may have acted on it, so a lost reply must not send it again.
+      yield* Deferred.fail(sent.reply, lostReply);
+      yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length === 0);
+      yield* h.reconnect("cached");
+      yield* h.reconnect();
+      yield* Effect.yieldNow;
+      expect(yield* Queue.size(h.requests)).toBe(0);
+    }),
+  );
+
+  it.effect("knows a queued answer's sequence by the time it leaves the queue", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+      yield* h.commands.respondToUserInput.run(h.registry, {
+        ...answer,
+        input: { ...answer.input, modelSelection },
+      });
+      const atRemoval = yield* Deferred.make<number | undefined>();
+      h.registry.subscribe(h.queuedRequestsAtom, (items) => {
+        if (items.length > 0) return;
+        const sequences = h.registry.get(h.sentRequestSequencesAtom);
+        Deferred.doneUnsafe(atRemoval, Effect.succeed(sequences.get(answer.input.requestId)));
+      });
+      yield* h.reconnect();
+      yield* Deferred.succeed((yield* Queue.take(h.requests)).reply, { sequence: 42 });
+      expect(yield* Deferred.await(atRemoval)).toBe(42);
+    }),
+  );
+
+  it.effect("does not queue a decision whose reply was lost", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const sending = yield* Effect.forkChild(
+        h.commands.respondToApproval.run(h.registry, {
+          ...request,
+          input: { ...request.input, decision: "accept" },
+        }),
+      );
+      yield* Deferred.fail((yield* Queue.take(h.requests)).reply, lostReply);
+      expect((yield* Fiber.await(sending))._tag).toBe("Failure");
+      expect(h.registry.get(h.queuedRequestsAtom)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps an unsent response that another tab dropped while it was being sent", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* h.commands.respondToUserInput.run(h.registry, answer);
+      yield* h.reconnect();
+      const first = yield* Queue.take(h.requests);
+      yield* h.requestStore.update(() => []);
+      yield* Deferred.fail(
+        first.reply,
+        new EnvironmentRpcUnavailableError({
+          environmentId: ENVIRONMENT_ID,
+          message: "No session",
+        }),
+      );
+      yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items[0]?.attempted === false);
+
+      yield* h.reconnect("cached");
+      yield* h.reconnect();
+      const again = yield* Queue.take(h.requests);
+      expect(again.command.commandId).toBe(first.command.commandId);
+    }),
+  );
+
+  it.effect.each(["first", "queued"] as const)(
+    "does not store a %s response whose environment was removed while it was being sent",
+    (kind) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: kind === "first" });
+        const run = h.commands.respondToUserInput.run(h.registry, answer);
+        const sending = yield* kind === "first"
+          ? Effect.forkChild(run)
+          : Effect.andThen(run, h.reconnect());
+        const sent = yield* Queue.take(h.requests);
+        // The order of EnvironmentRegistry.remove: unregister, then clear.
+        yield* SubscriptionRef.set(h.registered, new Map());
+        yield* h.requestStore.clearEnvironment(ENVIRONMENT_ID);
+        yield* Deferred.fail(
+          sent.reply,
+          new EnvironmentRpcUnavailableError({
+            environmentId: ENVIRONMENT_ID,
+            message: "No session",
+          }),
+        );
+        if (kind === "first") {
+          expect((yield* Fiber.await(sending!))._tag).toBe("Failure");
+        } else {
+          yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length === 0);
+        }
+        expect(yield* h.requestStore.update((stored) => stored)).toEqual([]);
+      }),
+  );
+
+  it.effect("never sends a cancelled approval decision", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      const decide = { ...request, input: { ...request.input, decision: "accept" as const } };
+      yield* h.commands.respondToApproval.run(h.registry, decide);
+      expect(yield* h.commands.cancelQueuedRequest.run(h.registry, request)).toBe(true);
+
+      yield* h.reconnect();
+      yield* Effect.forkChild(
+        h.commands.pin.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, orderKey: "a" },
+        }),
+      );
+      expect((yield* Queue.take(h.requests)).command.type).toBe("thread.pin");
+    }),
+  );
+
+  it.effect("fails instead of queueing what the composer still holds", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      const accept = { ...request, input: { ...request.input, decision: "accept" as const } };
+      yield* h.commands.respondToApproval.run(h.registry, accept);
+      const declined = yield* Effect.exit(
+        h.commands.respondToApproval.run(h.registry, {
+          ...request,
+          input: { ...request.input, decision: "decline", fromComposer: true },
+        }),
+      );
+      const withFile = yield* Effect.exit(
+        h.commands.respondToUserInput.run(h.registry, {
+          ...answer,
+          input: { ...answer.input, attachmentsByQuestionId: { q1: [] } },
+        }),
+      );
+      expect([declined._tag, withFile._tag]).toEqual(["Failure", "Failure"]);
+      expect(h.registry.get(h.queuedRequestsAtom)).toMatchObject([
+        { action: { type: "approval.respond", decision: "accept" } },
+      ]);
     }),
   );
 });

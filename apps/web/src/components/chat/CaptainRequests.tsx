@@ -22,6 +22,7 @@ import {
   seedUserInputDraftAnswers,
   userInputDraftKey,
   displacedCustomAnswer,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -45,7 +46,7 @@ import {
 } from "~/questionAttachments";
 import { derivePendingUserInputs } from "~/session-logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { captainRequestsAtom, shownCaptainRequestAtom, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
@@ -58,6 +59,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import { ChildApprovalBody } from "./ChildThreadApprovals";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { LinkRequestCard } from "./LinkRequestCard";
+import { QueuedRequestResponse, useQueuedRequestResponse } from "./QueuedRequestResponse";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { pickedModel } from "./usePendingThreadRequests";
 
@@ -89,14 +91,18 @@ function QuestionBody({
   const m = useMessages();
   const { thread, question: pending } = request;
   const { environmentId, id: threadId } = thread;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const queued = useQueuedRequestResponse(environmentId, pending.requestId);
   const stale = pending.responseCapability === "not_resumable";
-  const canRespond = canOperate && !stale;
+  const canRespond = !operateDenied && !stale && queued === null;
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draftKey = userInputDraftKey(environmentId, threadId, pending.requestId);
-  const stored = usePendingUserInputAnswers((state) => state[draftKey] ?? NO_ANSWERS);
+  const draftAnswers = usePendingUserInputAnswers((state) => state[draftKey]);
+  // The queued answer is what will be sent, even when this tab holds another draft.
+  const stored =
+    withQueuedAnswerDrafts({}, queued, pending.questions)[draftKey] ?? draftAnswers ?? NO_ANSWERS;
   const index = usePendingUserInputQuestionIndex((state) => state[draftKey] ?? 0);
   const answers = seedUserInputDraftAnswers(pending.questions, stored);
   const progress = derivePendingUserInputProgress(pending.questions, answers, index);
@@ -221,7 +227,11 @@ function QuestionBody({
         onDismiss={NO_DISMISS}
         showHeader={false}
       />
-      {active === null || active === undefined ? null : (
+      {queued !== null ? (
+        <div className="px-4 pt-1 pb-3">
+          <QueuedRequestResponse response={queued} questions={pending.questions} />
+        </div>
+      ) : active === null || active === undefined ? null : (
         <form className="flex items-center gap-2 px-4 pt-1 pb-3" onSubmit={submitCustom}>
           {active.allowCustomAnswer === false ? (
             <span className="flex-1" />
@@ -273,7 +283,8 @@ function QuestionActions({ request }: { readonly request: QuestionRequest }) {
   const gt = useGT();
   const { thread, question: pending } = request;
   const { environmentId, id: threadId } = thread;
-  const canRespond = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const queued = useQueuedRequestResponse(environmentId, pending.requestId);
   const dismiss = useAtomCommand(threadEnvironment.dismissUserInput, "question dismissal");
   const [dismissing, setDismissing] = useState(false);
   const draftKey = userInputDraftKey(environmentId, threadId, pending.requestId);
@@ -291,7 +302,7 @@ function QuestionActions({ request }: { readonly request: QuestionRequest }) {
           size="icon-xs"
           aria-label={gt`Dismiss question without answering`}
           title={gt`Dismiss question without answering`}
-          disabled={dismissing || !canRespond}
+          disabled={dismissing || operateDenied || queued !== null}
           onClick={async () => {
             setDismissing(true);
             await dismiss({ environmentId, input: { threadId, requestId: pending.requestId } });

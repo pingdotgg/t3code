@@ -1,5 +1,5 @@
 import { Button } from "../../components/ui/Button";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderApprovalDecision,
@@ -21,11 +21,11 @@ import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { QueuedRequestResponse, useQueuedRequestResponse } from "./QueuedRequestResponse";
 
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
-  readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   /** What to do about an approval nobody can answer any more. */
   readonly staleNote?: string | undefined;
@@ -40,6 +40,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const operateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const queuedResponse = useQueuedRequestResponse(props.environmentId, props.approval.requestId);
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
@@ -129,27 +134,31 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
-      <View className="gap-2">
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
-            <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
-              disabled={disabled || !props.canOperateThread}
-              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-              fullWidth
-            />
-          ))}
-      </View>
-      {!props.canOperateThread ? (
+      {queuedResponse ? (
+        <QueuedRequestResponse response={queuedResponse} />
+      ) : (
+        <View className="gap-2">
+          {options
+            .filter((option) => option.scope !== "project" || canRememberApproval)
+            .map((option) => (
+              <Button
+                key={option.decision}
+                label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+                tone={
+                  option.decision === "accept"
+                    ? "primary"
+                    : option.decision === "decline"
+                      ? "danger"
+                      : "secondary"
+                }
+                disabled={disabled || operateDenied}
+                onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+                fullWidth
+              />
+            ))}
+        </View>
+      )}
+      {operateDenied ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>
         </Text>

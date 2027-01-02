@@ -1,10 +1,19 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  CommandId,
+  EnvironmentId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import type {
+  PendingThreadRequestResponse,
+  ThreadRequestOutboxStorageError,
+} from "../platform/threadRequestOutboxStore.ts";
 import type {
   PendingThreadTriage,
   PendingThreadTriages,
@@ -22,6 +31,8 @@ import {
   ThreadCommandQueue,
   type ThreadShellUpdate,
 } from "./threadCommandQueue.ts";
+import { NO_QUEUED_THREAD_REQUESTS } from "./threadRequestOutbox.ts";
+import type { QUEUED_OFFLINE } from "./threadRequests.ts";
 import { applyQueuedTriages, queuedThreadIds } from "./threadTriageOutbox.ts";
 
 type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -118,6 +129,11 @@ export function createOptimisticThreadLifecycle<R, E>(
   const queuedAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.queued(environmentId), EMPTY_QUEUED),
   );
+  const requestsAtom = streamAtom((queue) => queue.queuedRequests, NO_QUEUED_THREAD_REQUESTS);
+  /** Responses to questions and approvals kept on the device until the environment is reachable. */
+  const queuedRequestsAtom = Atom.map(requestsAtom, (requests) => requests.responses);
+  /** See `QueuedThreadRequests.sentSequences`. */
+  const sentRequestSequencesAtom = Atom.map(requestsAtom, (requests) => requests.sentSequences);
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: Filtered | undefined;
@@ -202,12 +218,53 @@ export function createOptimisticThreadLifecycle<R, E>(
   ) =>
     through(command, (queue, target, sent) => queue.cancelQueued(threadOf(target), cancels, sent));
 
+  const queueRequestWhenOffline = <
+    Input extends {
+      readonly threadId: ThreadId;
+      readonly requestId: RuntimeRequestId;
+      readonly commandId?: CommandId;
+    },
+    A,
+    CE,
+  >(
+    command: AtomCommand<Target<Input>, A, CE>,
+    toAction: (input: Input) => PendingThreadRequestResponse["action"] | null,
+  ): AtomCommand<Target<Input>, A | typeof QUEUED_OFFLINE, CE | E> => ({
+    label: command.label,
+    run: (registry, target) =>
+      ThreadCommandQueue.use((queue) =>
+        queue.queueRequestWhenOffline(
+          threadOf(target),
+          target.input.requestId,
+          toAction(target.input),
+          (commandId) =>
+            command.run(registry, { ...target, input: { ...target.input, commandId } }),
+        ),
+      ).pipe(provideAtomRuntime(registry, runtime)),
+  });
+
+  const cancelQueuedRequest: AtomCommand<
+    Target<{ readonly threadId: ThreadId; readonly requestId: RuntimeRequestId }>,
+    boolean,
+    ThreadRequestOutboxStorageError | E
+  > = {
+    label: "environment-data:commands:thread:cancel-queued-request",
+    run: (registry, target) =>
+      ThreadCommandQueue.use((queue) =>
+        queue.cancelQueuedRequest(threadOf(target), target.input.requestId),
+      ).pipe(provideAtomRuntime(registry, runtime)),
+  };
+
   return {
     snapshotAtom,
     pendingThreadIdsAtom,
     pendingSyncAtom,
+    queuedRequestsAtom,
+    sentRequestSequencesAtom,
     wrap,
     queueWhenOffline,
     cancelQueued,
+    queueRequestWhenOffline,
+    cancelQueuedRequest,
   };
 }

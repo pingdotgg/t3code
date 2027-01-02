@@ -14,6 +14,7 @@ import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
+import { QueuedRequestResponse, useQueuedRequestResponse } from "./QueuedRequestResponse";
 
 interface ComposerPendingApprovalActionsProps {
   environmentId: EnvironmentId;
@@ -56,6 +57,8 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const queuedResponse = useQueuedRequestResponse(environmentId, requestId);
+  if (queuedResponse !== null) return <QueuedRequestResponse response={queuedResponse} />;
   // Provider options carry server-authored labels; only the built-in defaults are translated.
   const options: ReadonlyArray<ProviderApprovalOption> =
     providerOptions ??

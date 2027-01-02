@@ -2365,7 +2365,6 @@ function ThreadDetailBody(
                           >
                             <PendingApprovalCard
                               environmentId={props.environmentId}
-                              canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}

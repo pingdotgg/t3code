@@ -1,10 +1,13 @@
+import { RegistryProvider } from "@effect/atom-react";
 import {
+  CommandId,
   EnvironmentId,
   NodeId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { PendingThreadRequestResponse } from "@t3tools/client-runtime/platform";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -28,6 +31,7 @@ import { formatInlineContextReference } from "@t3tools/client-runtime/composer-e
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { threadEnvironment } from "../../state/threads";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
@@ -101,6 +105,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     serverProjection: loading ? null : projection,
     pendingRequests: loading ? null : derivePendingThreadRequests(projection),
     supportsQuestionAttachments: false,
+    environmentUnavailable: false,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
     setComposerDraftPrompt: (target, prompt) =>
       useComposerDraftStore.getState().setPrompt(target, prompt),
@@ -160,6 +165,33 @@ it("retains answers, selections and question position after leaving chat, includ
   expect(requests.activePendingUserInput).toBeNull();
   await screen.rerender(probe());
   expect(requests).toMatchObject(expected);
+});
+
+it("shows the queued answer over another draft in this tab, and keeps that draft", async () => {
+  const environmentId = EnvironmentId.make("queued-environment");
+  const projection = questionProjection(threadRef.threadId, ["queued"]);
+  const probe = <PendingRequestsProbe environmentId={environmentId} projection={projection} />;
+  await using screen = await render(probe);
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Red"));
+
+  // Another tab answered offline, and the shared outbox brought its answer here.
+  const queued: PendingThreadRequestResponse = {
+    environmentId,
+    threadId: threadRef.threadId,
+    requestId: RuntimeRequestId.make("queued"),
+    commandId: CommandId.make("queued-command"),
+    action: { type: "user-input.respond", answers: { "question-0": "Blue" } },
+    attempted: false,
+  };
+  await screen.rerender(
+    <RegistryProvider initialValues={[[threadEnvironment.queuedRequestsAtom, [queued]]]}>
+      {probe}
+    </RegistryProvider>,
+  );
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({ customAnswer: "Blue" });
+
+  await screen.rerender(probe);
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({ customAnswer: "Red" });
 });
 
 function QuestionPositionProbe(props: ProbeProps) {

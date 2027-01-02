@@ -158,6 +158,8 @@ vi.mock("./server", async () => {
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
+  readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
+    scope === AuthOrchestrationOperateScope && !state.grantedEnvironments.has(environmentId),
 }));
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
@@ -196,6 +198,7 @@ vi.mock("./threads", async () => {
       respondToUserInput: state.answer,
       dismissUserInput: state.dismiss,
       uploadFeedback: state.feedback,
+      queuedRequestsAtom: Atom.make([]),
       editQueuedRun: state.editQueuedRun,
     },
   };
@@ -370,6 +373,7 @@ describe("mobile task permissions", () => {
         requestId: "approval",
         decision: "decline",
         feedback: "Keep my draft",
+        fromComposer: true,
       },
     });
     expect(state.enqueue).not.toHaveBeenCalled();

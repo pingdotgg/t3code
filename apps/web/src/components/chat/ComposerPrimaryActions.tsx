@@ -37,13 +37,21 @@ import {
   stopPressRepeatsSend,
   type ComposerPress,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { PendingThreadRequestResponse } from "@t3tools/client-runtime/platform";
+import type { PendingUserInputQuestion } from "@t3tools/client-runtime/state/pending-user-input";
+import { QueuedRequestResponse } from "./QueuedRequestResponse";
 
-interface PendingActionState {
+export interface PendingActionState {
   questionIndex: number;
   isLastQuestion: boolean;
   canAdvance: boolean;
   isResponding: boolean;
   isComplete: boolean;
+  /** The answer that waits on this device for a connection, and the questions it answers. */
+  queued?: {
+    readonly response: PendingThreadRequestResponse;
+    readonly questions: ReadonlyArray<PendingUserInputQuestion>;
+  } | null;
 }
 
 interface ComposerPrimaryActionsProps {
@@ -410,6 +418,16 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
+    if (pendingAction.queued) {
+      return (
+        <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
+          <QueuedRequestResponse {...pendingAction.queued} />
+          {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
+            ? renderStopGenerationButton(true)
+            : null}
+        </div>
+      );
+    }
     return (
       <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
         {pendingAction.questionIndex > 0 ? (

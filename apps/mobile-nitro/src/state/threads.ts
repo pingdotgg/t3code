@@ -37,6 +37,7 @@ import {
   type ProjectId,
   type ThreadId,
   MessageId,
+  type RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -377,7 +378,13 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
 
 // A successful answer may have steered a running turn instead of consuming the pick.
 // Wait for its commit in the live shell, even if the user has left the thread.
-export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+// A queued answer gets its sequence when it is sent, before it leaves the queue.
+export function reconcileAnswerModel(
+  ref: ThreadRef,
+  pick: ModelSelection,
+  requestId: RuntimeRequestId,
+  sequence: number,
+) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
     const shell = get(environmentShell.stateValueAtom(ref.environmentId));
@@ -385,11 +392,20 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     if (
       shell.status !== "live" ||
       !snapshot ||
-      snapshot.snapshotSequence < sequence ||
+      snapshot.snapshotSequence <
+        (get(threadEnvironment.sentRequestSequencesAtom).get(requestId) ?? sequence) ||
       get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
     )
       return "pending";
-    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
+    const thread = snapshot.threads.find((entry) => entry.id === ref.threadId);
+    if (
+      thread?.pendingRuntimeRequest?.id === requestId ||
+      get(threadEnvironment.queuedRequestsAtom).some(
+        (entry) => entry.environmentId === ref.environmentId && entry.requestId === requestId,
+      )
+    )
+      return "pending";
+    const saved = thread?.modelSelection;
     return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
   });
   const reconcile = () => {

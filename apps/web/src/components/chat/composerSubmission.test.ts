@@ -58,7 +58,6 @@ describe("isComposerSubmissionBlocked", () => {
     noProviderAvailable: true,
     sendDisabledReason: "Messages loading",
     attachmentBlockReason: null,
-    environmentUnavailable: false,
   };
 
   // regression: #9318

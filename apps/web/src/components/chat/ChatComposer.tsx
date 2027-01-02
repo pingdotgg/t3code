@@ -384,6 +384,7 @@ import { PastedSecretChips } from "./PastedSecretChips";
 import { AddSecretDialog } from "./AddSecretDialog";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
+import { useQueuedRequestResponse } from "./QueuedRequestResponse";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useHasSoftwareKeyboard,
@@ -399,6 +400,7 @@ import {
   readEnvironmentScopeDenied,
   readPreparedConnection,
   useEnvironmentScope,
+  useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -939,7 +941,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : false;
   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
-  const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
+  // The queued answer is what will be sent, so the question stays as it was answered.
+  const queuedAnswer = useQueuedRequestResponse(environmentId, pendingUserInputs[0]?.requestId);
+  const activePendingIsResponding =
+    !holdingUserInput && (incomingPendingIsResponding || queuedAnswer !== null);
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
@@ -2563,6 +2568,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activePendingUserInput.requestId,
       activePendingUserInput.questions,
     );
+  const operateScopeDenied = useEnvironmentScopeDenied(
+    environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
@@ -2574,6 +2583,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
         isResponding: activePendingIsResponding,
         isComplete: Boolean(activePendingResolvedAnswers),
+        queued:
+          queuedAnswer !== null && activePendingUserInput !== null
+            ? { response: queuedAnswer, questions: activePendingUserInput.questions }
+            : null,
       }
     : null;
   const citationVoiceDraft = createComposerCitationVoiceDraft({
@@ -2601,7 +2614,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
-    environmentUnavailable: environmentUnavailable !== null,
   });
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
@@ -2617,8 +2629,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
     (speechInput.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
-    environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    !activePendingProgress &&
+    (environmentUnavailable !== null || noProviderAvailable || projectSelectionRequired);
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const micDisabled = dictationDisabled && !speechInput.destinationDisconnected;
@@ -3194,8 +3206,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
+      queuedAnswer !== null ||
       submissionBlocked ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      (activePendingProgress
+        ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+        : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       event?.preventDefault();
       return false;
@@ -5298,7 +5313,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}
-                      disabled={!canOperateThread}
+                      disabled={operateScopeDenied}
                       respondingRequestIds={
                         activePendingIsResponding && activePendingUserInput
                           ? [...respondingRequestIds, activePendingUserInput.requestId]
@@ -5640,7 +5655,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     <ComposerPrimaryActions
                       compact
-                      canOperateThread={canOperateThread}
+                      canOperateThread={
+                        activePendingProgress ? !operateScopeDenied : canOperateThread
+                      }
                       pendingAction={pendingPrimaryAction}
                       isRunning={false}
                       canInterrupt={false}
@@ -5724,7 +5741,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread}
+                    canOperateThread={
+                      activePendingProgress ? !operateScopeDenied : canOperateThread
+                    }
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}

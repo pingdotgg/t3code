@@ -29,10 +29,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { PendingThreadRequestResponse } from "@t3tools/client-runtime/platform";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import {
   type PendingThreadRequests,
+  QUEUED_OFFLINE,
   type ThreadUserInputQuestion,
   appendUnsentAnswers,
   displacedCustomAnswer,
@@ -43,6 +45,7 @@ import {
   seedUserInputDraftAnswers,
   unsentCustomAnswers,
   userInputDraftKey,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { composerQuestions } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -59,7 +62,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
-import { readEnvironmentScope } from "./session";
+import { readEnvironmentScopeDenied } from "./session";
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
 
@@ -73,6 +76,16 @@ function seededDraft(
   question: ThreadUserInputQuestion,
 ): PendingUserInputDraftAnswer | undefined {
   return seedUserInputDraftAnswers([question], drafts ?? {})[question.id];
+}
+
+/** Brings back a queued answer's drafts before it is taken back. */
+export function restoreQueuedAnswerDrafts(
+  response: PendingThreadRequestResponse,
+  questions: ReadonlyArray<ThreadUserInputQuestion>,
+): void {
+  appAtomRegistry.update(userInputDraftsByRequestKeyAtom, (drafts) =>
+    withQueuedAnswerDrafts(drafts, response, questions),
+  );
 }
 
 /** Returns the typed answer text the option replaced, "" when none. */
@@ -243,7 +256,6 @@ export function useThreadRequests(
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
   const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
@@ -252,6 +264,16 @@ export function useThreadRequests(
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const queuedRequests = useAtomValue(threadEnvironment.queuedRequestsAtom);
+  const userInputDraftsByRequestKey = withQueuedAnswerDrafts(
+    useAtomValue(userInputDraftsByRequestKeyAtom),
+    queuedRequests.find(
+      (entry) =>
+        entry.environmentId === thread?.environmentId &&
+        entry.requestId === activePendingUserInput?.requestId,
+    ) ?? null,
+    activePendingUserInput?.questions ?? [],
+  );
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (thread?.environmentId ?? null) : null,
   );
@@ -373,9 +395,12 @@ export function useThreadRequests(
   const onRespondToApproval = async (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
-    feedback?: string,
+    fromComposer?: { readonly feedback?: string },
   ) => {
-    if (!thread || !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
+    if (
+      !thread ||
+      readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
+    ) {
       return;
     }
     if (
@@ -392,7 +417,7 @@ export function useThreadRequests(
         threadId: thread.id,
         requestId,
         decision,
-        ...(feedback === undefined ? {} : { feedback }),
+        ...(fromComposer ? { ...fromComposer, fromComposer: true } : {}),
       },
     });
     setRespondingApprovalId((current) => (current === requestId ? null : current));
@@ -405,7 +430,7 @@ export function useThreadRequests(
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
       !activePendingUserInputAnswers ||
-      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+      readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
@@ -475,7 +500,8 @@ export function useThreadRequests(
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
-    if (result._tag === "Success") {
+    // A queued answer keeps its drafts, for a cancel to come back to.
+    if (result._tag === "Success" && result.value !== QUEUED_OFFLINE) {
       collectAnsweredRequestDrafts(
         thread.environmentId,
         thread.id,
@@ -489,7 +515,7 @@ export function useThreadRequests(
     if (
       !thread ||
       !activePendingUserInput ||
-      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+      readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }

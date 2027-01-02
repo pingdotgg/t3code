@@ -23,7 +23,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { SecretRequestCard } from "./AgentRequestCards.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
-import { Card, PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import {
+  Card,
+  PendingApprovalCard,
+  PendingUserInputCard,
+  useQueuedRequestResponse,
+} from "./RequestCards.tsx";
 
 const NOOP_SELECT = () => {};
 
@@ -53,7 +58,6 @@ function RequestBody({ request }: { readonly request: CaptainRequest }) {
         <PendingApprovalCard
           threadRef={threadRef}
           approval={request.approval}
-          canOperate={canOperate}
           staleNote={staleNote}
         />
       );
@@ -109,6 +113,10 @@ export function CaptainRequests(props: {
   const requests = useAtomValue(captainRequestsAtom(props.threadRef));
   const inFlight = useAtomValue(respondingRequestsAtom);
   const { index, request, folded } = useAtomValue(shownCaptainRequestAtom(props.threadRef));
+  const queued = useQueuedRequestResponse(
+    request?.thread.environmentId ?? props.threadRef.environmentId,
+    request?.kind === "question" ? request.question.requestId : undefined,
+  );
   if (request === undefined) return null;
   const { environmentId, id: threadId } = request.thread;
   const own = isCaptainsOwn(request, props.threadRef);
@@ -167,7 +175,7 @@ export function CaptainRequests(props: {
           <HeaderButton
             icon="xmark"
             label={m(msg("Dismiss without answering"))}
-            disabled={responding}
+            disabled={responding || queued !== null}
             onPress={() => void dismissUserInput({ environmentId, threadId }, request.question)}
           />
         ) : null}
