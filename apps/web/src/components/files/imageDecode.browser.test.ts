@@ -378,3 +378,82 @@ it("keeps exact pixels when decoding opaque 8-bit RGB and grayscale TIFFs", asyn
     expect(pixels, testCase.name).toEqual(testCase.expected);
   }
 });
+
+/** One grey row of distinct codes, with the LZW end code written before its width grows. */
+function lzwRowTiff(width: number) {
+  const pixels = Array.from({ length: width }, (_, x) => (x * 7) % 256);
+  let packed = "";
+  // Codes widen after pixels 254, 766 and 1790; the end code keeps the last pixel's width.
+  [256, ...pixels, 257].forEach((code, index) => {
+    const pixel = Math.min(index, width);
+    const bits = pixel < 255 ? 9 : pixel < 767 ? 10 : 11;
+    packed += code.toString(2).padStart(bits, "0");
+  });
+  const strip = Uint8Array.from(packed.match(/.{1,8}/g)!, (byte) =>
+    Number.parseInt(byte.padEnd(8, "0"), 2),
+  );
+  const bytes = new ArrayBuffer(122 + strip.length);
+  const view = new DataView(bytes);
+  view.setUint16(0, 0x4949);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true);
+  const tags = [
+    [256, width],
+    [257, 1],
+    [258, 8],
+    [259, 5],
+    [262, 1],
+    [273, 122],
+    [277, 1],
+    [278, 1],
+    [279, strip.length],
+  ] as const;
+  view.setUint16(8, tags.length, true);
+  tags.forEach(([tag, value], index) => {
+    const entry = 10 + index * 12;
+    view.setUint16(entry, tag, true);
+    view.setUint16(entry + 2, 3, true);
+    view.setUint32(entry + 4, 1, true);
+    view.setUint16(entry + 8, value, true);
+  });
+  new Uint8Array(bytes).set(strip, 122);
+  return { bytes, pixels };
+}
+
+it.each([254, 766, 1790])(
+  "decodes an LZW TIFF whose %i-pixel strip ends as its codes widen",
+  async (width) => {
+    const { bytes, pixels } = lzwRowTiff(width);
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      const bitmap = await createImageBitmap(
+        await decodeImagePreview(src, false, new AbortController().signal),
+      );
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      expect(Array.from(data.filter((_, index) => index % 4 === 0))).toEqual(pixels);
+      bitmap.close();
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  },
+);
+
+it.each([254, 766, 1790])(
+  "still rejects a %i-pixel LZW TIFF strip cut off before its end code",
+  async (width) => {
+    const { bytes } = lzwRowTiff(width);
+    const view = new DataView(bytes);
+    const stripByteCount = 10 + 8 * 12 + 8;
+    view.setUint16(stripByteCount, view.getUint16(stripByteCount, true) - 2, true);
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await expect(decodeImagePreview(src, false, new AbortController().signal)).rejects.toThrow(
+        "Truncated TIFF strip.",
+      );
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  },
+);
