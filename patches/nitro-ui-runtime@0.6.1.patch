@@ -70,3 +70,60 @@ index 7bf1c879a1b8c2c2f9aa624df4f8b9b4320eb926..6813c26940171acb1d6cdc2598224edc
      margelo::nitro::runtime::AndroidRuntime::registerNatives();
      nitroUIRegisterAppNatives();
    });
+diff --git a/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt b/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt
+index a7b16bd8b6aa9c7217cf0bab3f74abb12a127a80..1e1023f1d86e67c8eae7713a5670bb3dd3f4b8b7 100644
+--- a/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt
++++ b/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt
+@@ -19,6 +19,10 @@ import com.margelo.nitro.renderer.HybridApplication
+ open class NitroActivity : AppCompatActivity() {
+   internal lateinit var session: NitroSession
+   protected open val bundleAsset = "main.js"
++  private companion object {
++    var attached: NitroActivity? = null
++  }
++
+   private val reloadOnStart = LifecycleEventObserver { _, event ->
+     if (event == Lifecycle.Event.ON_START) reload()
+   }
+@@ -46,7 +50,10 @@ open class NitroActivity : AppCompatActivity() {
+     container.id = View.generateViewId()
+     setContentView(container)
+     container.doOnLayout {
++      // Reopening right after Back lays this out before Android destroys the Activity that Back finished.
++      attached?.takeIf { it !== this && it.isFinishing }?.release()
+       AndroidHost.attach(this, ::reload)
++      attached = this
+       val window = session.window
+       if (window == null) start()
+       else {
+@@ -87,10 +94,16 @@ open class NitroActivity : AppCompatActivity() {
+     start()
+   }
+ 
++  private fun release() {
++    session.close()
++    AndroidHost.detach(this, preserve = false)
++  }
++
+   override fun onDestroy() {
+     session.runtime?.setActive(false)
+     super.onDestroy()
+     AndroidHost.detach(this, isChangingConfigurations)
++    if (attached === this) attached = null
+   }
+ 
+   override fun onTrimMemory(level: Int) {
+diff --git a/android/src/main/java/com/margelo/nitroui/runtime/NitroSession.kt b/android/src/main/java/com/margelo/nitroui/runtime/NitroSession.kt
+index 4fd4b524135d2d37a247d21af8262fd6403d8e4e..037a7f68974862481b5b4f72bf97b02db8a82c39 100644
+--- a/android/src/main/java/com/margelo/nitroui/runtime/NitroSession.kt
++++ b/android/src/main/java/com/margelo/nitroui/runtime/NitroSession.kt
+@@ -16,5 +16,8 @@ internal class NitroSession : ViewModel() {
+     window = null
+   }
+ 
+-  override fun onCleared() = close()
++  override fun onCleared() {
++    // An Activity released early is destroyed after the next one has started, so closing again would clear that one.
++    if (runtime != null) close()
++  }
+ }
