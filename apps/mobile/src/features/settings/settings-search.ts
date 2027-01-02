@@ -17,6 +17,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`connect`,
   ],
   SettingsEnvironments: [
+    msg("Pull request routing"),
     msg({ context: "settings search keyword" })`servers`,
     msg({ context: "settings search keyword" })`connections`,
     msg({ context: "settings search keyword" })`pair`,
@@ -188,6 +189,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`last project`,
   ],
   SettingsThreads: [
+    msg("Inactive threads"),
     msg("Auto-settle"),
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`default model`,
@@ -238,6 +240,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`unarchive`,
   ],
   SettingsProviderAccounts: [
+    msg("Usage sources"),
+    msg("Text generators"),
     msg("Show in Usage"),
     msg("Native sessions"),
     msg("Automatic updates"),
@@ -263,6 +267,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`models`,
   ],
   SettingsEnvironmentSourceControl: [
+    msg("Issue trackers"),
     msg("Source control providers"),
     "git",
     "jj jujutsu",
@@ -305,11 +310,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Diff colors"),
   ],
   SettingsLabs: [
+    msg("Thread groups"),
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`background compaction`,
     msg("Delete old tool calls"),
   ],
   SettingsEnvironmentMaintenance: [
+    msg({ context: "settings search keyword" })`keep awake`,
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
     msg({ context: "settings search keyword" })`restart`,

@@ -138,6 +138,7 @@ function settingsSections(input: {
           title: m(msg("Environments")),
           detail: String(input.environmentCount),
           terms: [
+            msg("Pull request routing"),
             msg({ context: "settings search keyword" })`servers`,
             msg({ context: "settings search keyword" })`connections`,
             msg({ context: "settings search keyword" })`pair`,
@@ -343,6 +344,8 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
+            msg("Usage sources"),
+            msg("Text generators"),
             msg("Show in Usage"),
             msg("Native sessions"),
             msg({ context: "settings field, the program a provider runs" })`Command`,
@@ -374,6 +377,7 @@ function settingsSections(input: {
           title: m(msg("Threads")),
           disabled: noServer,
           terms: [
+            msg("Inactive threads"),
             msg("Auto-settle"),
             msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
@@ -459,6 +463,7 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Issue trackers"),
             msg("Source control providers"),
             "git",
             "jj jujutsu",
@@ -538,6 +543,7 @@ function settingsSections(input: {
           icon: "flask",
           title: m(msg("Labs")),
           terms: [
+            msg("Thread groups"),
             msg({ context: "settings search keyword" })`beta`,
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`background compaction`,

@@ -33,6 +33,9 @@ const SECTIONS = [
     rows: [
       { id: "SettingsProviderAccounts", label: "Provider accounts" },
       { id: "SettingsEnvironmentSourceControl", label: "Source control & issues" },
+      { id: "SettingsThreads", label: "Threads" },
+      { id: "SettingsEnvironmentMaintenance", label: "Maintenance" },
+      { id: "SettingsLabs", label: "Labs" },
     ],
   },
 ];
@@ -65,8 +68,20 @@ describe("filterSettingsSections", () => {
     { query: "compact idle threads", expected: [["Server settings", ["Provider accounts"]]] },
     {
       query: "server settings",
-      expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
+      expected: [
+        [
+          "Server settings",
+          ["Provider accounts", "Source control & issues", "Threads", "Maintenance", "Labs"],
+        ],
+      ],
     },
+    { query: "pull request routing", expected: [["Connections", ["Environments"]]] },
+    { query: "usage sources", expected: [["Server settings", ["Provider accounts"]]] },
+    { query: "text generators", expected: [["Server settings", ["Provider accounts"]]] },
+    { query: "issue trackers", expected: [["Server settings", ["Source control & issues"]]] },
+    { query: "inactive threads", expected: [["Server settings", ["Threads"]]] },
+    { query: "keep awake", expected: [["Server settings", ["Maintenance"]]] },
+    { query: "thread groups", expected: [["Server settings", ["Labs"]]] },
     { query: "boring sidebar", expected: [["Preferences", ["General"]]] },
     { query: "fast worktree checkout", expected: [["Code", ["Worktrees"]]] },
   ])("$query", ({ query, expected }) => {
