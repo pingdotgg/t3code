@@ -474,9 +474,14 @@ describe("scoped settings writer", () => {
       expect(shown()).toBeNull();
       await Promise.all([first, second]);
       expect(shown()).toBeNull();
-      // Another client picks the model this one just left.
+      // The first pick is reported, then another client picks a model.
       copy = replies[0]!;
-      expect(shown()).toEqual(model);
+      expect(shown()).toBeNull();
+      const other = { ...model, model: "other" };
+      copy = applyServerSettingsPatch(replies[1]!, {
+        projectSettingsOverrides: { [projectId]: { defaultModelSelection: other } },
+      });
+      expect(shown()).toEqual(other);
     });
 
     it("keeps showing a second save when the first one is reported after it", async () => {
@@ -505,8 +510,8 @@ describe("scoped settings writer", () => {
       await edit({ defaultAutoPull: true });
       copy = { ...replies[0]! };
       expect(shown()).toEqual([false, true]);
-      // Another device turns it off again.
-      copy = { ...replies[1]!, defaultAutoPull: false };
+      // Another device turns it off again, among other changes.
+      copy = { ...replies[1]!, defaultAutoPull: false, keepAwakeWhileAgentsWork: false };
       expect(shown()).toEqual([false, false]);
     });
 
@@ -514,7 +519,7 @@ describe("scoped settings writer", () => {
       vi.useFakeTimers();
       onTestFinished(() => void vi.useRealTimers());
       // Another device undoes the change before it is reported, so the held copy stays the same.
-      const { registry, write } = writer({
+      const { registry, update, write } = writer({
         update: async ({ input }) => applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, input.patch),
       });
       const shown = () =>
@@ -526,6 +531,16 @@ describe("scoped settings writer", () => {
       expect(shown()).toEqual({ defaultAutoPull: true });
       await vi.runAllTimersAsync();
       expect(shown()).toBeUndefined();
+      // The undone change stays undone when this device saves another one.
+      await write([server], (current) =>
+        planScopedSettingsPatch(checkout, current, { removeAgentCreditsOnMerge: true }),
+      );
+      expect(update).toHaveBeenLastCalledWith({
+        environmentId: server.environmentId,
+        input: {
+          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
+        },
+      });
     });
 
     it("shows every queued edit, and drops an earlier edit once its save fails", async () => {

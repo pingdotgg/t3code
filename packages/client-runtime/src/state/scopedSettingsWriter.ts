@@ -347,9 +347,13 @@ export function createScopedSettingsWriter(options: {
     const settled = (pending: PendingScopedWrite) =>
       pending.save === save && pending.environmentId === environmentId;
     if (registry.get(pendingScopedWritesAtom).some(settled)) {
-      const forget = Effect.sync(() =>
-        updatePending((writes) => writes.filter((pending) => !settled(pending))),
-      );
+      const forget = Effect.sync(() => {
+        updatePending((writes) => writes.filter((pending) => !settled(pending)));
+        // The next save starts from what the page shows again, or it would bring this one back.
+        if (result._tag === "Success" && responses.get(environmentId)?.settings === result.value) {
+          responses.delete(environmentId);
+        }
+      });
       Effect.runFork(Effect.delay(forget, REPORT_WAIT));
     }
     return { write, result };
