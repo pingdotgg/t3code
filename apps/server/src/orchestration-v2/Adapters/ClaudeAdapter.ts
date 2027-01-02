@@ -12371,6 +12371,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly nativeItemId: string;
           readonly text: string;
           readonly status: "running" | "completed" | "interrupted" | "cancelled";
+          readonly continued?: boolean;
           readonly startedAt: DateTime.Utc;
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
@@ -12390,26 +12391,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
             ...(input.finalAnswer === undefined ? {} : { finalAnswer: input.finalAnswer }),
           });
-          yield* Effect.all(
-            [
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: artifacts.node,
-              }),
-              emitProviderEvent({
-                type: "message.updated",
-                driver: CLAUDE_PROVIDER,
-                message: artifacts.message,
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
-              }),
-            ],
-            { concurrency: 1 },
-          );
+          if (!input.continued) {
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver: CLAUDE_PROVIDER,
+              node: artifacts.node,
+            });
+          }
+          yield* emitProviderEvent({
+            type: "message.updated",
+            driver: CLAUDE_PROVIDER,
+            message: artifacts.message,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: artifacts.turnItem,
+          });
         });
 
         const assistantDeltas = yield* makeProviderTextDeltaCoalescer({
@@ -12421,12 +12419,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const item = context.assistant.streamItems.get(update.itemId);
               if (item === undefined || update.text.length === 0) return;
+              const continued =
+                !update.completed && context.assistant.emittedNativeItemIds.has(update.itemId);
               context.assistant.emittedNativeItemIds.add(update.itemId);
               yield* publishAssistantArtifacts({
                 context,
                 nativeItemId: update.itemId,
                 text: update.text,
                 status: update.completed ? item.status : "running",
+                continued,
                 startedAt: item.startedAt,
                 createdAt: item.startedAt,
                 completedAt: yield* DateTime.now,

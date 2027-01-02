@@ -7609,21 +7609,38 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           index: 0,
           content_block: { type: "text", text: "" },
         }),
-        F.streamDelta({
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: "First paragraph.\n\n" },
-        }),
-        F.streamDelta({
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: "Second paragraph." },
-        }),
+      ]);
+      let reply = "";
+      for (const text of ["First paragraph.\n\n", "Second paragraph."]) {
+        reply += text;
+        yield* h.claude.emitAndWait(
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text },
+          }),
+        );
+        yield* TestClock.adjust("50 millis");
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.streaming &&
+            e.turnItem.text === reply,
+        );
+      }
+      yield* h.claude.emitAll([
         F.streamDelta({ type: "content_block_stop", index: 0 }),
-        F.assistantText("First paragraph.\n\nSecond paragraph.", { messageId: "text-message" }),
+        F.assistantText(reply, { messageId: "text-message" }),
         F.result({ result: "" }),
       ]);
       yield* h.awaitTerminal(1);
+      assert.deepEqual(
+        h.harness
+          .eventsOf("node.updated")
+          .flatMap((e) => (e.node.kind === "assistant_message" ? [e.node.status] : [])),
+        ["running", "completed"],
+      );
       const replies = h.harness
         .eventsOf("turn_item.updated")
         .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem] : []));
