@@ -7,6 +7,7 @@ import {
   keepsSavedValue,
   newVariableDraft,
   PROJECT_AGENTS_NOTE,
+  serverDraftChanged,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
   STARTUP_HINT,
@@ -37,6 +38,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Keyboard, View } from "react-native";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -71,7 +73,8 @@ export function McpServerSheet(props: {
   const { mode, environmentIds } = props.form;
   const environments = useAllToolsEnvironments();
   const [choice, setChoice] = useState<ToolFormChoice>(() => environmentFormChoice(environmentIds));
-  const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
+  const [opened] = useState(() => toolFormDraft(mode, environments, environmentIds));
+  const [draft, setDraft] = useState(opened);
   const saving = choice.saving.size > 0;
   const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
   const { listed, chosen, waiting, canSetStartup, fixed } = targets;
@@ -105,6 +108,7 @@ export function McpServerSheet(props: {
 
   // The sheet leaves first: what follows may present another, which iOS drops until this is gone.
   const [finished, finish] = useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [discarded, setDiscarded] = useState(false);
   const closed = () => {
     props.onClose();
     if (finished !== null && mode.kind !== "edit") {
@@ -167,8 +171,21 @@ export function McpServerSheet(props: {
             : gt`Add ${{ server: mode.name }} to T3 Code`
       }
       fullHeight
-      open={finished === null}
+      open={finished === null && !discarded}
       dismissDisabled={saving && finished === null}
+      onCloseRequest={
+        serverDraftChanged(opened, draft) && !targets.complete
+          ? () =>
+              Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
+                { text: gt`Keep editing`, style: "cancel" },
+                {
+                  text: gt`Discard changes`,
+                  style: "destructive",
+                  onPress: () => setDiscarded(true),
+                },
+              ])
+          : undefined
+      }
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
         disabled: removed || (chosen.length === 0 && waiting.length > 0),

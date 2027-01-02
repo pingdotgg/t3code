@@ -15,10 +15,10 @@ import {
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { sheetForm } from "./sheetForm.ts";
 import { readToolsEnvironments, toolCommands } from "./tools.ts";
 
 interface McpServerEditorTarget {
@@ -30,64 +30,47 @@ interface McpServerEditorTarget {
 }
 
 interface McpServerEditor extends McpServerEditorTarget {
-  /** Tells a save that finishes late from the form opened after it. */
-  readonly id: number;
+  /** The draft the form opened with, to tell whether closing it would lose anything. */
+  readonly opened: McpServerDraft;
   readonly draft: McpServerDraft;
   readonly attempted: boolean;
   readonly choice: ToolFormChoice;
+  /** Saved everywhere it was meant to go, so its sheet closes without asking. */
+  readonly finished: boolean;
 }
 
 /** The open form's draft, which the form and the variable page pushed over it both edit. */
-export const mcpServerEditorAtom = Atom.make<McpServerEditor | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:mcp-server-editor"),
-);
-
-let editors = 0;
+export const mcpServerEditor = sheetForm<McpServerEditor>("nitro:mcp-server-editor");
 
 /** Starts a draft; the caller then opens the McpServer route. */
 export function startMcpServerEditor(target: McpServerEditorTarget): void {
-  appAtomRegistry.set(mcpServerEditorAtom, {
+  const draft = toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds);
+  mcpServerEditor.start({
     ...target,
-    id: ++editors,
-    draft: toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds),
+    opened: draft,
+    draft,
     attempted: false,
     choice: environmentFormChoice(target.environmentIds),
+    finished: false,
   });
 }
 
-const read = (id: number) => {
-  const editor = appAtomRegistry.get(mcpServerEditorAtom);
-  return editor?.id === id ? editor : null;
-};
-
-export function patchMcpServerEditor(
+export const patchMcpServerEditor = (
   id: number,
-  patch: Partial<Pick<McpServerEditor, "attempted" | "choice">>,
-): void {
-  const editor = read(id);
-  if (editor !== null) appAtomRegistry.set(mcpServerEditorAtom, { ...editor, ...patch });
-}
+  patch: Partial<Pick<McpServerEditor, "attempted" | "choice" | "finished">>,
+): void => mcpServerEditor.update(id, (editor) => ({ ...editor, ...patch }));
 
-export function updateMcpServerDraft(
+export const updateMcpServerDraft = (
   id: number,
   update: (draft: McpServerDraft) => Partial<McpServerDraft>,
-): void {
-  const editor = read(id);
-  if (editor === null) return;
-  appAtomRegistry.set(mcpServerEditorAtom, {
+): void =>
+  mcpServerEditor.update(id, (editor) => ({
     ...editor,
     draft: { ...editor.draft, ...update(editor.draft) },
-  });
-}
-
-/** Drops the draft, and any secret typed into it, once its form has closed. */
-export function closeMcpServerEditor(id: number): void {
-  if (read(id) !== null) appAtomRegistry.set(mcpServerEditorAtom, null);
-}
+  }));
 
 export function dropBlankVariable(id: number, variableId: number): void {
-  const editor = read(id);
+  const editor = mcpServerEditor.read(id);
   const variable = editor?.draft.variables.find((entry) => entry.id === variableId);
   if (variable === undefined || !isBlankVariable(variable)) return;
   updateMcpServerDraft(id, (draft) => ({

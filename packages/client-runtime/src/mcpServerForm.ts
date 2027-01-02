@@ -348,6 +348,21 @@ function argumentsOf({ args, savedArgs }: McpServerDraft): ReadonlyArray<string>
     : values.filter((value) => value.trim().length > 0);
 }
 
+/** What a form would lose by closing. Blank rows, and a choice of command or URL, aren't input. */
+const enteredIn = (draft: McpServerDraft) =>
+  JSON.stringify({
+    ...draft,
+    kind: undefined,
+    args: argumentsOf(draft),
+    variables: draft.variables
+      .filter((variable) => !isBlankVariable(variable))
+      .map((variable) => ({ ...variable, id: undefined })),
+  });
+
+/** Whether a form holds something it didn't open with. */
+export const serverDraftChanged = (opened: McpServerDraft, draft: McpServerDraft) =>
+  enteredIn(opened) !== enteredIn(draft);
+
 /** The config to save. `previous` is the server being edited or imported: its switch carries over. */
 export function draftConfig(
   draft: McpServerDraft,

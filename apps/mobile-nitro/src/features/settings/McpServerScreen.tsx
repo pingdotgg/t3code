@@ -6,6 +6,7 @@ import {
   keepsSavedValue,
   newVariableDraft,
   PROJECT_AGENTS_NOTE,
+  serverDraftChanged,
   STARTUP_HINT,
   STARTUP_LABEL,
   transportHasStoredSecrets,
@@ -26,7 +27,7 @@ import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -43,10 +44,9 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import {
-  closeMcpServerEditor,
   dropBlankVariable,
   editorTargets,
-  mcpServerEditorAtom,
+  mcpServerEditor,
   patchMcpServerEditor,
   saveMcpServerEditor,
   updateMcpServerDraft,
@@ -54,10 +54,10 @@ import {
 import { ArgumentsSection } from "./ArgumentsSection.tsx";
 import { useAllToolsEnvironments } from "./tools.ts";
 
-type Editor = NonNullable<ReturnType<typeof useMcpServerEditor>>;
+type EditorProps = NonNullable<ReturnType<typeof useMcpServerEditor>>;
 type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
-const useMcpServerEditor = () => useAtomValue(mcpServerEditorAtom);
+const useMcpServerEditor = () => useAtomValue(mcpServerEditor.atom);
 
 // Lets this sheet slide away before a server's page is pushed under it. A sign-in sheet waits for
 // the end of that by itself.
@@ -66,14 +66,14 @@ const SHEET_CLOSE_MS = 600;
 /** apps/mobile's McpServerSheet: adds, edits or imports an MCP server on the chosen environments. */
 export function McpServerScreen() {
   const editor = useMcpServerEditor();
-  return editor === null ? <SettingsPage>{null}</SettingsPage> : <McpServerForm editor={editor} />;
+  return editor === null ? <SettingsPage>{null}</SettingsPage> : <McpServerForm {...editor} />;
 }
 
-function McpServerForm({ editor }: { readonly editor: Editor }) {
+function McpServerForm({ id, form: editor }: EditorProps) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { id, mode, draft, choice } = editor;
+  const { mode, draft, choice, finished } = editor;
   const saving = choice.saving.size > 0;
   const targets = editorTargets(editor, useAllToolsEnvironments());
   const { listed, chosen, waiting, canSetStartup, fixed } = targets;
@@ -86,19 +86,45 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const [removed, setRemoved] = useState(false);
   if (!removed && targets.removed) setRemoved(true);
   const problem = editor.attempted ? targets.problem : undefined;
-  useEffect(() => () => closeMcpServerEditor(id), [id]);
+  const asking = useRef(false);
+  const leave = useEffectEvent(() => {
+    if (finished || targets.complete || !serverDraftChanged(editor.opened, draft)) return;
+    asking.current = true;
+    void mcpServerEditor.leave(id, true, () => {
+      // A save that was running can have finished while it asked.
+      if (mcpServerEditor.read(id)?.finished) mcpServerEditor.drop(id);
+      else navigation.navigate("McpServer");
+    });
+  });
+  useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
+  // Otherwise the draft, and any secret typed into it, goes once the form has closed.
+  useEffect(
+    () => () => {
+      if (!asking.current) mcpServerEditor.drop(id);
+    },
+    [id],
+  );
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
   const updateOauth = (patch: Partial<McpServerDraft["oauth"]>) =>
     updateMcpServerDraft(id, ({ oauth }) => ({ oauth: { ...oauth, ...patch } }));
 
   const finish = (reached: ReadonlySet<EnvironmentId>) => {
-    const open = navigation.isFocused();
-    if (open) navigation.goBack();
+    const open = mcpServerEditor.read(id) !== null;
+    patchMcpServerEditor(id, { finished: true });
     if (mode.kind !== "edit") {
       setTimeout(() => editor.onAdded(draft.name.trim(), [...reached]), open ? SHEET_CLOSE_MS : 0);
     }
   };
+  // Also closes a form that Keep editing opened again, and one left under a variable's page.
+  useEffect(() => {
+    if (!finished) return;
+    const close = () => {
+      if (navigation.isFocused()) navigation.goBack();
+    };
+    close();
+    return navigation.addListener("focus", close);
+  }, [finished, navigation]);
   const finishLanded = useEffectEvent(() => {
     // With a variable's page over the form, the user closes it from there with the check mark.
     if (navigation.isFocused()) finish(targets.reached);
@@ -111,7 +137,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
 
   const submit = async () => {
     dismissKeyboard();
-    if (saving || removed) return;
+    if (saving || removed || finished) return;
     if (targets.complete) {
       finish(targets.reached);
       return;
@@ -413,7 +439,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
 export function McpServerVariableScreen() {
   const { variableId } = useRoute().params as SettingsRoutes["McpServerVariable"];
   const editor = useMcpServerEditor();
-  const current = editor?.draft.variables.find((entry) => entry.id === variableId);
+  const current = editor?.form.draft.variables.find((entry) => entry.id === variableId);
   // Keeps the page drawn while it slides away after Remove.
   const [last, setLast] = useState(current);
   if (current !== undefined && current !== last) setLast(current);
@@ -421,14 +447,14 @@ export function McpServerVariableScreen() {
   return editor === null || variable === undefined ? (
     <SettingsPage>{null}</SettingsPage>
   ) : (
-    <VariableForm editor={editor} variable={variable} />
+    <VariableForm {...editor} variable={variable} />
   );
 }
 
-function VariableForm(props: { readonly editor: Editor; readonly variable: McpVariableDraft }) {
+function VariableForm(props: EditorProps & { readonly variable: McpVariableDraft }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { editor, variable } = props;
+  const { id: editorId, form: editor, variable } = props;
   const targets = editorTargets(editor, useAllToolsEnvironments());
   // The form's details can become fixed while this page is open.
   const { fixed } = targets;
@@ -443,7 +469,6 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
   const http = editor.draft.kind === "http";
   const saved = keepsSavedValue(variable);
   const problem = editor.attempted ? targets.problem : undefined;
-  const editorId = editor.id;
   const variableId = variable.id;
   useEffect(() => () => dropBlankVariable(editorId, variableId), [editorId, variableId]);
   const change = (patch: Partial<McpVariableDraft>) =>

@@ -12,6 +12,7 @@ import {
   draftProblem,
   initialDraft,
   saveServerDraft,
+  serverDraftChanged,
 } from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
@@ -42,6 +43,28 @@ describe("MCP server form", () => {
         },
       ],
     });
+  });
+
+  it("counts what was typed as a change, and not a blank row", () => {
+    const opened = draftOf("tracker", saved.transport);
+    const blank = { id: 999, name: "", value: "", sensitive: true };
+    expect(
+      serverDraftChanged(opened, {
+        ...opened,
+        args: [...opened.args, newArgumentRow()],
+        variables: [...opened.variables, blank],
+      }),
+    ).toBe(false);
+    const changed = [
+      { url: "https://other.example/mcp" },
+      { eager: !opened.eager },
+      { variables: opened.variables.map((variable) => ({ ...variable, value: "new secret" })) },
+      // Not enough to save yet, and still something to lose.
+      { oauth: { ...opened.oauth, clientId: "", issuer: "https://login.example" } },
+    ];
+    for (const patch of changed) {
+      expect(serverDraftChanged(opened, { ...opened, ...patch })).toBe(true);
+    }
   });
 
   it("keeps arguments exactly unless they're edited", () => {
