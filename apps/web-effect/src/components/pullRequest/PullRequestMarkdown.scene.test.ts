@@ -76,3 +76,13 @@ it("a body that is one HTML media table keeps its footnotes, as apps/web (#62315
     ["markdown"],
   );
 });
+
+it("lifts an Enterprise Server upload only in a pull request on that host, as apps/web (#35443)", () => {
+  const upload = "https://ghe.example.com/user-attachments/assets/abc-123";
+  const body = ["Screenshot:", "", upload].join("\n");
+  const kinds = (host?: string) =>
+    pullRequestBodySegments(body, host).map((segment) => segment.kind);
+  assert.deepStrictEqual(kinds(), ["markdown"]);
+  // The same body on its own host, read after the cache holds the hostless split.
+  assert.deepStrictEqual(kinds("ghe.example.com"), ["markdown", "attachment"]);
+});

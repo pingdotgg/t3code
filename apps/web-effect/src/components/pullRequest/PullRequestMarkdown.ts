@@ -9,7 +9,10 @@ import {
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestMediaHost,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import * as Effect from "effect/Effect";
@@ -68,10 +71,14 @@ const SEGMENT_CACHE_MAX = 64;
 const segmentCache = new Map<string, ReadonlyArray<PullRequestBodySegment>>();
 
 /** client-runtime's split, kept per body, since the panel redraws far more often than it reads. */
-export const pullRequestBodySegments = (body: string): ReadonlyArray<PullRequestBodySegment> => {
-  const cached = segmentCache.get(body);
+export const pullRequestBodySegments = (
+  body: string,
+  mediaHost?: string,
+): ReadonlyArray<PullRequestBodySegment> => {
+  const cacheKey = mediaHost === undefined ? body : `${mediaHost}\n${body}`;
+  const cached = segmentCache.get(cacheKey);
   if (cached !== undefined) return cached;
-  const split = splitPullRequestBody(body, findReferenceDefinitions);
+  const split = splitPullRequestBody(body, findReferenceDefinitions, undefined, mediaHost);
   const segments: ReadonlyArray<PullRequestBodySegment> =
     (split.length > 1 || split[0]?.kind === "table") && FOOTNOTE_DEFINITION_PATTERN.test(body)
       ? [{ id: "markdown:0", kind: "markdown", text: body.trim(), sourceOffset: 0 }]
@@ -80,7 +87,7 @@ export const pullRequestBodySegments = (body: string): ReadonlyArray<PullRequest
     const oldest = segmentCache.keys().next();
     if (oldest.done !== true) segmentCache.delete(oldest.value);
   }
-  segmentCache.set(body, segments);
+  segmentCache.set(cacheKey, segments);
   return segments;
 };
 
@@ -99,6 +106,8 @@ export class ResolvePullRequestMedia extends Query.Service<ResolvePullRequestMed
       cwd: Schema.String,
       fetchUrl: Schema.String,
       repository: Schema.NullOr(Schema.String),
+      /** A self-hosted forge's host, which its media URLs alone cannot be matched to. */
+      host: Schema.NullOr(Schema.String),
       probe: Schema.Boolean,
     },
     success: Schema.Struct({ src: Schema.String, kind: Schema.NullOr(MediaKind) }),
@@ -123,7 +132,7 @@ export class ResolvePullRequestMedia extends Query.Service<ResolvePullRequestMed
           }),
           Effect.orElseSucceed(() => null),
         );
-      return ({ environmentId, cwd, fetchUrl, repository, probe }) =>
+      return ({ environmentId, cwd, fetchUrl, repository, host, probe }) =>
         route
           .effect(
             environmentId,
@@ -133,6 +142,7 @@ export class ResolvePullRequestMedia extends Query.Service<ResolvePullRequestMed
                 cwd,
                 url: fetchUrl,
                 ...(repository === null ? {} : { repository }),
+                ...(host === null ? {} : { host }),
               }),
             ),
           )
@@ -174,8 +184,14 @@ const playerProps = (src: string | null, url: string, label: string) => ({
 });
 
 /** apps/web PullRequestAttachmentLink: media that cannot show here, as a link to its host. */
-const AttachmentLink = <Msg>(h: Html.H<Msg>, m: M, url: string, label: string | null) => {
-  const host = sourceControlClients.mediaUrl(url)?.definition.label ?? safeHostname(url);
+const AttachmentLink = <Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  url: string,
+  label: string | null,
+  mediaHost: string | undefined,
+) => {
+  const host = sourceControlClients.mediaUrl(url, mediaHost)?.definition.label ?? safeHostname(url);
   return h.a
     .attr("href", url)
     .attr("rel", "noreferrer noopener")
@@ -233,6 +249,7 @@ const PullRequestHostMediaProps = Schema.Struct({
   url: Schema.String,
   fetchUrl: Schema.String,
   repository: Schema.NullOr(Schema.String),
+  mediaHost: Schema.NullOr(Schema.String),
   label: Schema.NullOr(Schema.String),
   /** An opaque upload, which shows as an image or a video once its bytes say which. */
   probe: Schema.Boolean,
@@ -247,6 +264,7 @@ const hostMediaArgs = (props: typeof PullRequestHostMediaProps.Type) => ({
   cwd: props.cwd,
   fetchUrl: props.fetchUrl,
   repository: props.repository,
+  host: props.mediaHost,
   probe: props.probe,
 });
 
@@ -274,7 +292,7 @@ export const PullRequestHostMediaNoDeps = Html.component({
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
     const resolved = Option.getOrNull(AsyncResult.value(h.queries.media));
-    const fallback = AttachmentLink(h, m, props.url, props.label);
+    const fallback = AttachmentLink(h, m, props.url, props.label, props.mediaHost ?? undefined);
     const label = props.label ?? m(msg("Pull request video"));
     const player = (src: string | null) =>
       MediaVideoPlayer(h, {
@@ -313,6 +331,8 @@ interface SegmentContext {
   readonly key: string;
   readonly theme: "dark" | "light";
   readonly changeRequest: ChangeRequest;
+  /** The change request's host, which names a self-hosted forge's media hosts. */
+  readonly mediaHost: string | undefined;
   /** Where host media is minted; without it, credentialed media shows as links. */
   readonly host: {
     readonly environmentId: EnvironmentId;
@@ -369,10 +389,10 @@ function SegmentView<Msg>(
       context.changeRequest,
     );
   }
-  const hostMedia = sourceControlClients.mediaUrl(segment.url);
+  const hostMedia = sourceControlClients.mediaUrl(segment.url, context.mediaHost);
   if (hostMedia !== null) {
     return context.host === null
-      ? AttachmentLink(h, context.m, segment.url, label).key(key)
+      ? AttachmentLink(h, context.m, segment.url, label, context.mediaHost).key(key)
       : PullRequestHostMedia(h, {
           key: `${key}:${segment.url}`,
           props: {
@@ -381,6 +401,7 @@ function SegmentView<Msg>(
             url: segment.url,
             fetchUrl: hostMedia.fetchUrl,
             repository: context.host.repository,
+            mediaHost: context.mediaHost ?? null,
             label,
             probe: segment.media === "unknown",
             theme: context.theme,
@@ -388,7 +409,8 @@ function SegmentView<Msg>(
           },
         });
   }
-  if (segment.media === "unknown") return AttachmentLink(h, context.m, segment.url, label).key(key);
+  if (segment.media === "unknown")
+    return AttachmentLink(h, context.m, segment.url, label, context.mediaHost).key(key);
   return MediaVideoPlayer(h, {
     key: `${key}:${segment.url}`,
     props: playerProps(segment.url, segment.url, label ?? context.m(msg("Pull request video"))),
@@ -415,7 +437,8 @@ export function PullRequestMarkdown<Msg>(
 ) {
   const { detail } = input;
   const changeRequest = { provider: detail.provider, url: detail.url };
-  const segments = pullRequestBodySegments(input.markdown);
+  const mediaHost = changeRequestMediaHost(changeRequest);
+  const segments = pullRequestBodySegments(input.markdown, mediaHost);
   const only = segments[0];
   // A body with nothing lifted draws as one document, as before.
   if (segments.length === 1 && only?.kind === "markdown" && only.text === input.markdown.trim()) {
@@ -425,6 +448,7 @@ export function PullRequestMarkdown<Msg>(
     key: input.key,
     theme: input.theme,
     changeRequest,
+    mediaHost,
     host:
       input.environmentId !== undefined && detail.workspaceRoot !== undefined
         ? {
