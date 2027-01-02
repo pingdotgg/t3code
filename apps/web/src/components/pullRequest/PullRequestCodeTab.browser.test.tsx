@@ -440,7 +440,7 @@ it("scrolls to a file asked for as the tab opens", async () => {
 });
 
 // regression: #42199 an agent's push re-keyed every file and dropped the comment being typed
-it("keeps an inline draft across whitespace toggles and background refreshes", async () => {
+it("keeps an inline draft across whitespace toggles, background refreshes and a remount", async () => {
   const { environmentId } = setup({ paged: false });
   mocks.withTestFile = true;
   __setClientSettingsForTests({
@@ -496,6 +496,21 @@ it("keeps an inline draft across whitespace toggles and background refreshes", a
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
+
+  // Another panel tab or thread unmounts the Code tab.
+  await screen.unmount();
+  const reopenedContainer = document.createElement("div");
+  reopenedContainer.className = container.className;
+  await using reopened = await render(reviewTab(1), { container: reopenedContainer });
+  const restored = reopened.getByRole("textbox", { name: "Comment on lines early-0.ts:1" });
+  await expect.element(restored).toHaveValue("Unsent review note");
+  await reopened.getByRole("button", { name: "Cancel" }).click();
+  await reopened.unmount();
+  const cancelledContainer = document.createElement("div");
+  cancelledContainer.className = container.className;
+  await using cancelled = await render(reviewTab(1), { container: cancelledContainer });
+  await expect.element(cancelled.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+  expect(cancelledContainer.querySelector("textarea")).toBeNull();
 });
 
 // An agent's push re-keys every file, which remounts the conversations drawn on their lines.

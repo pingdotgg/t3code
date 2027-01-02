@@ -70,6 +70,7 @@ export function PullRequestGuideTab({
           canComment,
           rangeComments,
           completionScope,
+          draftScope: { environmentId, key: reviewKey },
           pending,
           onComment: ({ path, oldPath, position, startPosition, body }) =>
             addComment(reviewKey, {

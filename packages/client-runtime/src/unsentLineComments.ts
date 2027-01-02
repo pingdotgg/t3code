@@ -1,7 +1,13 @@
 export interface UnsentLineCommentStore<Draft> {
-  readonly get: (scope: string) => Draft | undefined;
-  readonly set: (scope: string, draft: Draft) => void;
-  readonly delete: (scope: string) => void;
+  readonly get: (environmentId: string, scope: string) => Draft | undefined;
+  readonly set: (environmentId: string, scope: string, draft: Draft) => void;
+  readonly delete: (environmentId: string, scope: string) => void;
+}
+
+const environmentClears: Array<(environmentId: string) => void> = [];
+
+function environmentPrefix(environmentId: string) {
+  return `${JSON.stringify(environmentId)}:`;
 }
 
 /**
@@ -11,19 +17,31 @@ export interface UnsentLineCommentStore<Draft> {
  */
 export function createUnsentLineCommentStore<Draft>(limit = 50): UnsentLineCommentStore<Draft> {
   const drafts = new Map<string, Draft>();
+  environmentClears.push((environmentId) => {
+    const prefix = environmentPrefix(environmentId);
+    for (const key of drafts.keys()) {
+      if (key.startsWith(prefix)) drafts.delete(key);
+    }
+  });
   return {
-    get: (scope) => drafts.get(scope),
-    set: (scope, draft) => {
-      drafts.delete(scope);
-      drafts.set(scope, draft);
+    get: (environmentId, scope) => drafts.get(environmentPrefix(environmentId) + scope),
+    set: (environmentId, scope, draft) => {
+      const key = environmentPrefix(environmentId) + scope;
+      drafts.delete(key);
+      drafts.set(key, draft);
       if (drafts.size <= limit) return;
       for (const oldest of drafts.keys()) {
         drafts.delete(oldest);
         break;
       }
     },
-    delete: (scope) => {
-      drafts.delete(scope);
+    delete: (environmentId, scope) => {
+      drafts.delete(environmentPrefix(environmentId) + scope);
     },
   };
+}
+
+/** Removing an environment drops the comments typed on it, in every store. */
+export function clearUnsentLineCommentsEnvironment(environmentId: string) {
+  for (const clear of environmentClears) clear(environmentId);
 }

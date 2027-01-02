@@ -1219,11 +1219,12 @@ function FileCommentDraft({
   entry,
   ...props
 }: Omit<ComponentProps<typeof DiffCommentAnnotation>, "kind" | "text" | "onTextChange"> & {
+  environmentId: EnvironmentId;
   unsentKey: string;
   entry: FileCommentAnnotationEntry;
 }) {
   const [text, setText] = useState(() => {
-    const unsent = unsentFileComments.get(unsentKey);
+    const unsent = unsentFileComments.get(props.environmentId, unsentKey);
     return unsent?.id === entry.id ? unsent.text : "";
   });
   return (
@@ -1233,8 +1234,8 @@ function FileCommentDraft({
       text={text}
       onTextChange={(next) => {
         setText(next);
-        if (next === "") unsentFileComments.delete(unsentKey);
-        else unsentFileComments.set(unsentKey, { ...entry, text: next });
+        if (next === "") unsentFileComments.delete(props.environmentId, unsentKey);
+        else unsentFileComments.set(props.environmentId, unsentKey, { ...entry, text: next });
       }}
     />
   );
@@ -1284,16 +1285,18 @@ function EditableFileSurface({
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
-  const unsentKey = JSON.stringify([environmentId, composerDraftTarget, cwd, relativePath]);
+  const unsentKey = JSON.stringify([composerDraftTarget, cwd, relativePath]);
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
     restoreUnsentFileComment(
       restoreFileCommentAnnotations(reviewComments, relativePath, contents),
-      unsentFileComments.get(unsentKey),
+      unsentFileComments.get(environmentId, unsentKey),
       contents,
     ),
   );
   const forgetUnsentComment = (entryId: string) => {
-    if (unsentFileComments.get(unsentKey)?.id === entryId) unsentFileComments.delete(unsentKey);
+    if (unsentFileComments.get(environmentId, unsentKey)?.id === entryId) {
+      unsentFileComments.delete(environmentId, unsentKey);
+    }
   };
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
@@ -1389,11 +1392,11 @@ function EditableFileSurface({
         ? lineAnnotations
         : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
     setLineAnnotations(remapped);
-    const unsent = unsentFileComments.get(unsentKey);
+    const unsent = unsentFileComments.get(environmentId, unsentKey);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
         if (entry.id === unsent?.id) {
-          unsentFileComments.set(unsentKey, { ...entry, text: unsent.text });
+          unsentFileComments.set(environmentId, unsentKey, { ...entry, text: unsent.text });
         }
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(

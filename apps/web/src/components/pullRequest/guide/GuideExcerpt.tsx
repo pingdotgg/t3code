@@ -5,6 +5,8 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
+import { createUnsentLineCommentStore } from "@t3tools/client-runtime/unsent-line-comments";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
@@ -13,6 +15,7 @@ import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import {
+  buildFileDiffContentVersion,
   getRenderablePatch,
   useDiffThemeName,
   resolveFileDiffPreviousPath,
@@ -54,6 +57,8 @@ export interface ExcerptCommenting {
   /** The host anchors a comment to a range of lines rather than to its last one. */
   readonly rangeComments: boolean;
   readonly completionScope: PullRequestCompletionScope | null;
+  /** Names the pull request, so a comment being typed is found again when the guide reopens. */
+  readonly draftScope: { readonly environmentId: EnvironmentId; readonly key: string };
   readonly pending: ReadonlyArray<PendingReviewComment>;
   readonly onComment: (comment: {
     readonly path: string;
@@ -76,6 +81,34 @@ export interface CommentDraft {
   readonly range: SelectedLineRange;
   readonly position: PullRequestReviewPosition;
   readonly startPosition?: PullRequestReviewPosition;
+}
+
+/** The comment being typed on an excerpt or an expanded file, with its text. */
+const unsentGuideComments = createUnsentLineCommentStore<{
+  readonly draft: CommentDraft;
+  readonly fileVersion: number;
+  readonly text: string;
+}>();
+
+/**
+ * The open comment of one guide view. One typed before the view closed comes back with it, unless
+ * its file changed since: its lines may hold other code now.
+ */
+export function useGuideCommentDraft(
+  commenting: ExcerptCommenting | null,
+  view: string,
+  file: FileDiffMetadata | null,
+) {
+  const [draft, setDraft] = useState<CommentDraft | null>(null);
+  const unsentKey = commenting === null ? null : `${commenting.draftScope.key}:${view}`;
+  const unsent =
+    draft === null && commenting !== null && unsentKey !== null && file !== null
+      ? unsentGuideComments.get(commenting.draftScope.environmentId, unsentKey)
+      : undefined;
+  if (unsent && file !== null && unsent.fileVersion === buildFileDiffContentVersion(file)) {
+    setDraft(unsent.draft);
+  }
+  return { draft, setDraft, unsentKey };
 }
 
 type ExcerptSlice = NonNullable<ReturnType<typeof excerptSlice>>;
@@ -118,7 +151,11 @@ export function GuideExcerpt({
 }) {
   const m = useMessages();
   // Keep selections outside ExcerptDiff to survive head reloads.
-  const [draft, setDraft] = useState<CommentDraft | null>(null);
+  const { draft, setDraft, unsentKey } = useGuideCommentDraft(
+    commenting,
+    `excerpt:${excerpt.path}:${excerpt.side}:${excerpt.start}-${excerpt.end}`,
+    file,
+  );
   const slice = excerptSlice(file, excerpt, m);
 
   return (
@@ -135,6 +172,7 @@ export function GuideExcerpt({
           slice={slice}
           draft={draft}
           setDraft={setDraft}
+          unsentKey={unsentKey}
           loadDiffFiles={loadDiffFiles}
           notes={notes}
           commenting={commenting}
@@ -171,6 +209,7 @@ function ExcerptDiff({
   slice,
   draft,
   setDraft,
+  unsentKey,
   loadDiffFiles,
   notes,
   commenting,
@@ -181,6 +220,7 @@ function ExcerptDiff({
   slice: ExcerptSlice;
   draft: CommentDraft | null;
   setDraft: (draft: CommentDraft | null) => void;
+  unsentKey: string | null;
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
@@ -288,11 +328,15 @@ function ExcerptDiff({
                 onRemove={() => commenting?.onRemove(comment.id)}
               />
             ))}
-            {annotation.metadata.draft && draft !== null && commenting !== null ? (
+            {annotation.metadata.draft &&
+            draft !== null &&
+            commenting !== null &&
+            unsentKey !== null ? (
               <GuideCommentDraft
                 path={excerpt.path}
                 file={file}
                 draft={draft}
+                unsentKey={unsentKey}
                 commenting={commenting}
                 onClose={() => setDraft(null)}
               />
@@ -352,16 +396,32 @@ export function GuideCommentDraft({
   path,
   file,
   draft,
+  unsentKey,
   commenting,
-  onClose,
+  onClose: closeDraft,
 }: {
   path: string;
   file: FileDiffMetadata;
   draft: CommentDraft;
+  unsentKey: string;
   commenting: ExcerptCommenting;
   onClose: () => void;
 }) {
   const gt = useGT();
+  const { environmentId } = commenting.draftScope;
+  const [text, setText] = useState(() => {
+    const unsent = unsentGuideComments.get(environmentId, unsentKey);
+    return unsent?.draft === draft ? unsent.text : "";
+  });
+  const forget = () => {
+    if (unsentGuideComments.get(environmentId, unsentKey)?.draft === draft) {
+      unsentGuideComments.delete(environmentId, unsentKey);
+    }
+  };
+  const onClose = () => {
+    forget();
+    closeDraft();
+  };
   const onAskAgent = commenting.onAskAgent;
   const askAgent = (request: string) => {
     if (onAskAgent === null) return;
@@ -382,7 +442,18 @@ export function GuideCommentDraft({
     <DiffCommentAnnotation
       kind="draft"
       rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
-      text=""
+      text={text}
+      onTextChange={(next) => {
+        setText(next);
+        if (next === "") forget();
+        else {
+          unsentGuideComments.set(environmentId, unsentKey, {
+            draft,
+            fileVersion: buildFileDiffContentVersion(file),
+            text: next,
+          });
+        }
+      }}
       completionScope={commenting.canComment ? commenting.completionScope : null}
       placeholder={
         commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`

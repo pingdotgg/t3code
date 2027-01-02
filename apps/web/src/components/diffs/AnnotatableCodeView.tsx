@@ -80,7 +80,7 @@ function DiffCommentDraftComposer({
 }: DiffCommentDraftComposerProps) {
   const gt = useGT();
   const [text, setText] = useState(() => {
-    const unsent = unsentDiffComments.get(unsentKey);
+    const unsent = unsentDiffComments.get(environmentId ?? "", unsentKey);
     return unsent?.comment.id === entryId ? unsent.text : "";
   });
   const handleTextChange = (nextText: string) => {
@@ -224,7 +224,8 @@ export function AnnotatableCodeView({
     fileVersion: number;
     comment: ReviewCommentContext;
   } | null>(null);
-  const unsentKey = JSON.stringify([environmentId, composerDraftTarget, sectionId]);
+  const unsentEnvironment = environmentId ?? "";
+  const unsentKey = JSON.stringify([composerDraftTarget, sectionId]);
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
@@ -261,7 +262,7 @@ export function AnnotatableCodeView({
       setSelectedLines({ id: draft.fileKey, range: moved.selection });
     }
   }
-  const unsent = draft === null ? unsentDiffComments.get(unsentKey) : undefined;
+  const unsent = draft === null ? unsentDiffComments.get(unsentEnvironment, unsentKey) : undefined;
   if (unsent) {
     // The box turns the + off on every file, so it comes back only where it can be seen: on a
     // loaded, unfolded file that still has its lines. Until then other lines stay commentable.
@@ -384,15 +385,19 @@ export function AnnotatableCodeView({
 
   const saveDraftText = useStableCallback((entryId: string, text: string) => {
     if (draft?.comment.id !== entryId) return;
-    if (text === "") unsentDiffComments.delete(unsentKey);
+    if (text === "") unsentDiffComments.delete(unsentEnvironment, unsentKey);
     else
-      unsentDiffComments.set(unsentKey, { filePath: draft.filePath, comment: draft.comment, text });
+      unsentDiffComments.set(unsentEnvironment, unsentKey, {
+        filePath: draft.filePath,
+        comment: draft.comment,
+        text,
+      });
   });
 
   // A comment saved for a file that is not shown yet stays when another one is started and ended.
   const forgetUnsentComment = (entryId: string) => {
-    if (unsentDiffComments.get(unsentKey)?.comment.id === entryId) {
-      unsentDiffComments.delete(unsentKey);
+    if (unsentDiffComments.get(unsentEnvironment, unsentKey)?.comment.id === entryId) {
+      unsentDiffComments.delete(unsentEnvironment, unsentKey);
     }
   };
 

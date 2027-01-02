@@ -14,6 +14,7 @@ import {
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { createUnsentLineCommentStore } from "@t3tools/client-runtime/unsent-line-comments";
 import { textDirection } from "~/textDirection";
 import type {
   CodeViewItem,
@@ -441,23 +442,44 @@ interface DraftAnchor {
   readonly range: SelectedLineRange;
 }
 
-// The viewer remounts a file's annotations when a refresh re-keys it, so draft text lives outside.
-const draftCommentTexts = new WeakMap<DraftAnchor, string>();
+// The comment being typed, with its text, per pull request and commit. The viewer remounts a
+// file's annotations when a refresh re-keys it, and the panel unmounts this tab for another one.
+const unsentPullRequestComments = createUnsentLineCommentStore<{
+  readonly draft: DraftAnchor;
+  readonly text: string;
+}>();
+
+function forgetUnsentPullRequestComment(
+  environmentId: EnvironmentId,
+  scopeKey: string,
+  draft: DraftAnchor,
+) {
+  if (unsentPullRequestComments.get(environmentId, scopeKey)?.draft === draft) {
+    unsentPullRequestComments.delete(environmentId, scopeKey);
+  }
+}
 
 function PullRequestDraftCommentAnnotation({
   draft,
+  scopeKey,
   ...props
 }: Omit<ComponentProps<typeof DiffCommentAnnotation>, "text" | "onTextChange"> & {
+  readonly environmentId: EnvironmentId;
+  readonly scopeKey: string;
   readonly draft: DraftAnchor;
 }) {
-  const [text, setText] = useState(() => draftCommentTexts.get(draft) ?? "");
+  const [text, setText] = useState(() => {
+    const unsent = unsentPullRequestComments.get(props.environmentId, scopeKey);
+    return unsent?.draft === draft ? unsent.text : "";
+  });
   return (
     <DiffCommentAnnotation
       {...props}
       text={text}
       onTextChange={(next) => {
         setText(next);
-        draftCommentTexts.set(draft, next);
+        if (next === "") forgetUnsentPullRequestComment(props.environmentId, scopeKey, draft);
+        else unsentPullRequestComments.set(props.environmentId, scopeKey, { draft, text: next });
       }}
     />
   );
@@ -1115,6 +1137,21 @@ function PullRequestCodeTab({
       };
     },
   );
+  const unsent =
+    draft === null ? unsentPullRequestComments.get(environmentId, scopeKey) : undefined;
+  if (unsent) {
+    // The box turns the + off on every file, so it comes back only on a shown, unfolded file, and
+    // never on a changed one. A range a link asked for stays selected.
+    const item = items.find(
+      (candidate) =>
+        candidate.collapsed !== true &&
+        buildFileDiffIdentityKey(candidate.fileDiff) === unsent.draft.identityKey,
+    );
+    if (item !== undefined && sourceContentVersion(item.fileDiff) === unsent.draft.fileVersion) {
+      setDraft(unsent.draft);
+      if (selectedLines === null) setSelectedLines({ id: item.id, range: unsent.draft.range });
+    }
+  }
   const fileKeys = items.map((item) => item.id);
   const collapsedFileKeys = new Set(
     items.filter((item) => item.collapsed === true).map((item) => item.id),
@@ -1263,6 +1300,7 @@ function PullRequestCodeTab({
               range: anchor.range,
               text,
             });
+      forgetUnsentPullRequestComment(environmentId, scopeKey, anchor);
       setDraft(null);
       setSelectedLines(null);
       if (comment !== null) onFinish(comment);
@@ -1492,6 +1530,7 @@ function PullRequestCodeTab({
         {draft && canSelectLines ? (
           <PullRequestDraftCommentAnnotation
             draft={draft}
+            scopeKey={scopeKey}
             environmentId={environmentId}
             projectId={reference.projectId}
             ownerKey={JSON.stringify([environmentId, reviewKey, draft])}
@@ -1512,6 +1551,7 @@ function PullRequestCodeTab({
                 }
               : {})}
             onCancel={() => {
+              forgetUnsentPullRequestComment(environmentId, scopeKey, draft);
               setDraft(null);
               setSelectedLines(null);
             }}
@@ -1534,6 +1574,7 @@ function PullRequestCodeTab({
                 position: draft.position,
                 body,
               });
+              forgetUnsentPullRequestComment(environmentId, scopeKey, draft);
               setDraft(null);
               setSelectedLines(null);
             }}
