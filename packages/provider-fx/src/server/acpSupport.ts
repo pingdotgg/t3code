@@ -44,6 +44,19 @@ export const FX_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 /** fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them. */
 export const FX_SESSION_META = { fx: { profileMcpServers: true } };
 
+/**
+ * fx loads every skill a prompt names as `$name`, except inside fenced code
+ * (collectExplicitSkillSelections in src/core/skills/skill_runtime.zig). A fence longer than any in
+ * the text leaves the text itself unchanged.
+ */
+export function fenceFxSkillMentions(text: string): string {
+  if (!/\$[^\s$]/u.test(text)) return text;
+  let longest = 2;
+  for (const [run] of text.matchAll(/~+/gu)) longest = Math.max(longest, run.length);
+  const fence = "~".repeat(longest + 1);
+  return `${fence}\n${text}\n${fence}`;
+}
+
 const isCancelledFxCommand = Schema.is(
   Schema.Struct({
     update: Schema.Struct({

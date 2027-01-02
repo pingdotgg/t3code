@@ -78,6 +78,38 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     },
   );
 
+  it.effect(
+    "a fork an agent opened with a command gets its source history on the next turn",
+    () => {
+      const parent = Thread.ref("command-fork-parent");
+      const child = Thread.ref("command-fork-child");
+      const relayed = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: parent,
+      } as const;
+      return Story.make({
+        name: "command-fork",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: { threads: { canForkThread: false, canForkFromTurn: false } },
+          },
+        },
+      })(
+        Story.runningTurn(parent, "base context"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DISCOVERY_42")),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, child, { title: "Command fork" })),
+        Story.when(Thread.send(child, "/release patch", relayed)),
+        Story.turnStarts(child, /^\/release patch$/),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.when(Thread.send(child, "now build on it")),
+        Story.turnStarts(child, /PARENT_DISCOVERY_42[\s\S]*now build on it/),
+      );
+    },
+  );
+
   it.effect("a side chat in a new fork lists every short command that fits its digest", () => {
     const parent = Thread.ref("side-digest-parent");
     const child = Thread.ref("side-digest-child");

@@ -363,11 +363,23 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
+  // For the next input only. A command carries it, so no text a user types can set it.
+  let relayedPrompt = false;
+  pi.registerCommand(piMcpConfig.RELAYED_PROMPT_COMMAND, {
+    description: "Tell T3 Code's skill loader an agent relayed the next prompt",
+    handler: async () => {
+      relayedPrompt = true;
+    },
+  });
+
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
     const context = inlineContext?.promptLength === event.text.length ? inlineContext : undefined;
     inlineContext = undefined;
+    const relayed = relayedPrompt;
+    relayedPrompt = false;
+    if (relayed) return;
     const ownText = event.text.slice(context?.length ?? 0);
     const code = context?.code ?? [];
     if (!/\p{Sc}/u.test(ownText)) return;

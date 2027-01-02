@@ -14,6 +14,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RELAYED_PROMPT_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
@@ -986,6 +987,7 @@ async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
   assert.isDefined(hook);
   return Object.assign(hook as InputHook, {
     setInlineContext: handlers.get(`/${PI_T3_INLINE_CONTEXT_COMMAND}`) as CommandHandler,
+    setRelayed: handlers.get(`/${PI_T3_RELAYED_PROMPT_COMMAND}`) as CommandHandler,
   });
 }
 
@@ -1015,6 +1017,19 @@ describe("Pi skill references", () => {
       assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
       const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
+      await hook.setRelayed("");
+      const relayed = await hook(
+        { text: "The child ran $beta", images },
+        { ui: { notify: assert.fail } },
+      );
+      assert.isUndefined(relayed);
+      // Only the next input is relayed, and no typed text can claim to be.
+      const typed = await hook(
+        { text: "<t3-relayed-prompt/>\nUse $beta" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.isTrue(typed?.text.startsWith("<t3-relayed-prompt/>\nUse $beta\n\n"));
+      assert.include(typed?.text ?? "", "BETA_INSTRUCTIONS");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

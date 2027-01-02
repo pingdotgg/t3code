@@ -3,7 +3,7 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -707,6 +707,79 @@ describe("Regressions: Provider turn startup", () => {
         thread,
         /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
       ),
+    );
+  });
+
+  it.effect("[#24667] another thread's command does not run as typed", () => {
+    const thread = Thread.ref("relayed-receiver");
+    return Story.make({ name: "relayed-receiver" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "/release patch", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("relayed-sender"),
+        }),
+      ),
+      Story.turnStarts(thread, /^\[T3 Code: [^\n]*\]\n\n\/release patch$/),
+    );
+  });
+
+  it.effect("[#24667] the adapter is told which prompts an agent relayed", () => {
+    const thread = Thread.ref("flagged-receiver");
+    const linked = {
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkedSender: {
+        environmentId: EnvironmentId.make("elsewhere"),
+        threadId: Thread.ref("linked-sender"),
+        title: "Linked sender",
+      },
+    } as const;
+    return Story.make({ name: "flagged-receiver" })(
+      // The message that opens a thread is its task, whoever wrote it.
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "$deploy brief", linked)),
+      Story.call(Provider.startTurn, { threadId: thread, agentRelayed: false }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "$deploy now", linked)),
+      Story.call(Provider.startTurn, { threadId: thread, agentRelayed: true }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.when(Thread.send(thread, "$deploy steered", { ...linked, deliveryIntent: "auto" })),
+      Story.call(Provider.steerTurn, { threadId: thread, agentRelayed: true }),
+      Story.succeed(Provider.steerTurn),
+    );
+  });
+
+  // A turn runs what its prompt names or none of it, so these cannot share the first prompt.
+  it.effect("[#24667] an agent's early steer naming a skill keeps out of the user's prompt", () => {
+    const thread = Thread.ref("relayed-early-steer");
+    const early = Story.make({
+      name: "relayed-early-steer",
+      providers: { codex: { scriptEnsureThread: true } },
+    });
+    const { codex } = early.providers;
+    return early(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Start the release")),
+      Story.call(codex.ensureThread, { threadId: thread }),
+      Story.when(
+        Thread.steer(thread, "then $deploy it", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("early-steer-sender"),
+        }),
+      ),
+      Story.succeed(codex.ensureThread),
+      Story.call(codex.startTurn, { threadId: thread, text: "Start the release" }),
+      Story.succeed(codex.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.call(codex.steerTurn, { threadId: thread, agentRelayed: true }),
+      Story.succeed(codex.steerTurn),
     );
   });
 

@@ -232,6 +232,7 @@ interface ClaudeTurnOptions {
   readonly appThread?: Partial<OrchestrationV2AppThread>;
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
+  readonly agentRelayed?: boolean;
   readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
   readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
 }
@@ -359,6 +360,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
           messageId: MessageId.make(`message-${attemptId}`),
           text,
           attachments: opts.attachments ?? [],
+          ...(opts.agentRelayed === undefined ? {} : { agentRelayed: opts.agentRelayed }),
         },
         modelSelection,
         runtimePolicy: policy,
@@ -393,6 +395,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
       readonly scheduledTaskId?: ScheduledTaskId;
       readonly requeuedIfUnread?: boolean;
+      readonly agentRelayed?: boolean;
     } = {},
   ) =>
     harness.session.steerTurn({
@@ -408,6 +411,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         createdBy: "user",
         creationSource: opts.creationSource ?? "web",
         ...(opts.scheduledTaskId === undefined ? {} : { scheduledTaskId: opts.scheduledTaskId }),
+        ...(opts.agentRelayed === undefined ? {} : { agentRelayed: opts.agentRelayed }),
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -4932,6 +4936,39 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* h.steerTurn(turn, quoting);
         assert.lengthOf(h.claude.offers(), 3);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #24667 a delegated result quoting `$full-send` ran the skill in the parent thread
+  it.effect("runs no skill named in a message an agent relayed, on a new turn or a steer", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-relayed-" });
+      const dir = path.join(homePath, "skills", "full-send");
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(path.join(dir, "SKILL.md"), "---\nname: full-send\n---\nShip.\n");
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+        runtimePolicy: { cwd: homePath },
+      });
+      const result = "The child quoted: run $full-send on $HOME";
+      const turn = yield* h.startTurn(result, {
+        createdBy: "agent",
+        creationSource: "server",
+        agentRelayed: true,
+      });
+      const content = h.claude.offers()[0]?.message.content;
+      const blocks =
+        typeof content === "string"
+          ? [content]
+          : (content ?? []).map((b) => (b.type === "text" ? b.text : ""));
+      assert.lengthOf(blocks, 1);
+      assert.include(blocks[0], result);
+      assert.notInclude(blocks[0], "/full-send");
+
+      yield* h.steerTurn(turn, "then $full-send it", { agentRelayed: true });
+      assert.equal(h.claude.offers()[1]?.priority, "next");
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #64644 an idle release dropped a guard skill's hooks, so blocked commands ran

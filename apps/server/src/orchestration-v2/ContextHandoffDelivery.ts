@@ -1,8 +1,13 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
+  isAgentRelayedPrompt,
   isCompactionCommandMessage,
+  type OrchestrationV2Actor,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
 } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
@@ -23,21 +28,63 @@ export const withVisibleDel = (text: string) => text.replaceAll("\u007f", "␡")
 export const quoteStoredText = (text: string) =>
   withVisibleDel(text.replace(QUOTED_SLASH_COMMAND, "/\u2060"));
 
-/** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
-export const isSlashCommandMessage = (message: {
-  readonly role: string;
-  readonly text: string;
-}): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
+/** Whether a run's message is the thread's opening task. A restarting steer replaces that message. */
+export const runOpensThread = (
+  run: Pick<OrchestrationV2Run, "id" | "ordinal">,
+  attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "runId" | "reason">>,
+): boolean =>
+  run.ordinal === 1 &&
+  !attempts.some((attempt) => attempt.runId === run.id && attempt.reason === "steering_restart");
 
-/** Turns that send no ordinary prompt. A provider's wake-up only drains its buffered output. */
-export const defersInlineContext = (message: {
-  readonly role: string;
-  readonly text: string;
+/**
+ * Providers only run a native command that opens the prompt, so its turn defers inline context to
+ * the next one. A message an agent relayed reaches the provider behind its sender line, so it runs
+ * nothing and carries context like any other.
+ */
+export const isSlashCommandMessage = (
+  message: {
+    readonly role: string;
+    readonly text: string;
+    readonly createdBy?: OrchestrationV2Actor | undefined;
+    readonly scheduledTaskId?: ScheduledTaskId | undefined;
+    readonly attachments?: ReadonlyArray<unknown> | undefined;
+  },
+  opensThread: boolean,
+): boolean =>
+  message.role === "user" &&
+  SLASH_COMMAND.test(message.text) &&
+  !(
+    message.createdBy !== undefined &&
+    isAgentRelayedPrompt({ ...message, createdBy: message.createdBy }, opensThread)
+  );
+
+/** The messages whose turns deferred inline context, the thread's opening command included. */
+export const slashCommandMessageIdsOf = (projection: {
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "userMessageId">>;
+  readonly attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "runId" | "reason">>;
+}): ReadonlySet<MessageId> => {
+  const openingMessageId = projection.runs.find((run) =>
+    runOpensThread(run, projection.attempts),
+  )?.userMessageId;
+  return new Set(
+    projection.messages
+      .filter((message) => isSlashCommandMessage(message, message.id === openingMessageId))
+      .map((message) => message.id),
+  );
+};
+
+/** A provider's wake-up only drains its buffered output, so its turn sends no ordinary prompt. */
+export const isProviderWakeUp = (message: {
   readonly createdBy: string;
   readonly creationSource: string;
-}): boolean =>
-  isSlashCommandMessage(message) ||
-  (message.createdBy === "agent" && message.creationSource === "provider");
+}): boolean => message.createdBy === "agent" && message.creationSource === "provider";
+
+/** Turns that send no ordinary prompt: a native command or a provider's wake-up. */
+export const defersInlineContext = (
+  message: Parameters<typeof isSlashCommandMessage>[0] & Parameters<typeof isProviderWakeUp>[0],
+  opensThread: boolean,
+): boolean => isSlashCommandMessage(message, opensThread) || isProviderWakeUp(message);
 
 /** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
 export const groupedCommandName = (text: string): string | undefined =>

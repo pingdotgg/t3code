@@ -15,7 +15,6 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   TOOL_STOPPED_AWAITING_APPROVAL,
@@ -116,6 +115,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RELAYED_PROMPT_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -438,6 +438,8 @@ interface PiPromptSend {
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly inlineContextLength?: number;
+  /** An agent relayed the prompt, so the extension loads no skill it names. */
+  readonly agentRelayed?: boolean;
 }
 
 interface PiThreadState {
@@ -797,6 +799,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
+        if (prompt.agentRelayed === true) {
+          yield* connection.send({
+            type: "prompt",
+            id: `${id}-relayed`,
+            message: `/${PI_T3_RELAYED_PROMPT_COMMAND}`,
+          });
+        }
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
         const code = /\p{Sc}/u.test(ownText)
@@ -4347,10 +4356,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return listed;
       });
 
-      const resolvePromptPayload = Effect.fnUntraced(function* (
-        text: string,
-        attachments: ReadonlyArray<ChatAttachment>,
-      ) {
+      const resolvePromptPayload = Effect.fnUntraced(function* ({
+        text,
+        attachments,
+        agentRelayed,
+      }: ProviderAdapter.ProviderAdapterTurnMessage) {
         const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
         const message = yield* providerMessageTextWithAttachmentPaths({
           text,
@@ -4369,7 +4379,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
           });
         }
-        return { message, images };
+        // Only a prompt that could name a skill needs the command ahead of it.
+        return { message, images, relayed: agentRelayed === true && /\p{Sc}/u.test(message) };
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -4535,11 +4546,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               continuation || compactCommand !== null
                 ? null
                 : runsBareCommand
-                  ? yield* resolvePromptPayload(bareCommand.text, [])
-                  : yield* resolvePromptPayload(
-                      turnInput.message.text,
-                      turnInput.message.attachments,
-                    );
+                  ? yield* resolvePromptPayload({
+                      ...turnInput.message,
+                      text: bareCommand.text,
+                      attachments: [],
+                    })
+                  : yield* resolvePromptPayload(turnInput.message);
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {
@@ -4637,6 +4649,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
+                    agentRelayed: payload.relayed,
                     ...(runsBareCommand || turnInput.inlineContextLength === undefined
                       ? {}
                       : { inlineContextLength: turnInput.inlineContextLength }),
@@ -4714,12 +4727,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             const compactCommand = parsePiCompactCommand(steerInput.message.text);
             const payload =
-              compactCommand === null
-                ? yield* resolvePromptPayload(
-                    steerInput.message.text,
-                    steerInput.message.attachments,
-                  )
-                : null;
+              compactCommand === null ? yield* resolvePromptPayload(steerInput.message) : null;
             // prompt with steer atomically queues or starts; fire-and-forget under the permit avoids dialog deadlocks.
             // /compact uses its RPC, which aborts the agent first.
             yield* sessionEventPermit.withPermits(1)(
@@ -4742,6 +4750,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                     steer: steerInput.message,
+                    agentRelayed: payload.relayed,
                     record: {
                       type: "prompt",
                       message: payload.message,

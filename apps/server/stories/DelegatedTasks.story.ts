@@ -1352,7 +1352,11 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(child)),
 
         // First wake run fails before the provider accepts the prompt.
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, {
+          threadId: parent,
+          text: /CHECKS_PASSED/,
+          agentRelayed: true,
+        }),
         Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
 
         // Still claimed (not falsely marked delivered) while waiting for backoff.

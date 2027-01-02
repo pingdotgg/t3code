@@ -49,6 +49,7 @@ t3 thread list
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - Without `--worktree`, a thread starts where the project's new threads do by default. Pass `--local` to start it in the project folder even when that default is a new worktree.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+- Skills and commands run only in the prompt that starts a thread. In a later `t3 thread send`, a `$skill` or `/command` arrives as ordinary text. `/compact` still works, and so does `/goal` on a provider that supports goals.
 - `configure` changes the next turn's model. Wait for idle before switching providers.
 - `send` answers a pending question. Use `--fresh` for a new session after answering. Literal `/clear` here sends text.
 - Use `t3 thread unsettle` or send a message to reopen.

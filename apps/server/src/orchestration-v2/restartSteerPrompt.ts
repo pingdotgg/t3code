@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
 import {
+  isAgentRelayedPrompt,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -27,6 +28,7 @@ type PromptPart = Parameters<typeof withMessageSenderNote>[0] &
 const promptPartText = (
   part: PromptPart,
   previousCreatedBy: PromptPart["createdBy"] | undefined,
+  opensThread = false,
 ) => {
   const text = withMessageSenderNote(
     part,
@@ -34,11 +36,15 @@ const promptPartText = (
       text: part.text,
       records: part.context?.records ?? [],
     }),
+    opensThread,
   );
   return part.createdBy === "user" && previousCreatedBy === "agent"
     ? `User message:\n${text}`
     : text;
 };
+
+// Anything a provider could read as a skill or command: a currency sigil, or a word opening with a slash.
+const NAMES_SKILL_OR_COMMAND = /\p{Sc}|(?<!\S)\//u;
 
 const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
   message.delegatedCompletion === undefined &&
@@ -53,6 +59,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
+    /** Whether the turn's prompt was relayed by an agent, so its provider runs nothing it names. */
+    readonly agentRelayed: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { run, session } = input;
@@ -80,6 +88,9 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
+        // A turn runs what its prompt names or none of it, so a message from the other side keeps its own.
+        (isAgentRelayedPrompt(message, false) !== input.agentRelayed &&
+          NAMES_SKILL_OR_COMMAND.test(message.text)) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(
@@ -116,6 +127,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
+    readonly opensThread: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { attempt, providerMessage } = input;
@@ -125,7 +137,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       attempt.reason === "steering_restart" &&
       input.session.supportsRestartSteerReceipts?.() === true &&
       !input.manualResume &&
-      !isSlashCommandMessage(providerMessage) &&
+      !isSlashCommandMessage(providerMessage, input.opensThread) &&
       !isProviderCommand(providerMessage) &&
       input.attempts.some(
         (previous) =>
@@ -144,7 +156,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              !isSlashCommandMessage({ role: "user", text: item.text }) &&
+              !isSlashCommandMessage({ ...item, role: "user" }, false) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [withMessageReferences(item, input.session, false)]
                 : [],
@@ -153,7 +165,13 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
     const promptText = promptMessages
-      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
+      .map((part, index) =>
+        promptPartText(
+          part,
+          promptMessages[index - 1]?.createdBy,
+          part === providerMessage && input.opensThread,
+        ),
+      )
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
