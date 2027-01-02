@@ -1226,6 +1226,7 @@ const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+const closingItalicPattern = /(?!\s)[^*\n]+(?<!\s)\*(?![\w*])/y;
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
@@ -1237,7 +1238,7 @@ function stripBoldMarkers(text: string): string {
     (match) => [match.index, match.index + match[0].length] as const,
   );
   let codeSpan = 0;
-  const removed = new Set<number>();
+  const removed = new Map<number, number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
   let openers: Array<{
@@ -1250,9 +1251,18 @@ function stripBoldMarkers(text: string): string {
   let scanned = 0;
   // A thought is read while it streams, so bold that has not closed yet is still bold.
   const endParagraph = () => {
-    for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
+    for (const opener of openers) {
+      if (!opener.unclosed) continue;
+      let end = opener.end;
+      // Keep the third `*` only when plainText's italic pass will consume it with a closing `*`.
+      if (end - opener.index === 3) {
+        closingItalicPattern.lastIndex = end;
+        if (closingItalicPattern.test(text)) end = opener.index + 2;
+      }
+      removed.set(opener.index, end);
+    }
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
-      for (const index of pathPairs) removed.add(index);
+      for (const index of pathPairs) removed.set(index, index + 2);
     }
     openers = [];
     pathPairs = [];
@@ -1281,7 +1291,7 @@ function stripBoldMarkers(text: string): string {
       const aroundPath = opener.path && prev === "/" && !inner.includes("*");
       if (certain || !/\s/.test(inner) || aroundPath) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
-        else removed.add(opener.index).add(index);
+        else removed.set(opener.index, opener.index + 2).set(index, index + 2);
         openers.pop();
         continue;
       }
@@ -1299,9 +1309,9 @@ function stripBoldMarkers(text: string): string {
   endParagraph();
   let stripped = "";
   let from = 0;
-  for (const index of [...removed].sort((a, b) => a - b)) {
+  for (const [index, end] of [...removed].sort((a, b) => a[0] - b[0])) {
     stripped += text.slice(from, index);
-    from = index + 2;
+    from = end;
   }
   return stripped + text.slice(from);
 }
