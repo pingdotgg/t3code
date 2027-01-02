@@ -13,6 +13,7 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
+import { nextSnoozeWakeAfter, threadListLayoutTime } from "./threadListLayout.ts";
 import { isExpiredSnoozeRestoreFailure, planThreadUndo, restoreSnooze } from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
@@ -152,6 +153,48 @@ describe("effectiveSnoozed", () => {
       expect(threadWokeAt(shell, { now: NOW })).toBe(wokeAt);
     },
   );
+
+  it("stays snoozed through a usage limit only while its auto-resume is armed for that run", () => {
+    const failedAt = "2026-04-10T10:00:00.000Z";
+    const limited: ThreadSnoozeShell = {
+      ...makeShell({ snoozedUntil: FUTURE_WAKE }),
+      runtime: {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        updatedAt: "2026-04-10T11:00:00.000Z",
+      },
+      latestRun: { runId: RunId.make("run-limited"), status: "failed", completedAt: failedAt },
+      limitRecovery: { runId: RunId.make("run-limited"), resetAt: FUTURE_WAKE, autoResume: true },
+    };
+    expect(effectiveSnoozed(limited, { now: NOW })).toBe(true);
+    expect(threadWokeAt(limited, { now: NOW })).toBeNull();
+
+    for (const shell of [
+      { ...limited, limitRecovery: { ...limited.limitRecovery!, autoResume: false } },
+      { ...limited, limitRecovery: { ...limited.limitRecovery!, runId: RunId.make("run-older") } },
+      {
+        ...limited,
+        limitRecovery: { ...limited.limitRecovery!, resetAt: "2026-04-10T11:00:00.000Z" },
+      },
+      { ...limited, runtime: { ...limited.runtime!, lastErrorClass: "provider_error" } },
+    ]) {
+      expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
+      expect(threadWokeAt(shell, { now: NOW })).toBe(failedAt);
+    }
+
+    const waiting = {
+      ...limited,
+      limitRecovery: { ...limited.limitRecovery!, resetAt: "2026-04-10T13:00:00.000Z" },
+    };
+    const snoozedInListAt = (now: string) =>
+      effectiveSnoozed(waiting, {
+        now: threadListLayoutTime({ threads: [waiting], now, searchQuery: "" }),
+      });
+    const comesBackAt = "2026-04-10T13:01:00.000Z";
+    expect(snoozedInListAt(NOW)).toBe(true);
+    expect(snoozedInListAt(comesBackAt)).toBe(false);
+    expect(nextSnoozeWakeAfter([waiting], Date.parse(NOW))).toBe(Date.parse(comesBackAt));
+  });
 
   it("stays snoozed when a run requested after the snooze completes", () => {
     const shell = {

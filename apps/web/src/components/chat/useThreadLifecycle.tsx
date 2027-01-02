@@ -21,7 +21,7 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
+import { useDeadlinePassed, useNowAfterDeadlines } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   AuthOrchestrationOperateScope,
@@ -31,7 +31,11 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  effectiveSnoozed,
+  snoozeDeadlinesMs,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
@@ -235,9 +239,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const serverConfigLoaded = serverConfig !== null;
   const activeThreadPinned = serverConfigLoaded && activeThreadShell?.pinnedAt != null;
   // A clock read in render would stay frozen in the compiler's cache, so the
-  // snooze checks read a snapshot that moves when the wake time changes or passes.
+  // snooze checks read a snapshot that moves when a wake time passes.
   const snoozeClock = new Date(
-    useNowAfter(Date.parse(activeThreadShell?.snoozedUntil ?? "") || null),
+    useNowAfterDeadlines(snoozeDeadlinesMs(activeThreadShell)),
   ).toISOString();
   const activeThreadSnoozed =
     activeThreadShell !== null &&

@@ -7601,6 +7601,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "archive",
     "stop",
     "manual-snooze",
+    "snooze-race",
     "auto-settle",
     "auto-settle-disabled",
     "parent-settled",
@@ -7905,6 +7906,16 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         DateTime.toEpochMillis(yield* DateTime.now),
       );
       assert.isNotNull(resume);
+      let snoozedWakeAt: string | null = null;
+      if (scenario === "snooze-race") {
+        snoozedWakeAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("recovery:raced-snooze"),
+          threadId,
+          snoozedUntil: snoozedWakeAt,
+        });
+      }
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -7934,13 +7945,51 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         scenario === "failed-read" ||
         scenario === "auto-settle" ||
         scenario === "parent-reopened" ||
-        explicitResume;
+        explicitResume ||
+        scenario === "snooze-race";
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (changeParent && !resumes) {
         assert.isFalse(after.thread.limitRecovery?.autoResume);
       }
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
+      }
+      if (snoozedWakeAt !== null) {
+        assert.equal(DateTime.formatIso(after.thread.snoozedUntil!), snoozedWakeAt);
+      }
+      if (scenario === "archive") {
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(`recovery:unarchive:${scenario}`),
+          threadId,
+        });
+        const unarchivedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const retry = limitRecoveryCommand(
+          unarchivedShell,
+          true,
+          DateTime.toEpochMillis(yield* DateTime.now),
+        );
+        assert.isNotNull(retry);
+        assert.notEqual(retry!.commandId, resume!.commandId);
+        yield* orchestrator.dispatch(resume!);
+        yield* orchestrator.dispatch({
+          ...resume!,
+          commandId: CommandId.make(`recovery:stale:${scenario}`),
+          ...(resume!.type === "message.dispatch"
+            ? { messageId: MessageId.make(`recovery:stale:${scenario}`) }
+            : {}),
+        });
+        assert.lengthOf(
+          (yield* orchestrator.getThreadProjection(threadId)).runs,
+          before.runs.length,
+        );
+        yield* orchestrator.dispatch(retry!);
+        yield* orchestrator.dispatch(retry!);
+        const retried = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(retried.runs, before.runs.length + 1);
+        assert.equal(retried.runs.at(-1)?.status, "starting");
       }
       if (explicitResume) {
         // The choice covers one limit: with the defaults off, a new reset waits for the user.
@@ -8144,7 +8193,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         yield* TestClock.adjust("6 seconds");
         // Codex reports no reset; a probe can report the window that just expired.
         yield* failRun(refused, row.reset === "none" ? null : resetAt);
-        let retryAt = DateTime.toEpochMillis(yield* DateTime.now) + (minutes ?? 0) * 60_000;
+        const retryAt = DateTime.toEpochMillis(yield* DateTime.now) + (minutes ?? 0) * 60_000;
         if (row.manualSnooze && minutes === 2) {
           const snoozedUntil = retryAt + 60 * 60_000;
           yield* sweep(
@@ -8160,13 +8209,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           const { thread } = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(thread.limitRecovery?.runId, refused.id);
           assert.equal(DateTime.toEpochMillis(thread.snoozedUntil!), snoozedUntil);
-          yield* advanceTo(retryAt);
-          yield* sweep();
-          assert.isUndefined(yield* continuationOf(refused.id), "retried during a manual snooze");
-          retryAt = snoozedUntil;
-        } else {
-          yield* sweep();
+          refused = yield* continuesAt(refused.id, retryAt);
+          const resumed = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(DateTime.toEpochMillis(resumed.thread.snoozedUntil!), snoozedUntil);
+          continue;
         }
+        yield* sweep();
         if (minutes === null) {
           assert.notStrictEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.runId,

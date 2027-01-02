@@ -57,7 +57,9 @@ import {
   pickSnoozePreset,
   QUEUED_TURN_START_GRACE_MS,
   resolveSnoozePresets,
+  snoozeDeadlinesMs,
   snoozeWakeLabel,
+  type SnoozeClockThread,
   threadWokeAt,
   type SnoozePreset,
 } from "./threadSettled.ts";
@@ -380,23 +382,23 @@ export function resolveThreadListSnoozeGateExpiryMs(
   return messageAtMs + QUEUED_TURN_START_GRACE_MS;
 }
 
-/** The earliest `snoozedUntil` strictly after `nowMs`, in epoch ms. */
+/** The earliest time strictly after `nowMs` when a snooze can end, in epoch ms. */
 export function nextSnoozeWakeAfter(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  threads: ReadonlyArray<SnoozeClockThread>,
   nowMs: number,
 ): number | null {
   let next: number | null = null;
   for (const thread of threads) {
-    if (thread.snoozedUntil == null) continue;
-    const wakeAtMs = Date.parse(thread.snoozedUntil);
-    if (wakeAtMs > nowMs && (next === null || wakeAtMs < next)) next = wakeAtMs;
+    for (const wakeAtMs of snoozeDeadlinesMs(thread)) {
+      if (wakeAtMs > nowMs && (next === null || wakeAtMs < next)) next = wakeAtMs;
+    }
   }
   return next;
 }
 
 // Outside search, the clock only changes list membership/order at snooze deadlines.
 export function threadListLayoutTime(input: {
-  readonly threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>;
+  readonly threads: ReadonlyArray<SnoozeClockThread>;
   readonly now: string;
   readonly searchQuery: string;
 }) {
@@ -406,11 +408,10 @@ export function threadListLayoutTime(input: {
   let previousWakeAt: number | undefined;
   let nextWakeAt: number | undefined;
   for (const thread of input.threads) {
-    if (thread.snoozedUntil == null) continue;
-    const wakeAt = Date.parse(thread.snoozedUntil);
-    if (!Number.isFinite(wakeAt)) continue;
-    if (wakeAt <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? wakeAt, wakeAt);
-    else nextWakeAt = Math.min(nextWakeAt ?? wakeAt, wakeAt);
+    for (const wakeAt of snoozeDeadlinesMs(thread)) {
+      if (wakeAt <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? wakeAt, wakeAt);
+      else nextWakeAt = Math.min(nextWakeAt ?? wakeAt, wakeAt);
+    }
   }
   return new Date(previousWakeAt ?? (nextWakeAt === undefined ? 0 : nextWakeAt - 1)).toISOString();
 }

@@ -258,14 +258,11 @@ export function limitRecoveryCommand(
       limitRecovery: { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true },
     };
   }
-  if (
-    !recovery.autoResume ||
-    (!refilled && resetMs > nowMs) ||
-    (!(refilled && recovery.snooze) &&
-      thread.snoozedUntil != null &&
-      DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-  )
-    return null;
+  const waitsForSnooze =
+    !recovery.snooze &&
+    thread.snoozedUntil != null &&
+    DateTime.toEpochMillis(thread.snoozedUntil) > nowMs;
+  if (!recovery.autoResume || (resetMs > nowMs && (!refilled || waitsForSnooze))) return null;
   // Its own id, so a rejected early send leaves the one at the reset deliverable.
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}${resetMs > nowMs ? ":early" : ""}`;
   return {

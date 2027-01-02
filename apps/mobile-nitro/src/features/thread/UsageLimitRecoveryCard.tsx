@@ -66,15 +66,6 @@ function UsageLimitRecoveryCardContent(props: {
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-  const displayAt =
-    canSchedule &&
-    scheduled &&
-    resetAt &&
-    thread.snoozedUntil &&
-    Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
-      ? thread.snoozedUntil
-      : resetAt;
-  const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -87,11 +78,10 @@ function UsageLimitRecoveryCardContent(props: {
   )
     return null;
   const resumes = canSchedule && scheduled;
-  const resumesUpcoming = resumes && !displayPassed;
+  const resumesUpcoming = resumes && !resetPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
-  const retryPending = displayPassed && isRetry;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatShortDateAndTime(shownAt, timeFormat) : null;
+  const retryPending = resetPassed && isRetry;
+  const resetDate = resetAt ? formatShortDateAndTime(resetAt, timeFormat) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null
