@@ -7,7 +7,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
-import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 describe("openCodeToolOutput", () => {
   it("preserves inline raster file content and leaves other files unserved", () => {
@@ -45,6 +45,40 @@ describe("openCodeToolOutput", () => {
 });
 
 describe("openCodeToolTurnItem", () => {
+  const base = {
+    id: TurnItemId.make("tool-item"),
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "failed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-12-27T00:00:00Z"),
+  } as const;
+
+  it.each([
+    ["openviking_edit", { path: "viking://~/notes" }],
+    ["openviking_search", { query: "docs" }],
+    ["remote_bash", { command: "ls" }],
+    ["write", { filePath: "viking://~/notes" }],
+    ["patch", { patchText: "not a patch" }],
+  ])("keeps %s a tool call when it names no local file", (name, input) => {
+    const output = "Could not apply\n";
+    const item = openCodeToolTurnItem(base, { name, input, output, completedMetadata: undefined });
+    expect(item).toEqual({ ...base, type: "dynamic_tool", toolName: name, input, output });
+  });
+
+  it("ignores the exit code an MCP tool reports", () => {
+    expect(openCodeCommandFailed("remote_bash", { exitCode: 1 })).toBe(false);
+    expect(openCodeCommandFailed("shell", { exit: 1 })).toBe(true);
+  });
+
   it.each([
     {
       name: "deletion",
@@ -92,8 +126,7 @@ describe("openCodeToolTurnItem", () => {
     ["running", "patch", "*** Update File: src/my file.ts\r\n@@\r\n-old\r\n+new", "src/my file.ts"],
     ["failed", "patch", "*** Add File: new.ts\n+new", "new.ts"],
     ["running", "apply_patch", "*** Delete File: old.ts", "old.ts"],
-    ["running", "patch", "*** Delete File: a.ts\n*** Add File: b.ts\n+new", "patch"],
-    ["running", "patch", "*** Update File: a.ts\n*** Move to: b.ts", "patch"],
+    ["failed", "patch", "*** Add File: a.ts\n+a\n*** Update File: b.ts\n@@\n-x\n+y", "a.ts"],
   ] as const)("labels a %s %s without file metadata for %s", (status, name, body, fileName) => {
     const base = {
       id: TurnItemId.make("patch-item"),

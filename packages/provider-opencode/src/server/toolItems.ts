@@ -2,7 +2,6 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -53,35 +52,28 @@ type ToolItemBase = Omit<
 function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
-  if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
-  // OpenCode 2 registers the user's MCP servers as `t3u-<digest>-<server>`, so their tool names
-  // say nothing about what the tool does.
-  if (toolName.startsWith("t3u-")) return "dynamic_tool";
-  const normalized = toolName.toLowerCase();
-  if (normalized === "todowrite") {
-    return "dynamic_tool";
+  // MCP tools arrive as `<server>_<tool>` without a reserved prefix, so only exact names are native.
+  switch (toolName) {
+    case "bash":
+    case "shell":
+      return "command_execution";
+    case "edit":
+    case "write":
+    case "patch":
+    case "apply_patch":
+      return "file_change";
+    case "webfetch":
+    case "websearch":
+    case "codesearch":
+    case "code_search":
+      return "web_search";
+    case "grep":
+    case "glob":
+    case "lsp":
+      return "file_search";
+    default:
+      return "dynamic_tool";
   }
-  if (normalized.includes("bash") || normalized.includes("shell")) {
-    return "command_execution";
-  }
-  if (normalized.includes("edit") || normalized.includes("write") || normalized.includes("patch")) {
-    return "file_change";
-  }
-  if (normalized.includes("web") || normalized === "codesearch" || normalized === "code_search") {
-    return "web_search";
-  }
-  if (normalized === "read") {
-    return "dynamic_tool";
-  }
-  if (
-    normalized.includes("glob") ||
-    normalized.includes("grep") ||
-    normalized.includes("search") ||
-    normalized.includes("lsp")
-  ) {
-    return "file_search";
-  }
-  return "dynamic_tool";
 }
 
 function recordString(input: unknown, ...keys: ReadonlyArray<string>): string | undefined {
@@ -113,12 +105,11 @@ function patchChanges(metadata: unknown) {
   });
 }
 
-function singlePatchPath(input: Record<string, unknown>) {
-  const patch = recordText(input, "patchText");
-  if (!patch || /^\*\*\* Move to:/m.test(patch)) return undefined;
-  const [first, second] = patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File:(.*)/gm);
-  if (second) return undefined;
-  return first?.[1]?.trim() || undefined;
+function firstPatchPath(input: Record<string, unknown>) {
+  const header = /^\*\*\* (?:Update|Add|Delete) File:(.*)/m.exec(
+    recordText(input, "patchText") ?? "",
+  );
+  return header?.[1]?.trim() || undefined;
 }
 
 function openCodeFileOperation(status: string | undefined) {
@@ -379,15 +370,23 @@ export function openCodeToolTurnItem(
       };
     }
     case "file_change": {
+      const filePatches = openCodeFilePatches(tool.completedMetadata);
+      const isPatch = tool.name === "apply_patch" || tool.name === "patch";
+      const files = isPatch ? patchChanges(tool.completedMetadata) : [];
+      // Name only the first planned file: clients read `changes` beside an error as file contents.
+      const fileName =
+        recordString(input, "filePath", "path", "file") ??
+        files[0]?.path ??
+        filePatches.path ??
+        (isPatch ? firstPatchPath(input) : undefined);
+      // The first frame has no input yet, and a resource URI is not a workspace file.
+      if (fileName === undefined || /^(?!file:)[a-z][a-z\d+.-]+:\/\//i.test(fileName)) break;
       const oldStr = recordText(input, "oldString", "oldText");
       const newStr = recordText(input, "newString", "content", "newText");
-      const filePatches = openCodeFilePatches(tool.completedMetadata);
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
         filePatches.diffStr ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const isPatch = tool.name === "apply_patch" || tool.name === "patch";
-      const files = isPatch ? patchChanges(tool.completedMetadata) : [];
       // Clients read the diff of a lone add or delete change as raw file contents.
       const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
       const changes = lone ? [] : files;
@@ -400,14 +399,7 @@ export function openCodeToolTurnItem(
       return {
         ...base,
         type: "file_change",
-        fileName:
-          recordString(input, "filePath", "path", "file") ??
-          files[0]?.path ??
-          filePatches.path ??
-          (isPatch && (base.status === "running" || base.status === "failed")
-            ? singlePatchPath(input)
-            : undefined) ??
-          tool.name,
+        fileName,
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
@@ -423,7 +415,7 @@ export function openCodeToolTurnItem(
       const pattern = query ?? path;
       const searchRoot = (path ?? pattern)?.trim();
       // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
-      const isListing = tool.name.toLowerCase().includes("glob");
+      const isListing = tool.name === "glob";
       return {
         ...base,
         title:
@@ -464,23 +456,21 @@ export function openCodeToolTurnItem(
             }),
       };
     }
-    case "dynamic_tool": {
-      const readPath = recordString(input, "filePath", "path", "file");
-      const cleanedOutput =
-        tool.name === "read" && output !== undefined ? nativeReadOutput(output) : output;
-      return {
-        ...base,
-        title:
-          tool.name.toLowerCase() === "read" && readPath !== undefined
-            ? formatReadToolLabel(readPath)
-            : base.title,
-        type: "dynamic_tool",
-        toolName: tool.name,
-        input,
-        ...(cleanedOutput === undefined && !tool.files?.length
-          ? {}
-          : { output: openCodeToolOutput(cleanedOutput, tool.files) }),
-      };
-    }
+    case "dynamic_tool":
+      break;
   }
+  const readPath = recordString(input, "filePath", "path", "file");
+  const cleanedOutput =
+    tool.name === "read" && output !== undefined ? nativeReadOutput(output) : output;
+  return {
+    ...base,
+    title:
+      tool.name === "read" && readPath !== undefined ? formatReadToolLabel(readPath) : base.title,
+    type: "dynamic_tool",
+    toolName: tool.name,
+    input,
+    ...(cleanedOutput === undefined && !tool.files?.length
+      ? {}
+      : { output: openCodeToolOutput(cleanedOutput, tool.files) }),
+  };
 }
