@@ -18,6 +18,11 @@ import {
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+/** How a captain speaks to the user; in its thread nothing else it writes is shown. */
+export const MESSAGE_USER_TOOL_NAME = "message_user";
+export const USER_STATUS_UPDATE_TOOL_NAME = "user_status_update";
+/** Starts the id of the timeline marker for a thread that became, or stopped being, a captain. */
+export const CAPTAIN_ROLE_ITEM_PREFIX = "turn-item:captain-role:";
 const HOME_WIDGET_SET_TOOL_NAME = "t3_widget_set";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
@@ -314,15 +319,17 @@ export function htmlRenderFromToolItem(item: {
   return output?.isError ? undefined : output?.htmlRender;
 }
 
-/** The text `send_to_user` showed the user, which clients render as the agent's own words. */
+const isSentMessageTool = (toolName: string | null | undefined): boolean => {
+  const id = resolveT3McpToolId(toolName);
+  return id === SEND_TO_USER_TOOL_NAME || id === MESSAGE_USER_TOOL_NAME;
+};
+
+/** The text `send_to_user` or `message_user` showed the user, which clients render as the agent's own words. */
 export function sentMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
-  ) {
+  if (item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME && !isSentMessageTool(item.toolName)) {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);
