@@ -1754,6 +1754,56 @@ describe("pullCurrentBranch", () => {
     ).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    {
+      outcome: "catches up after a crash blanks a tracking ref",
+      file: "damaged",
+      contents: "\0".repeat(41),
+      packs: 3,
+      behindCount: 4,
+    },
+    {
+      outcome: "keeps one failed download while a tracking ref is damaged",
+      file: "damaged",
+      contents: "damaged\n",
+      packs: 1,
+      behindCount: 0,
+    },
+    {
+      outcome: "keeps one download while a ref is locked",
+      file: "main.lock",
+      contents: "",
+      packs: 1,
+      behindCount: 0,
+    },
+  ])("background fetch $outcome", ({ file, contents, packs, behindCount }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { cwd, updater } = yield* cloneBehindRemote;
+      yield* git(cwd, ["config", "fetch.unpackLimit", "1"]);
+      // Newer Git creates a missing origin/HEAD on the first fetch, which counts as a moved ref.
+      yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+      NodeFS.writeFileSync(path.join(cwd, ".git/refs/remotes/origin", file), contents);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      let lastBehindCount = -1;
+      for (let poll = 0; poll < 3; poll++) {
+        yield* git(updater, ["commit", "--allow-empty", "-m", "remote moves on"]);
+        yield* git(updater, ["push"]);
+        lastBehindCount = (yield* driver.statusDetailsRemote(cwd)).behindCount;
+        yield* TestClock.adjust("20 minutes");
+      }
+
+      assert.equal(lastBehindCount, behindCount);
+      assert.lengthOf(
+        NodeFS.readdirSync(path.join(cwd, ".git", "objects", "pack")).filter((name) =>
+          name.endsWith(".pack"),
+        ),
+        packs,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   const claimedFetchFallbacks = ["diverged", "interrupted", "upstream-only"] as const;
 
   it.effect.each(claimedFetchFallbacks)(
@@ -8521,6 +8571,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* TestClock.adjust("1 minute");
         yield* driver.statusDetailsRemote(cwd);
         assert.isAtLeast(yield* packCount, 51);
+        // A fetch that fails can leave packs too.
+        yield* git(cwd, ["remote", "set-url", "origin", `${remote}-gone`]);
         yield* TestClock.adjust("1 hour");
         yield* driver.statusDetailsRemote(cwd);
         assert.equal(yield* Queue.take(repackExits), 0);

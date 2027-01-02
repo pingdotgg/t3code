@@ -243,9 +243,16 @@ const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
 const STATUS_FETCH_HOOK = [
   "#!/bin/sh",
   'test "$1" = prepared || exit 0',
-  "read -r _ || exit 0",
+  "from=${T3CODE_FETCHED_OBJECTS:?} to=${T3CODE_REPOSITORY_OBJECTS:?} moves=",
+  // Git also lists a ref it could not lock, which does not move. The lock Git took holds the new
+  // value, except for a symbolic ref or a deletion.
+  "while read -r _ new ref; do",
+  '  held=$new lock="${to%/*}/$ref.lock"',
+  '  case $new in ref:*) ;; *[!0]*) test -e "$lock" && read -r held < "$lock" ;; esac',
+  '  test "$held" = "$new" && moves=1 && break',
+  "done",
+  'test "$moves" || exit 0',
   "cat >/dev/null",
-  "from=${T3CODE_FETCHED_OBJECTS:?} to=${T3CODE_REPOSITORY_OBJECTS:?}",
   ': > "$from/refs-moved" || exit 1',
   'cd "$from" || exit 1',
   // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
@@ -2675,6 +2682,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     privateObjects: string,
     repositoryObjects: string,
   ) {
+    let adopted = false;
     for (const directory of yield* fileSystem.readDirectory(privateObjects)) {
       if (directory !== "pack" && !/^[0-9a-f]{2}$/.test(directory)) continue;
       const names = (yield* fileSystem.readDirectory(path.join(privateObjects, directory)))
@@ -2686,8 +2694,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const target = path.join(repositoryObjects, directory, name);
         if (yield* fileSystem.exists(target)) continue;
         yield* fileSystem.rename(path.join(privateObjects, directory, name), target);
+        adopted = true;
       }
     }
+    return adopted;
   });
 
   const deferFetchedObjectsRepack = Effect.fnUntraced(function* (
@@ -3051,6 +3061,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
+  // A crash can leave the ref Git was writing empty or full of NUL bytes. Git then fails every fetch
+  // and refuses to delete that ref. A blank tracking ref holds nothing to lose, and the next fetch
+  // writes it again.
+  const removeBlankTrackingRefs = Effect.fn("GitVcsDriver.removeBlankTrackingRefs")(
+    function* (gitCommonDir: string, fetchCwd: string) {
+      const { stderr } = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.removeBlankTrackingRefs",
+        fetchCwd,
+        ["--git-dir", gitCommonDir, "for-each-ref", "--format=", "refs/remotes/"],
+      );
+      for (const [, ref] of stderr.matchAll(
+        /^warning: ignoring broken ref (refs\/remotes\/.+?)\r?$/gm,
+      )) {
+        const file = path.join(gitCommonDir, ref!);
+        const lock = `${file}.lock`;
+        // Another process may have replaced the ref since. Git only writes it under this lock.
+        yield* Effect.acquireUseRelease(
+          fileSystem.writeFile(lock, new Uint8Array(), { flag: "wx" }),
+          () =>
+            Effect.gen(function* () {
+              if ((yield* fileSystem.readFile(file)).some((byte) => byte !== 0)) return;
+              yield* fileSystem.remove(file);
+              yield* Effect.logWarning("Removed a blank remote-tracking ref", { ref });
+            }),
+          () => releaseIndexLock(lock),
+        ).pipe(Effect.ignore);
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
+  // Remotes with a failed fetch's download in the repository since their last successful fetch.
+  const keptFailedDownloads = new Set<string>();
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -3069,9 +3113,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
+    let foundBadRef = false;
     const fetchOptions = {
       fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
       timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
+      progress: {
+        onStderrLine: (line: string) =>
+          Effect.sync(() => {
+            foundBadRef ||= line.startsWith("fatal: bad object refs/remotes/");
+          }),
+      },
     };
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
@@ -3104,6 +3155,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           env: {
             ...refreshEnv,
             ...sshEnv,
+            // English diagnostics, for `foundBadRef`.
+            LANGUAGE: "C",
             T3CODE_FETCHED_OBJECTS: hookPath(writableObjects),
             T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
@@ -3164,13 +3217,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.fnUntraced(function* (exit) {
                 // If the hook changed meanwhile, Git may have moved refs without running it.
                 const hookSkipped = (yield* hookState(hook)) !== hookBefore;
-                const refsMayHaveMoved =
+                const movedRefs =
                   hookSkipped ||
-                  // A fetch may have moved some refs before returning an error.
-                  Exit.isFailure(exit) ||
                   (yield* fileSystem.exists(refsMoved).pipe(Effect.orElseSucceed(() => true)));
+                // A fetch may have moved some refs before returning an error.
+                const refsMayHaveMoved = movedRefs || Exit.isFailure(exit);
                 // Keeps what a failed fetch finished downloading, so the next poll need not again.
+                // Once: if the remote moved on, that poll downloads it all again anyway, and a copy
+                // from every poll fills the disk.
+                const movedNothing = Exit.isFailure(exit) && !movedRefs;
+                if (movedNothing && keptFailedDownloads.has(key)) return yield* invalidateRefs;
                 yield* adoptPrivateObjects(privateObjects, objectsPath).pipe(
+                  Effect.tap((adopted) =>
+                    Effect.sync(() => {
+                      if (movedNothing && adopted) keptFailedDownloads.add(key);
+                    }),
+                  ),
                   Effect.tapCause((cause) => {
                     // Moved refs may need these objects, and nothing else holds them.
                     keepPrivateObjects = hookSkipped;
@@ -3251,10 +3313,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.tap(() =>
             Effect.sync(() => {
               statusRemoteRefreshFailures.delete(key);
+              keptFailedDownloads.delete(key);
             }),
           ),
           Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
           Effect.asVoid,
+          Effect.tapError(() =>
+            foundBadRef ? removeBlankTrackingRefs(gitCommonDir, fetchCwd) : Effect.void,
+          ),
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
         );
@@ -3278,6 +3344,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ),
                 ),
           ),
+          // Here, not after the join below: a failed fetch leaves packs too, and a slow one
+          // outlives its waiters.
+          Effect.ensuring(scheduleFetchedObjectsRepack(gitCommonDir)),
           Effect.onExit(() =>
             Effect.sync(() => {
               if (statusFetches.get(key)?.state === state) statusFetches.delete(key);
@@ -3297,9 +3366,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* Effect.logDebug(
         "Background Git fetch is still running; using the last fetched references.",
       );
-      return;
     }
-    yield* scheduleFetchedObjectsRepack(gitCommonDir);
   });
 
   const resolveGitCommonDirOutput = Effect.fn("resolveGitCommonDirOutput")(function* (
