@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isMachineLocalUrlHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -87,7 +88,10 @@ export function LocalPreviewScreen(props: {
     setFailureCause(undefined);
     void webView.current?.reload();
   };
-  const back = () => void webView.current?.goBack();
+  const back = () => {
+    accessUnavailable.current = false;
+    void webView.current?.goBack();
+  };
   const canGoBack = page?.canGoBack ?? false;
   const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
 
@@ -123,7 +127,10 @@ export function LocalPreviewScreen(props: {
               url={initialUrl}
               topInset={topInset}
               onNavigationChange={(next) => {
-                if (next.loading) setFailed(false);
+                if (next.loading) {
+                  setFailed(false);
+                  setFailureCause(undefined);
+                }
                 setPage(next);
               }}
               onScrollDirection={onScrollDirection}
@@ -132,14 +139,15 @@ export function LocalPreviewScreen(props: {
               }}
               onLoadError={(failure) => {
                 if (failure.unsupported) return setUnsupported(failure.description);
+                const failedUrl = failure.url || requested;
                 // A link to another port fails with that port's address, not the one typed earlier.
                 if (failure.url) setRequested(failure.url);
                 setDebug(failure.debug);
-                // Without a cause, a refused tunnel request reported through onAccess stands in.
-                setFailureCause(
-                  failure.cause ?? (accessUnavailable.current ? "environment" : undefined),
-                );
-                if (failure.cause) accessUnavailable.current = false;
+                // Only loopback URLs go through the tunnel; ignore stale tunnel causes for other hosts.
+                const tunnelCause =
+                  failure.cause ?? (accessUnavailable.current ? "environment" : undefined);
+                accessUnavailable.current = false;
+                setFailureCause(isTunnelUrl(failedUrl) ? tunnelCause : undefined);
                 setFailed(true);
               }}
             />
@@ -229,6 +237,15 @@ function hostOf(value: string): string {
     return new URL(value).host;
   } catch {
     return value;
+  }
+}
+
+function isTunnelUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) && isMachineLocalUrlHost(url.hostname);
+  } catch {
+    return false;
   }
 }
 
