@@ -750,6 +750,53 @@ it.effect("names the failed call a report follows, and sends each problem once a
   ),
 );
 
+it.effect("delivered reports do not stay in the database forever", () =>
+  withHarness(() =>
+    Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      const old = yield* feedback.submit({ ...input, subject: "general" }, { source: "cli" });
+      expect(old).toMatchObject({ sent: true });
+      yield* TestClock.adjust("365 days");
+      yield* feedback.submit(input, { source: "cli" });
+      expect((yield* listFeedbackReports).map(({ subject }) => subject)).toEqual([
+        "t3_thread_read",
+      ]);
+    }),
+  ),
+);
+
+it.effect("a sent report outlives the age limit until its card is settled, and is sent once", () =>
+  withHarness(({ cards, events }) =>
+    Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      const threads = yield* Threads.ThreadManagementService;
+      const card = yield* show(cards, requested);
+      // The server stops after the delivery and before the card is settled.
+      const layerStopped = Layer.fresh(Store.layer).pipe(
+        Layer.provide(
+          Layer.succeed(Threads.ThreadManagementService, {
+            ...threads,
+            dispatch: () => Effect.die("stopped"),
+          }),
+        ),
+      );
+      yield* answer(card, "send").pipe(Effect.provide(layerStopped), Effect.exit);
+      expect(yield* Ref.get(events)).toHaveLength(1);
+
+      yield* TestClock.adjust("91 days");
+      yield* feedback.submit(input, { source: "cli" });
+      yield* answer(card, "send");
+      expect((yield* Queue.take(cards)).feedbackStatus).toBe("sent");
+      const sent = (yield* Ref.get(events)).filter(([, properties]) => properties?.userRequested);
+      expect(sent).toHaveLength(1);
+
+      // Settled, it expires like any other report.
+      yield* feedback.submit(input, { source: "cli" });
+      expect((yield* listFeedbackReports).some(({ userRequested }) => userRequested)).toBe(false);
+    }),
+  ),
+);
+
 it.effect(
   "allows 3 unprompted reports and 3 cards per turn, and 10 reports an hour outside a turn",
   () =>
