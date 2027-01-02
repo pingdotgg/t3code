@@ -130,6 +130,7 @@ import {
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
+  composerModelSelectionOverride,
   FORK_UNAVAILABLE,
   type ComposerDispatchMode,
   type ForkLatest,
@@ -246,6 +247,7 @@ interface ComposerSendInput {
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadKey: string | null;
   readonly activeThreadBranch: string | null;
+  readonly activeThreadQueuedModelSelections: ReadonlyArray<ModelSelection>;
   readonly activeProject: EnvironmentProject | null;
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
@@ -355,6 +357,7 @@ export function useComposerSend(input: ComposerSendInput) {
     activeThread,
     activeThreadKey,
     activeThreadBranch,
+    activeThreadQueuedModelSelections,
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
@@ -1775,6 +1778,14 @@ export function useComposerSend(input: ComposerSendInput) {
         baseBranchForWorktree === undefined && !sendQueuesBehindSetup && isCurrentRouteThread()
           ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
           : undefined;
+      const modelSelection =
+        isServerThread && turnDispatchMode === "queue" && !compactBeforeSend
+          ? composerModelSelectionOverride(
+              ctxSelectedModelSelection,
+              activeThread.modelSelection,
+              activeThreadQueuedModelSelections,
+            )
+          : ctxSelectedModelSelection;
       const launch = startThreadTurn({
         environmentId,
         input: {
@@ -1790,7 +1801,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

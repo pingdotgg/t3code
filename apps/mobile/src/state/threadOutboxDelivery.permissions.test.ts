@@ -417,6 +417,41 @@ afterEach(() => {
   state.cleanups.splice(0).forEach((cleanup) => cleanup());
 });
 
+describe("queued follow-up model selection", () => {
+  const originalModel = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+  };
+
+  it.each([
+    { choice: "the thread's model", modelSelection: undefined },
+    { choice: "a specific model", modelSelection: originalModel },
+  ])(
+    "delivers a follow-up queued with $choice after a provider switch",
+    async ({ modelSelection }) => {
+      setOperateGrant("secondary", true);
+      await state.manager.enqueue(
+        message({
+          dispatchMode: "queue",
+          ...(modelSelection === undefined ? {} : { modelSelection }),
+        }),
+      );
+
+      appAtomRegistry.set(state.threadShells, [
+        { ...state.thread, modelSelection: { instanceId: "claude", model: "claude-sonnet" } },
+      ]);
+      await runDrain();
+
+      expect(state.start).toHaveBeenCalledOnce();
+      const input = state.start.mock.calls[0]?.[0].input;
+      expect(input.dispatchMode).toBe("queue");
+      expect(Object.hasOwn(input, "modelSelection")).toBe(modelSelection !== undefined);
+      expect(input.modelSelection).toEqual(modelSelection);
+      expect(remaining()).toEqual([]);
+    },
+  );
+});
+
 describe("queued task operation access", () => {
   it("parks a connected read-only target, then delivers its unchanged queue after a grant", async () => {
     const queued = message();
