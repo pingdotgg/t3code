@@ -37,16 +37,20 @@ import {
   stopPressRepeatsSend,
   type ComposerPress,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { PendingThreadRequestResponse } from "@t3tools/client-runtime/platform";
+import type { PendingUserInputQuestion } from "@t3tools/client-runtime/state/pending-user-input";
+import { QueuedRequestResponse } from "./QueuedRequestResponse";
 
-interface PendingActionState {
+export interface PendingActionState {
   questionIndex: number;
   isLastQuestion: boolean;
   canAdvance: boolean;
   isResponding: boolean;
   isComplete: boolean;
-  queuedOffline?: {
-    readonly canCancel: boolean;
-    readonly onCancel: () => void;
+  /** The answer that waits on this device for a connection, and the questions it answers. */
+  queued?: {
+    readonly response: PendingThreadRequestResponse;
+    readonly questions: ReadonlyArray<PendingUserInputQuestion>;
   } | null;
 }
 
@@ -414,18 +418,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
-    if (pendingAction.queuedOffline) {
-      const { canCancel, onCancel } = pendingAction.queuedOffline;
+    if (pendingAction.queued) {
       return (
         <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
-          <span className="text-xs font-medium text-muted-foreground">
-            {gt`Queued to send on reconnect`}
-          </span>
-          {canCancel ? (
-            <Button size="sm" variant="outline" {...pointerFocusProps} onClick={onCancel}>
-              {gt`Cancel`}
-            </Button>
-          ) : null}
+          <QueuedRequestResponse {...pendingAction.queued} />
           {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
             ? renderStopGenerationButton(true)
             : null}

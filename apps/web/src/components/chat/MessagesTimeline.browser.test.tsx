@@ -136,6 +136,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
 });
 
 const previewAccess = vi.hoisted(() => ({ granted: false }));
+const operateAccess = vi.hoisted(() => ({ denied: false }));
 vi.mock(import("~/browser/previewRuntime"), async (original) => {
   const actual = await original();
   return {
@@ -152,6 +153,7 @@ vi.mock(import("~/state/session"), async (original) => {
     readEnvironmentScope: ((...args) =>
       previewAccess.granted ||
       actual.readEnvironmentScope(...args)) as typeof actual.readEnvironmentScope,
+    useEnvironmentScopeDenied: () => operateAccess.denied,
   };
 });
 
@@ -3300,6 +3302,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByLabelText("Command", { exact: true }))
     .toHaveTextContent("Command approval");
+  operateAccess.denied = true;
   await screen.rerender(ui({ canOperateThread: false }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await vi.waitFor(() =>
@@ -3307,6 +3310,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       screen.buttons("More approval options").every((button) => button.hasAttribute("disabled")),
     ).toBe(true),
   );
+  operateAccess.denied = false;
   await screen.rerender(ui({ respondingRequestIds: [commandRequest] }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await expect

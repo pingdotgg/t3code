@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { Button } from "../../components/ui/Button";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
@@ -23,12 +22,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { QueuedRequestResponse, useQueuedRequestResponse } from "./QueuedRequestResponse";
 
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
-  readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   /** What to do about an approval nobody can answer any more. */
   readonly staleNote?: string | undefined;
@@ -47,14 +44,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     props.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const canSubmit = props.canOperateThread || !operateDenied;
-  const queuedRequests = useAtomValue(threadEnvironment.queuedRequestsAtom(props.environmentId));
-  const queuedResponse =
-    queuedRequests.find((entry) => entry.requestId === props.approval.requestId) ?? null;
-  const cancelQueuedRequest = useAtomCommand(
-    threadEnvironment.cancelQueuedRequest,
-    "cancel queued thread request",
-  );
+  const queuedResponse = useQueuedRequestResponse(props.environmentId, props.approval.requestId);
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
@@ -145,26 +135,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
       {queuedResponse ? (
-        <View className="flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-2.5">
-          <Text className="flex-1 font-t3-medium text-sm text-foreground-secondary">
-            {gt`Queued to send on reconnect`}
-          </Text>
-          {queuedResponse.attempted !== true ? (
-            <Button
-              label={gt`Cancel`}
-              tone="text"
-              onPress={() =>
-                void cancelQueuedRequest({
-                  environmentId: props.environmentId,
-                  input: {
-                    threadId: queuedResponse.threadId,
-                    requestId: props.approval.requestId,
-                  },
-                })
-              }
-            />
-          ) : null}
-        </View>
+        <QueuedRequestResponse response={queuedResponse} />
       ) : (
         <View className="gap-2">
           {options
@@ -180,14 +151,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                       ? "danger"
                       : "secondary"
                 }
-                disabled={disabled || !canSubmit}
+                disabled={disabled || operateDenied}
                 onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
                 fullWidth
               />
             ))}
         </View>
       )}
-      {!canSubmit ? (
+      {operateDenied ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>
         </Text>

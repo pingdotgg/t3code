@@ -25,7 +25,7 @@ function hasLiveOperateGrant(environmentId: EnvironmentId): boolean {
 }
 
 /**
- * The check for settle, snooze and their undo, which queue while the environment is offline:
+ * The check for settle, snooze, their undo and answers to requests, which queue while the environment is offline:
  * allowed until the host has answered without the scope. The server checks again when it syncs.
  */
 export function threadTriagePermitted(environmentId: EnvironmentId): boolean {

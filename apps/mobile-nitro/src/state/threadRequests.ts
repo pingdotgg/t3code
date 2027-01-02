@@ -4,8 +4,10 @@ import {
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
+import type { PendingThreadRequestResponse } from "@t3tools/client-runtime/platform";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  type ApprovalResponder,
   appendUnsentAnswers,
   declinePendingApprovals,
   displacedCustomAnswer,
@@ -19,6 +21,7 @@ import {
   type ThreadUserInputQuestion,
   unsentCustomAnswers,
   userInputDraftKey,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -140,7 +143,8 @@ export function respondToApproval(
   ref: ThreadRef,
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
-  feedback?: string,
+  /** Set when a message in the composer answers the approval. */
+  fromComposer?: { readonly feedback?: string },
 ) {
   const approval = appAtomRegistry
     .get(environmentThreadDetails.pendingRequestsAtom(ref))
@@ -153,7 +157,7 @@ export function respondToApproval(
         threadId: ref.threadId,
         requestId,
         decision,
-        ...(feedback === undefined ? {} : { feedback }),
+        ...(fromComposer ? { ...fromComposer, fromComposer: true } : {}),
       },
     }),
   );
@@ -169,11 +173,7 @@ export async function declineForSend(
   approvals: ReadonlyArray<ThreadPendingApproval>,
   text: string,
 ): Promise<"responded" | boolean> {
-  const respond = (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-    feedback?: string,
-  ) => respondToApproval(ref, requestId, decision, feedback);
+  const respond: ApprovalResponder = (...response) => respondToApproval(ref, ...response);
   const first = approvals[0];
   if (first?.supportsFeedback) {
     return (await sendApprovalFeedback(first, text, respond)) ? "responded" : false;
@@ -202,16 +202,8 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
         ...selection,
       },
     });
-    if (
-      result._tag === "Success" &&
-      !(
-        result.value != null &&
-        typeof result.value === "object" &&
-        "queuedOffline" in result.value
-      ) &&
-      selection.modelSelection
-    ) {
-      reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
+    if (result._tag === "Success" && selection.modelSelection) {
+      reconcileAnswerModel(ref, selection.modelSelection, request.requestId, result.value.sequence);
     }
     return result;
   });
@@ -226,9 +218,17 @@ export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput
   );
 }
 
-export function cancelQueuedRequest(ref: ThreadRef, requestId: RuntimeRequestId) {
+/** Takes back a response that waits on this device, with the drafts of its answers. */
+export function cancelQueuedResponse(
+  response: PendingThreadRequestResponse,
+  questions: ReadonlyArray<ThreadUserInputQuestion> = [],
+) {
+  const { environmentId, threadId, requestId } = response;
+  appAtomRegistry.update(userInputDraftsAtom, (drafts) =>
+    withQueuedAnswerDrafts(drafts, response, questions),
+  );
   return runAtomCommand(appAtomRegistry, threadEnvironment.cancelQueuedRequest, {
-    environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, requestId },
+    environmentId,
+    input: { threadId, requestId },
   });
 }

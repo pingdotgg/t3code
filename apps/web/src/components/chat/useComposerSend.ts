@@ -154,7 +154,11 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  readPreparedConnection,
+} from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -572,7 +576,10 @@ export function useComposerSend(input: ComposerSendInput) {
     // An answer responds to the open request rather than starting a turn, so the new-message
     // guards below (loading, busy, provider) must not swallow it.
     if (answeringQuestion && !startsSideChat && !directAnnotation) {
-      if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
+      if (
+        !readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope) &&
+        activeThread
+      ) {
         onAdvanceActivePendingUserInput();
       }
       return;

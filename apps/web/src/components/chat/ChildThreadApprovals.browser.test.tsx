@@ -7,16 +7,21 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unknown }));
+const state = vi.hoisted(() => ({
+  respond: vi.fn(),
+  approvalsAtom: null as unknown,
+  queuedAtom: null as unknown,
+}));
 
 vi.mock("../../state/session", async (original) => ({
   ...(await original<typeof import("../../state/session")>()),
   useEnvironmentScope: () => true,
+  useEnvironmentScopeDenied: () => false,
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
 vi.mock("../../state/threads", () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
-  threadEnvironment: { respondToApproval: {} },
+  threadEnvironment: { respondToApproval: {}, queuedRequestsAtom: () => state.queuedAtom },
 }));
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
@@ -26,6 +31,7 @@ function setup() {
   state.respond
     .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))))
     .mockResolvedValueOnce(AsyncResult.success(undefined));
+  state.queuedAtom = Atom.make([]);
   const thread = {
     environmentId: EnvironmentId.make("child-env"),
     threadId: ThreadId.make("child"),

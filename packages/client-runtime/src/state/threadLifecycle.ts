@@ -11,8 +11,9 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import type {
-  PendingThreadRequestAction,
+  PendingThreadRequestResponse,
   PendingThreadRequestResponses,
+  ThreadRequestOutboxStorageError,
 } from "../platform/threadRequestOutboxStore.ts";
 import type {
   PendingThreadTriage,
@@ -31,7 +32,7 @@ import {
   ThreadCommandQueue,
   type ThreadShellUpdate,
 } from "./threadCommandQueue.ts";
-import { applyQueuedRequestResponses } from "./threadRequestOutbox.ts";
+import type { QUEUED_OFFLINE } from "./threadRequests.ts";
 import { applyQueuedTriages, queuedThreadIds } from "./threadTriageOutbox.ts";
 
 type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -129,6 +130,7 @@ export function createOptimisticThreadLifecycle<R, E>(
   const queuedAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.queued(environmentId), EMPTY_QUEUED),
   );
+  /** Responses to questions and approvals kept on the device until the environment is reachable. */
   const queuedRequestsAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.queuedRequests(environmentId), EMPTY_QUEUED_REQUESTS),
   );
@@ -136,16 +138,15 @@ export function createOptimisticThreadLifecycle<R, E>(
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: Filtered | undefined;
     return Atom.make((get) => {
+      // Nothing here shows them; mounted so they are sent without their thread being open.
+      get.mount(queuedRequestsAtom(environmentId));
       const snapshot = get(sourceSnapshotAtom(environmentId));
       if (snapshot === null) {
         previous = undefined;
         return snapshot;
       }
       const shown = applyPendingThreadUpdates(
-        applyQueuedRequestResponses(
-          applyQueuedTriages(snapshot, get(queuedAtom(environmentId))),
-          get(queuedRequestsAtom(environmentId)),
-        ),
+        applyQueuedTriages(snapshot, get(queuedAtom(environmentId))),
         get(pendingAtom(environmentId)),
       );
       const threads = withoutBranchPullRequestsLinkedElsewhere(shown.threads, previous);
@@ -225,16 +226,12 @@ export function createOptimisticThreadLifecycle<R, E>(
       readonly requestId: RuntimeRequestId;
       readonly commandId?: CommandId;
     },
-    A extends { readonly sequence: number },
+    A,
     CE,
   >(
     command: AtomCommand<Target<Input>, A, CE>,
-    toAction: (input: Input) => PendingThreadRequestAction,
-  ): AtomCommand<
-    Target<Input>,
-    A | { readonly sequence: number; readonly queuedOffline: true },
-    CE | E | import("../platform/threadRequestOutboxStore.ts").ThreadRequestOutboxStorageError
-  > => ({
+    toAction: (input: Input) => PendingThreadRequestResponse["action"] | null,
+  ): AtomCommand<Target<Input>, A | typeof QUEUED_OFFLINE, CE | E> => ({
     label: command.label,
     run: (registry, target) =>
       ThreadCommandQueue.use((queue) =>
@@ -243,11 +240,7 @@ export function createOptimisticThreadLifecycle<R, E>(
           target.input.requestId,
           toAction(target.input),
           (commandId) =>
-            command.run(registry, {
-              ...target,
-              input: { ...target.input, commandId },
-            }),
-          target.input.commandId,
+            command.run(registry, { ...target, input: { ...target.input, commandId } }),
         ),
       ).pipe(provideAtomRuntime(registry, runtime)),
   });
@@ -255,7 +248,7 @@ export function createOptimisticThreadLifecycle<R, E>(
   const cancelQueuedRequest: AtomCommand<
     Target<{ readonly threadId: ThreadId; readonly requestId: RuntimeRequestId }>,
     boolean,
-    E | import("../platform/threadRequestOutboxStore.ts").ThreadRequestOutboxStorageError
+    ThreadRequestOutboxStorageError | E
   > = {
     label: "environment-data:commands:thread:cancel-queued-request",
     run: (registry, target) =>

@@ -20,7 +20,7 @@ import Animated, {
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import {
   captainRequestsAtom,
   shownCaptainRequestAtom,
@@ -31,6 +31,7 @@ import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { ChildApproval } from "./ChildThreadApprovals";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { PendingUserInputBody, QuestionText } from "./PendingUserInputCard";
+import { useQueuedRequestResponse } from "./QueuedRequestResponse";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -43,7 +44,6 @@ function QuestionBody(props: {
   readonly onInputFocusChange: InputFocusChange;
 }) {
   const { thread, question } = props.request;
-  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const requests = useThreadRequests(thread, { approvals: [], userInputs: [question] });
   return (
     <View className="shrink gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
@@ -51,7 +51,6 @@ function QuestionBody(props: {
         environmentId={thread.environmentId}
         threadId={thread.id}
         workspaceRoot={thread.worktreePath}
-        canOperateThread={canOperate}
         pendingUserInput={question}
         maxHeight={props.maxHeight}
         showHeaders={false}
@@ -159,14 +158,15 @@ function DismissQuestion({
 }) {
   const gt = useGT();
   const { environmentId, id: threadId } = request.thread;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const queued = useQueuedRequestResponse(environmentId, request.question.requestId);
   const dismiss = useAtomCommand(threadEnvironment.dismissUserInput, "thread user input dismissal");
   const [dismissing, setDismissing] = useState(false);
   return (
     <HeaderButton
       icon="xmark"
       label={gt`Dismiss without answering`}
-      disabled={dismissing || !canOperate}
+      disabled={dismissing || operateDenied || queued !== null}
       onPress={() => {
         setDismissing(true);
         void dismiss({

@@ -1770,6 +1770,7 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     pendingRequests: serverPendingRequests,
     supportsQuestionAttachments,
+    environmentUnavailable: activeEnvironmentUnavailable,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,

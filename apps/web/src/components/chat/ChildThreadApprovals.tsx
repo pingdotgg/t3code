@@ -13,7 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState, type ReactNode } from "react";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
@@ -30,7 +30,10 @@ export function ChildApprovalBody({
   /** What to do when the session that asked is gone. */
   staleNote?: ReactNode;
 }) {
-  const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+  const canRespond = !useEnvironmentScopeDenied(
+    entry.thread.environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
   const messages = useMessages();

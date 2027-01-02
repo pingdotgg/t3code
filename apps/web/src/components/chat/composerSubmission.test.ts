@@ -58,7 +58,6 @@ describe("isComposerSubmissionBlocked", () => {
     noProviderAvailable: true,
     sendDisabledReason: "Messages loading",
     attachmentBlockReason: null,
-    environmentUnavailable: false,
   };
 
   // regression: #9318
@@ -69,15 +68,5 @@ describe("isComposerSubmissionBlocked", () => {
     expect(isComposerSubmissionBlocked({ ...sendBlocked, submissionTarget: "provider-turn" })).toBe(
       true,
     );
-  });
-
-  it("allows submitting a pending answer while the environment is offline", () => {
-    expect(
-      isComposerSubmissionBlocked({
-        ...sendBlocked,
-        environmentUnavailable: true,
-        submissionTarget: "pending-user-input",
-      }),
-    ).toBe(false);
   });
 });

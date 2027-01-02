@@ -535,21 +535,18 @@ export function createThreadEnvironmentAtoms<R, E>(
     pendingSyncAtom: optimistic.pendingSyncAtom,
     queuedRequestsAtom: optimistic.queuedRequestsAtom,
     cancelQueuedRequest: optimistic.cancelQueuedRequest,
-    respondToApproval: optimistic.queueRequestWhenOffline(commands.respondToApproval, (input) => ({
-      type: "approval.respond" as const,
-      decision: input.decision,
-      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-    })),
-    respondToUserInput: optimistic.queueRequestWhenOffline(
-      commands.respondToUserInput,
-      (input) => ({
-        type: "user-input.respond" as const,
-        answers: input.answers,
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-        ...(input.attachmentsByQuestionId === undefined
-          ? {}
-          : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
-      }),
+    respondToApproval: optimistic.queueRequestWhenOffline(commands.respondToApproval, (input) =>
+      input.fromComposer ? null : { type: "approval.respond", decision: input.decision },
+    ),
+    respondToUserInput: optimistic.queueRequestWhenOffline(commands.respondToUserInput, (input) =>
+      // The server drops unclaimed uploads after a day, which would fail the answer with them.
+      input.attachmentsByQuestionId
+        ? null
+        : {
+            type: "user-input.respond",
+            answers: input.answers,
+            ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+          },
     ),
     dismissUserInput: optimistic.queueRequestWhenOffline(commands.dismissUserInput, () => ({
       type: "user-input.dismiss" as const,

@@ -66,7 +66,10 @@ import {
 import { readEnvironmentScopeDenied } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import {
+  threadTriagePermitted,
+  useOrchestrationCommand,
+} from "../../state/use-orchestration-command";
 import { toastManager } from "../ui/toast";
 
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -293,6 +296,7 @@ export function usePendingThreadRequests(input: {
   /** The thread's pending requests, read apart from `serverProjection` so tool calls leave it be. */
   readonly pendingRequests: PendingThreadRequests | null;
   readonly supportsQuestionAttachments: boolean;
+  readonly environmentUnavailable: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
   readonly promptRef: { current: string };
@@ -306,18 +310,23 @@ export function usePendingThreadRequests(input: {
     serverProjection,
     pendingRequests: threadPendingRequests,
     supportsQuestionAttachments,
+    environmentUnavailable,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
     composerRef,
     setThreadError,
   } = input;
-  const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
-    reportFailure: false,
-  });
-  const respondToThreadUserInput = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
-    reportFailure: false,
-  });
+  const respondToThreadApproval = useOrchestrationCommand(
+    threadEnvironment.respondToApproval,
+    { reportFailure: false },
+    threadTriagePermitted,
+  );
+  const respondToThreadUserInput = useOrchestrationCommand(
+    threadEnvironment.respondToUserInput,
+    { reportFailure: false },
+    threadTriagePermitted,
+  );
   const dismissThreadUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
@@ -380,7 +389,7 @@ export function usePendingThreadRequests(input: {
   const onRespondToApproval = async (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
-    feedback?: string,
+    fromComposer?: { readonly feedback?: string },
   ) => {
     if (!activeThreadId || readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope))
       return;
@@ -399,7 +408,7 @@ export function usePendingThreadRequests(input: {
         threadId: activeThreadId,
         requestId,
         decision,
-        ...(feedback === undefined ? {} : { feedback }),
+        ...(fromComposer ? { ...fromComposer, fromComposer: true } : {}),
       },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -457,6 +466,11 @@ export function usePendingThreadRequests(input: {
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];
         if (attachments.length === 0) continue;
+        // Offline the check below would mark the uploads as failed.
+        if (environmentUnavailable) {
+          setThreadError(activeThreadId, m(msg("This environment is not connected.")));
+          return;
+        }
         await refreshExpiredAttachmentUploads({
           environmentId,
           images: attachments,

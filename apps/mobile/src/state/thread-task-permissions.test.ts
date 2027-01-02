@@ -372,6 +372,7 @@ describe("mobile task permissions", () => {
         requestId: "approval",
         decision: "decline",
         feedback: "Keep my draft",
+        fromComposer: true,
       },
     });
     expect(state.enqueue).not.toHaveBeenCalled();

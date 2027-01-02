@@ -101,6 +101,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     serverProjection: loading ? null : projection,
     pendingRequests: loading ? null : derivePendingThreadRequests(projection),
     supportsQuestionAttachments: false,
+    environmentUnavailable: false,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
     setComposerDraftPrompt: (target, prompt) =>
       useComposerDraftStore.getState().setPrompt(target, prompt),

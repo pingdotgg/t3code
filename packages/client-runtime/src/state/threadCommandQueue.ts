@@ -25,6 +25,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   dismissThreadUserInput,
   respondToThreadApproval,
@@ -34,7 +35,7 @@ import {
   withCommandDispatch,
 } from "../operations/commands.ts";
 import type {
-  PendingThreadRequestAction,
+  PendingThreadRequestResponse,
   PendingThreadRequestResponses,
   ThreadRequestOutboxStorageError,
 } from "../platform/threadRequestOutboxStore.ts";
@@ -46,11 +47,8 @@ import type {
 import { request } from "../rpc/client.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
-import {
-  applyQueuedRequestResponses,
-  makeThreadRequestOutbox,
-  type QueuedRequestResponseResult,
-} from "./threadRequestOutbox.ts";
+import { makeThreadRequestOutbox } from "./threadRequestOutbox.ts";
+import type { QUEUED_OFFLINE } from "./threadRequests.ts";
 import {
   applyQueuedTriages,
   type CANCELLED_ON_DEVICE,
@@ -153,22 +151,21 @@ export class ThreadCommandQueue extends Context.Service<
     /** The environment's changes kept on the device, then each change. */
     readonly queued: (environmentId: EnvironmentId) => Stream.Stream<PendingThreadTriages>;
     /**
-     * Sends a runtime request response, or queues it on the device while the environment is
-     * disconnected or loses transport mid-flight; replays under the same command id on reconnect.
+     * Sends a response to a runtime request, or keeps it on the device while the environment is
+     * unreachable. A null `action` is never kept.
      */
-    readonly queueRequestWhenOffline: <A extends { readonly sequence: number }, E, R>(
+    readonly queueRequestWhenOffline: <A, E, R>(
       thread: ScopedThreadRef,
       requestId: RuntimeRequestId,
-      action: PendingThreadRequestAction,
+      action: PendingThreadRequestResponse["action"] | null,
       send: (commandId: CommandId) => Effect.Effect<A, E, R>,
-      existingCommandId?: CommandId,
-    ) => Effect.Effect<A | QueuedRequestResponseResult, E | ThreadRequestOutboxStorageError, R>;
-    /** Cancels a queued runtime request response that has not yet been attempted on the wire. */
+    ) => Effect.Effect<A | typeof QUEUED_OFFLINE, E, R>;
+    /** Drops a response still on the device; false when the server may already have it. */
     readonly cancelQueuedRequest: (
       thread: ScopedThreadRef,
       requestId: RuntimeRequestId,
     ) => Effect.Effect<boolean, ThreadRequestOutboxStorageError>;
-    /** The environment's queued runtime request responses, then each change. */
+    /** The environment's responses kept on the device, then each change. */
     readonly queuedRequests: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<PendingThreadRequestResponses>;
@@ -336,40 +333,37 @@ const make = Effect.gen(function* () {
   const requestOutbox = yield* makeThreadRequestOutbox({
     shells,
     runInLane: serial,
-    send: (entry) => {
+    awaitSession: (environmentId) =>
+      registry.run(
+        environmentId,
+        EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+          Effect.flatMap((supervisor) =>
+            SubscriptionRef.changes(supervisor.session).pipe(
+              Stream.filter(Option.isSome),
+              Stream.runHead,
+              Effect.asVoid,
+            ),
+          ),
+        ),
+      ),
+    send: ({ environmentId, threadId, requestId, commandId, action }) => {
+      const command = { threadId, requestId, commandId };
       const operation = (() => {
-        switch (entry.action.type) {
+        switch (action.type) {
           case "user-input.respond":
             return respondToThreadUserInput({
-              threadId: entry.threadId,
-              requestId: entry.requestId,
-              commandId: entry.commandId,
-              answers: entry.action.answers,
-              ...(entry.action.modelSelection === undefined
-                ? {}
-                : { modelSelection: entry.action.modelSelection }),
-              ...(entry.action.attachmentsByQuestionId === undefined
-                ? {}
-                : { attachmentsByQuestionId: entry.action.attachmentsByQuestionId }),
+              ...command,
+              answers: action.answers,
+              ...(action.modelSelection ? { modelSelection: action.modelSelection } : {}),
             });
           case "user-input.dismiss":
-            return dismissThreadUserInput({
-              threadId: entry.threadId,
-              requestId: entry.requestId,
-              commandId: entry.commandId,
-            });
+            return dismissThreadUserInput(command);
           case "approval.respond":
-            return respondToThreadApproval({
-              threadId: entry.threadId,
-              requestId: entry.requestId,
-              commandId: entry.commandId,
-              decision: entry.action.decision,
-              ...(entry.action.feedback === undefined ? {} : { feedback: entry.action.feedback }),
-            });
+            return respondToThreadApproval({ ...command, decision: action.decision });
         }
       })();
       return registry.run(
-        entry.environmentId,
+        environmentId,
         Effect.provideService(operation, SecureRandom.SecureRandom, random),
       );
     },
@@ -396,17 +390,11 @@ const make = Effect.gen(function* () {
         Stream.map((state) => Option.getOrNull(state.snapshot)),
         Stream.changesWith((a, b) => a === b),
         Stream.zipLatest(outbox.queued(environmentId)),
-        Stream.zipLatest(requestOutbox.queued(environmentId)),
         Stream.zipLatest(pending(environmentId)),
-        Stream.map(([[[snapshot, queued], queuedRequests], updates]) =>
+        Stream.map(([[snapshot, queued], updates]) =>
           snapshot === null
             ? Option.none()
-            : Option.some(
-                applyPendingThreadUpdates(
-                  applyQueuedRequestResponses(applyQueuedTriages(snapshot, queued), queuedRequests),
-                  updates,
-                ),
-              ),
+            : Option.some(applyPendingThreadUpdates(applyQueuedTriages(snapshot, queued), updates)),
         ),
       ),
   });

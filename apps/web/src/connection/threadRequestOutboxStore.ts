@@ -2,60 +2,12 @@ import {
   makeThreadRequestOutboxStore,
   ThreadRequestOutboxStorageError,
 } from "@t3tools/client-runtime/platform";
-import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
-import * as Stream from "effect/Stream";
 
-const KEY = "t3code:thread-request-outbox";
+import { localStorageOutbox } from "./localStorageOutbox";
 
-async function withOutboxLock(signal: AbortSignal, modify: () => void) {
-  if (navigator.locks) return navigator.locks.request(KEY, { signal }, modify);
-
-  const database = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open(KEY);
-    open.onupgradeneeded = () => open.result.createObjectStore(KEY);
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => resolve(open.result);
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(KEY, "readwrite");
-      transaction.onabort = () => reject(transaction.error);
-      transaction.objectStore(KEY).get(KEY).onsuccess = () => {
-        try {
-          if (!signal.aborted) modify();
-          resolve();
-        } catch (cause) {
-          reject(cause);
-        }
-      };
-    });
-  } finally {
-    database.close();
-  }
-}
-
-/** In localStorage, so tabs share it and clearing the environment cache keeps unsynced responses. */
 export const browserThreadRequestOutboxStore = makeThreadRequestOutboxStore(
-  (next) =>
-    Effect.tryPromise({
-      try: (signal) =>
-        withOutboxLock(signal, () => {
-          const value = next(window.localStorage.getItem(KEY));
-          if (value !== null) window.localStorage.setItem(KEY, value);
-        }),
-      catch: (cause) => new ThreadRequestOutboxStorageError({ cause }),
-    }),
-  Stream.callback<void>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const listener = (event: StorageEvent) => {
-          if (event.key === KEY || event.key === null) Queue.offerUnsafe(queue, undefined);
-        };
-        window.addEventListener("storage", listener);
-        return listener;
-      }),
-      (listener) => Effect.sync(() => window.removeEventListener("storage", listener)),
-    ).pipe(Effect.asVoid),
+  ...localStorageOutbox(
+    "t3code:thread-request-outbox",
+    (cause) => new ThreadRequestOutboxStorageError({ cause }),
   ),
 );

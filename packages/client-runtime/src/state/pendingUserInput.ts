@@ -193,3 +193,22 @@ export function buildPendingUserInputAnswers(
 
   return Object.fromEntries(entries);
 }
+
+/** The drafts that `buildPendingUserInputAnswers` turns into `answers`. */
+export function draftsFromAnswers(
+  questions: ReadonlyArray<PendingUserInputQuestion>,
+  answers: Readonly<Record<string, unknown>>,
+): Record<string, PendingUserInputDraftAnswer> {
+  const entries: Array<[string, PendingUserInputDraftAnswer]> = [];
+  for (const question of questions) {
+    if (!Object.hasOwn(answers, question.id)) continue;
+    const answer = answers[question.id];
+    const selectedOptionValues = normalizeSelectedOptionValues(
+      question,
+      Array.isArray(answer) ? answer : typeof answer === "string" ? [answer] : [],
+    );
+    if (selectedOptionValues.length > 0) entries.push([question.id, { selectedOptionValues }]);
+    else if (typeof answer === "string") entries.push([question.id, { customAnswer: answer }]);
+  }
+  return Object.fromEntries(entries);
+}

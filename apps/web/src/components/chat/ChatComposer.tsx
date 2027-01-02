@@ -384,7 +384,7 @@ import { PastedSecretChips } from "./PastedSecretChips";
 import { AddSecretDialog } from "./AddSecretDialog";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
+import { useQueuedRequestResponse } from "./QueuedRequestResponse";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useHasSoftwareKeyboard,
@@ -941,7 +941,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : false;
   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
-  const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
+  // The queued answer is what will be sent, so the question stays as it was answered.
+  const queuedAnswer = useQueuedRequestResponse(environmentId, pendingUserInputs[0]?.requestId);
+  const activePendingIsResponding =
+    !holdingUserInput && (incomingPendingIsResponding || queuedAnswer !== null);
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
@@ -2565,23 +2568,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activePendingUserInput.requestId,
       activePendingUserInput.questions,
     );
-  const queuedRequests = useAtomValue(threadEnvironment.queuedRequestsAtom(environmentId));
-  const cancelQueuedRequest = useAtomCommand(threadEnvironment.cancelQueuedRequest, {
-    reportFailure: false,
-  });
   const operateScopeDenied = useEnvironmentScopeDenied(
     environmentId,
     AuthOrchestrationOperateScope,
   );
-  const canRespondPendingRequest = canOperateThread || !operateScopeDenied;
-  const activePendingQueuedResponse =
-    activeThreadId !== null && activePendingUserInput !== null
-      ? (queuedRequests.find(
-          (entry) =>
-            entry.threadId === activeThreadId &&
-            entry.requestId === activePendingUserInput.requestId,
-        ) ?? null)
-      : null;
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
@@ -2593,20 +2583,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
         isResponding: activePendingIsResponding,
         isComplete: Boolean(activePendingResolvedAnswers),
-        queuedOffline:
-          activePendingQueuedResponse !== null && activeThreadId !== null && activePendingUserInput
-            ? {
-                canCancel: activePendingQueuedResponse.attempted !== true,
-                onCancel: () => {
-                  void cancelQueuedRequest({
-                    environmentId,
-                    input: {
-                      threadId: activeThreadId,
-                      requestId: activePendingUserInput.requestId,
-                    },
-                  });
-                },
-              }
+        queued:
+          queuedAnswer !== null && activePendingUserInput !== null
+            ? { response: queuedAnswer, questions: activePendingUserInput.questions }
             : null,
       }
     : null;
@@ -2635,7 +2614,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
-    environmentUnavailable: environmentUnavailable !== null,
   });
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
@@ -3228,7 +3206,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
-      activePendingQueuedResponse !== null ||
+      queuedAnswer !== null ||
       submissionBlocked ||
       (activePendingProgress
         ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
@@ -5335,7 +5313,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}
-                      disabled={!canRespondPendingRequest || activePendingQueuedResponse !== null}
+                      disabled={operateScopeDenied}
                       respondingRequestIds={
                         activePendingIsResponding && activePendingUserInput
                           ? [...respondingRequestIds, activePendingUserInput.requestId]
@@ -5678,7 +5656,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <ComposerPrimaryActions
                       compact
                       canOperateThread={
-                        activePendingProgress ? canRespondPendingRequest : canOperateThread
+                        activePendingProgress ? !operateScopeDenied : canOperateThread
                       }
                       pendingAction={pendingPrimaryAction}
                       isRunning={false}
@@ -5764,7 +5742,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={
-                      activePendingProgress ? canRespondPendingRequest : canOperateThread
+                      activePendingProgress ? !operateScopeDenied : canOperateThread
                     }
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}

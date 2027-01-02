@@ -46,13 +46,12 @@ export function getComposerSubmissionValidationMessage(
 }
 
 // Answering a question responds to the open request instead of starting a provider turn, so
-// provider and turn-send state must not block it. Its own attachments and connection still do.
+// provider and turn-send state must not block it. Its own attachments still do.
 export function isComposerSubmissionBlocked(input: {
   submissionTarget: ComposerSubmissionInput["submissionTarget"];
   noProviderAvailable: boolean;
   sendDisabledReason: string | null;
   attachmentBlockReason: string | null;
-  environmentUnavailable: boolean;
 }): boolean {
   return input.submissionTarget === "pending-user-input"
     ? input.attachmentBlockReason !== null
