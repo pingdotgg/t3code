@@ -1436,6 +1436,51 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("stores a compaction summary sent in pieces once, when it ends", () =>
+    Effect.gen(function* () {
+      const pieces = Array.from({ length: 200 }, (_, index) => `piece ${index} `);
+      const endings = [
+        [u.compact("completed", "completed")],
+        [u.compact("failed", "failed")],
+        // The turn can end before the agent ends its compaction.
+        [],
+      ];
+      const ids = ["completed", "failed", "open"];
+      let promptOrdinal = 0;
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("compactionPieces.onPrompt")(function* (_p, _o, ctrl) {
+            const ordinal = promptOrdinal++;
+            const compactionId = ids[ordinal]!;
+            yield* emit(
+              ctrl,
+              u.compact(compactionId, "in_progress"),
+              ...pieces.map((text) => ({
+                sessionUpdate: "compaction_summary_chunk" as const,
+                compactionId,
+                content: { type: "text" as const, text },
+              })),
+              ...endings[ordinal]!,
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      for (const id of ids) {
+        yield* acp.thread.turn("Continue.");
+        const stored = acp
+          .items()
+          .flatMap((item) =>
+            item.type === "compaction" && item.nativeItemRef?.nativeId === `acp-compaction:${id}`
+              ? [item.summary]
+              : [],
+          );
+        assert.isAtMost(stored.length, 3, id);
+        assert.equal(stored.at(-1), pieces.join(""), id);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("records the token counts on each side of an ACP compaction once", () =>
     Effect.gen(function* () {
       const usage = (used: number): EffectAcpSchema.SessionUpdate => ({

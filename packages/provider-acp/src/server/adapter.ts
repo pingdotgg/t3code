@@ -8935,7 +8935,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: "inProgress" as const,
                   data: { toolCallId },
                 };
-                yield* emitTool(context, appendToolOutputText(previous, text));
+                const next = appendToolOutputText(previous, text);
+                // Clients show a summary once its compaction ends, and each update repeats all of
+                // it, so the ending update or the end of the turn stores the pieces.
+                if (context.toolStartedAt.has(toolCallId)) {
+                  context.tools.set(toolCallId, next);
+                  context.heldOutput.set(toolCallId, text.length);
+                } else {
+                  yield* emitTool(context, next);
+                }
               }
               break;
             }
