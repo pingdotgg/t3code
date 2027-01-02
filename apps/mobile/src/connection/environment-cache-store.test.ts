@@ -41,6 +41,7 @@ import * as MobileDatabase from "../persistence/mobile-database";
 import { makeSqliteTestDatabase } from "../persistence/mobile-database.testkit";
 import { openLaunchPaintGate, shutLaunchPaintGate } from "../lib/launchPaintGate";
 import { setListScrolling } from "../lib/list-scroll-activity";
+import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import * as EnvironmentCacheStore from "./environment-cache-store";
 import { expectHomeShells, readHomeShells } from "./environment-cache-store";
 
@@ -1143,6 +1144,29 @@ describe("mobile SQLite environment cache store", () => {
       const links = yield* Effect.forkChild(shell.loadPullRequests!);
       yield* TestClock.adjust("1 millis");
       expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
+    }),
+  );
+
+  it.effect("keeps a query saved while a clear still removes the project icons", () =>
+    Effect.gen(function* () {
+      const memory = yield* makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const icons = Promise.withResolvers<void>();
+      using _icons = vi
+        .spyOn(projectFaviconDatabaseCache, "clearEnvironment")
+        .mockReturnValue(icons.promise);
+      yield* memory.database.saveCache(ENVIRONMENT_ID, "pull-request", "v1:list", 1, "old");
+      const clear = yield* store
+        .clear(ENVIRONMENT_ID)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* memory.database.saveCache(ENVIRONMENT_ID, "pull-request", "v1:list", 1, "fresh");
+      icons.resolve();
+      yield* Fiber.join(clear);
+      expect(yield* memory.database.loadCache(ENVIRONMENT_ID, "pull-request", "v1:list")).toEqual(
+        Option.some("fresh"),
+      );
     }),
   );
 
