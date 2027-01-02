@@ -392,6 +392,7 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { TimelineScrollKey } from "./pageScrollController";
 import { usePanelAnimationSettings } from "../../panelAnimations";
+import { earlyStart } from "../../environments/primary/auth";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
@@ -4231,10 +4232,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return true;
     }
-    // Before the session is known, as while the server starts, the key waits to be secured.
+    // While the desktop's own server starts, the key waits to be secured.
     if (
       !canStorePastedSecrets &&
-      (!supportsPastedSecretFiles ||
+      (earlyStart.environmentId !== environmentId ||
+        !supportsPastedSecretFiles ||
         readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope))
     ) {
       return false;

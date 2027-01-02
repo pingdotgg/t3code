@@ -12,13 +12,16 @@ import {
 import { ensureClientSettingsHydrated, getClientSettings } from "./hooks/useSettings";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "./state/primaryEnvironment";
+import { environmentServerConfigsAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
 import { waitForAtomValue } from "./state/waitForAtomValue";
 
-// The home page opens a draft from the saved projects, so it needs one before it mounts.
+// The home page opens a draft from the saved projects and settings, so it needs both before it
+// mounts. They load separately.
 const savedWorkspaceAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);
   if (environmentId === null || environmentId !== earlyStart.environmentId) return false;
+  if (!get(environmentServerConfigsAtom).has(environmentId)) return false;
   return Option.exists(get(environmentShell.stateValueAtom(environmentId)).snapshot, (saved) =>
     saved.projects.some((project) => project.archivedAt == null),
   );
