@@ -56,7 +56,8 @@ export async function runExperiment(options: RunOptions) {
   const runs: Run[] = [];
   const decided = new Set<string>();
   const notes: string[] = [];
-  let discarded = 0;
+  /** Why each invalid pair was thrown away. */
+  const discarded: string[] = [];
 
   /** Looks at a model's pairs each time there are enough new ones, and stops it once it is clear. */
   const look = (model: string) => {
@@ -271,12 +272,12 @@ export async function runExperiment(options: RunOptions) {
           );
           if (problems.length > 0) {
             log(`${phone.id}: pair ${pair} is invalid: ${problems.join("; ")}`);
+            discarded.push(problems.join("; "));
             break;
           }
           mine.push({ ...entry, sample });
         }
         if (mine.length < 2) {
-          discarded += 1;
           invalid += 1;
           if (invalid === MAX_INVALID_PAIRS)
             throw new Error(`${phone.id}: ${invalid} pairs were invalid. See ${folder}.`);

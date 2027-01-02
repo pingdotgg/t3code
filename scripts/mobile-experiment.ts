@@ -201,7 +201,12 @@ async function run() {
   }
 }
 
-function print(directory: string, plan: Plan, runs: ReadonlyArray<Run>, discarded: number) {
+function print(
+  directory: string,
+  plan: Plan,
+  runs: ReadonlyArray<Run>,
+  discarded: ReadonlyArray<string>,
+) {
   const groups = analyze(plan, runs);
   const text = markdown(plan, groups, discarded);
   NodeFS.writeFileSync(NodePath.join(directory, "report.md"), text);
@@ -218,20 +223,20 @@ function print(directory: string, plan: Plan, runs: ReadonlyArray<Run>, discarde
 
 function reportAgain(directory: string) {
   const runs: Run[] = [];
-  let invalid = 0;
+  const invalid: string[] = [];
   for (const path of NodeFS.globSync("*/*/run.json", { cwd: directory }).toSorted()) {
     const folder = NodePath.join(directory, NodePath.dirname(path));
     const saved = readJson<Omit<Run, "sample"> & { expected: Expected; problems: string[] }>(
       folder,
       "run.json",
     );
-    if (saved.problems.length > 0) invalid += 1;
-    else {
-      const read = (name: string) =>
-        parseEvents(NodeFS.readFileSync(NodePath.join(folder, name), "utf8"));
-      const recording = { native: read("native.jsonl"), js: read("js.jsonl") };
-      runs.push({ ...saved, sample: readSample(recording, saved.expected) });
-    }
+    const read = (name: string) =>
+      parseEvents(NodeFS.readFileSync(NodePath.join(folder, name), "utf8"));
+    const recording = { native: read("native.jsonl"), js: read("js.jsonl") };
+    const sample = readSample(recording, saved.expected);
+    const problems = new Set([...saved.problems, ...sample.problems]);
+    if (problems.size > 0) invalid.push([...problems].join("; "));
+    else runs.push({ ...saved, sample });
   }
   print(directory, readJson<Plan>(directory, "plan.json"), runs, invalid);
 }

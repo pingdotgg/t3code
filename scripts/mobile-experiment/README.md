@@ -37,7 +37,7 @@ Pass `--device` several times to use identical phones at once. Each phone is com
 
 ## What makes a run invalid
 
-The command stops, or repeats the pair, when the installed app or its bundle is not the one asked for, the app restarted, lost the screen or left no complete recording, a machine is missing, the phone is throttling or in Low Power Mode, or nothing was expired or dropped in a scenario that needs it. It waits for a phone above `--max-temp`. Three invalid pairs end the experiment, and its numbers must not be used.
+The command stops, or repeats the pair, when the installed app or its bundle is not the one asked for, the app restarted, lost the screen, never opened the linked thread, or left no complete recording, a machine is missing, the phone is throttling or in Low Power Mode, or nothing was expired or dropped in a scenario that needs it. It waits for a phone above `--max-temp`. Three invalid pairs end the experiment, and its numbers must not be used.
 
 It also stops when machines run different T3 versions or resend their whole config after the warm-up. That means the app and the machines are from different commits, which once hid real gains. `--allow-skew` measures it anyway.
 

@@ -71,9 +71,18 @@ describe("readSample", () => {
     ["saved machines", native, js.filter((event) => event.env !== "off")],
     ["throttling", [{ ...native[0]!, thermal: 2 }, ...native.slice(1)], js],
     ["no native recording", [], js],
-  ] as const)("rejects a run: %s", (reason, nativeEvents, jsEvents) => {
-    const sample = readSample({ native: nativeEvents, js: jsEvents }, expected);
-    expect(sample.problems.join()).toContain(reason);
+  ] satisfies ReadonlyArray<[string, Event[], Event[], Partial<Expected["request"]>?]>)(
+    "rejects a run: %s",
+    (reason, nativeEvents, jsEvents) => {
+      const sample = readSample({ native: nativeEvents, js: jsEvents }, expected);
+      expect(sample.problems.join()).toContain(reason);
+    },
+  );
+
+  it("rejects a launch whose link never arrived, instead of calling it slow", () => {
+    const request = { ...expected.request, thread: "a-thread" };
+    const sample = readSample({ native, js }, { ...expected, request });
+    expect(sample.problems).toEqual(["the link did not open the thread"]);
   });
 
   it("measures each return from the moment the app comes back", () => {

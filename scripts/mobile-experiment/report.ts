@@ -74,11 +74,15 @@ const ANSWERS = {
   "not enough evidence": "Not enough evidence",
 };
 
-export function markdown(plan: Plan, groups: ReadonlyArray<Group>, discarded: number): string {
+export function markdown(
+  plan: Plan,
+  groups: ReadonlyArray<Group>,
+  discarded: ReadonlyArray<string>,
+): string {
   const lines = [
     `# ${plan.scenario}: A \`${plan.a}\`, B \`${plan.b}\``,
     "",
-    `Decided by ${plan.metric}. Times in ms. Differences under ${plan.worthwhile} ms do not matter. Pairs thrown away as invalid: ${discarded}.`,
+    `Decided by ${plan.metric}. Times in ms. Differences under ${plan.worthwhile} ms do not matter. Pairs thrown away as invalid: ${discarded.length}${discarded.length === 0 ? "" : ` (${[...new Set(discarded)].join("; ")})`}.`,
     "Other times are only hints: with this many, one can look different by chance.",
   ];
   for (const { model, phones, answer, metrics, runs } of groups) {

@@ -151,6 +151,9 @@ export function readSample(recording: Recording, expected: Expected): Sample {
     problems.push(`${machines} saved machines instead of ${expected.savedMachines}`);
   if (request.expire && !js.some(named("expired"))) problems.push("no credentials were expired");
 
+  if (request.thread !== null && !js.some((e) => e.e === "thread" && e.thread === request.thread))
+    problems.push("the link did not open the thread");
+
   // What the user waits from: the process, or each return.
   const drops = js.filter(named("dropped"));
   if (returns > 0 && drops.some((event) => num(event.count) === 0))
