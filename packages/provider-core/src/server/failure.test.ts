@@ -82,6 +82,10 @@ it("redacts cookie headers in every shape a provider error carries them", () => 
     'body: {\\"cookie\\":[REDACTED]\nstatus 401',
   );
   assert.equal(redacted('{"set-cookie":["sid=cut-off'), '{"set-cookie":[REDACTED]');
+  assert.equal(
+    redacted('{"cookie":"next=\\"https://example.test/path\\"; csrf=after-url","message":"no"}'),
+    '{"cookie":[REDACTED],"message":"no"}',
+  );
 });
 
 it("reports an oversized provider request as not retryable instead of the gateway's error page", () => {
