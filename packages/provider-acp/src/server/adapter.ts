@@ -10394,7 +10394,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         /** Ends a stopped turn's agent. Callers hold the transition permit and require a restart. */
-        const releaseStoppedRuntime = Effect.gen(function* () {
+        const releaseStoppedRuntime = Effect.fn("AcpAdapter.releaseStoppedRuntime")(function* () {
           yield* runtimeCallbackPermit.withPermit(
             Effect.gen(function* () {
               yield* awaitAdmittedNativeResponses;
@@ -14812,11 +14812,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             "ACP session close on Stop was not confirmed; ending the agent process",
                             { driver, providerTurnId: turnInput.providerTurnId },
                           );
-                          yield* releaseStoppedRuntime;
+                          yield* releaseStoppedRuntime();
                         }
                       } else if (restartRuntime && flavor.restartRuntimeAfterInterrupt === true) {
                         // No turn uses this agent again, and it keeps its stdio MCP servers running.
-                        yield* releaseStoppedRuntime;
+                        yield* releaseStoppedRuntime();
                       }
                     });
                     return yield* restore(runTransition);
