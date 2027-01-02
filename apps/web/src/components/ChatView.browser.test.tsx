@@ -2304,3 +2304,59 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
   expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
   expect(imageNames(parentRef)).toEqual(["main.png"]);
 });
+
+// regression: #71217 one slow answer kept a reachable machine disabled while the move card was open
+it("the move card offers a machine that answers again once its picker is opened", async () => {
+  const history = threadWithHistory("move-card", 1);
+  const answer = history.items.at(-1)!;
+  const thread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("move-request"),
+        threadId: answer.threadId,
+        runId: answer.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed" as const,
+        title: null,
+        startedAt: answer.startedAt,
+        completedAt: answer.completedAt,
+        updatedAt: answer.updatedAt,
+        type: "handoff_request" as const,
+        environmentId: EnvironmentId.make("linked-environment"),
+        handoffStatus: "pending" as const,
+      },
+    ],
+  };
+  let reason: string | null = "Not answering right now.";
+  using _environment = installFakeEnvironment([thread], { peerLinks: true });
+  using _links = answerRpc(WS_METHODS.peerLinksList, () => Effect.succeed({ links: [] }));
+  using _options = answerRpc(WS_METHODS.threadHandoffOptions, () =>
+    Effect.sync(() => ({
+      options: [
+        {
+          environmentId: EnvironmentId.make("linked-environment"),
+          label: "Desktop",
+          projectId: null,
+          reason,
+        },
+      ],
+      scratch: true,
+    })),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const picker = page.getByRole("combobox", { name: "Machine to continue on" });
+  await expect.element(picker).toHaveTextContent("Choose a machine");
+  const move = page.getByRole("button", { name: "Move", exact: true, includeHidden: true });
+  await expect.element(move).toBeDisabled();
+
+  reason = null;
+  await picker.click();
+  await expect.element(move).toBeEnabled();
+});
