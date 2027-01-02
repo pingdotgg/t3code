@@ -73,6 +73,7 @@ it("treats only the commands the composer runs itself as local", () => {
     "/feedback slow",
     "/clear",
     "/fork",
+    "/settle",
     "/captain",
   ]) {
     expect(composerRunsDraftLocally({ ...all, text })).toBe(true);

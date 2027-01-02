@@ -109,6 +109,7 @@ import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { threadTitleActions } from "@t3tools/client-runtime/state/thread-list";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -167,6 +168,7 @@ import {
   useWorkspaceSettledContentWidth,
 } from "../layout/workspace-content-width";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
@@ -1322,6 +1324,15 @@ function ThreadDetailBody(
     if (pending?.approvals.length || blocking.length) return;
     if (!target) Dialog.alert(messages(FORK_UNAVAILABLE));
     else if (consumeCommand()) fork(target);
+  };
+  const { settleThread } = useThreadListActions();
+  const settleAvailable =
+    canRunThreadCommand &&
+    configLoaded &&
+    props.selectedThreadDetailRef !== null &&
+    threadTitleActions(props.selectedThread, lifecycleNow)?.primary === "settleThread";
+  const settleFromComposer = async (consumeCommand: () => boolean) => {
+    if (consumeCommand()) await settleThread(props.selectedThread);
   };
   const captainsEnabled = props.serverConfig?.settings.captainsEnabled === true;
   const captainDraftKey =
@@ -2512,6 +2523,7 @@ function ThreadDetailBody(
                           hasCompactableConversation && !props.isCompacting
                         }
                         onForkLatest={forkTarget && !forking ? forkLatest : undefined}
+                        onSettleThread={settleAvailable ? settleFromComposer : undefined}
                         {...(freshSessionAvailable
                           ? {
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),

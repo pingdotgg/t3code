@@ -3029,6 +3029,7 @@ export default function ChatView(props: ChatViewProps) {
     isRestoringThreadBranch,
     onOpenRelatedThreadStable,
     sendStandaloneCommand,
+    settleActiveThread,
     setBranchMismatchDismissTick,
     showBranchMismatchBanner,
     threadStatusLine,
@@ -3760,6 +3761,11 @@ export default function ChatView(props: ChatViewProps) {
     else if (consumeCommand()) await onForkFromRunStable(target);
   });
   const onForkLatest = forkTarget ? forkLatest : undefined;
+  const settleFromComposer = useStableCallback(async (consumeCommand: () => boolean) => {
+    if (consumeCommand()) settleActiveThread?.();
+  });
+  const onSettleThread =
+    !embedded && canRunThreadCommand && settleActiveThread ? settleFromComposer : undefined;
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -3858,6 +3864,7 @@ export default function ChatView(props: ChatViewProps) {
     freshSessionAvailable: freshSessionCommandAvailable,
     onBecomeCaptain: captainCommandAvailable ? becomeCaptainStable : undefined,
     onForkLatest,
+    onSettleThread,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4823,6 +4830,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onForkLatest={onForkLatest}
+                                onSettleThread={onSettleThread}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }

@@ -29,7 +29,7 @@ import {
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
-import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
+import { isForkComposerCommand, isSettleComposerCommand } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -200,6 +200,7 @@ export interface ThreadComposerProps {
   /** Makes this thread or draft a captain; absent where `/captain` is unavailable. */
   readonly onBecomeCaptain?: (() => void) | undefined;
   readonly onForkLatest?: ForkLatest | undefined;
+  readonly onSettleThread?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
@@ -540,6 +541,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onForkLatest:
       props.onForkLatest &&
       (async (consume) => props.onForkLatest?.(() => !nativePasteSubmit.isPending() && consume())),
+    onSettleThread:
+      props.onSettleThread &&
+      (async (consume) =>
+        props.onSettleThread?.(() => !nativePasteSubmit.isPending() && consume())),
     offersSideChat: props.offersSideChat === true,
     ...(canAddSecret ? { onAddSecret: openAddSecret } : {}),
   });
@@ -816,19 +821,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    const settlesThread = isSettleComposerCommand(draftAtSend.text);
     if (
       handlesFork &&
       draftAtSend.attachments.length === 0 &&
       draftAtSend.context === undefined &&
-      isForkComposerCommand(draftAtSend.text)
+      (settlesThread || isForkComposerCommand(draftAtSend.text))
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
       if (!stillOnSourcePage()) return;
-      if (!props.onForkLatest) {
-        Dialog.alert(messages(FORK_UNAVAILABLE));
+      const run = settlesThread ? props.onSettleThread : props.onForkLatest;
+      if (!run) {
+        Dialog.alert(messages(settlesThread ? msg("Could not settle thread") : FORK_UNAVAILABLE));
         return;
       }
-      await props.onForkLatest(() => {
+      await run(() => {
         const draft = getComposerDraftSnapshot(composerDraftKey);
         if (
           !ownsActiveDraft() ||

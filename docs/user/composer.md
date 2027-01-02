@@ -39,6 +39,7 @@ Type `/` for commands or `$` for [skills](./tools.md). Use `:skill-name` to inse
 
 - `/compact` reduces context where supported. `/clear` starts a new session with earlier messages still visible.
 - `/fork` starts another thread through the last completed reply. Use [side chats](./thread-sidebar.md#side-chats) for a quick question.
+- `/settle` [settles the thread](./thread-sidebar.md#settle-snooze-and-archive) without sending a message. With an attachment, reply or other context, it is sent as a normal message.
 - If a tool change hasn't applied, run **Restart agent session** from the command palette.
 
 ## Goals

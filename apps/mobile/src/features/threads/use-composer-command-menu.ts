@@ -158,6 +158,7 @@ export function buildComposerSlashCommandItems(
     readonly offersFreshSession?: boolean;
     readonly offersCaptain?: boolean;
     readonly offersFork?: boolean;
+    readonly offersSettle?: boolean;
     readonly offersSideChat?: boolean;
     readonly offersSecret?: boolean;
     readonly offersWrapped?: boolean;
@@ -233,6 +234,15 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
+  if (input.offersSettle && "settle".includes(query)) {
+    items.push({
+      id: "cmd:settle",
+      type: "slash-command",
+      command: "settle",
+      label: "/settle",
+      description: resolve(msg({ context: "verb, thread action" })`Settle`),
+    });
+  }
   if (input.offersCaptain && "captain".includes(query)) {
     items.push({
       id: "cmd:captain",
@@ -244,7 +254,7 @@ export function buildComposerSlashCommandItems(
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!foldSearchText(command.name).includes(query)) continue;
-    if (command.name.toLowerCase() === "fork") continue;
+    if (["fork", "settle"].includes(command.name.toLowerCase())) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -361,6 +371,7 @@ export function useComposerCommandMenu({
   onFreshSession,
   onBecomeCaptain,
   onForkLatest,
+  onSettleThread,
   offersSideChat = false,
   onAddSecret,
 }: {
@@ -395,6 +406,7 @@ export function useComposerCommandMenu({
   /** Makes this thread or draft a captain; absent where `/captain` is unavailable. */
   readonly onBecomeCaptain?: (() => void) | undefined;
   readonly onForkLatest?: ForkLatest | undefined;
+  readonly onSettleThread?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
   readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
@@ -541,6 +553,7 @@ export function useComposerCommandMenu({
           hasCompactableConversation,
           offersUsageLimits,
           offersFork: onForkLatest !== undefined,
+          offersSettle: onSettleThread !== undefined,
           offersFreshSession: onFreshSession !== undefined,
           offersCaptain: onBecomeCaptain !== undefined,
           offersSideChat,
@@ -957,9 +970,9 @@ export function useComposerCommandMenu({
       onAddSecret({ text: cleared.text, start: cleared.cursor, end: cleared.cursor });
       return;
     }
-    if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
-      // Sending /fork refuses a draft with attachments or context; the menu matches it.
-      void onForkLatest(() => {
+    if (item.type === "slash-command" && (item.command === "fork" || item.command === "settle")) {
+      // Sending either refuses a draft with attachments or context; the menu matches it.
+      void (item.command === "fork" ? onForkLatest : onSettleThread)?.(() => {
         if (!ownerKey) return false;
         const draft = getComposerDraftSnapshot(ownerKey);
         return (

@@ -5,6 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  isSettleComposerCommand,
   parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
@@ -289,6 +290,7 @@ interface ComposerSendInput {
   /** What `/captain` does here; undefined where it is unavailable. Resolves false if refused. */
   readonly onBecomeCaptain: (() => Promise<boolean>) | undefined;
   readonly onForkLatest: ForkLatest | undefined;
+  readonly onSettleThread: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -391,6 +393,7 @@ export function useComposerSend(input: ComposerSendInput) {
     freshSessionAvailable,
     onBecomeCaptain,
     onForkLatest,
+    onSettleThread,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -499,13 +502,14 @@ export function useComposerSend(input: ComposerSendInput) {
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
-    const fork =
+    const settlesThread = isSettleComposerCommand(promptAtSend);
+    const threadCommand =
       !queuedRunEdit.isEditing &&
       !activePendingUserInput &&
       pendingApprovals.length === 0 &&
-      isForkComposerCommand(promptAtSend);
+      (settlesThread || isForkComposerCommand(promptAtSend));
     if (
-      (fork ||
+      (threadCommand ||
         (usageLimitsOffered && usageLimitsKey !== null && isUsageLimitsCommand(promptAtSend))) &&
       !directAnnotation &&
       !draftHasNonPromptContent(composerDraftTarget) &&
@@ -513,7 +517,7 @@ export function useComposerSend(input: ComposerSendInput) {
     ) {
       const clearCommand = () => {
         if (
-          fork &&
+          threadCommand &&
           (promptRef.current !== promptAtSend ||
             draftHasNonPromptContent(composerDraftTarget) ||
             countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0)
@@ -526,15 +530,17 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         return true;
       };
-      if (!fork) {
+      if (!threadCommand) {
         if (openUsageLimits()) clearCommand();
         return;
       }
-      if (!isCurrentRouteThread() || !onForkLatest) {
-        toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
+      const run = settlesThread ? onSettleThread : onForkLatest;
+      if (!isCurrentRouteThread() || !run) {
+        const title = settlesThread ? msg("Failed to settle thread") : FORK_UNAVAILABLE;
+        toastManager.add({ type: "info", title: m(title) });
         return;
       }
-      await onForkLatest(clearCommand);
+      await run(clearCommand);
       return;
     }
 
