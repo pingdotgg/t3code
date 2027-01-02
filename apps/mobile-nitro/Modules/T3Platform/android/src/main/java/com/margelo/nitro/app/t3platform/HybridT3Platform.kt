@@ -218,7 +218,14 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
 
   override fun writeDocumentFile(name: String, contents: String): Promise<Unit> =
-    writeFileAtomically({ documentFile(name) }) { it.writeText(contents, Charsets.UTF_8) }
+    writeFileAtomically(
+      { documentFile(name) },
+      { it.writeText(contents, Charsets.UTF_8) },
+    ) {
+      if (name == AGENT_NOTIFICATION_LABELS_FILE) {
+        T3AgentNotifications.refreshChannelNames(AndroidHost.context)
+      }
+    }
 
   override fun keepCacheFiles(paths: Array<String>): Promise<Unit> =
     Promise.async {
@@ -238,7 +245,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
     writeFileAtomically({ cacheFile(path) }, write)
 
-  private fun writeFileAtomically(target: () -> File, write: (File) -> Unit): Promise<Unit> =
+  private fun writeFileAtomically(
+    target: () -> File,
+    write: (File) -> Unit,
+    afterWrite: () -> Unit = {},
+  ): Promise<Unit> =
     Promise.async {
       val file = target()
       file.parentFile?.mkdirs()
@@ -249,6 +260,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
           temp.copyTo(file, overwrite = true)
           temp.delete()
         }
+        afterWrite()
       } catch (error: Throwable) {
         temp.delete()
         throw error

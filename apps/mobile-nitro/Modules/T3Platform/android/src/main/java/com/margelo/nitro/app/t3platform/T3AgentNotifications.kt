@@ -68,7 +68,7 @@ object T3AgentNotifications {
       .apply()
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
     if (!ongoingEnabled) cancelActivity(context)
-    channels(context)
+    channels(context, AgentNotificationLabels.load(context))
   }
 
   @Synchronized
@@ -136,10 +136,11 @@ object T3AgentNotifications {
       data["user_hash"] == userHash(userId, deviceId)
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-      channels(context)
+      val labels = AgentNotificationLabels.load(context)
+      channels(context, labels)
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
-      val alerted = showAlert(context, prefs, scheme, data)
-      updateActivity(context, prefs, data, updatedAt, alerted)
+      val alerted = showAlert(context, prefs, scheme, data, labels)
+      updateActivity(context, prefs, data, updatedAt, alerted, labels)
     }
   }
 
@@ -152,6 +153,7 @@ object T3AgentNotifications {
     prefs: SharedPreferences,
     scheme: String,
     data: Map<String, String>,
+    labels: AgentNotificationLabels,
   ): Boolean {
     val alertId = data["alert_id"]
     val seen = prefs.getString("seenAlertsOrdered", null)?.split('\n')
@@ -164,7 +166,7 @@ object T3AgentNotifications {
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
       val current = advanceThreadAlert(prefs, data)
       if (!onScreen && current) {
-        postAlert(context, scheme, data, alertId)
+        postAlert(context, scheme, data, alertId, labels)
       }
       prefs.edit().remove("seenAlerts").putString(
         "seenAlertsOrdered",
@@ -184,10 +186,11 @@ object T3AgentNotifications {
     scheme: String,
     data: Map<String, String>,
     alertId: String,
+    labels: AgentNotificationLabels,
   ) {
-    val title = data["alert_title"].orEmpty().take(120)
-    val body = data["alert_body"].orEmpty().take(608)
     val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
+    val title = alertTitle(data, labels, threadGroup)
+    val body = alertBody(data, labels, threadGroup)
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
     val id = if (threadGroup != null) 0 else alertId.hashCode()
     val group = threadGroup ?: ALERT_TAG
@@ -202,8 +205,28 @@ object T3AgentNotifications {
       )
       .build()
     manager(context).notify(tag, id, notification)
-    postGroupSummary(context, scheme, group, data)
+    postGroupSummary(context, scheme, group, data, labels)
   }
+
+  private fun alertTitle(
+    data: Map<String, String>,
+    labels: AgentNotificationLabels,
+    threadGroup: String?,
+  ): String = localizeAlertTitle(
+    data["alert_title"].orEmpty().take(120),
+    multiThread = threadGroup == null,
+    labels,
+  )
+
+  private fun alertBody(
+    data: Map<String, String>,
+    labels: AgentNotificationLabels,
+    threadGroup: String?,
+  ): String = localizeAlertBody(
+    data["alert_body"].orEmpty().take(608),
+    multiThread = threadGroup == null,
+    labels,
+  )
 
   private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
     val group = data["alert_group"]?.takeIf { it.isNotBlank() }
@@ -228,6 +251,7 @@ object T3AgentNotifications {
     scheme: String,
     group: String,
     data: Map<String, String>,
+    labels: AgentNotificationLabels,
   ) {
     val children = manager(context).activeNotifications.filter {
       it.tag == ALERT_TAG && it.notification.group == group
@@ -237,9 +261,10 @@ object T3AgentNotifications {
     children.forEach {
       style.addLine(it.notification.extras.getCharSequence(Notification.EXTRA_TEXT))
     }
+    val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
     val summary = base(context, ALERT_CHANNEL)
-      .setContentTitle(data["alert_title"].orEmpty().take(120))
-      .setContentText(data["alert_body"].orEmpty().take(608))
+      .setContentTitle(alertTitle(data, labels, threadGroup))
+      .setContentText(alertBody(data, labels, threadGroup))
       .setStyle(style)
       .setGroup(group)
       .setGroupSummary(true)
@@ -256,6 +281,7 @@ object T3AgentNotifications {
     data: Map<String, String>,
     updatedAt: Long,
     alerted: Boolean,
+    labels: AgentNotificationLabels,
   ) {
     val terminal = singleTerminal(data)
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
@@ -281,7 +307,7 @@ object T3AgentNotifications {
       cancelActivity(context)
     } else {
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
-      showActivity(context, scheme, data, active, remainingMs)
+      showActivity(context, scheme, data, active, remainingMs, labels)
     }
   }
 
@@ -312,6 +338,7 @@ object T3AgentNotifications {
     data: Map<String, String>,
     active: Boolean,
     remainingMs: Long,
+    labels: AgentNotificationLabels,
   ) {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -319,7 +346,7 @@ object T3AgentNotifications {
       Intent(context, T3AgentActivityDismissReceiver::class.java),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val presentation = ActivityPresentation(data, active)
+    val presentation = ActivityPresentation(data, active, labels)
     val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
     val ongoing = active || Build.VERSION.SDK_INT >= 36
     val builder = base(context, ACTIVITY_CHANNEL)
@@ -335,7 +362,7 @@ object T3AgentNotifications {
     presentation.applyTo(builder, context)
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
+    if (ongoing) builder.addAction(0, labels.text("action.dismiss", "Dismiss"), dismissIntent)
     manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       val expiresAt = System.currentTimeMillis() + remainingMs
@@ -363,14 +390,36 @@ object T3AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-  private fun channels(context: Context) {
+  // Refresh only channels already created on this device, even when signed out.
+  internal fun refreshChannelNames(context: Context) {
+    if (Build.VERSION.SDK_INT < 26) return
+    val manager = manager(context)
+    val labels = AgentNotificationLabels.load(context)
+    manager.getNotificationChannel(ALERT_CHANNEL)?.let {
+      it.name = labels.text("channel.alerts", "Agent alerts")
+      manager.createNotificationChannel(it)
+    }
+    manager.getNotificationChannel(ACTIVITY_CHANNEL)?.let {
+      it.name = labels.text("channel.activity", "Ongoing agent activity")
+      manager.createNotificationChannel(it)
+    }
+    if (manager.getNotificationChannel(T3FirebaseMessagingService.CHANNEL_ID) != null) {
+      T3FirebaseMessagingService.ensureChannel(context)
+    }
+  }
+
+  private fun channels(context: Context, labels: AgentNotificationLabels) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(
         listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          NotificationChannel(
+            ALERT_CHANNEL,
+            labels.text("channel.alerts", "Agent alerts"),
+            NotificationManager.IMPORTANCE_HIGH,
+          ),
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
+            labels.text("channel.activity", "Ongoing agent activity"),
             NotificationManager.IMPORTANCE_LOW,
           ),
         ),

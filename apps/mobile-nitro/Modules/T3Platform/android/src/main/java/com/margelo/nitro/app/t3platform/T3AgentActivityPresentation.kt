@@ -64,7 +64,11 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
     else -> rows.firstOrNull()?.let { ActivityPhase.forStatus(it.status) }
   }
 
-internal class ActivityPresentation(data: Map<String, String>, private val active: Boolean) {
+internal class ActivityPresentation(
+  data: Map<String, String>,
+  private val active: Boolean,
+  private val labels: AgentNotificationLabels = AgentNotificationLabels.Empty,
+) {
   private val rows = activityRows(data)
   private val hero = rows.firstOrNull()
   val phase = activityPhase(data, rows)
@@ -77,30 +81,42 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     activeCount + rows.count { ActivityPhase.forStatus(it.status)?.finished == true }
   private val singleProject = rows.map { it.project }.distinct().size == 1
   private val legacyBody = (0..4).mapNotNull { data["activity_line_$it"]?.take(300) }
-    .takeIf { it.isNotEmpty() }?.joinToString("\n")
-    ?: data["activity_body"].orEmpty().take(240)
+    .takeIf { it.isNotEmpty() }
+    ?.joinToString("\n") { localizeStatusPrefixed(it, labels) }
+    ?: localizeStatusPrefixed(data["activity_body"].orEmpty().take(240), labels)
 
   val summary = when {
-    hero == null -> data["activity_title"]?.takeIf { it.isNotBlank() }?.take(120)
-      ?: "Agent activity"
+    hero == null -> localizeRelayActivityTitle(
+      data["activity_title"]?.takeIf { it.isNotBlank() }?.take(120)
+        ?: labels.text("summary.agentActivity", "Agent activity"),
+      labels,
+    )
     rows.size == 1 -> hero.title
-    attentionCount == 1 -> "1 needs you"
-    attentionCount > 1 -> "$attentionCount need you"
-    activeCount > 0 && failedCount > 0 -> "$failedCount failed"
-    activeCount > 0 -> "$activeCount working"
-    failedCount > 0 -> "Finished, $failedCount failed"
-    else -> "All finished"
+    attentionCount == 1 -> labels.text("summary.needsYou", "1 needs you")
+    attentionCount > 1 -> labels.count("summary.needYou", "{count} need you", "$attentionCount")
+    activeCount > 0 && failedCount > 0 ->
+      labels.count("summary.failed", "{count} failed", "$failedCount")
+    activeCount > 0 -> labels.count("summary.working", "{count} working", "$activeCount")
+    failedCount > 0 ->
+      labels.count("summary.finishedFailed", "Finished, {count} failed", "$failedCount")
+    else -> labels.text("summary.allFinished", "All finished")
   }
 
   val chip = when {
-    !active -> if (phase == ActivityPhase.FAILED) "Failed" else "Done"
-    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7) ?: "Active"
+    !active -> if (phase == ActivityPhase.FAILED) {
+      labels.text("chip.failed", "Failed")
+    } else {
+      labels.text("chip.done", "Done")
+    }
+    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7)
+      ?.let { localizeChip(it, labels) }
+      ?: labels.text("chip.active", "Active")
     phase == ActivityPhase.RUNNING && activeCount > 1 ->
-      "${if (activeCount > 9) "9+" else activeCount} live"
-    else -> phase.chip
+      labels.count("summary.live", "{count} live", if (activeCount > 9) "9+" else "$activeCount")
+    else -> phaseChip(phase, labels)
   }
 
-  val action = if (active) phase?.action ?: "Open" else null
+  val action = if (active) phase?.let { phaseAction(it, labels) } ?: labels.text("action.open", "Open") else null
 
   fun applyTo(builder: NotificationCompat.Builder, context: Context) {
     val tint = phase?.colorFor(context)
@@ -112,7 +128,11 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
       builder.setSubText(
         listOfNotNull(
           hero!!.project.takeIf { singleProject && it.isNotBlank() },
-          if (activeCount > 0) "$activeCount active" else "$threadCount threads",
+          if (activeCount > 0) {
+            labels.count("summary.active", "{count} active", "$activeCount")
+          } else {
+            labels.count("summary.threads", "{count} threads", "$threadCount")
+          },
         ).joinToString(" · "),
       )
     }
@@ -138,7 +158,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     SpannableStringBuilder().apply {
       val status = ActivityPhase.forStatus(row.status)
       val color = (status ?: ActivityPhase.STALE).colorFor(context)
-      append(tinted(row.status, color, bold = true))
+      append(tinted(labels.status(row.status), color, bold = true))
       append(" ").append(row.title)
       if (trailing.isNotBlank()) {
         val start = length
@@ -156,5 +176,23 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     SpannableStringBuilder(text).apply {
       setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       if (bold) setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+  private fun phaseChip(phase: ActivityPhase, labels: AgentNotificationLabels): String =
+    when (phase) {
+      ActivityPhase.STARTING, ActivityPhase.RUNNING ->
+        labels.text("chip.working", "Working")
+      ActivityPhase.APPROVAL -> labels.text("chip.approval", "Approve")
+      ActivityPhase.INPUT -> labels.text("chip.input", "Answer")
+      ActivityPhase.STALE -> labels.text("chip.waiting", "Waiting")
+      ActivityPhase.COMPLETED -> labels.text("chip.done", "Done")
+      ActivityPhase.FAILED -> labels.text("chip.failed", "Failed")
+    }
+
+  private fun phaseAction(phase: ActivityPhase, labels: AgentNotificationLabels): String =
+    when (phase) {
+      ActivityPhase.APPROVAL -> labels.text("action.approve", "Approve")
+      ActivityPhase.INPUT -> labels.text("action.answer", "Answer")
+      else -> labels.text("action.open", "Open")
     }
 }

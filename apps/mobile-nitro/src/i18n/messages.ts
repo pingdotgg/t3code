@@ -49,6 +49,7 @@ const listeners = new Set<() => void>();
 let activeLocale = DEFAULT_LOCALE;
 let formattingLocale = DEFAULT_LOCALE;
 let requestedGeneration = 0;
+let appliedGeneration = 0;
 
 // Hermes is slow to re-hash plain `msg("...")` strings during 120fps scrolling. In English a plain
 // string is already the output; in other locales cache each plain string per active locale.
@@ -96,6 +97,17 @@ export function useMessages(): MessageResolver {
   return useSyncExternalStore(subscribe, () => activeResolver);
 }
 
+/** Persisted output must not use the initial English fallback or a superseded catalog. */
+export function currentReadyMessages(): MessageResolver | undefined {
+  return appliedGeneration !== 0 && appliedGeneration === requestedGeneration
+    ? activeResolver
+    : undefined;
+}
+
+export function useReadyMessages(): MessageResolver | undefined {
+  return useSyncExternalStore(subscribe, currentReadyMessages);
+}
+
 /** The catalog locale in use, such as "de". */
 export function useLocale(): string {
   return useSyncExternalStore(subscribe, () => activeLocale);
@@ -123,13 +135,12 @@ export async function applyLanguage(
     DEFAULT_LOCALE,
   );
   const generation = ++requestedGeneration;
+  for (const listener of listeners) listener();
   await ensureGTInitialized();
   await setLocale(selection.catalogLocale);
   // A later call may have asked for another language while this catalog loaded.
   if (generation !== requestedGeneration) return;
-  if (selection.catalogLocale === activeLocale && selection.formattingLocale === formattingLocale) {
-    return;
-  }
+  appliedGeneration = generation;
   if (selection.catalogLocale !== activeLocale) {
     activeLocale = selection.catalogLocale;
     activeResolver = makeResolver(activeLocale);

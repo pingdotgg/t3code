@@ -58,7 +58,7 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
   }
 
   private fun showNotification(title: String, text: String, bodyJson: String?) {
-    ensureChannel()
+    ensureChannel(this)
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       if (!bodyJson.isNullOrEmpty()) {
@@ -90,20 +90,23 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
     }
   }
 
-  private fun ensureChannel() {
-    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-    val channel = NotificationChannel(
-      CHANNEL_ID,
-      "Agent updates",
-      NotificationManager.IMPORTANCE_HIGH,
-    ).apply {
-      description = "Notifications when coding agents need input, approval, or finish a task."
-    }
-    manager.createNotificationChannel(channel)
-  }
-
   companion object {
     const val CHANNEL_ID = "t3_agent_updates"
+
+    internal fun ensureChannel(context: Context) {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      val labels = AgentNotificationLabels.load(context)
+      val channel = NotificationChannel(
+        CHANNEL_ID,
+        labels.text("channel.updates", "Agent updates"),
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = labels.text(
+          "channel.updatesDescription",
+          "Notifications when coding agents need input, approval, or finish a task.",
+        )
+      }
+      manager.createNotificationChannel(channel)
+    }
   }
 }

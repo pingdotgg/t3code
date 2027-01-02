@@ -67,6 +67,52 @@ abstract class AgentNotificationsFixture {
   )
 }
 
+private val ZH_LABELS = """
+  {
+    "channel.alerts": "智能体提醒",
+    "channel.activity": "进行中的智能体活动",
+    "channel.updates": "智能体更新",
+    "channel.updatesDescription": "当智能体需要你回复、审批或已完成任务时通知你。",
+    "status.Connecting": "正在连接",
+    "status.Working": "工作中",
+    "status.Approval": "待审批",
+    "status.Input": "待回复",
+    "status.Waiting": "等待中",
+    "status.Done": "完成",
+    "status.Failed": "失败",
+    "action.open": "打开",
+    "action.approve": "查看审批",
+    "action.answer": "回复",
+    "action.dismiss": "忽略",
+    "chip.active": "活跃",
+    "chip.review": "待审查",
+    "chip.failed": "失败",
+    "chip.done": "完成",
+    "chip.working": "工作中",
+    "chip.approval": "待审批",
+    "chip.input": "待回复",
+    "chip.waiting": "等待中",
+    "summary.agentActivity": "智能体活动",
+    "summary.needsYou": "1 项待处理",
+    "summary.needYou": "{count} 项待处理",
+    "summary.failed": "{count} 个失败",
+    "summary.working": "{count} 个智能体正在工作",
+    "summary.finishedFailed": "已结束，{count} 个失败",
+    "summary.allFinished": "全部完成",
+    "summary.active": "{count} 个活跃",
+    "summary.threads": "{count} 个会话",
+    "summary.live": "{count} 个进行中",
+    "summary.activeAgent": "1 个活跃智能体",
+    "summary.activeAgents": "{count} 个活跃智能体",
+    "summary.needsAttention": "1 个需要关注",
+    "summary.needAttention": "{count} 个需要关注",
+    "summary.agentsFinished": "{count} 个智能体已完成",
+    "summary.agentsNeedAttention": "{count} 个智能体需要关注",
+    "summary.workFailed": "智能体工作失败",
+    "summary.workCompleted": "智能体工作已完成"
+  }
+""".trimIndent()
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 26, 33, 36], manifest = Config.NONE)
 class AgentNotificationsTest : AgentNotificationsFixture() {
@@ -659,6 +705,176 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     shadowOf(manager).setNotificationsEnabled(true)
     AgentNotifications.receive(context, message)
     assertEquals(2, manager.activeNotifications.size)
+  }
+
+  @Test
+  fun legacyLinesLocalizeEachStatusWithoutChangingTitles() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", true, ZH_LABELS)
+    AgentNotifications.receive(
+      context,
+      update("legacy", true) + mapOf(
+        "activity_line_0" to "Approval: First · Project",
+        "activity_line_1" to "Input: Working · Project",
+      ),
+    )
+    val card = manager.activeNotifications.single().notification
+    assertEquals(
+      "待审批：First · Project\n待回复：Working · Project",
+      card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+    )
+  }
+
+  @Test
+  fun chineseLabelsLocalizeActivityCopySummariesChannelsAndActions() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", true, ZH_LABELS)
+
+    AgentNotifications.receive(
+      context,
+      update("work", true) + mapOf(
+        "activity_line_0" to "Working\t更新仪表盘\t星辰项目",
+        "activity_phase" to "running",
+      ),
+    )
+    val working = manager.activeNotifications.single().notification
+    if (Build.VERSION.SDK_INT >= 26) {
+      assertEquals(
+        "智能体提醒",
+        manager.getNotificationChannel("agent-alerts").name.toString(),
+      )
+      assertEquals(
+        "进行中的智能体活动",
+        manager.getNotificationChannel("agent-activity").name.toString(),
+      )
+    }
+    assertEquals("更新仪表盘", working.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals(
+      "工作中 星辰项目",
+      working.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+    )
+    assertEquals("工作中", working.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+    assertEquals(listOf("打开", "忽略"), working.actions.map { it.title.toString() })
+
+    AgentNotifications.receive(
+      context,
+      update("attention", true) + mapOf(
+        "activity_line_0" to "Approval\t标题甲\t项目甲",
+        "activity_line_1" to "Working\t标题乙\t项目乙",
+        "activity_phase" to "waiting_for_approval",
+        "activity_active_count" to "8",
+        "activity_attention_count" to "1",
+      ),
+    )
+    val approval = manager.activeNotifications.single { it.tag == "t3-agent-activity" }.notification
+    assertEquals("1 项待处理", approval.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals("8 个活跃", approval.extras.getString(Notification.EXTRA_SUB_TEXT))
+    assertEquals(
+      "待审批 标题甲 · 项目甲\n工作中 标题乙 · 项目乙",
+      approval.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+    )
+    assertEquals(listOf("查看审批", "忽略"), approval.actions.map { it.title.toString() })
+    assertEquals("待审批", approval.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+
+    AgentNotifications.receive(
+      context,
+      update("input", true) + mapOf(
+        "activity_line_0" to "Input\t标题甲\t项目甲",
+        "activity_line_1" to "Input\t标题乙\t项目乙",
+        "activity_phase" to "waiting_for_input",
+        "activity_active_count" to "8",
+        "activity_attention_count" to "2",
+      ),
+    )
+    val input = manager.activeNotifications.single { it.tag == "t3-agent-activity" }.notification
+    assertEquals("2 项待处理", input.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals(listOf("回复", "忽略"), input.actions.map { it.title.toString() })
+    assertEquals("待回复", input.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+  }
+
+  @Test
+  fun chineseLabelsLocalizeRelayAlertsAndFallbackTitlesWithoutRewritingUserText() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", true, ZH_LABELS)
+
+    AgentNotifications.receive(
+      context,
+      update("single-alert", false) + mapOf(
+        "alert_path" to "/threads/other/other",
+        "alert_title" to "用户标题",
+        "alert_body" to "Done: 星辰项目",
+      ),
+    )
+    val singleAlert = manager.activeNotifications.single {
+      it.tag.startsWith("t3-agent-alert-thread:")
+    }.notification
+    assertEquals("用户标题", singleAlert.extras.getString(Notification.EXTRA_TITLE))
+    assertEquals("完成：星辰项目", singleAlert.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+    val grouped = update("group-alert", false) - "alert_group" + mapOf(
+      "alert_path" to "/",
+      "alert_title" to "5 agents finished",
+      "alert_body" to "标题一, 标题二",
+    )
+    AgentNotifications.receive(context, grouped)
+    val groupAlert = manager.activeNotifications.single { it.tag == "t3-agent-alert" }.notification
+    assertEquals("5 个智能体已完成", groupAlert.extras.getString(Notification.EXTRA_TITLE))
+    assertEquals("标题一, 标题二", groupAlert.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+    AgentNotifications.receive(
+      context,
+      update("user-template-title", false) + mapOf(
+        "alert_path" to "/threads/other/other",
+        "alert_title" to "5 agents finished",
+        "alert_body" to "Failed: Done: 项目名",
+      ),
+    )
+    val templateTitleAlert = manager.activeNotifications.single {
+      it.tag.startsWith("t3-agent-alert-thread:")
+    }.notification
+    assertEquals("5 agents finished", templateTitleAlert.extras.getString(Notification.EXTRA_TITLE))
+    assertEquals(
+      "失败：Done: 项目名",
+      templateTitleAlert.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+    )
+
+    AgentNotifications.receive(
+      context,
+      update("fallback", true) + mapOf(
+        "activity_title" to "2 active agents · 1 needs attention",
+        "activity_body" to "Working: 线程甲 · 项目甲",
+      ),
+    )
+    val fallback = manager.activeNotifications.single { it.tag == "t3-agent-activity" }.notification
+    assertEquals(
+      "2 个活跃智能体 · 1 个需要关注",
+      fallback.extras.getString(Notification.EXTRA_TITLE),
+    )
+    assertEquals(
+      "工作中：线程甲 · 项目甲",
+      fallback.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+    )
+
+    AgentNotifications.receive(
+      context,
+      update("failed", true) + mapOf(
+        "activity_title" to "Agent work failed",
+        "activity_body" to "Failed: 线程甲 · 项目甲",
+      ),
+    )
+    val failed = manager.activeNotifications.single { it.tag == "t3-agent-activity" }.notification
+    assertEquals("智能体工作失败", failed.extras.getString(Notification.EXTRA_TITLE))
+    assertEquals(
+      "失败：线程甲 · 项目甲",
+      failed.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+    )
+
+    AgentNotifications.receive(context, update("blank", true) + mapOf("activity_title" to "  "))
+    assertEquals(
+      "智能体活动",
+      manager.activeNotifications.single { it.tag == "t3-agent-activity" }
+        .notification.extras.getString(Notification.EXTRA_TITLE),
+    )
   }
 }
 

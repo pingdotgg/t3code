@@ -2,11 +2,27 @@ import { msg, part, plural, select } from "gt-i18n";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import "../platform/intlPolyfills.ts";
-import { applyLanguage, currentFormattingLocale, m } from "./messages.ts";
+import { applyLanguage, currentFormattingLocale, currentReadyMessages, m } from "./messages.ts";
 
 describe("mobile-nitro i18n (GT v12)", () => {
   afterEach(async () => {
     await applyLanguage("en", []);
+  });
+
+  it("withholds persisted copy until the requested catalog is active", async () => {
+    const chinese = applyLanguage("system", ["zh-CN"]);
+    expect(currentReadyMessages()).toBeUndefined();
+    await chinese;
+    expect(currentReadyMessages()?.(msg("Cancel"))).toBe("取消");
+
+    const english = applyLanguage("en", []);
+    expect(currentReadyMessages()).toBeUndefined();
+    await english;
+    expect(currentReadyMessages()?.(msg("Cancel"))).toBe("Cancel");
+
+    const unchanged = applyLanguage("en", []);
+    await unchanged;
+    expect(currentReadyMessages()).toBeDefined();
   });
 
   it("renders plain strings, variables, plurals, and selects in English by default", () => {

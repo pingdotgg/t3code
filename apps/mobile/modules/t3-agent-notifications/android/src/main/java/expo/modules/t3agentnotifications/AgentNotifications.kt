@@ -60,8 +60,10 @@ object AgentNotifications {
     deviceId: String,
     userId: String,
     scheme: String,
-    ongoingEnabled: Boolean
+    ongoingEnabled: Boolean,
+    labelsJson: String = ""
   ) {
+    if (labelsJson.isNotBlank()) AgentNotificationLabels.store(context, labelsJson)
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     // JS identity is empty on a cold start. Compare the durable identity here
     // so reopening preserves cards, dismissal and replay history for this user.
@@ -78,7 +80,14 @@ object AgentNotifications {
       .putBoolean("enabled", true).putBoolean("ongoing", ongoingEnabled).apply()
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
     if (!ongoingEnabled) cancelActivity(context)
-    channels(context)
+    channels(context, AgentNotificationLabels.load(context))
+  }
+
+  @Synchronized
+  fun setLabels(context: Context, labelsJson: String) {
+    if (labelsJson.isBlank()) return
+    AgentNotificationLabels.store(context, labelsJson)
+    channels(context, AgentNotificationLabels.load(context))
   }
 
   @Synchronized
@@ -131,10 +140,11 @@ object AgentNotifications {
       data["user_hash"] == userHash(userId, deviceId)
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-      channels(context)
+      val labels = AgentNotificationLabels.load(context)
+      channels(context, labels)
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
-      val alerted = showAlert(context, prefs, scheme, data)
-      updateActivity(context, prefs, data, updatedAt, alerted)
+      val alerted = showAlert(context, prefs, scheme, data, labels)
+      updateActivity(context, prefs, data, updatedAt, alerted, labels)
     }
   }
 
@@ -147,7 +157,8 @@ object AgentNotifications {
     context: Context,
     prefs: SharedPreferences,
     scheme: String,
-    data: Map<String, String>
+    data: Map<String, String>,
+    labels: AgentNotificationLabels
   ): Boolean {
     // Queue retries carry the same alert id. Keep a bounded history even when
     // notification A is retried after notification B has already arrived.
@@ -163,7 +174,7 @@ object AgentNotifications {
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
       val current = advanceThreadAlert(prefs, data)
       if (!onScreen && current) {
-        postAlert(context, scheme, data, alertId)
+        postAlert(context, scheme, data, alertId, labels)
       }
       prefs.edit().remove("seenAlerts").putString(
         "seenAlertsOrdered",
@@ -183,12 +194,13 @@ object AgentNotifications {
     context: Context,
     scheme: String,
     data: Map<String, String>,
-    alertId: String
+    alertId: String,
+    labels: AgentNotificationLabels
   ) {
-    val title = data["alert_title"].orEmpty().take(120)
-    // Grouped alerts list up to five 120-character thread titles.
-    val body = data["alert_body"].orEmpty().take(608)
     val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
+    val title = alertTitle(data, labels, threadGroup)
+    // Grouped alerts list up to five 120-character thread titles.
+    val body = alertBody(data, labels, threadGroup)
     // alert_id is unique per turn; keying on the thread makes its next alert replace this one.
     // The tag carries the whole group, since distinct groups can share a String hash.
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
@@ -204,8 +216,28 @@ object AgentNotifications {
       )
       .build()
     manager(context).notify(tag, id, notification)
-    postGroupSummary(context, scheme, group, data)
+    postGroupSummary(context, scheme, group, data, labels)
   }
+
+  private fun alertTitle(
+    data: Map<String, String>,
+    labels: AgentNotificationLabels,
+    threadGroup: String?
+  ): String = localizeAlertTitle(
+    data["alert_title"].orEmpty().take(120),
+    multiThread = threadGroup == null,
+    labels
+  )
+
+  private fun alertBody(
+    data: Map<String, String>,
+    labels: AgentNotificationLabels,
+    threadGroup: String?
+  ): String = localizeAlertBody(
+    data["alert_body"].orEmpty().take(608),
+    multiThread = threadGroup == null,
+    labels
+  )
 
   // updated_at is when the relay read the thread's current state, so unlike the turn's own
   // time it never moves backward: a push stamped earlier than the thread's last alert is late.
@@ -231,7 +263,8 @@ object AgentNotifications {
     context: Context,
     scheme: String,
     group: String,
-    data: Map<String, String>
+    data: Map<String, String>,
+    labels: AgentNotificationLabels
   ) {
     val children = manager(context).activeNotifications.filter {
       it.tag == ALERT_TAG && it.notification.group == group
@@ -241,9 +274,10 @@ object AgentNotifications {
     children.forEach {
       style.addLine(it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
     }
+    val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
     val summary = base(context, ALERT_CHANNEL)
-      .setContentTitle(data["alert_title"].orEmpty().take(120))
-      .setContentText(data["alert_body"].orEmpty().take(608))
+      .setContentTitle(alertTitle(data, labels, threadGroup))
+      .setContentText(alertBody(data, labels, threadGroup))
       .setStyle(style)
       .setGroup(group)
       .setGroupSummary(true)
@@ -260,9 +294,10 @@ object AgentNotifications {
    */
   @Synchronized
   fun showcase(context: Context, scheme: String, data: Map<String, String>) {
-    channels(context)
-    data["alert_id"]?.let { postAlert(context, scheme, data, it) }
-    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS)
+    val labels = AgentNotificationLabels.load(context)
+    channels(context, labels)
+    data["alert_id"]?.let { postAlert(context, scheme, data, it, labels) }
+    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS, labels)
   }
 
   private fun updateActivity(
@@ -270,7 +305,8 @@ object AgentNotifications {
     prefs: SharedPreferences,
     data: Map<String, String>,
     updatedAt: Long,
-    alerted: Boolean
+    alerted: Boolean,
+    labels: AgentNotificationLabels
   ) {
     val terminal = singleTerminal(data)
     // Only a one-row card on the alert's own thread is known to show nothing more
@@ -303,7 +339,7 @@ object AgentNotifications {
       cancelActivity(context)
     } else {
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
-      showActivity(context, scheme, data, active, remainingMs)
+      showActivity(context, scheme, data, active, remainingMs, labels)
     }
   }
 
@@ -333,7 +369,8 @@ object AgentNotifications {
     scheme: String,
     data: Map<String, String>,
     active: Boolean,
-    remainingMs: Long
+    remainingMs: Long,
+    labels: AgentNotificationLabels
   ) {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -341,7 +378,7 @@ object AgentNotifications {
       Intent(context, AgentActivityDismissReceiver::class.java),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val presentation = ActivityPresentation(data, active)
+    val presentation = ActivityPresentation(data, active, labels)
     val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
     // Retained results still need Android's ongoing flag to remain promoted.
     val ongoing = active || Build.VERSION.SDK_INT >= 36
@@ -357,7 +394,7 @@ object AgentNotifications {
     presentation.applyTo(builder, context)
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
+    if (ongoing) builder.addAction(0, labels.text("action.dismiss", "Dismiss"), dismissIntent)
     manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       // Notification timeouts were added in API 26. One inexact alarm also
@@ -389,14 +426,18 @@ object AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-  private fun channels(context: Context) {
+  private fun channels(context: Context, labels: AgentNotificationLabels) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(
         listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          NotificationChannel(
+            ALERT_CHANNEL,
+            labels.text("channel.alerts", "Agent alerts"),
+            NotificationManager.IMPORTANCE_HIGH
+          ),
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
+            labels.text("channel.activity", "Ongoing agent activity"),
             NotificationManager.IMPORTANCE_LOW
           ),
         )

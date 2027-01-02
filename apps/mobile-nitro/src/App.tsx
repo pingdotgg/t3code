@@ -27,6 +27,7 @@ import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
+import { syncAndroidAgentNotificationLabels } from "./features/notifications/androidNotificationLabels.ts";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
@@ -37,7 +38,7 @@ import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
-import { useMessages } from "./i18n/messages.ts";
+import { useMessages, useReadyMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
@@ -168,6 +169,15 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   usage: "UsageTab",
 };
 
+function AndroidNotificationLanguage() {
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const resolve = useReadyMessages();
+  useEffect(() => {
+    if (preferencesLoaded && resolve) return syncAndroidAgentNotificationLabels(resolve);
+  }, [preferencesLoaded, resolve]);
+  return null;
+}
+
 export function App() {
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
@@ -203,6 +213,7 @@ export function App() {
     <RegistryContext.Provider value={appAtomRegistry}>
       <ConnectDeviceApprovalCoordinator />
       <WidgetSyncCoordinator />
+      <AndroidNotificationLanguage />
       <NavigationContainer
         ref={attachRootNavigation}
         onReady={flushRootNavigation}
