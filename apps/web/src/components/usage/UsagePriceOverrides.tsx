@@ -322,6 +322,8 @@ export function UsagePriceOverrides({
   return (
     <Dialog
       open
+      // A stray click outside would discard the unsaved prices; Escape and Close still close it.
+      disablePointerDismissal
       onOpenChange={(open) => {
         if (!pending) onOpenChange(open);
       }}

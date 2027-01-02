@@ -63,6 +63,8 @@ export function useMcpServerDialog(options: {
   const dialog = (
     <Dialog
       open={session !== null}
+      // A stray click outside would discard the unsaved draft; Escape and Cancel still close it.
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) setSession(null);
       }}
