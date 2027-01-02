@@ -725,6 +725,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   captainEndedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Set while a captain runs a thread it did not start. Not on shells. */
   takenOver: Schema.optional(Schema.NullOr(ThreadTakenOver)),
+  /** When a captain in a linked environment last lost this thread. Not on shells. */
+  captainReleasedAt: Schema.optional(IsoDateTime),
   /** A captain's threads in linked environments that it did not start. Not on shells. */
   linkedThreads: Schema.optional(Schema.Array(OrchestrationV2LinkedThreadClaim)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
@@ -2566,6 +2568,11 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
           told: Schema.Boolean,
           /** The marker is no move: it holds what the user wrote straight to the thread. */
           said: Schema.optional(Schema.String),
+          /**
+           * When a linked thread's last run had ended as it was given back, by its machine's clock.
+           * Null: none had. Absent: its machine was not reached.
+           */
+          workedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
         }),
       ),
     }),
@@ -4601,6 +4608,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** The captain's own agent does this, so it needs no telling. */
     byCaptain: Schema.optional(Schema.Boolean),
+    /** When the thread's last run ended, by its machine's clock. Null: none did. Absent: not known. */
+    workedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+    /** When a linked captain last lost the thread, by the same clock. */
+    releasedAt: Schema.optional(IsoDateTime),
     change: Schema.Union([
       Schema.Struct({
         type: Schema.Literal("add"),
