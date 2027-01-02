@@ -91,10 +91,8 @@ function isPathWord(
 // The lookahead stops a long run of separators from being retried at every length.
 const NUMBER = String.raw`\p{Nd}[\p{Nd},._٫٬]*(?![\p{Nd},._٫٬])`;
 const AMOUNT = String.raw`${NUMBER}(?:[kK]|[mMbBtT]n?|[eE]\p{Nd}+)?`;
-const CURRENCY_AMOUNT_QUERY = new RegExp(
-  String.raw`^[.٫]?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[\p{L}\p{M}]*|%)?(?:\/\p{Sc}?(?:${NUMBER})?[\p{L}\p{M}]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*$`,
-  "u",
-);
+const CURRENCY_AMOUNT_SOURCE = String.raw`[.٫]?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[\p{L}\p{M}]*|%)?(?:\/\p{Sc}?(?:${NUMBER})?[\p{L}\p{M}]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*`;
+const CURRENCY_AMOUNT_QUERY = new RegExp(`^${CURRENCY_AMOUNT_SOURCE}$`, "u");
 
 /**
  * `$5`, `€9.99` and `$10k` are money, not skills, as are prices as prose writes them
@@ -137,13 +135,17 @@ const SEPARATED_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
+const SEPARATED_COLON_SKILL = String.raw`:(?=[\p{L}\p{N}_-])(?<=${MENTION_SEPARATOR}:)`;
+const SEPARATED_CURRENCY_SKILL = String.raw`\p{Sc}(?<=${MENTION_SEPARATOR}.)(?=[\p{L}\p{N}_-])(?!${CURRENCY_AMOUNT_SOURCE}(?:${SCRIPT_PUNCTUATION.source}|\s|$))`;
+
 /**
  * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
- * before it, which does not come back once the new one is finished (`@src，#123。`). A currency
- * sign counts only before a letter, so a price stays in a file name (`@报价，￥100`).
+ * before it, which does not come back once the new one is finished (`@src，#123。`, `@src，:review。`,
+ * `@src，$代码。`, `@src，$2fa。`). A currency sign skips money amounts so a price stays in a file
+ * name (`@报价，￥100。`).
  */
 export const SEPARATED_MENTION_PATTERN = new RegExp(
-  String.raw`${SEPARATED_REFERENCE}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
+  String.raw`${SEPARATED_REFERENCE}|${SEPARATED_COLON_SKILL}|${SEPARATED_CURRENCY_SKILL}`,
   "u",
 );
 
@@ -190,7 +192,7 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
 }
 
 // File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
-// so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
+// so a later separated mention or skill begins the next trigger while other full-width marks stay in the file name.
 const PATH_TRIGGER_PATTERN = new RegExp(
   String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERN.source})\S)*)$`,
   "u",

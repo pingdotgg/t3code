@@ -36,6 +36,7 @@ describe("continueComposerTrigger", () => {
     for (const [before, after] of [
       ["@docs/预算", "@docs/预算（$100）.md"],
       ["@My File", "@My File（$100）.md"],
+      ["@报价", "@报价，￥100。"],
     ] as const) {
       expect(typeSequence(before.split(" ")[0]!, before, after).at(-1)).toMatchObject({
         kind: "path",
@@ -66,6 +67,10 @@ describe("continueComposerTrigger", () => {
     ["a line reference", "@My File", "@My File.ts:12"],
     ["a pasted pull request", "/tmp/log，@src", "/tmp/log，@src，#123。"],
     ["a pasted skill after a space", "@My File", "@My File，$review。"],
+    ["a finished colon skill", "@src", "@src，:review。"],
+    ["a finished colon skill followed by text", "@docs/a.ts", "@docs/a.ts，:review，再看"],
+    ["a finished non-ASCII currency skill", "@src", "@src，$代码。"],
+    ["a finished digit-prefixed currency skill", "@src", "@src，$2fa。"],
     ["its closing parenthesis", "(@My File", "(@My File)"],
     ["a space right after the @", "@", "@ "],
     ["a space after a command", "/model", "/model "],
