@@ -1044,7 +1044,7 @@ const ExistingWorkspaceLaunchStrategies = [
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
-    worktreePath: TrimmedNonEmptyString,
+    worktreePath: NonBlankString,
     branch: Schema.optional(GitRefName),
   }),
 ] as const;
@@ -5100,7 +5100,7 @@ export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
 export type OrchestrationV2ThreadLinkMetadata = typeof OrchestrationV2ThreadLinkMetadata.Type;
 
 export const OrchestrationV2GetWorktreeThreadIdsInput = Schema.Struct({
-  worktreePath: TrimmedNonEmptyString,
+  worktreePath: NonBlankString,
 });
 export type OrchestrationV2GetWorktreeThreadIdsInput =
   typeof OrchestrationV2GetWorktreeThreadIdsInput.Type;

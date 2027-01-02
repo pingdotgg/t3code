@@ -85,6 +85,18 @@ describe("getOrphanedWorktreePathForThread", () => {
     ).toBe("/tmp/repo/worktrees/feature-a");
   });
 
+  it("keeps a trailing space, so cleanup never targets the sibling folder", () => {
+    const threads = [makeThread({ worktreePath: "/tmp/repo/worktrees/feature-a " })];
+    expect(getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"))).toBe(
+      "/tmp/repo/worktrees/feature-a ",
+    );
+    expect(
+      getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"), [
+        { workspaceRoot: "/tmp/repo/worktrees/feature-a /packages/app" },
+      ]),
+    ).toBeNull();
+  });
+
   it.each([
     ["/tmp/repo/worktrees/feature-a", "/tmp/repo/worktrees/feature-a/"],
     ["C:\\repo\\worktrees\\feature-a", "c:/repo/worktrees/feature-a/"],

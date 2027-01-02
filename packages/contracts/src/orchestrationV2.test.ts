@@ -19,6 +19,7 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
+  OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -49,6 +50,7 @@ const encodeThreadHistoryPage = Schema.encodeSync(
 const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
+const decodeGetWorktreeThreadIdsInput = Schema.decodeSync(OrchestrationV2GetWorktreeThreadIdsInput);
 
 describe("orchestration V2 contracts", () => {
   it("preserves trailing spaces in picked repository paths", () => {
@@ -62,6 +64,22 @@ describe("orchestration V2 contracts", () => {
     };
 
     expect(encode(decode(strategy))).toEqual(strategy);
+  });
+
+  it("preserves trailing spaces in existing worktree paths", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2ThreadLaunchWorkspaceStrategy);
+    const decode = Schema.decodeUnknownSync(codec);
+    const encode = Schema.encodeSync(codec);
+    const strategy = {
+      type: "existing_worktree",
+      worktreePath: "/shop/ui ",
+    };
+
+    expect(encode(decode(strategy))).toEqual(strategy);
+    // The deletion guard asks who uses this exact folder.
+    expect(decodeGetWorktreeThreadIdsInput({ worktreePath: "/shop/ui " })).toEqual({
+      worktreePath: "/shop/ui ",
+    });
   });
 
   it("decodes thread event types from a newer server as skippable items", () => {

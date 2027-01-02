@@ -1,5 +1,6 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { VcsRef } from "@t3tools/contracts/git";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { refSearchMatcher, sanitizeNewRefName } from "@t3tools/shared/git";
 
 /** An empty base is automatic: the project's default branch, else `main`, `master` or the only branch. */
@@ -17,6 +18,16 @@ export function scheduledTaskWorktreeBaseRef(
   }
   // Saving a missing "main" would make each run follow whichever branch is checked out then.
   return refs.length === 1 ? refs[0]!.name : "main";
+}
+
+/** Typed paths lose stray edge spaces; the saved path may really end in one, so it stays as is. */
+export function scheduledTaskCheckoutPath(
+  checkoutPath: string,
+  saved: ScheduledTask["workspaceStrategy"] | undefined,
+): string {
+  return saved?.type === "existing_worktree" && saved.worktreePath === checkoutPath
+    ? checkoutPath
+    : checkoutPath.trim();
 }
 
 // Git refs cannot hold ASCII whitespace, so `feature login` searches as `feature-login`.
