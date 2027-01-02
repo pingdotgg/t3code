@@ -310,6 +310,57 @@ describe("findPromptLinkProjects", () => {
     ).toEqual([]);
   });
 
+  it("matches only checkouts on the linked web port, or whose web port is unknown", () => {
+    const host = "forgejo.example.com";
+    const path = "team/app";
+    const key = `${host}/${path}`;
+    const checkout = (id: string, remoteUrl: string, rest?: Partial<RepositoryIdentity>) => ({
+      id,
+      repositoryIdentity: {
+        ...identity(key),
+        locator: { ...identity(key).locator, remoteUrl },
+        ...rest,
+      },
+    });
+    const projects = [
+      checkout("default", `https://${key}.git`),
+      checkout("3001", `https://${host}:3001/${path}.git`),
+      checkout("3000", `https://${host}:3000/${path}.git`),
+      checkout("ssh-3000", `ssh://git@${host}:2222/${path}.git`, {
+        webUrl: `https://${host}:3000/${path}`,
+      }),
+      checkout("ssh-unknown", `ssh://git@${host}:2222/${path}.git`),
+      checkout("fork-3000", `https://${host}:3001/upstream/app.git`, {
+        canonicalKey: `${host}/upstream/app`,
+        webUrl: `https://${host}:3001/upstream/app`,
+        origin: { canonicalKey: key, remoteUrl: `https://${host}:3000/${path}.git` },
+      }),
+    ];
+    const matches = (port: string, among = projects) =>
+      findPromptLinkProjects(among, { host, path, url: `https://${host}${port}/${path}` }).map(
+        ({ id }) => id,
+      );
+    expect(matches(":3000")).toEqual(["3000", "ssh-3000", "ssh-unknown", "fork-3000"]);
+    expect(matches("")).toEqual(["default", "ssh-unknown"]);
+    expect(matches(":2222")).toEqual(["ssh-unknown"]);
+
+    const only3000 = projects.filter(({ id }) => id === "3000");
+    expect(matches("", only3000)).toEqual(["3000"]);
+    expect(matches(":3001", only3000)).toEqual([]);
+  });
+
+  it("keeps the web port when copying a checkout without a server path", () => {
+    const repository = promptLinkRepositoryOf({
+      canonicalKey: "forgejo.example.com/team/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://forgejo.example.com:3000/team/app.git",
+      },
+    });
+    expect(repository?.url).toBe("https://forgejo.example.com:3000/team/app");
+  });
+
   describe("on a Forgejo server mounted below /git", () => {
     const host = "forgejo.example.com";
     const ssh = (path: string) => `git@${host}:${path}.git`;

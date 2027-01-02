@@ -15,13 +15,19 @@ import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 
-/** Where a new thread opens when the user named `project` but not a machine. */
-export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
+/**
+ * Where a new thread opens when the user named `project` but not a machine. It moves only to one
+ * of `projects`, for a caller that ruled out some checkouts of the project's group.
+ */
+export function readNewThreadProject(
+  project: EnvironmentProject,
+  projects: ReadonlyArray<EnvironmentProject> = readProjects(),
+): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
   return resolveNewThreadProject({
     project,
-    projects: readProjects(),
+    projects,
     settings: selectProjectGroupingSettings(getClientSettings()),
     hasReadyProvider: ({ environmentId, id }) =>
       projectHasReadyProvider(

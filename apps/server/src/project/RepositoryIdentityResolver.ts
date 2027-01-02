@@ -304,6 +304,27 @@ function buildRepositoryIdentity(input: {
   };
 }
 
+const webPortOf = (address: string) =>
+  /^https?:\/\//iu.test(address) ? (URL.parse(address)?.port ?? "") : "";
+
+// Keys omit ports, so an origin on another server of the same host can share the primary's key.
+// Runs after refinement, which knows the web port behind an SSH primary.
+function withSameKeyOrigin(
+  identity: RepositoryIdentity,
+  originUrl: string | undefined,
+): RepositoryIdentity {
+  const { canonicalKey, displayName, locator, webUrl } = identity;
+  if (
+    originUrl === undefined ||
+    originUrl === locator.remoteUrl ||
+    webPortOf(originUrl) === webPortOf(webUrl ?? locator.remoteUrl)
+  ) {
+    return identity;
+  }
+  const origin = { canonicalKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
+  return { ...identity, origin };
+}
+
 class RepositoryIdentityCacheKey extends Data.Class<{
   readonly rootPath: string;
   readonly isBare: boolean;
@@ -457,6 +478,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
 )(function* (
   cacheKey: RepositoryIdentityCacheKey,
   configStamp: string | undefined,
+  refine: NonNullable<RepositoryIdentityResolverOptions["refine"]>,
 ): Effect.fn.Return<
   ResolvedIdentity,
   RepositoryIdentityUnavailableError,
@@ -508,6 +530,14 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     originUrl === undefined || originUrl === remote.remoteUrl
       ? keyUrl
       : yield* sshResolvedRemoteUrl(originUrl);
+  const identity = buildRepositoryIdentity({
+    ...remote,
+    keyUrl,
+    originUrl,
+    originKeyUrl,
+    rootPath: cacheKey.rootPath,
+  });
+  const refined = yield* refine(identity).pipe(Effect.orElseSucceed(() => identity));
   // Other hosts also depend on the user's ssh config and forge logins, and Forgejo's web address
   // comes from its login even on its public host.
   const onPublicHosts = [remote.remoteUrl, originUrl ?? remote.remoteUrl].every((url) => {
@@ -515,13 +545,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     return host !== undefined && host.kind !== "forgejo";
   });
   return {
-    identity: buildRepositoryIdentity({
-      ...remote,
-      keyUrl,
-      originUrl,
-      originKeyUrl,
-      rootPath: cacheKey.rootPath,
-    }),
+    identity: identity.origin ? refined : withSameKeyOrigin(refined, originUrl),
     stamp: onPublicHosts ? stamp : undefined,
   };
 });
@@ -637,16 +661,8 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     (cacheKey: RepositoryIdentityCacheKey) =>
       // Stamped before Git reads the files, so a write in between changes the next comparison.
       configStamp(cacheKey).pipe(
-        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
+        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp, refine)),
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-        Effect.flatMap(({ identity, stamp }) =>
-          identity === null
-            ? Effect.succeed({ identity, stamp })
-            : refine(identity).pipe(
-                Effect.orElseSucceed(() => identity),
-                Effect.map((refined): ResolvedIdentity => ({ identity: refined, stamp })),
-              ),
-        ),
       ),
     {
       capacity: cacheCapacity,
