@@ -52,6 +52,7 @@ import {
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
   ThreadId,
+  type RuntimeRequestId,
   type TurnItemId,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -1665,6 +1666,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly itemParentNodeId: OrchestrationV2ExecutionNode["id"];
   readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
   readonly subagent: CodexSubagentThreadContext | null;
+  subagentApprovalRequestIds?: Array<RuntimeRequestId>;
   readonly startedAt: DateTime.Utc;
   latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
   readonly compactionStartUsage: Map<string, { readonly usedTokens: number } | null>;
@@ -6427,6 +6429,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
             ...(input.options === undefined ? {} : { options: input.options }),
           };
+          if (subagent !== null) (input.context.subagentApprovalRequestIds ??= []).push(requestId);
           return { node, request, turnItem };
         });
 
@@ -9054,6 +9057,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   driver: CODEX_PROVIDER,
                   threadId: input.context.projectionThreadId,
                   providerTurn: completedTurn,
+                  ...(input.context.subagentApprovalRequestIds === undefined
+                    ? {}
+                    : { subagentApprovalRequestIds: input.context.subagentApprovalRequestIds }),
                 });
               }
               if (input.context.subagent !== null) {
