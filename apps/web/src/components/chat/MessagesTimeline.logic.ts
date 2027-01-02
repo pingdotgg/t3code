@@ -56,8 +56,10 @@ import {
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
-  liveThoughtLine,
+  type LiveAnswerCandidate,
+  type LiveAnswerPreview,
   collapseWorkEntryWhitespace,
+  resolveLiveAnswerPreview,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -1919,21 +1921,36 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
   return ids;
 }
 
-export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
+function* liveAnswerCandidates(
+  entries: ReadonlyArray<TimelineEntry>,
+): Generator<LiveAnswerCandidate> {
   const boundary = lastResponseBoundaryIndex(entries);
   for (let index = entries.length - 1; index > boundary; index -= 1) {
     const entry = entries[index]!;
-    const text =
-      entry.kind === "message" && entry.message.role === "assistant"
-        ? entry.message.text
-        : entry.kind === "work" && entry.entry.itemType === "reasoning"
-          ? (entry.entry.detail ?? "")
-          : "";
-    if (!text) continue;
-    const line = liveThoughtLine(text);
-    if (line !== "") return line;
+    if (entry.kind === "message" && entry.message.role === "assistant") {
+      const item = entry.projectedItem?.item;
+      yield {
+        text: entry.message.text,
+        streamingSource:
+          entry.message.streaming && item?.type === "assistant_message"
+            ? { type: "assistant_message", itemId: item.id }
+            : undefined,
+      };
+    } else if (entry.kind === "work" && entry.entry.itemType === "reasoning") {
+      const item = entry.entry.projectedItem?.item;
+      yield {
+        text: entry.entry.detail ?? "",
+        streamingSource:
+          item?.type === "reasoning" && item.streaming
+            ? { type: "reasoning", itemId: item.id }
+            : undefined,
+      };
+    }
   }
-  return null;
+}
+
+export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): LiveAnswerPreview | null {
+  return resolveLiveAnswerPreview(liveAnswerCandidates(entries));
 }
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */

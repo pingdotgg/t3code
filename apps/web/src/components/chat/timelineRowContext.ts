@@ -30,6 +30,7 @@ import { type ChatFileAttachment } from "../../types";
 import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
+import type { LiveAnswerPreview } from "@t3tools/client-runtime/work-log/presentation";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
@@ -130,7 +131,7 @@ export interface TimelineRowActivityState {
   providerStarting: NonNullable<ThreadRunSummary["providerStarting"]> | null;
   latestRunId: RunId | null;
   backgroundWorktreeSetup: WorktreeSetupSnapshot | null;
-  liveAnswerPreview: string | null;
+  liveAnswerPreview: LiveAnswerPreview | null;
 }
 
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);

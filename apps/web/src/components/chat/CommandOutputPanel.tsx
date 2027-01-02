@@ -1,6 +1,12 @@
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  TERMINAL_PALETTES,
+  sameTerminalSpan,
+  sameTerminalSpanStyle,
+  terminalOutputSpans,
+  type TerminalSpan,
+} from "@t3tools/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { T, Var, useGT, useMessages } from "gt-react";
@@ -24,6 +30,65 @@ import type { TurnItemSource } from "./timelineRowContext";
 import { isPressMove } from "~/lib/pressPointer";
 
 const FOLLOW_SLACK_PX = 8;
+
+function createTerminalSpanNode(doc: Document, span: TerminalSpan): Node {
+  if (span.style === null) return doc.createTextNode(span.text);
+  const element = doc.createElement("span");
+  const { style } = span;
+  if (style.color !== undefined) element.style.color = style.color;
+  if (style.backgroundColor !== undefined) element.style.backgroundColor = style.backgroundColor;
+  if (style.fontWeight !== undefined) element.style.fontWeight = style.fontWeight;
+  if (style.opacity !== undefined) element.style.opacity = String(style.opacity);
+  if (style.fontStyle !== undefined) element.style.fontStyle = style.fontStyle;
+  if (style.textDecorationLine !== undefined) {
+    element.style.textDecorationLine = style.textDecorationLine;
+  }
+  element.textContent = span.text;
+  return element;
+}
+
+/**
+ * Patches `container` in place so unchanged leading spans keep their DOM nodes
+ * (preserving browser text selection while output streams) without mounting
+ * thousands of React span fibers or replacing `innerHTML`.
+ */
+function patchTerminalOutputNodes(
+  container: HTMLElement,
+  previous: ReadonlyArray<TerminalSpan>,
+  next: ReadonlyArray<TerminalSpan>,
+): void {
+  const doc = container.ownerDocument;
+  const canDiff = container.childNodes.length === previous.length;
+  let common = 0;
+  if (canDiff) {
+    const limit = Math.min(previous.length, next.length);
+    while (common < limit && sameTerminalSpan(previous[common]!, next[common]!)) {
+      common += 1;
+    }
+    if (
+      common < previous.length &&
+      common < next.length &&
+      sameTerminalSpanStyle(previous[common]!.style, next[common]!.style) &&
+      next[common]!.text.startsWith(previous[common]!.text)
+    ) {
+      const existing = container.childNodes[common];
+      const textNode = previous[common]!.style === null ? existing : (existing?.firstChild ?? null);
+      if (textNode && textNode.nodeType === 3) {
+        (textNode as Text).appendData(next[common]!.text.slice(previous[common]!.text.length));
+        common += 1;
+      }
+    }
+  }
+  while (container.childNodes.length > common) {
+    container.lastChild!.remove();
+  }
+  if (common >= next.length) return;
+  const fragment = doc.createDocumentFragment();
+  for (let i = common; i < next.length; i += 1) {
+    fragment.appendChild(createTerminalSpanNode(doc, next[i]!));
+  }
+  container.appendChild(fragment);
+}
 
 const commandOutputStreamingAtomFamily = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
@@ -58,9 +123,24 @@ export function CommandOutputPanel(props: {
   );
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLSpanElement>(null);
+  const renderedRef = useRef<{
+    container: HTMLSpanElement | null;
+    spans: ReadonlyArray<TerminalSpan>;
+  }>({ container: null, spans: [] });
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
   const { resolvedTheme } = useTheme();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- patches terminal span DOM nodes in place to preserve text selection and avoid reconciling thousands of React span fibers
+  useLayoutEffect(() => {
+    const container = contentRef.current;
+    if (!container) return;
+    const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+    const previous = renderedRef.current.container === container ? renderedRef.current.spans : [];
+    patchTerminalOutputNodes(container, previous, spans);
+    renderedRef.current = { container, spans };
+  }, [text, resolvedTheme]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the output scroller's scrollTop to the bottom after each commit while the user follows
   useLayoutEffect(() => {
@@ -91,8 +171,6 @@ export function CommandOutputPanel(props: {
       </div>
     );
   }
-  // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
   return (
     <>
       <div
@@ -115,17 +193,7 @@ export function CommandOutputPanel(props: {
             <T>Earlier output not shown</T>
           </div>
         ) : null}
-        {spans.map((span, index) =>
-          span.style === null ? (
-            span.text
-          ) : (
-            // Spans never reorder and are rebuilt on each update.
-            // oxlint-disable-next-line react/no-array-index-key
-            <span key={index} style={span.style}>
-              {span.text}
-            </span>
-          ),
-        )}
+        <span ref={contentRef} />
       </div>
       {data?.savedOutputPath !== undefined ? (
         <CommandOutputNotice path={data.savedOutputPath} />

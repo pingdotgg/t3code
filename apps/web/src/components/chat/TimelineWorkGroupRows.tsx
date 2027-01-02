@@ -22,6 +22,7 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
+import { useReasoningText } from "../../state/entities";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
@@ -522,13 +523,19 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
+  const streamingSource = liveAnswerPreview?.streamingSource;
+  const liveReasoning = useReasoningText(
+    ctx.threadRef,
+    streamingSource?.type === "reasoning" ? streamingSource.itemId : undefined,
+  );
+  const streamedLine = liveThoughtLine(liveReasoning ?? "");
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
   const label =
     (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
     row.label ??
-    liveAnswerPreview ??
+    (streamedLine || liveAnswerPreview?.line) ??
     gt`Thinking`;
   const activity = (
     <LiveActivityRow
@@ -708,10 +715,22 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
-  const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
-
+  const thoughtItem = row.thought?.projectedItem?.item;
+  const liveThoughtText = useReasoningText(
+    ctx.threadRef,
+    row.thought && !row.expanded && thoughtItem?.type === "reasoning" && thoughtItem.streaming
+      ? thoughtItem.id
+      : undefined,
+  );
   const item = row.entry.projectedItem?.item;
+  const liveEntryText = useReasoningText(
+    ctx.threadRef,
+    item?.type === "reasoning" && item.streaming ? item.id : undefined,
+  );
+  const liveEntry = liveEntryText !== null ? { ...row.entry, detail: liveEntryText } : row.entry;
+  const label = liveWorkEntryLabel(liveEntry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const threadLabel = threadReadLabel(label, liveEntry, threadTarget, m);
+
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
@@ -719,12 +738,12 @@ export function LiveWorkEntryTimelineRow({
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
     row.thought && !row.expanded
-      ? liveThoughtLine(row.thought.detail ?? "", sliceThoughtPreviewSource)
+      ? liveThoughtLine(liveThoughtText ?? row.thought.detail ?? "", sliceThoughtPreviewSource)
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
   const thoughtPreview =
     !thoughtIsStatus && row.entry.itemType === "reasoning"
-      ? sliceThoughtPreviewSource(row.entry.detail ?? label)
+      ? sliceThoughtPreviewSource(liveEntry.detail ?? label)
       : null;
 
   return (

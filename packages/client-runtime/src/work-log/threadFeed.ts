@@ -53,6 +53,9 @@ import {
   toolGroupSummaryKind,
   latestRunningWork,
   workEntriesViewedImages,
+  type LiveAnswerCandidate,
+  resolveLiveAnswerPreview,
+  type StreamingTextSource,
   type ToolGroupSummaryKind,
   type ViewedImage,
   type WorkLogPresentationEntry,
@@ -265,10 +268,7 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
   return entry.historyEndOrdinal;
 }
 
-export interface ThreadFeedStreamingTextSource {
-  readonly type: "assistant_message" | "reasoning";
-  readonly itemId: TurnItemId;
-}
+export type ThreadFeedStreamingTextSource = StreamingTextSource;
 
 type ThreadFeedEntryContent =
   | Extract<
@@ -2393,66 +2393,38 @@ function zenAnswerMessageIds(
   );
 }
 
-function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
-  readonly line: string | null;
-  readonly streamingSource?: ThreadFeedStreamingTextSource;
-} | null {
-  let pendingStreamingSource: ThreadFeedStreamingTextSource | undefined;
+function* liveAnswerCandidates(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+): Generator<LiveAnswerCandidate> {
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
-    if (startsResponse(feed, index)) {
-      return pendingStreamingSource === undefined
-        ? null
-        : { line: null, streamingSource: pendingStreamingSource };
-    }
+    if (startsResponse(feed, index)) return;
     if (entry.type === "message") {
       if (entry.message.role !== "assistant") continue;
-      const projected = entry.message.projectedItem;
-      const streamingSource =
-        entry.message.streaming && projected?.item.type === "assistant_message"
-          ? {
-              type: "assistant_message" as const,
-              itemId: projected.item.id,
-            }
-          : undefined;
-      const line = formatLiveThoughtPreview(entry.message.text);
-      if (line === "") {
-        pendingStreamingSource ??= streamingSource;
-        continue;
-      }
-      const effectiveSource = pendingStreamingSource ?? streamingSource;
-      return {
-        line,
-        ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
+      const item = entry.message.projectedItem?.item;
+      yield {
+        text: entry.message.text,
+        streamingSource:
+          entry.message.streaming && item?.type === "assistant_message"
+            ? { type: "assistant_message", itemId: item.id }
+            : undefined,
       };
+      continue;
     }
     if (entry.type !== "activity-group") continue;
     for (let activityIndex = entry.activities.length - 1; activityIndex >= 0; activityIndex -= 1) {
       const activity = entry.activities[activityIndex]!;
       if (activity.workEntry.itemType !== "reasoning") continue;
       const item = activity.projectedItem.item;
-      const streamingSource =
-        activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
-          ? {
-              type: "reasoning" as const,
-              itemId: item.id,
-            }
-          : undefined;
-      const line = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
-      if (line === "") {
-        pendingStreamingSource ??= streamingSource;
-        continue;
-      }
-      const effectiveSource = pendingStreamingSource ?? streamingSource;
-      return {
-        line,
-        ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
+      yield {
+        text: activity.workEntry.detail ?? "",
+        streamingSource:
+          activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+            ? { type: "reasoning", itemId: item.id }
+            : undefined,
       };
     }
   }
-  return pendingStreamingSource === undefined
-    ? null
-    : { line: null, streamingSource: pendingStreamingSource };
 }
 
 export interface ThreadFeedDisplay {
@@ -2977,7 +2949,8 @@ export function deriveThreadFeedPresentation(
         lastContentRow.activities.map(({ projectedItem }) => projectedItem.item),
       ) === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
-      const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
+      const zenPreview =
+        waitingOn > 0 || !zen ? null : resolveLiveAnswerPreview(liveAnswerCandidates(feed));
       result.push(
         thinkingRow(
           activeWorkStartedAt,
@@ -2989,7 +2962,9 @@ export function deriveThreadFeedPresentation(
                   : waitingOn,
                 resolve,
               )
-            : (zenPreview?.line ?? null),
+            : zenPreview?.line
+              ? compactWorkEntryText(zenPreview.line)
+              : null,
           waitingOn > 0,
           providerStartingLabel,
           latestRun?.providerStarting?.driver,

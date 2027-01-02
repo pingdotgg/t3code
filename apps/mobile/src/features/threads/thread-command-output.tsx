@@ -1,8 +1,13 @@
 import { T, useGT } from "gt-react-native";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  makeTerminalSpanChunker,
+  TERMINAL_PALETTES,
+  terminalOutputSpans,
+  type TerminalSpan,
+} from "@t3tools/shared/terminalOutput";
 import type React from "react";
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { clamp, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -25,6 +30,20 @@ export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean
   );
 }
 
+const OutputRuns = memo(function OutputRuns({ spans }: { spans: ReadonlyArray<TerminalSpan> }) {
+  return spans.map((span, index) =>
+    span.style === null ? (
+      span.text
+    ) : (
+      // Runs never reorder.
+      // oxlint-disable-next-line react/no-array-index-key
+      <Text key={index} style={span.style}>
+        {span.text}
+      </Text>
+    ),
+  );
+});
+
 /** Mount only while useCommandOutputStreaming holds; unmount to stop subscriptions for collapsed rows or other threads. */
 export function ThreadCommandOutput(props: {
   readonly environmentId: EnvironmentId;
@@ -43,10 +62,16 @@ export function ThreadCommandOutput(props: {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
-  const spans = useMemo(
+  const [chunkSpans] = useState(() => makeTerminalSpanChunker());
+  const chunks = useMemo(
     () =>
-      terminalOutputSpans(text.replaceAll("\t", "    "), TERMINAL_PALETTES[props.themeAppearance]),
-    [text, props.themeAppearance],
+      chunkSpans(
+        terminalOutputSpans(
+          text.replaceAll("\t", "    "),
+          TERMINAL_PALETTES[props.themeAppearance],
+        ),
+      ),
+    [chunkSpans, text, props.themeAppearance],
   );
   if (text.length === 0 && data?.savedOutputPath === undefined) {
     const message = error
@@ -95,17 +120,11 @@ export function ThreadCommandOutput(props: {
           !props.resizeLabel && "leading-normal",
         )}
       >
-        {spans.map((span, index) =>
-          span.style === null ? (
-            span.text
-          ) : (
-            // Spans are rebuilt from scratch on every update and never reorder.
-            // oxlint-disable-next-line react/no-array-index-key
-            <Text key={index} style={span.style}>
-              {span.text}
-            </Text>
-          ),
-        )}
+        {chunks.map((spans, index) => (
+          // Chunks never reorder.
+          // oxlint-disable-next-line react/no-array-index-key
+          <OutputRuns key={index} spans={spans} />
+        ))}
       </Text>
     </ScrollView>
   );

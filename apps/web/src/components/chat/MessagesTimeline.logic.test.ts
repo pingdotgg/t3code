@@ -1720,7 +1720,52 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
-    expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    expect(liveAnswerPreview([user, step, passed])).toEqual({ line: "step" });
+    const streamingAssistant: TimelineEntry = {
+      id: "assistant-msg-id",
+      kind: "message",
+      createdAt: at(18),
+      message: {
+        id: MessageId.make("assistant-msg-id"),
+        role: "assistant",
+        text: "Drafting reply",
+        createdAt: at(18),
+        updatedAt: at(18),
+        streaming: true,
+        runId: RunId.make("run-1"),
+      },
+      projectedItem: {
+        position: 2,
+        sourceThreadId: ThreadId.make("thread-1"),
+        sourceItemId: TurnItemId.make("assistant-turn-item-id"),
+        visibility: "local",
+        item: {
+          id: TurnItemId.make("assistant-turn-item-id"),
+          threadId: ThreadId.make("thread-1"),
+          runId: RunId.make("run-1"),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          type: "assistant_message",
+          status: "running",
+          title: null,
+          messageId: MessageId.make("assistant-msg-id"),
+          streaming: true,
+          text: "Drafting reply",
+          startedAt: DateTime.makeUnsafe(at(18)),
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(at(18)),
+        },
+      },
+    };
+    // The live text is looked up by turn item id, which differs from the message id.
+    expect(liveAnswerPreview([user, step, streamingAssistant])).toEqual({
+      line: "Drafting reply",
+      streamingSource: { type: "assistant_message", itemId: "assistant-turn-item-id" },
+    });
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([
