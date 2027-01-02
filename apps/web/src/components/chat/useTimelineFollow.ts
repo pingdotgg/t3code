@@ -650,6 +650,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
+    // The list only follows by itself from near its end. Scroll before setting the anchor:
+    // scrolling to the end releases the current one.
+    if (
+      !liveFollowPaused &&
+      readFollow().mode === "released" &&
+      legendListRef.current?.getState().isWithinMaintainScrollAtEndThreshold === false
+    ) {
+      scrollToEnd();
+    }
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
