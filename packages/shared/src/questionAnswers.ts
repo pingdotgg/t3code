@@ -1,6 +1,7 @@
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
 import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
+import { withPastedSecretNames } from "./pastedSecretReferences.ts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -96,10 +97,13 @@ export function questionAnswerEntries(
   return Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
+    const source = getQuestionAnswerText(value, question);
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,
-      text: getQuestionAnswerText(value, question),
+      text: withPastedSecretNames(source),
+      /** `text` with its saved-key references intact. */
+      source,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,

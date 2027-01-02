@@ -1,12 +1,56 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import { Image } from "expo-image";
-import { Pressable, View } from "react-native";
+import { Image as RNImage, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
+import type {
+  getQuestionAnswerHistory,
+  QuestionAnswerParts,
+} from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { contextChipIcon, contextChipPresentation } from "../../lib/composerChipPresentation";
+import { contextChipIconSource } from "../../lib/contextChipIconSource";
+import { useContextChipTextStyle } from "../../native/useEnrichedLinkVariants";
 import { useAssetUrl } from "../../state/assets";
+import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+
+const SECRET_CHIP_ICON = contextChipIconSource(
+  contextChipIcon(contextChipPresentation("secret"), ""),
+);
+
+/** A saved key inside `text-sm` text, matching the link chip a sent message draws for it. */
+function SavedSecretChip(props: { name: string }) {
+  const { fontScale } = useWindowDimensions();
+  const iconSize = useScaledTextRole("footnote").fontSize * fontScale;
+  const textStyle = useContextChipTextStyle("secret");
+  return (
+    <Text style={textStyle}>
+      <RNImage
+        accessible={false}
+        source={SECRET_CHIP_ICON}
+        style={{
+          width: iconSize,
+          height: iconSize,
+          tintColor: textStyle.color,
+          // Android stands inline images on the baseline; iOS already centers them on the capitals.
+          transform: Platform.OS === "android" ? [{ translateY: iconSize * 0.15 }] : undefined,
+        }}
+      />
+      {`\u00a0${props.name}`}
+    </Text>
+  );
+}
+
+/** Inline content for a `Text`: each saved key shows as a lock and its name. */
+export function QuestionAnswerText(props: { parts: QuestionAnswerParts }) {
+  let offset = 0;
+  return props.parts.map((part) => {
+    const key = offset;
+    offset += typeof part === "string" ? part.length : part.secret.length;
+    return typeof part === "string" ? part : <SavedSecretChip key={key} name={part.secret} />;
+  });
+}
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
@@ -43,10 +87,14 @@ export function QuestionAnswerHistory(props: {
 }) {
   return (
     <View className="ms-8 gap-2 pt-1.5">
-      {props.entries.map(({ id, question, text, attachments }) => (
+      {props.entries.map(({ id, question, text, parts, attachments }) => (
         <View key={id} className="gap-1">
           {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {text ? (
+            <Text className="ms-3 text-sm text-foreground">
+              <QuestionAnswerText parts={parts} />
+            </Text>
+          ) : null}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}
