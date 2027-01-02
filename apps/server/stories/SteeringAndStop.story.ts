@@ -1,11 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  NodeId,
   RunAttemptId,
   RuntimeRequestId,
   ScheduledTaskId,
+  type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -13,6 +15,10 @@ import * as DateTime from "effect/DateTime";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
+  const claude = Story.make({
+    name: "compaction-background-work",
+    providers: { claude: { driver: "claudeAgent" } },
+  });
 
   const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0]) =>
     Story.emit(
@@ -557,6 +563,109 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  // Stopping the compaction's turn ends the agents and commands its provider session still runs.
+  it.effect.each([
+    {
+      work: "a background command",
+      startWork: (t: ThreadId) =>
+        Provider.backgroundTasks(t, [{ taskId: "work", kind: "command" }]),
+    },
+    {
+      work: "a native subagent",
+      startWork: (t: ThreadId) =>
+        Provider.turnItem(t, {
+          id: "work",
+          type: "subagent",
+          status: "running",
+          subagentId: NodeId.make("node:compaction-subagent"),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          childThreadId: Thread.ref("compaction-subagent"),
+          prompt: "Review the change",
+          result: null,
+        }),
+    },
+  ] as const)(
+    "[#29319] a message sent past a compaction waits for it while $work runs",
+    ({ startWork }) => {
+      const t1 = Thread.ref("compaction-keeps-work");
+      return claude(
+        Story.runningTurn(t1, "start the work"),
+        Story.emit(startWork(t1)),
+        Story.emit(Provider.turnCompleted(t1, { childTurnsContinue: true })),
+        Story.when(Thread.send(t1, "/compact")),
+        Story.call(Provider.compactThread, { threadId: t1 }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(t1)),
+
+        Story.when(Thread.queue(t1, "later")),
+        Story.when(Thread.queue(t1, "status")),
+        // Send now still moves the message to the front, and says why it waits once it is there.
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.rejected("OrchestratorDispatchError", /runs after the compaction/),
+        Story.runs(t1, ["completed", "running", "queued", "queued"]),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "status"),
+        Story.emit(Provider.turnCompleted(t1, { childTurnsContinue: true })),
+        Story.turnStarts(t1, "later"),
+        Story.emit(Provider.turnCompleted(t1, { childTurnsContinue: true })),
+        Story.shell(t1, (shell) => {
+          assert.deepEqual(
+            shell.pendingBackgroundTasks?.map((task) => task.taskId),
+            ["work"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("Send now releases a held message that waits for a compaction", () => {
+    const t1 = Thread.ref("compaction-releases-held");
+    return claude(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "mcp" })),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "work", kind: "command" }])),
+
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.runs(t1, ["failed", "queued", "running"]),
+      Story.emit(Provider.turnCompleted(t1, { childTurnsContinue: true })),
+      Story.turnStarts(t1, "follow-up"),
+      Story.runs(t1, ["failed", "completed", "running"]),
+    );
+  });
+
+  it.effect("a message sent past a compaction skips it while only a delegated task runs", () => {
+    const t1 = Thread.ref("compaction-skipped");
+    const child = Thread.ref("compaction-skipped-child");
+    return claude(
+      Story.runningTurn(t1, "delegate the work"),
+      Story.when(Thread.delegate(t1, "child job", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /child job/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "/compact")),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+
+      Story.when(Thread.queue(t1, "status")),
+      Story.when(Thread.promoteQueued(t1)),
+      Story.turnInterrupts(t1),
+      Story.turnStarts(t1, "status"),
+      Story.runs(t1, ["completed", "interrupted", "running"]),
+      Story.runs(child, ["running"]),
+    );
+  });
 
   it.effect("only an explicit restart of the same attempt interrupts for a queued skill", () => {
     const t1 = Thread.ref("restart-skill");

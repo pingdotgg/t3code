@@ -158,6 +158,7 @@ function queueWorkflowStatesEqual(
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
+    left.promoteWaitsForCompaction === right.promoteWaitsForCompaction &&
     left.queuedRuns.length === right.queuedRuns.length &&
     left.queuedRuns.every(
       (queued, index) =>
@@ -584,7 +585,7 @@ export function makeTimelineVisibleTurnItemsSelector() {
 
 /**
  * Reads Stop from the structure, which holds through streamed text, so it is checked without a
- * scan per chunk.
+ * scan per chunk. Background work decides only what a compaction's promotion does.
  * @public
  */
 export function makeQueueWorkflowSelector() {
@@ -601,7 +602,8 @@ export function makeQueueWorkflowSelector() {
     structure: EnvironmentThreadStructure | null,
   ): ThreadQueueWorkflowState | null => {
     const projection = Option.getOrNull(state.data);
-    if (structure !== previousStructure) {
+    const structureChanged = structure !== previousStructure;
+    if (structureChanged) {
       previousStructure = structure;
       stopRequested =
         structure !== null &&
@@ -613,6 +615,8 @@ export function makeQueueWorkflowSelector() {
     } else if (
       previous === null ||
       stopRequested !== previousStopRequested ||
+      (structureChanged &&
+        (value?.promoteSkipsCompaction === true || value?.promoteWaitsForCompaction === true)) ||
       projection.thread !== previous.thread ||
       projection.runs !== previous.runs ||
       projection.providerThreads !== previous.providerThreads ||
