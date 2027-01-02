@@ -161,6 +161,7 @@ import {
   threadRefsOf,
   useMoveToCaptain,
 } from "../hooks/useMoveToCaptain";
+import { keepThreadUndoShortcut } from "../hooks/showThreadUndoNotice";
 import { useSetThreadCaptain } from "../hooks/useSetThreadCaptain";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { newThreadOnBranch } from "../hooks/useThreadActionMenu";
@@ -1999,6 +2000,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
 
+  const closeSheetAfterThreadAction = () => {
+    if (setOpenMobile(false)) keepThreadUndoShortcut();
+  };
+
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
     threadKey: string,
@@ -2038,7 +2043,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !effectiveSnoozed(thread, { now })
         );
       });
-      setOpenMobile(false);
+      closeSheetAfterThreadAction();
       if (nextRef) navigateToThread(nextRef);
       else if (shell) {
         void handleNewThread(
@@ -3512,7 +3517,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (!thread) return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
-            beforeNavigate: () => setOpenMobile(false),
+            beforeNavigate: closeSheetAfterThreadAction,
           });
         },
       });
@@ -3850,7 +3855,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onArchived: () => {
                 didArchive = true;
               },
-              beforeNavigate: () => setOpenMobile(false),
+              beforeNavigate: closeSheetAfterThreadAction,
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
@@ -3881,7 +3886,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
             const result = await deleteThread(threadRef, {
-              beforeNavigate: () => setOpenMobile(false),
+              beforeNavigate: closeSheetAfterThreadAction,
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);

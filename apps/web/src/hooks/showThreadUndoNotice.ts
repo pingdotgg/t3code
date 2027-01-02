@@ -190,6 +190,8 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 // A new notice owns mod+z even inside a text field, until the user presses
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
+// The claim normally needs the notice on screen. It outlasts a sheet that the action itself closed.
+let claimOutlastsSidebar = false;
 
 function scheduleExpiry() {
   clearTimeout(expiry);
@@ -211,6 +213,7 @@ function refreshNotice() {
   const latest = liveUndos.at(-1);
   if (!latest) {
     clearTimeout(expiry);
+    claimOutlastsSidebar = false;
     setNotice(null);
     return;
   }
@@ -300,13 +303,23 @@ export function undoLatestThreadAction(): boolean {
 }
 
 /** Whether mod+z should undo the notice's actions even while a text field is focused. */
-export function threadUndoClaimsShortcut(): boolean {
-  return shortcutClaimed && useThreadUndoNotice.getState().notice !== null;
+export function threadUndoClaimsShortcut(sidebarVisible: boolean): boolean {
+  return (
+    shortcutClaimed &&
+    (sidebarVisible || claimOutlastsSidebar) &&
+    useThreadUndoNotice.getState().notice !== null
+  );
+}
+
+/** Called when a thread action closes the sidebar sheet, and its notice with it. */
+export function keepThreadUndoShortcut() {
+  claimOutlastsSidebar = threadUndoClaimsShortcut(true);
 }
 
 /** Called on any other keypress or text edit; hands mod+z back to text fields. */
 export function releaseThreadUndoShortcut() {
   shortcutClaimed = false;
+  claimOutlastsSidebar = false;
 }
 
 /** Shows one compact confirmation for the currently undoable thread actions. */

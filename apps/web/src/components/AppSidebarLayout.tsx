@@ -272,10 +272,9 @@ function registerThreadUndoCommands(
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),
               ...readRoutePanelsOpen(router),
-              // A collapsed sidebar hides the notice, so text fields keep their own undo.
+              // A sidebar the user collapsed hides the notice, so text fields keep their own undo.
               editableFocus:
-                isEditableFocused(event.target) &&
-                !(readSidebarVisible() && threadUndoClaimsShortcut()),
+                isEditableFocused(event.target) && !threadUndoClaimsShortcut(readSidebarVisible()),
               modelPickerOpen: isModelPickerOpen(),
             }),
           },
