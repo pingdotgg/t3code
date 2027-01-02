@@ -21,6 +21,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopSnapShot,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -38,6 +43,7 @@ import {
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -52,7 +58,11 @@ import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -947,6 +957,56 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
 });
 
+it("picks the highlighted suggestion by keyboard and pointer, and forgets the highlight when the search changes", async () => {
+  const thread = threadWithHistory("file-suggestions", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const answerQuery = Promise.withResolvers<void>();
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { query: string }) =>
+    Effect.promise(async () => {
+      if (query) await answerQuery.promise;
+      const paths = query ? ["c.ts", "d.ts"] : ["a.ts", "b.ts", "c.ts", "d.ts"];
+      return { entries: paths.map((path) => ({ path, kind: "file" })), truncated: false };
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  // Enter inserts the row the editor names, so it must be the one shown as selected.
+  const expectHighlighted = (file: string) =>
+    vi.waitFor(() => {
+      const named = editor.element().getAttribute("aria-activedescendant");
+      const selected = document.querySelectorAll(
+        '[data-composer-command-drawer] [role="option"][aria-selected="true"]',
+      );
+      expect([...selected].map((row) => [row.id, row.textContent])).toEqual([[named, file]]);
+    });
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowDown}{ArrowUp}");
+  await expectHighlighted("c.ts");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) "));
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await page.getByRole("option", { name: "c.ts" }).hover();
+  await expectHighlighted("c.ts");
+  // The old results stay up until the new search answers.
+  await insertText("t");
+  await expectHighlighted("a.ts");
+  await userEvent.keyboard("{Backspace}");
+  await expectHighlighted("a.ts");
+  await insertText("t");
+  answerQuery.resolve();
+  await expectHighlighted("c.ts");
+  await page.getByRole("option", { name: "d.ts" }).click();
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) [d.ts](d.ts) "),
+  );
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -1589,6 +1649,45 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-quoted", 1);
+  const history = threadWithHistory("side-quoted", 2);
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: ENVIRONMENT_ID,
+    threadId: history.id,
+    messageId: MessageId.make("side-quoted-assistant-0"),
+    text: "Answer 0",
+    start: 0,
+    end: 8,
+    prefix: "",
+    suffix: " for side-quoted.",
+  });
+  const sideChat = {
+    ...history,
+    sideChatOf: parent.id,
+    items: history.items.map((item) =>
+      item.id === "side-quoted-user-1" && item.type === "user_message"
+        ? { ...item, text: `${quote} Explain this part` }
+        : item,
+    ),
+  };
+  const fork = { ...threadWithHistory("fork-quoted", 0), items: sideChat.items };
+  using _environment = installFakeEnvironment([parent, sideChat, fork]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${fork.id}`);
+
+  await userEvent.click(page.getByRole("link", { name: "Go to quoted response: Answer 0" }));
+
+  await vi.waitFor(() => expect(app.router.state.location.hash).toContain("assistant-citation="));
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fork.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+      "Answer 0 for side-quoted.",
+    ),
+  );
+});
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
@@ -1723,7 +1822,7 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
   await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
-  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   // Using the picker dismissed the details popover.
   await userEvent.keyboard("{Escape}");
   await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
@@ -1921,6 +2020,40 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
+it("offers Cite after a touch long press and follows selection handle changes", async () => {
+  await page.viewport(1100, 780);
+  const thread = threadWithHistory("touch-selection", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const answer = page.getByText("Answer 0 for touch-selection.");
+  await expect.element(answer).toBeVisible();
+  const reply = answer.element();
+  const selection = window.getSelection()!;
+  const touch = { pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
+  reply.dispatchEvent(new PointerEvent("pointerdown", touch));
+  selection.setBaseAndExtent(reply.firstChild!, 0, reply.firstChild!, 6);
+  const menu = new PointerEvent("contextmenu", touch);
+  reply.dispatchEvent(menu);
+  reply.dispatchEvent(new PointerEvent("pointercancel", touch));
+  // Android Chrome shows its Copy bar only when the page leaves this event alone.
+  expect(menu.defaultPrevented).toBe(false);
+  const cite = page.getByRole("button", { name: "Cite selection in composer" });
+  await expect.element(cite).toBeVisible();
+
+  // Chromium moves the selection handles without delivering mouseup.
+  const changed = new Promise<void>((resolve) => {
+    document.addEventListener("selectionchange", () => resolve(), { once: true });
+  });
+  selection.extend(reply.firstChild!, 12);
+  await changed;
+  // Android Chrome sends another contextmenu when the handle is let go.
+  reply.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(cite).toBeVisible();
+  await userEvent.click(cite);
+  await expect.element(page.getByLabelText("Comment on selected text")).toHaveFocus();
+  await expect.element(page.getByText("Answer 0 for", { exact: true })).toBeVisible();
+});
+
 it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("cite-preview", 1);
@@ -2035,4 +2168,139 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-draft", 1);
+  const sideChat = { ...threadWithHistory("side-draft", 0), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const pane = page.getByTestId("side-thread-pane");
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await insertText("unfinished notes");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe("unfinished notes"));
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await expect.element(pane).not.toBeInTheDocument();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}t{/Shift}{/ControlOrMeta}");
+  // regression: #69750
+  await expect.element(pane.getByTestId("composer-editor")).toHaveTextContent("unfinished notes");
+
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe(""));
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
+  );
+});
+
+it("attaches a desktop SnapShot to the chat in use, beside or over the main one", async () => {
+  await page.viewport(1400, 900);
+  using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+  const parent = threadWithHistory("parent-snapshot", 1);
+  const sideChat = { ...threadWithHistory("side-snapshot", 0), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+
+  let pending: DesktopSnapShot[] = [];
+  let reading: Promise<void> | undefined;
+  let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+  const acknowledgeSnapShot = vi.fn(async (_id: string) => {
+    pending = [];
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    onMenuAction: () => () => {},
+    onWindowFullscreenStateChange: () => () => {},
+    onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+      receive = listener;
+      return () => {};
+    },
+    listPendingSnapShots: async () => pending,
+    readSnapShot: async () => {
+      await reading;
+      return pending[0];
+    },
+    acknowledgeSnapShot,
+    dismissSnapShotAnimation: async () => undefined,
+  });
+  await act(() =>
+    updateClientSettings({
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    }),
+  );
+  await vi.waitFor(() => expect(receive).toBeDefined());
+  const startSnapShot = async (name: string, id: string) => {
+    await act(async () => receive?.({ type: "requested", id }));
+    pending = [
+      {
+        id: id as DesktopSnapShotId,
+        name,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+        mimeType: "image/png",
+        sizeBytes: 68,
+        source: {
+          kind: "snap-shot",
+          capturedAt: "2026-09-01T00:00:00.000Z",
+          appName: "Editor",
+          windowTitle: name,
+        },
+      },
+    ];
+    await act(async () => receive?.({ type: "ready", id }));
+  };
+  const takeSnapShot = async (name: string, id: string) => {
+    await startSnapShot(name, id);
+    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(id));
+  };
+  const imageNames = (threadRef: typeof parentRef) =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(threadRef)
+      ?.images.map(({ name }) => name) ?? [];
+
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  const mainEditor = page.getByTestId("composer-editor").first();
+
+  // Closing the tab of an unused side chat deletes it, unless a SnapShot is on its way there.
+  const read = Promise.withResolvers<void>();
+  reading = read.promise;
+  await userEvent.click(sideEditor);
+  await startSnapShot("closed.png", "12345678-1234-1234-1234-123456789ad0");
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await expect.element(sideEditor).not.toBeInTheDocument();
+  read.resolve();
+  await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledOnce());
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+
+  await userEvent.click(sideEditor);
+  await takeSnapShot("side.png", "12345678-1234-1234-1234-123456789ad1");
+  await expect.element(sideEditor).toHaveFocus();
+
+  await userEvent.click(mainEditor);
+  await takeSnapShot("main.png", "12345678-1234-1234-1234-123456789ad2");
+  await expect.element(mainEditor).toHaveFocus();
+
+  await userEvent.click(page.getByRole("button", { name: "Maximize panel" }));
+  await takeSnapShot("maximized.png", "12345678-1234-1234-1234-123456789ad3");
+  await expect.element(sideEditor).toHaveFocus();
+
+  expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
+  expect(imageNames(parentRef)).toEqual(["main.png"]);
 });

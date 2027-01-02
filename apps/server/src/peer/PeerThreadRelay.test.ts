@@ -58,6 +58,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -156,6 +157,7 @@ const serveBox = <E = never, R = never>(options?: {
       Effect.provide(
         Layer.mergeAll(
           Layer.succeedContext(coreContext),
+          ThreadViewers.layer,
           Layer.succeed(ThreadManagement.ThreadManagementService, wrappedThreads),
         ),
       ),
