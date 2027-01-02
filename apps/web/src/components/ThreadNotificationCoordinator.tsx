@@ -37,7 +37,7 @@ import { isWindowsPlatform, randomUUID } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { environmentSummaries, environmentUnreachableAtom } from "../state/presentation";
 import { environmentShell } from "../state/shell";
-import { environmentThreadShells } from "../state/threads";
+import { captainRequestThreadsAtom, environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -76,6 +76,8 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
+  /** What a captain's row has alerted for. Kept while its next turn hides that. */
+  readonly captainAlerted: ReadonlySet<string>;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -587,13 +589,30 @@ export function startThreadNotifications(
             status === "request" ||
             status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+      const runId = thread.latestRun?.runId ?? "";
+      // Every turn of a captain brings back what its threads still ask. Only another request is
+      // news, or a turn that did not end quietly and has not alerted yet.
+      const spoke = RESTING_STATUSES.has(rawThread.status) && rawThread.latestRunQuiet !== true;
+      const captainAsks: ReadonlyArray<string> =
+        rawThread.captain && subagentRequest !== null && requestId === null
+          ? registry
+              .get(captainRequestThreadsAtom({ environmentId, threadId: rawThread.id }))
+              .map(
+                ({ id, pendingUserInputAt, source }) =>
+                  source.pendingRuntimeRequest?.id ?? `${id}:${pendingUserInputAt}`,
+              )
+              .concat(spoke ? runId : [])
+          : [];
+      const captainNews = captainAsks.some((id) => !prior?.captainAlerted.has(id));
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
       const attention = !needsAttention
         ? null
         : requestId !== null
           ? `${status}:${requestId}`
-          : `${thread.latestRun?.runId ?? ""}:${status}`;
+          : captainAsks.length > 0 && !captainNews
+            ? (prior?.attention ?? null)
+            : `${runId}:${status}:${captainAsks.join()}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
       const settled =
         completed && (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
@@ -607,6 +626,9 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
+        captainAlerted: captainNews
+          ? new Set([...(prior?.captainAlerted ?? []), ...captainAsks, runId])
+          : (prior?.captainAlerted ?? new Set<string>()),
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,

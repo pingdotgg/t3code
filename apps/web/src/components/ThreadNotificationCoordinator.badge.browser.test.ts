@@ -64,6 +64,7 @@ vi.mock(import("../state/threads"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    captainRequestThreadsAtom: (() => captainAsksAtom) as never,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
@@ -116,6 +117,7 @@ let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
+const captainAsksAtom = Atom.make<ReadonlyArray<unknown>>([]).pipe(Atom.keepAlive);
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -340,6 +342,46 @@ it.each(["hasPendingApprovals"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
+
+it("notifies once for what a captain's threads ask, not after its every quiet turn", async () => {
+  await using app = setup();
+  app.setEnvironmentIds(["one"]);
+  app.start();
+  const turn = (turnId: string, asks: ReadonlyArray<string>, quiet = true) => {
+    for (const done of [false, true]) {
+      const latestTurn = { turnId, state: done ? "completed" : "running", completedAt: null };
+      const row = toV2ThreadShell({ ...thread, latestTurn });
+      const threads = [{ ...row, captain: {}, latestRunQuiet: done && quiet }];
+      Atom.batch(() => {
+        registry.set(
+          captainAsksAtom,
+          asks.map((id) => ({
+            id,
+            pendingUserInputAt: "2026-06-29T10:00:00.000Z",
+            source: { pendingRuntimeRequest: id === "command" ? null : { id } },
+          })),
+        );
+        registry.set(noRequestsAtom, new Map(done ? [["thread", "user_input"]] : []));
+        state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
+      });
+    }
+  };
+  turn("turn-1", ["question-1"]);
+  turn("turn-2", ["question-1"]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  turn("turn-3", ["question-1", "question-2"]);
+  turn("turn-4", ["question-2"]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  // The first one is named again once its thread's newer one is answered.
+  turn("turn-5", ["question-1"]);
+  // A command that waits for the user is no request.
+  turn("turn-6", ["question-1", "command"]);
+  turn("turn-7", ["command"]);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  // A turn that told the user something still notifies.
+  turn("turn-8", ["command"], false);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
+});
 
 it("uses native Windows completion notifications without a persistent browser banner", async () => {
   await using app = setup();
