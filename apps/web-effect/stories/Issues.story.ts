@@ -507,3 +507,20 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "an input method's Escape in the issue title keeps the draft, and a plain Escape cancels it, as apps/web (#70478)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(issue98);
+      yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
+      const title = HtmlLocator.role("textbox", { name: "Issue title" });
+      yield* play.type(title, "Draft title");
+      yield* play.keydown(title, "Escape", { composing: true });
+      yield* play.expectIgnored();
+      yield* play.expect(title).toHaveValue("Draft title");
+      yield* play.keydown(title, "Escape");
+      yield* play.expect(title).toBeAbsent();
+    }).pipe(Effect.provide(issuesApp)),
+);

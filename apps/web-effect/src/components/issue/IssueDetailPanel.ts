@@ -1517,8 +1517,9 @@ export const IssueDetailPanel = Html.component({
                       })
                         .attr("aria-label", m(msg("Issue title")))
                         .attr("dir", textDirection(model.editingTitle) ?? "auto")
-                        .on("keydown", ({ key }) =>
-                          key === "Escape" ? Msg.PressedCancelTitle() : undefined,
+                        // An input method's Escape dismisses its candidates and keeps the draft.
+                        .on("keydown", ({ key, composing }) =>
+                          key === "Escape" && !composing ? Msg.PressedCancelTitle() : undefined,
                         ),
                       Button(h, {
                         size: "sm",
