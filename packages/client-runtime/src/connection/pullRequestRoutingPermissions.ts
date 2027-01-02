@@ -50,7 +50,20 @@ function routeConnectionKey(
   if (target._tag === "SshConnectionTarget") {
     if (profile?._tag !== "SshConnectionProfile") return null;
     const { alias, hostname, username, port } = profile.target;
-    return JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port]);
+    const identityFile = profile.target.identityFile?.trim() || undefined;
+    const certificateFile = profile.target.certificateFile?.trim() || undefined;
+    return identityFile === undefined && certificateFile === undefined
+      ? JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port])
+      : JSON.stringify([
+          target._tag,
+          target.environmentId,
+          alias,
+          hostname,
+          username,
+          port,
+          identityFile ?? null,
+          certificateFile ?? null,
+        ]);
   }
   const baseUrls =
     target._tag === "PrimaryConnectionTarget"

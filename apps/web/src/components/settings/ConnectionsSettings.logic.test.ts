@@ -1,7 +1,20 @@
-import type { DesktopUpdateState, DesktopWslState } from "@t3tools/contracts";
+import {
+  SshConnectionProfile,
+  SshConnectionTarget,
+  type ConnectionCatalogEntry,
+} from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentId,
+  type DesktopDiscoveredSshHost,
+  type DesktopUpdateState,
+  type DesktopWslState,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
+  buildSuggestedSshConnectTarget,
+  filterUnsavedDiscoveredSshHosts,
   formatAccessTimestamp,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
@@ -28,6 +41,180 @@ describe("parseManualDesktopSshTarget", () => {
     expect(() => parseManualDesktopSshTarget({ host: "devbox", username: "", port })).toThrow(
       "SSH port must be between 1 and 65535.",
     );
+  });
+
+  it("includes trimmed identityFile and certificateFile when provided and rejects control chars", () => {
+    expect(
+      parseManualDesktopSshTarget({
+        host: "deploy@100.64.0.1:2222",
+        username: "",
+        port: "",
+        identityFile: "  ~/.ssh/deploy.pem  ",
+        certificateFile: " ~/.ssh/deploy-cert.pub ",
+      }),
+    ).toEqual({
+      alias: "100.64.0.1",
+      hostname: "100.64.0.1",
+      username: "deploy",
+      port: 2222,
+      identityFile: "~/.ssh/deploy.pem",
+      certificateFile: "~/.ssh/deploy-cert.pub",
+    });
+
+    expect(
+      parseManualDesktopSshTarget({
+        host: "devbox",
+        username: "",
+        port: "",
+        identityFile: "   ",
+        certificateFile: "",
+      }),
+    ).toEqual({
+      alias: "devbox",
+      hostname: "devbox",
+      username: null,
+      port: null,
+    });
+
+    expect(() =>
+      parseManualDesktopSshTarget({
+        host: "devbox",
+        username: "",
+        port: "",
+        identityFile: "/tmp/key\nbad",
+      }),
+    ).toThrow("SSH private key path is invalid.");
+    expect(() =>
+      parseManualDesktopSshTarget({
+        host: "devbox",
+        username: "",
+        port: "",
+        certificateFile: "/tmp/cert\0bad",
+      }),
+    ).toThrow("SSH certificate path is invalid.");
+  });
+});
+
+describe("filterUnsavedDiscoveredSshHosts & buildSuggestedSshConnectTarget", () => {
+  const envId = EnvironmentId.make("env-1");
+  const savedEntry = (target: {
+    readonly alias: string;
+    readonly hostname: string;
+    readonly username: string | null;
+    readonly port: number | null;
+  }): { readonly entry: ConnectionCatalogEntry } => ({
+    entry: {
+      target: new SshConnectionTarget({
+        environmentId: envId,
+        label: "Host",
+        connectionId: "ssh:1",
+      }),
+      profile: Option.some(
+        new SshConnectionProfile({
+          connectionId: "ssh:1",
+          environmentId: envId,
+          label: "Host",
+          target,
+        }),
+      ),
+      enabled: true,
+    },
+  });
+
+  it("keeps other ports on the same host discoverable after one port is saved", () => {
+    const discovered: ReadonlyArray<DesktopDiscoveredSshHost> = [
+      {
+        alias: "100.64.0.1",
+        hostname: "100.64.0.1",
+        username: null,
+        port: 2222,
+        source: "known-hosts",
+      },
+      {
+        alias: "100.64.0.1",
+        hostname: "100.64.0.1",
+        username: null,
+        port: 2223,
+        source: "known-hosts",
+      },
+      {
+        alias: "100.64.0.1",
+        hostname: "100.64.0.1",
+        username: null,
+        port: null,
+        source: "known-hosts",
+      },
+      { alias: "devbox", hostname: "10.0.0.2", username: null, port: null, source: "ssh-config" },
+    ];
+    const saved = [
+      savedEntry({ alias: "100.64.0.1", hostname: "100.64.0.1", username: "root", port: 2222 }),
+      savedEntry({ alias: "devbox", hostname: "10.0.0.2", username: null, port: null }),
+    ];
+
+    expect(filterUnsavedDiscoveredSshHosts(discovered, saved)).toEqual([
+      {
+        alias: "100.64.0.1",
+        hostname: "100.64.0.1",
+        username: null,
+        port: 2223,
+        source: "known-hosts",
+      },
+      {
+        alias: "100.64.0.1",
+        hostname: "100.64.0.1",
+        username: null,
+        port: null,
+        source: "known-hosts",
+      },
+    ]);
+  });
+
+  it("keeps ssh-config suggestions unpinned while keeping explicit known-hosts ports", () => {
+    const configSuggestion: DesktopDiscoveredSshHost = {
+      alias: "lima-sandbox",
+      hostname: "127.0.0.1",
+      username: null,
+      port: null,
+      source: "ssh-config",
+    };
+    const resolved = {
+      alias: "lima-sandbox",
+      hostname: "127.0.0.1",
+      username: "developer",
+      port: 53791,
+    };
+    expect(
+      buildSuggestedSshConnectTarget(configSuggestion, resolved, {
+        identityFile: "~/.ssh/id_lima",
+      }),
+    ).toEqual({
+      alias: "lima-sandbox",
+      hostname: "127.0.0.1",
+      username: null,
+      port: null,
+      identityFile: "~/.ssh/id_lima",
+    });
+
+    const knownHostSuggestion: DesktopDiscoveredSshHost = {
+      alias: "100.64.0.1",
+      hostname: "100.64.0.1",
+      username: null,
+      port: 2222,
+      source: "known-hosts",
+    };
+    expect(
+      buildSuggestedSshConnectTarget(knownHostSuggestion, {
+        alias: "100.64.0.1",
+        hostname: "100.64.0.1",
+        username: "localuser",
+        port: 22,
+      }),
+    ).toEqual({
+      alias: "100.64.0.1",
+      hostname: "100.64.0.1",
+      username: null,
+      port: 2222,
+    });
   });
 });
 

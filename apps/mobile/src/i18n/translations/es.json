@@ -6330,5 +6330,7 @@
   "ad208e3e32c85029": "Ocultar todo",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. «Ocultar las correctas» mantiene los fallos. «Zen» muestra solo las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. «Ocultar las correctas» mantiene los fallos. «Zen» muestra solo las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "571f1bfc8bdd3f1b": "Only saved SSH routes can be edited.",
+  "5cb758765cb87b15": "This environment already has an SSH route for that host."
 }

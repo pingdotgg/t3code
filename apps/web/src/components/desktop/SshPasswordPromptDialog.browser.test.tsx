@@ -19,13 +19,13 @@ function stubPromptBridge() {
     resolveSshPasswordPrompt: async () => undefined,
   });
   return {
-    prompt: (requestId: string, destination: string) => {
+    prompt: (requestId: string, destination: string, promptText?: string) => {
       for (const listener of listeners) {
         listener({
           requestId,
           destination,
           username: "julius",
-          prompt: `julius@${destination}'s password:`,
+          prompt: promptText ?? `julius@${destination}'s password:`,
           expiresAt: "2999-01-01T00:00:00.000Z",
         });
       }
@@ -68,4 +68,20 @@ it("shows a prompt that arrived before the dialog mounted", async () => {
 
   await using screen = await render(<SshPasswordPromptDialog />);
   await expect.element(screen.getByText("SSH verification required")).toBeVisible();
+  bridge.settle("ssh-1");
+});
+
+it("adapts the dialog title for SSH private key passphrase prompts", async () => {
+  using bridge = stubPromptBridge();
+  const stopQueue = startSshPasswordPromptQueue();
+  using _queue = { [Symbol.dispose]: stopQueue };
+  await using screen = await render(<SshPasswordPromptDialog />);
+
+  bridge.prompt("ssh-pass", "devbox", "Enter passphrase for key '/home/julius/.ssh/id_ed25519':");
+
+  await expect.element(screen.getByText("SSH key passphrase required")).toBeVisible();
+  await expect
+    .element(screen.getByText("Enter passphrase for key '/home/julius/.ssh/id_ed25519':"))
+    .toBeVisible();
+  bridge.settle("ssh-pass");
 });

@@ -156,6 +156,7 @@ function ActiveSshPasswordPrompt({
   };
 
   const target = describeSshTarget(request);
+  const isPassphrasePrompt = /passphrase/iu.test(request.prompt);
 
   return (
     <Dialog
@@ -169,17 +170,32 @@ function ActiveSshPasswordPrompt({
       <DialogPopup className="max-w-md" initialFocus={inputRef} showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
-            <T>SSH verification required</T>
+            {isPassphrasePrompt ? (
+              <T>SSH key passphrase required</T>
+            ) : (
+              <T>SSH verification required</T>
+            )}
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Enter the password or verification code required by{" "}
-              <code>
-                <Var>{target}</Var>
-              </code>
-              . AgentVela passes your response to the local SSH process and keeps it in memory to
-              reuse for this host. AgentVela does not write it to disk.
-            </T>
+            {isPassphrasePrompt ? (
+              <T>
+                Enter the passphrase for your SSH private key to connect to{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . AgentVela passes your response to the local SSH process and keeps it in memory to
+                reuse for this host. AgentVela does not write it to disk.
+              </T>
+            ) : (
+              <T>
+                Enter the password or verification code required by{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . AgentVela passes your response to the local SSH process and keeps it in memory to
+                reuse for this host. AgentVela does not write it to disk.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel scrollFade={false}>
@@ -220,10 +236,17 @@ function ActiveSshPasswordPrompt({
               <p className="text-sm text-destructive">{visibleResponseError}</p>
             ) : (
               <p className="text-sm text-muted-foreground">
-                <T>
-                  SSH keys may replace a password, but your server can still require a verification
-                  code.
-                </T>
+                {isPassphrasePrompt ? (
+                  <T>
+                    Add the key to your SSH agent with ssh-add to avoid entering the passphrase
+                    again.
+                  </T>
+                ) : (
+                  <T>
+                    SSH keys may replace a password, but your server can still require a
+                    verification code.
+                  </T>
+                )}
               </p>
             )}
           </form>

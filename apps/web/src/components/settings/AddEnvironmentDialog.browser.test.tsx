@@ -97,6 +97,35 @@ describe("AddEnvironmentDialog", () => {
     await expectDefaultModeAfterReopen();
   });
 
+  it("passes optional identityFile and certificateFile when adding an SSH environment", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+
+    await openDialogOnSsh();
+    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
+    await userEvent.fill(page.getByPlaceholder("22"), "2222");
+    await userEvent.click(page.getByText("SSH options"));
+    await userEvent.fill(page.getByPlaceholder("~/.ssh/id_ed25519"), "~/.ssh/prod.pem");
+    await userEvent.fill(
+      page.getByPlaceholder("~/.ssh/id_ed25519-cert.pub"),
+      "~/.ssh/prod-cert.pub",
+    );
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    expect(mocks.connectSshEnvironment).toHaveBeenCalledWith({
+      target: {
+        alias: "devbox",
+        hostname: "devbox",
+        username: null,
+        port: 2222,
+        identityFile: "~/.ssh/prod.pem",
+        certificateFile: "~/.ssh/prod-cert.pub",
+      },
+      label: "",
+    });
+  });
+
   it("drops an SSH error when switching to Remote link", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);

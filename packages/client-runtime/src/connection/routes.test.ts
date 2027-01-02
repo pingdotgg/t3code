@@ -6,10 +6,12 @@ import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
+  SshConnectionProfile,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import {
+  connectionRouteAddress,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
@@ -27,6 +29,7 @@ import {
   upsertRoute,
   usableRoutes,
 } from "./routes.ts";
+import { sshTargetKey } from "./sshTarget.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
@@ -163,6 +166,91 @@ describe("connection routes", () => {
     expect(pendingRouteOrder(dragged, ["tailnet", "lan"])).toBeNull();
     expect(pendingRouteOrder(dragged, ["lan", "public"])).toBeNull();
     expect(pendingRouteOrder(dragged, ["lan", "tailnet", "public"])).toBeNull();
+  });
+
+  it("includes non-default ports and IPv6 brackets in SSH route labels and addresses", () => {
+    const sshRoute = (target: {
+      readonly alias: string;
+      readonly hostname: string;
+      readonly username: string | null;
+      readonly port: number | null;
+      readonly identityFile?: string;
+      readonly certificateFile?: string;
+    }): ConnectionRoute => ({
+      target: new SshConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        connectionId: "ssh:1",
+      }),
+      profile: Option.some(
+        new SshConnectionProfile({
+          connectionId: "ssh:1",
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          target,
+        }),
+      ),
+    });
+
+    const portRoute = sshRoute({
+      alias: "100.64.0.1",
+      hostname: "100.64.0.1",
+      username: "deploy",
+      port: 2222,
+    });
+    expect(connectionRouteLabelText(portRoute)).toBe("SSH deploy@100.64.0.1:2222");
+    expect(connectionRouteAddress(portRoute)).toBe("100.64.0.1:2222");
+
+    const ipv6Route = sshRoute({
+      alias: "::1",
+      hostname: "::1",
+      username: null,
+      port: 2222,
+    });
+    expect(connectionRouteLabelText(ipv6Route)).toBe("SSH [::1]:2222");
+    expect(connectionRouteAddress(ipv6Route)).toBe("[::1]:2222");
+
+    const defaultRoute = sshRoute({
+      alias: "devbox",
+      hostname: "10.0.0.2",
+      username: null,
+      port: null,
+    });
+    expect(connectionRouteLabelText(defaultRoute)).toBe("SSH 10.0.0.2");
+    expect(connectionRouteAddress(defaultRoute)).toBe("devbox");
+
+    const keyBase = { alias: "devbox", hostname: "10.0.0.2", username: "alice", port: 2222 };
+    expect(sshTargetKey(keyBase)).toBe('["devbox","10.0.0.2","alice",2222]');
+    expect(sshTargetKey({ ...keyBase, identityFile: "~/.ssh/alt.pem" })).not.toBe(
+      sshTargetKey(keyBase),
+    );
+    const prBase = pullRequestRoutingConnectionKey({
+      target: portRoute.target,
+      profile: portRoute.profile,
+      enabled: true,
+    });
+    const prWithCert = pullRequestRoutingConnectionKey({
+      target: portRoute.target,
+      profile: Option.some(
+        new SshConnectionProfile({
+          connectionId: "ssh:1",
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          target: {
+            alias: "100.64.0.1",
+            hostname: "100.64.0.1",
+            username: "deploy",
+            port: 2222,
+            certificateFile: "~/.ssh/deploy-cert.pub",
+          },
+        }),
+      ),
+      enabled: true,
+    });
+    expect(prBase).toBe(
+      '["SshConnectionTarget","environment-1","100.64.0.1","100.64.0.1","deploy",2222]',
+    );
+    expect(prWithCert).not.toBe(prBase);
   });
 });
 

@@ -17,10 +17,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import * as Option from "effect/Option";
 
 import { cn } from "../../lib/utils";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
+import { SshAuthOptionFields } from "./SshAuthOptionFields";
 import { Input } from "../ui/input";
 import { CommandShortcut } from "../ui/command";
 import {
@@ -62,6 +62,8 @@ import {
   threadJumpIndexFromCommand,
 } from "../../keybindings";
 import {
+  buildSuggestedSshConnectTarget,
+  filterUnsavedDiscoveredSshHosts,
   parseManualDesktopSshTarget,
   parsePairingUrlFields,
   parseRemotePairingFields,
@@ -108,29 +110,14 @@ export function AddEnvironmentDialog({
     reportFailure: false,
   });
   const relayDiscoveryState = useRelayEnvironmentDiscovery();
-  const savedDesktopSshEnvironmentKeys = (() => {
-    const keys = new Set<string>();
-    for (const environment of savedEnvironments) {
-      const profile = environment.entry.profile;
-      if (
-        environment.entry.target._tag !== "SshConnectionTarget" ||
-        Option.isNone(profile) ||
-        profile.value._tag !== "SshConnectionProfile"
-      ) {
-        continue;
-      }
-      const target = profile.value.target;
-      keys.add(target.alias);
-      keys.add(formatDesktopSshTarget(target));
-    }
-    return keys;
-  })();
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? initialHost);
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
+  const [savedBackendSshIdentityFile, setSavedBackendSshIdentityFile] = useState("");
+  const [savedBackendSshCertificateFile, setSavedBackendSshCertificateFile] = useState("");
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
@@ -148,13 +135,10 @@ export function AddEnvironmentDialog({
     if (isSshDiscoveryActive) refreshDesktopSshHosts();
   }, [isSshDiscoveryActive, refreshDesktopSshHosts]);
   const discoveredSshHosts = desktopSshHosts.data ?? EMPTY_DISCOVERED_SSH_HOSTS;
-  const unsavedDiscoveredSshHosts = discoveredSshHosts.filter((target) => {
-    const address = formatDesktopSshTarget(target);
-    return (
-      !savedDesktopSshEnvironmentKeys.has(target.alias) &&
-      (target.source === "ssh-config" || !savedDesktopSshEnvironmentKeys.has(address))
-    );
-  });
+  const unsavedDiscoveredSshHosts = filterUnsavedDiscoveredSshHosts(
+    discoveredSshHosts,
+    savedEnvironments,
+  );
   const filteredDiscoveredSshHosts = filterDiscoveredSshHosts(
     unsavedDiscoveredSshHosts,
     savedBackendSshHost,
@@ -173,6 +157,8 @@ export function AddEnvironmentDialog({
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
+      setSavedBackendSshIdentityFile("");
+      setSavedBackendSshCertificateFile("");
     }
     onOpenChange(nextOpen);
   };
@@ -215,6 +201,8 @@ export function AddEnvironmentDialog({
           host: savedBackendSshHost,
           username: savedBackendSshUsername,
           port: savedBackendSshPort,
+          identityFile: savedBackendSshIdentityFile,
+          certificateFile: savedBackendSshCertificateFile,
         });
       } catch (error) {
         onErrorChange(formatDesktopSshConnectionError(error));
@@ -323,10 +311,13 @@ export function AddEnvironmentDialog({
       setIsAddingSavedBackend(false);
       return;
     }
-    if (target.port !== null) resolved = { ...resolved, port: target.port };
-    setSavedBackendSshUsername(resolved.username ?? "");
-    setSavedBackendSshPort(resolved.port === null ? "" : String(resolved.port));
-    await connectSavedBackendSshTarget(resolved);
+    const connectTarget = buildSuggestedSshConnectTarget(target, resolved, {
+      identityFile: savedBackendSshIdentityFile,
+      certificateFile: savedBackendSshCertificateFile,
+    });
+    setSavedBackendSshUsername(connectTarget.username ?? "");
+    setSavedBackendSshPort(connectTarget.port === null ? "" : String(connectTarget.port));
+    await connectSavedBackendSshTarget(connectTarget);
   };
 
   const handleSavedBackendSshHostKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -646,6 +637,14 @@ export function AddEnvironmentDialog({
             />
           </label>
         </div>
+        <SshAuthOptionFields
+          identityFile={savedBackendSshIdentityFile}
+          certificateFile={savedBackendSshCertificateFile}
+          disabled={isAddingSavedBackend}
+          onIdentityFileChange={setSavedBackendSshIdentityFile}
+          onCertificateFileChange={setSavedBackendSshCertificateFile}
+          onKeyDown={handleSavedBackendSshFieldKeyDown}
+        />
         {error || discoveredSshHostsError ? (
           <Alert variant="error">
             <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>

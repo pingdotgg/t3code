@@ -11,14 +11,29 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { SshPasswordPromptError } from "./errors.ts";
+import {
+  isSshAgentSigningFailure,
+  isSshHostKeyPrompt,
+  isSshOneTimeCodePrompt,
+  isSshPassphrasePrompt,
+  raceWithPromptAwareTimeout,
+  startSshAskpassBroker,
+  type SshAskpassBrokerHandle,
+  type SshPasswordPromptShape,
+  type SshPasswordRequest,
+} from "./askpassServer.ts";
 
-export interface SshPasswordRequest {
-  readonly destination: string;
-  readonly username: string | null;
-  readonly prompt: string;
-  readonly attempt: number;
-}
+export {
+  isSshAgentSigningFailure,
+  isSshHostKeyPrompt,
+  isSshOneTimeCodePrompt,
+  isSshPassphrasePrompt,
+  raceWithPromptAwareTimeout,
+  startSshAskpassBroker,
+  type SshAskpassBrokerHandle,
+  type SshPasswordPromptShape,
+  type SshPasswordRequest,
+};
 
 interface SshAskpassFile {
   readonly path: string;
@@ -32,16 +47,9 @@ export interface SshAskpassHelperDescriptor {
 }
 
 export interface SshAuthOptions {
-  readonly authSecret?: string | null;
+  readonly askpass?: SshAskpassBrokerHandle;
   readonly batchMode?: "yes" | "no";
   readonly interactiveAuth?: boolean;
-}
-
-export interface SshPasswordPromptShape {
-  readonly isAvailable: boolean;
-  readonly request: (
-    request: SshPasswordRequest,
-  ) => Effect.Effect<string | null, SshPasswordPromptError>;
 }
 
 export class SshPasswordPrompt extends Context.Service<SshPasswordPrompt, SshPasswordPromptShape>()(
@@ -62,7 +70,7 @@ export interface SshChildEnvironmentOptions {
   readonly interactiveAuth?: boolean;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly askpassDirectory?: string;
-  readonly authSecret?: string | null;
+  readonly askpass?: Pick<SshAskpassBrokerHandle, "url" | "token">;
 }
 
 const SSH_ASKPASS_DIR_NAME = "t3code-ssh-askpass";
@@ -77,30 +85,48 @@ function joinSshAskpassPath(
 }
 
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
-# Invoked by ssh via SSH_ASKPASS when T3 Code re-runs ssh with a cached password
-# from the renderer's in-app prompt. We never expose a native dialog here - if
-# T3_SSH_AUTH_SECRET is missing, that's a caller bug and we fail loudly.
-if [ "\${T3_SSH_AUTH_SECRET+x}" = "x" ]; then
-  printf "%s\\n" "$T3_SSH_AUTH_SECRET"
-  exit 0
+if [ -n "\${T3_SSH_ASKPASS_URL:-}" ] && [ -n "\${T3_SSH_ASKPASS_NODE:-}" ]; then
+  export ELECTRON_RUN_AS_NODE=1
+  exec "$T3_SSH_ASKPASS_NODE" "$(dirname -- "$0")/ssh-askpass.cjs" "$@"
 fi
-printf 'AgentVela ssh-askpass invoked without T3_SSH_AUTH_SECRET.\\n' >&2
 exit 1
 `;
 
-// Windows has no helper form every ssh can start. Win32-OpenSSH starts `"<node>" "<this file>"`
-// directly; Cygwin/MSYS ssh (Git for Windows) execs ssh-askpass.sh through its own sh. Either
-// way ssh appends the prompt as a plain trailing argument, which the helpers never read.
-const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when T3 Code re-runs ssh with a cached password
-// from the renderer's in-app prompt. Answers from T3_SSH_AUTH_SECRET only and
-// never reads its arguments; if the secret is missing, that's a caller bug and
-// we fail loudly.
-if ("T3_SSH_AUTH_SECRET" in process.env) {
-  process.stdout.write((process.env.T3_SSH_AUTH_SECRET || "") + "\\n");
-  process.exit(0);
+// Win32-OpenSSH starts `"<node>" "<this file>" <prompt>` directly; POSIX and Cygwin/MSYS ssh
+// run ssh-askpass.sh which execs this script. Never answer host-key confirmation prompts.
+const ASKPASS_NODE_SCRIPT = `const http = require("node:http");
+const prompt = process.argv.slice(2).join(" ");
+if (/authenticity of host|continue connecting|please type ['"]?yes['"]?|host key (?:verification|fingerprint)/iu.test(prompt)) {
+  process.exit(1);
 }
-process.stderr.write("AgentVela ssh-askpass invoked without T3_SSH_AUTH_SECRET.\\n");
-process.exit(1);
+if (!process.env.T3_SSH_ASKPASS_URL) {
+  process.exit(1);
+}
+const payload = JSON.stringify({ prompt });
+const req = http.request(
+  process.env.T3_SSH_ASKPASS_URL,
+  {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(payload),
+      authorization: "Bearer " + (process.env.T3_SSH_ASKPASS_TOKEN || ""),
+    },
+  },
+  (res) => {
+    const chunks = [];
+    res.on("data", (chunk) => chunks.push(chunk));
+    res.on("end", () => {
+      if (res.statusCode === 200) {
+        process.stdout.write(Buffer.concat(chunks).toString("utf8") + "\\n");
+        process.exit(0);
+      }
+      process.exit(1);
+    });
+  },
+);
+req.on("error", () => process.exit(1));
+req.end(payload);
 `;
 
 const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelperDescriptor")(
@@ -116,7 +142,7 @@ const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelpe
       return {
         helperPath,
         files: [
-          { path: helperPath, contents: ASKPASS_WINDOWS_NODE_SCRIPT },
+          { path: helperPath, contents: ASKPASS_NODE_SCRIPT },
           {
             path: joinSshAskpassPath(directory, "ssh-askpass.sh", platform),
             contents: ASKPASS_POSIX_SCRIPT,
@@ -125,14 +151,12 @@ const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelpe
       };
     }
 
+    const helperPath = path.join(directory, "ssh-askpass.sh");
     return {
-      helperPath: path.join(directory, "ssh-askpass.sh"),
+      helperPath,
       files: [
-        {
-          path: path.join(directory, "ssh-askpass.sh"),
-          contents: ASKPASS_POSIX_SCRIPT,
-          mode: 0o700,
-        },
+        { path: path.join(directory, "ssh-askpass.cjs"), contents: ASKPASS_NODE_SCRIPT },
+        { path: helperPath, contents: ASKPASS_POSIX_SCRIPT, mode: 0o700 },
       ],
     };
   },
@@ -237,8 +261,14 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
       ? yield* ensureDefaultSshAskpassHelpers()
       : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
 
-  const authSecretEnv =
-    input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" };
+  const execPath = yield* HostProcess.ExecutablePath;
+  const askpassBrokerEnv =
+    input.askpass === undefined
+      ? {}
+      : {
+          T3_SSH_ASKPASS_URL: input.askpass.url,
+          T3_SSH_ASKPASS_TOKEN: input.askpass.token,
+        };
 
   if (platform === "win32") {
     if (!(yield* isWin32OpenSsh())) {
@@ -246,23 +276,18 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
         ...baseEnv,
         SSH_ASKPASS: helperPath.replace(/\.cjs$/u, ".sh"),
         SSH_ASKPASS_REQUIRE: "force",
-        ...authSecretEnv,
+        ...(input.askpass === undefined ? {} : { T3_SSH_ASKPASS_NODE: execPath }),
+        ...askpassBrokerEnv,
       };
     }
     // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
-    // unquoted one is split after a lower-case ".exe" only. The single-executable t3.exe ignores
-    // a script argument, so it loads the helper through NODE_OPTIONS instead.
-    const execPath = yield* HostProcess.ExecutablePath;
-    const preload = (yield* HostProcess.IsExecutable)
-      ? { NODE_OPTIONS: `--require "${helperPath.replaceAll("\\", "/")}"` }
-      : {};
+    // unquoted one is split after a lower-case ".exe" only.
     return {
       ...baseEnv,
       SSH_ASKPASS: `"${execPath}" "${helperPath}"`,
       SSH_ASKPASS_REQUIRE: "force",
       ELECTRON_RUN_AS_NODE: "1",
-      ...preload,
-      ...authSecretEnv,
+      ...askpassBrokerEnv,
     };
   }
 
@@ -270,7 +295,8 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
     ...baseEnv,
     SSH_ASKPASS: helperPath,
     SSH_ASKPASS_REQUIRE: "force",
-    ...authSecretEnv,
+    ...(input.askpass === undefined ? {} : { T3_SSH_ASKPASS_NODE: execPath }),
+    ...askpassBrokerEnv,
     ...(baseEnv.DISPLAY || hostDisplay ? {} : { DISPLAY: "t3code" }),
   };
 });
@@ -284,13 +310,5 @@ export function isSshAuthFailure(error: unknown): boolean {
     ) ||
     /authentication failed/u.test(normalized) ||
     /too many authentication failures/u.test(normalized)
-  );
-}
-
-// A local agent signing failure cannot be remedied by the remote account password.
-export function isSshAgentSigningFailure(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /sign_and_send_pubkey: signing failed(?: for [^\n]* from agent:|: (?:agent refused operation|communication with agent failed))/u.test(
-    message,
   );
 }

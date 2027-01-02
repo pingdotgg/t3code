@@ -2,6 +2,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   type AuthEnvironmentScope,
+  type DesktopSshEnvironmentTarget,
   type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ import {
   BearerConnectionProfile,
   BearerConnectionRegistration,
   PrimaryConnectionRegistration,
+  SshConnectionProfile,
 } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
@@ -173,6 +175,7 @@ function layerPairingOnboarding(
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
   provision?: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"],
   savedCredential?: BearerConnectionCredential,
+  disconnect?: ClientCapabilities.SshEnvironmentGateway["Service"]["disconnect"],
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -193,7 +196,10 @@ function layerPairingOnboarding(
       get: () => Effect.succeed(Option.fromUndefinedOr(savedCredential)),
       put: () => Effect.void,
     }),
-    Layer.mock(ClientCapabilities.SshEnvironmentGateway)(provision ? { provision } : {}),
+    Layer.mock(ClientCapabilities.SshEnvironmentGateway)({
+      ...(provision ? { provision } : {}),
+      ...(disconnect ? { disconnect } : {}),
+    }),
     Layer.succeed(
       Connectivity.Connectivity,
       Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
@@ -877,5 +883,131 @@ describe("connection onboarding", () => {
         credential: { token: "bearer-token" },
       });
     }),
+  );
+
+  it.effect(
+    "updates a saved SSH route in place, disconnects the old target, and rejects duplicates",
+    () => {
+      const disconnected: Array<DesktopSshEnvironmentTarget> = [];
+      const sshEnvId = EnvironmentId.make("environment-ssh-edit");
+      const originalTarget: DesktopSshEnvironmentTarget = {
+        alias: "devbox",
+        hostname: "10.0.0.5",
+        username: "alice",
+        port: 22,
+      };
+      const updatedTarget: DesktopSshEnvironmentTarget = {
+        alias: "devbox",
+        hostname: "10.0.0.5",
+        username: "deploy",
+        port: 2222,
+        identityFile: "~/.ssh/deploy.pem",
+        certificateFile: "~/.ssh/deploy-cert.pub",
+      };
+      const secondRouteTarget: DesktopSshEnvironmentTarget = {
+        alias: "devbox-alt",
+        hostname: "10.0.0.6",
+        username: "alice",
+        port: 2223,
+      };
+      const provision: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"] = (
+        target,
+      ) =>
+        Effect.succeed({
+          environmentId: sshEnvId,
+          label: "Devbox",
+          bootstrap: {
+            target: target.alias === "devbox-alt" ? { ...target, hostname: "10.0.0.6" } : target,
+            httpBaseUrl: "http://127.0.0.1:4101",
+            wsBaseUrl: "ws://127.0.0.1:4101",
+            pairingToken: "pairing-token",
+          },
+          bearerToken: "fresh-bearer-token",
+        });
+      const disconnect: ClientCapabilities.SshEnvironmentGateway["Service"]["disconnect"] = (
+        target,
+      ) =>
+        Effect.sync(() => {
+          disconnected.push(target);
+        });
+
+      return Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+
+        yield* onboarding.registerSsh({ target: originalTarget });
+        yield* onboarding.registerSsh({
+          target: secondRouteTarget,
+          expectedEnvironmentId: sshEnvId,
+        });
+
+        const beforeEntry = (yield* SubscriptionRef.get(registry.entries)).get(sshEnvId)!;
+        const firstSshRoute = connectionRoutes(beforeEntry).find(
+          (route) =>
+            Option.isSome(route.profile) &&
+            route.profile.value._tag === "SshConnectionProfile" &&
+            route.profile.value.target.alias === "devbox",
+        )!;
+        const connectionId =
+          firstSshRoute.target._tag === "SshConnectionTarget"
+            ? firstSshRoute.target.connectionId
+            : "";
+
+        const duplicateErr = yield* onboarding
+          .updateSsh({
+            environmentId: sshEnvId,
+            connectionId,
+            target: secondRouteTarget,
+          })
+          .pipe(Effect.flip);
+        expect(duplicateErr).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "configuration",
+        });
+
+        // Unresolved manual alias that resolves via ssh -G to an existing sibling route is also rejected.
+        const resolvedDuplicateErr = yield* onboarding
+          .updateSsh({
+            environmentId: sshEnvId,
+            connectionId,
+            target: { ...secondRouteTarget, hostname: secondRouteTarget.alias },
+          })
+          .pipe(Effect.flip);
+        expect(resolvedDuplicateErr).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "configuration",
+        });
+        expect(
+          connectionRoutes((yield* SubscriptionRef.get(registry.entries)).get(sshEnvId)!),
+        ).toHaveLength(2);
+
+        yield* onboarding.updateSsh({
+          environmentId: sshEnvId,
+          connectionId,
+          target: updatedTarget,
+        });
+
+        const afterEntry = (yield* SubscriptionRef.get(registry.entries)).get(sshEnvId)!;
+        const editedRoute = connectionRoutes(afterEntry).find(
+          (route) =>
+            route.target._tag === "SshConnectionTarget" &&
+            route.target.connectionId === connectionId,
+        );
+        expect(editedRoute?.profile).toEqual(
+          Option.some(
+            new SshConnectionProfile({
+              connectionId,
+              environmentId: sshEnvId,
+              label: "Devbox",
+              target: updatedTarget,
+            }),
+          ),
+        );
+        // Editing an SSH route reaches the same machine and must never stop its remote server.
+        expect(disconnected).toEqual([]);
+      }).pipe(
+        Effect.provide(layerPairingOnboarding(undefined, [], provision, undefined, disconnect)),
+      );
+    },
   );
 });

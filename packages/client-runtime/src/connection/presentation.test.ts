@@ -6,15 +6,18 @@ import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
+  SshConnectionProfile,
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
+  SshConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
+  connectionCatalogDisplayUrl,
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
@@ -237,5 +240,50 @@ describe("connection presentation", () => {
       error: null,
       traceId: null,
     });
+  });
+
+  it("formats SSH catalog display URLs with ports and without null@ when username is omitted", () => {
+    const sshEntry = (target: {
+      readonly alias: string;
+      readonly hostname: string;
+      readonly username: string | null;
+      readonly port: number | null;
+    }): ConnectionCatalogEntry => ({
+      target: new SshConnectionTarget({
+        environmentId: TARGET.environmentId,
+        label: "SSH Box",
+        connectionId: "ssh:1",
+      }),
+      profile: Option.some(
+        new SshConnectionProfile({
+          connectionId: "ssh:1",
+          environmentId: TARGET.environmentId,
+          label: "SSH Box",
+          target,
+        }),
+      ),
+      enabled: true,
+    });
+
+    expect(
+      connectionCatalogDisplayUrl(
+        sshEntry({ alias: "devbox", hostname: "10.0.0.5", username: null, port: 2222 }),
+      ),
+    ).toBe("10.0.0.5:2222");
+    expect(
+      connectionCatalogDisplayUrl(
+        sshEntry({ alias: "devbox", hostname: "10.0.0.5", username: "deploy", port: 2222 }),
+      ),
+    ).toBe("deploy@10.0.0.5:2222");
+    expect(
+      connectionCatalogDisplayUrl(
+        sshEntry({ alias: "devbox", hostname: "::1", username: null, port: 2222 }),
+      ),
+    ).toBe("[::1]:2222");
+    expect(
+      connectionCatalogDisplayUrl(
+        sshEntry({ alias: "devbox", hostname: "10.0.0.5", username: null, port: null }),
+      ),
+    ).toBe("10.0.0.5");
   });
 });

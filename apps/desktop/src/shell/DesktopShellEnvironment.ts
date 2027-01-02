@@ -567,11 +567,9 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     if (Option.isSome(mergedPath)) {
       config.env.PATH = mergedPath.value;
     }
-    if (!config.env.SSH_AUTH_SOCK && shellEnvironment.SSH_AUTH_SOCK) {
-      config.env.SSH_AUTH_SOCK = shellEnvironment.SSH_AUTH_SOCK;
-    }
 
     const shellPreferredEnvNames = [
+      "SSH_AUTH_SOCK",
       "DBUS_SESSION_BUS_ADDRESS",
       "XDG_CURRENT_DESKTOP",
       "XDG_SESSION_DESKTOP",
