@@ -33,11 +33,10 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
     ? (value as Readonly<Record<string, unknown>>)
     : {};
 
-const nonBlank = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-
 const nonBlankPath = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value : undefined;
+
+const nonBlank = (value: unknown): string | undefined => nonBlankPath(value)?.trim();
 
 /** Copilot keeps its todo list in a session database, which T3 shows as a task list instead. */
 const isTodoQuery = (start: ToolStart) =>

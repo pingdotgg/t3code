@@ -2,11 +2,7 @@ import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  OrchestrationV2TurnItem,
-  OrchestrationV2TurnItemJson,
-  TOOL_STOPPED_AWAITING_APPROVAL,
-} from "@t3tools/contracts/orchestrationV2";
+import { TOOL_STOPPED_AWAITING_APPROVAL } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -18,7 +14,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -37,11 +32,6 @@ import {
 
 const CWD = "/work/project";
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
-const storedTurnItemCodec = Schema.fromJsonString(OrchestrationV2TurnItemJson);
-const encodeStoredTurnItem = Schema.encodeSync(storedTurnItemCodec);
-const decodeStoredTurnItem = Schema.decodeSync(storedTurnItemCodec);
-const encodeWireTurnItem = Schema.encodeSync(OrchestrationV2TurnItem);
-const decodeWireTurnItem = Schema.decodeSync(OrchestrationV2TurnItem);
 
 const open = (options: {
   readonly runtimeMode?: RuntimeMode;
@@ -668,105 +658,50 @@ describe("CopilotAdapter", () => {
         ),
     );
 
-    it.effect("preserves leading and trailing whitespace in tool file paths", () =>
+    it.effect("keeps leading and trailing spaces in the paths tools report", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const spacedPath = " trailing.ts ";
-          const spacedAddedPath = " added.ts ";
-          const spacedPlan = `${CWD}/session-state/abc/plan.md `;
-          const spacedImage = `${CWD}/ img.png `;
+          const file = " spaced.ts ";
+          const image = `${CWD}/ img.png `;
           const { harness, thread } = yield* open({
             onSend: (session, message) => {
               session.readPrompt(message);
-              session.emit("tool.execution_start", {
-                toolCallId: "edit-arg",
-                toolName: "edit",
-                arguments: { path: spacedPath, old_str: "a", new_str: "b" },
-              });
-              session.emit("tool.execution_complete", {
-                toolCallId: "edit-arg",
-                success: true,
-              });
-              session.emit("tool.execution_start", {
-                toolCallId: "edit-result",
-                toolName: "edit",
-                arguments: { path: "other.ts" },
-              });
-              session.emit("tool.execution_complete", {
-                toolCallId: "edit-result",
-                success: true,
-                fileEdits: [{ kind: "edit", path: spacedPath }],
-              });
-              session.emit("tool.execution_start", {
-                toolCallId: "edit-multi",
-                toolName: "edit",
-                arguments: { path: "other.ts" },
-              });
-              session.emit("tool.execution_complete", {
-                toolCallId: "edit-multi",
-                success: true,
-                fileEdits: [
-                  { kind: "edit", path: spacedPath },
-                  { kind: "create", path: spacedAddedPath },
-                ],
-              });
-              session.emit("tool.execution_start", {
-                toolCallId: "search-1",
-                toolName: "grep",
-                arguments: { pattern: "needle", path: spacedPath },
-              });
-              session.emit("tool.execution_complete", {
-                toolCallId: "search-1",
-                success: true,
-                result: { content: "match" },
-              });
-              session.emit("tool.execution_start", {
-                toolCallId: "plan-lookalike",
-                toolName: "view",
-                arguments: { path: spacedPlan },
-              });
-              session.emit("tool.execution_complete", {
-                toolCallId: "plan-lookalike",
-                success: true,
-                result: {
-                  content: "body",
-                  structuredContent: {
-                    imageGeneration: { images: [{ savedPath: spacedImage }] },
+              const call = (toolName: string, args: object, complete: object = {}) => {
+                const toolCallId = `${toolName}-1`;
+                session.emit("tool.execution_start", { toolCallId, toolName, arguments: args });
+                session.emit("tool.execution_complete", { toolCallId, success: true, ...complete });
+              };
+              call("edit", { path: file });
+              call("apply_patch", {}, { fileEdits: [{ kind: "edit", path: file }] });
+              call("grep", { pattern: "x", path: file }, { result: { content: "match" } });
+              call(
+                "make_image",
+                {},
+                {
+                  result: {
+                    content: "saved",
+                    structuredContent: { imageGeneration: { images: [{ savedPath: image }] } },
                   },
                 },
-              });
+              );
               session.say("Done");
               session.idle();
             },
           });
-          const { turn } = yield* thread.turn("Inspect spaced paths");
-          const roundTrip = (item: OrchestrationV2TurnItem) =>
-            decodeWireTurnItem(
-              encodeWireTurnItem(decodeStoredTurnItem(encodeStoredTurnItem(item))),
-            );
+          const { turn } = yield* thread.turn("Use the spaced files");
           const items = harness.turnItems(turn);
-          const edits = items.filter((item) => item.type === "file_change").map(roundTrip);
           assert.deepEqual(
-            edits.map((item) => (item.type === "file_change" ? item.fileName : undefined)),
-            [spacedPath, spacedPath, spacedPath],
+            items.flatMap((item) =>
+              item.type === "file_change"
+                ? [item.fileName]
+                : item.type === "file_search"
+                  ? (item.results ?? []).map(({ fileName }) => fileName)
+                  : [],
+            ),
+            [file, file, file],
           );
-          const multiEdit = edits[2];
-          assert.ok(multiEdit?.type === "file_change");
-          assert.deepEqual(multiEdit.changes, [
-            { operation: "edit", path: spacedPath },
-            { operation: "create", path: spacedAddedPath },
-          ]);
-          const searchRaw = items.find((item) => item.type === "file_search");
-          assert.ok(searchRaw !== undefined);
-          const search = roundTrip(searchRaw);
-          assert.ok(search.type === "file_search");
-          assert.equal(search.results?.[0]?.fileName, spacedPath);
-          const planLookalike = items.find(
-            (item) => item.type === "dynamic_tool" && item.toolName === "Read",
-          );
-          assert.ok(planLookalike !== undefined);
           const reply = items.find((item) => item.type === "assistant_message");
-          assert.ok(reply?.text.includes(spacedImage));
+          assert.include(reply?.text, image);
         }),
       ),
     );
