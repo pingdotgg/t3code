@@ -109,6 +109,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  withLiteralBareMarkers,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -326,7 +327,7 @@ import {
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import type { ThreadContentPresentation } from "@t3tools/client-runtime/thread-connection-status";
 import {
   resolveThreadFeedReflowAnchor,
   type ThreadFeedReflowAnchor,
@@ -343,6 +344,7 @@ import {
   type RenderReasoning,
   type ViewedImageRenderer,
   WORK_GROUP_TOGGLE_HEIGHT,
+  workRowWraps,
 } from "./thread-work-log";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -492,6 +494,7 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly activeAgentCount?: number;
+  readonly workflowAgents?: ThreadFeedDisplay["workflowAgents"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -1372,6 +1375,7 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
+  readonly threadRef: ScopedThreadRef | null;
   readonly appLinkContext?: AppLinkContext;
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   /**
@@ -2713,7 +2717,10 @@ function renderFeedEntry(
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-    const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    const hasWideBlock = hasWideMarkdownBlock(
+      withLiteralBareMarkers(renderedText),
+      WIDE_MARKDOWN_BLOCK_OPTIONS,
+    );
     const showAssistantMeta =
       entry.terminalAssistant &&
       !feedReplyIsInProgress(message, {
@@ -3458,7 +3465,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
-        markdown={text}
+        markdown={withLiteralBareMarkers(text, true)}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3492,7 +3499,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         return (
           <SelectableMarkdownText
             key={segment.id}
-            markdown={text}
+            markdown={withLiteralBareMarkers(text, true)}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
@@ -3564,6 +3571,7 @@ function useThreadFeedPresentation(
       {
         hasSubagents: props.onOpenAgents !== undefined,
         activeAgentCount: props.activeAgentCount,
+        workflowAgents: props.workflowAgents,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -4221,6 +4229,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const { detailRef } = props;
   const markdownLinkHandlers: MarkdownLinkHandlers = {
+    threadRef: detailRef,
     appLinkContext: { environmentId: props.environmentId, cwd: props.workspaceRoot ?? null },
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
@@ -5327,7 +5336,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               );
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent || expandedWorkRows[activity.id] || workRowWraps(activity),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);

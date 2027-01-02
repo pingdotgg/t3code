@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type EnvironmentPresentation, hostFreezeNotice } from "@t3tools/client-runtime/connection";
-import { availableCloudEnvironmentPresentation } from "@t3tools/client-runtime/cloud-environment-presentation";
+import {
+  availableCloudEnvironmentPresentation,
+  type CloudEnvironmentDiscoveryState,
+  cloudEnvironmentDiscoveryState,
+} from "@t3tools/client-runtime/cloud-environment-presentation";
 import {
   ENVIRONMENT_ACTIONS,
   environmentListLine,
@@ -59,8 +63,15 @@ export function EnvironmentsScreen() {
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const accountHasRows =
-    signedIn && (available.length > 0 || discovery.refreshing || Option.isSome(discovery.error));
+  const accountState = signedIn
+    ? cloudEnvironmentDiscoveryState({
+        hasRows: available.length > 0,
+        refreshing: discovery.refreshing,
+        // A list that loaded before the connection dropped still stands.
+        offline: discovery.offline && !discovery.listed,
+        hasError: Option.isSome(discovery.error),
+      })
+    : "empty";
   const [refreshing, setRefreshing] = useState(false);
   const { pinned, others } = groupEnvironments(presentations, ({ entry }) => entry.pinned === true);
   const open = (environmentId: EnvironmentId) => navigation.push("Environment", { environmentId });
@@ -102,7 +113,7 @@ export function EnvironmentsScreen() {
           ? { refreshControl: { refreshing, onRefresh: () => void refresh() } }
           : {})}
       >
-        {presentations.length === 0 && !accountHasRows ? (
+        {presentations.length === 0 && accountState === "empty" ? (
           <NoEnvironments key="empty" onAdd={add} />
         ) : null}
         <UpdateAllServersSection key="update" />
@@ -120,7 +131,7 @@ export function EnvironmentsScreen() {
             {others.map(row)}
           </GroupedSection>
         )}
-        {signedIn ? <AccountSection key="account" /> : null}
+        {accountState === "empty" ? null : <AccountSection key="account" state={accountState} />}
         {catalog.entries.size < 2 ? null : (
           <GroupedSection
             key="all"
@@ -288,19 +299,24 @@ function EnvironmentRow(props: {
 }
 
 /** The account's machines that aren't on this device yet, or why they can't be listed. */
-function AccountSection() {
+function AccountSection({ state }: { readonly state: CloudEnvironmentDiscoveryState }) {
   const m = useMessages();
   const theme = useTheme();
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const error = discovery.refreshing ? null : Option.getOrNull(discovery.error);
-  if (available.length === 0 && error === null && !discovery.refreshing) return null;
+  const message =
+    state === "offline"
+      ? m(msg("You appear to be offline."))
+      : error === null
+        ? null
+        : (errorDisplayMessage(error, m) ?? error.message);
   const showError = async () => {
-    if (error === null) return;
-    const { traceId } = error;
+    if (message === null) return;
+    const traceId = error?.traceId;
     const choice = await showAlert(
       m(msg`Could not load ${{ product: "T3 Connect" }} environments`),
-      errorDisplayMessage(error, m) ?? error.message,
+      message,
       [
         { title: m(msg("Close")), style: "cancel" },
         { title: m(msg("Try again")) },
@@ -316,10 +332,10 @@ function AccountSection() {
       {available.map((entry) => (
         <AvailableRow key={entry.environment.environmentId} entry={entry} />
       ))}
-      {available.length === 0 && discovery.refreshing ? (
+      {state === "loading" ? (
         <GroupedRow key="loading" title={m(msg("Looking for machines…"))} disabled />
       ) : null}
-      {error === null ? null : (
+      {message === null ? null : (
         <GroupedRow
           key="error"
           title={m(msg("Could not load this list"))}

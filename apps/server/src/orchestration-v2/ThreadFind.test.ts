@@ -198,8 +198,7 @@ const commit = Effect.fn("ThreadFindTest.commit")(function* (
 ) {
   const store = yield* EventStore.EventStoreV2;
   const projection = yield* ProjectionStore.ProjectionStoreV2;
-  yield* store.append({ events });
-  yield* Effect.forEach(events, projection.apply, { discard: true });
+  yield* projection.applyStoredEvents(yield* store.append({ events }));
 });
 const putItems = (items: readonly OrchestrationV2TurnItem[], version = "initial") =>
   commit(
@@ -461,6 +460,85 @@ describe("V2 thread find", () => {
     ),
   );
 
+  it.effect("finds a message sent with send_to_user as the chat shows it", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const sentMessage = "The **release** is ready.\n\n★ Insight ─────\nShip the release.\n─────";
+      yield* putItems([
+        item("before", 1, "Start the release"),
+        {
+          ...item("sent", 2, ""),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__send_to_user",
+          input: { message: sentMessage },
+          output: { sentMessage },
+        },
+        item("after", 3, "Done"),
+      ]);
+      const search = (query: string) =>
+        projection.searchThread({ threadId, query, index: 1, findSentMessages: true });
+
+      const release = yield* search("release is");
+      assert.deepEqual(release.match, { entryId: "sent", runId, occurrence: 0 });
+      assert.deepEqual((yield* search("release")).navigation, [
+        { entryId: "before", runId, count: 1, startIndex: 0 },
+        { entryId: "sent", runId, count: 2, startIndex: 1 },
+      ]);
+      // Chat shows insight blocks in sent messages as written.
+      assert.equal((yield* search("★ Insight")).totalMatches, 1);
+      // Clients that cannot mark sent messages would keep scrolling back to one.
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "release" })).totalMatches,
+        1,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds in a captain's chat what that chat shows", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const { thread: created } = yield* projection.getThreadRecords(threadId, []);
+      yield* commit([
+        {
+          id: EventId.make("event:captain"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: at(10),
+          payload: { ...created, captain: { promotedAt: DateTime.formatIso(at(10)) } },
+        },
+      ]);
+      const during = (minute: number) => ({ startedAt: at(minute), completedAt: at(minute) });
+      const wrote = (id: string, ordinal: number, createdBy: "user" | "agent") => ({
+        ...item(id, ordinal, "release", "user_message"),
+        ...during(ordinal),
+        createdBy,
+      });
+      yield* putItems([
+        { ...item("before", 1, "release"), ...during(5) },
+        wrote("asked", 11, "user"),
+        wrote("woken", 12, "agent"),
+        { ...item("own text", 13, "release"), ...during(13) },
+        {
+          ...item("sent", 14, ""),
+          ...during(14),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__message_user",
+          input: { message: "release" },
+          output: { sentMessage: "release" },
+        },
+      ]);
+      const found = (skipCaptainWork: boolean) =>
+        projection
+          .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
+          .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
+
+      const shown = ["before", "asked", "sent"];
+      assert.deepEqual(yield* found(true), shown);
+      assert.deepEqual(yield* found(false), ["before", "asked", "woken", "own text", "sent"]);
+      assert.deepEqual(yield* found(true), shown);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -598,6 +676,21 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("skips a run's /compact prompt, which the timeline shows as a divider", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("compact", 1, "/compact", "user_message"),
+        { ...item("runless", 2, "/compact", "user_message"), runId: null },
+        item("question", 3, "what does /compact do?", "user_message"),
+      ]);
+
+      const found = yield* projection.searchThread({ threadId, query: "/compact", index: 0 });
+      assert.equal(found.totalMatches, 2);
+      assert.equal(found.match?.entryId, "runless");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("starts at the reading position and wraps when no later match exists", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -692,6 +785,28 @@ describe("V2 thread find", () => {
       assert.equal(first.totalMatches, 2);
       assert.equal(first.match?.entryId, "message:8");
       assert.equal(last.match?.entryId, "message:510");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds text that an earlier search skipped, including text its source hides", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("split", 1, "**Web**Socket and `re`connect"),
+        item("linked", 2, "**[pre](https://example.com)**_fix_", "user_message"),
+        item("entity", 3, "na&iuml;ve"),
+        item("accents", 4, "Nai\u0308ve in `src/file.ts:12`"),
+      ]);
+      const find = (query: string) =>
+        projection
+          .searchThread({ threadId, query })
+          .pipe(Effect.map(({ totalMatches }) => totalMatches));
+      assert.equal(yield* find("absent"), 0);
+      assert.equal(yield* find("websocket AND reconnect"), 1);
+      assert.equal(yield* find("prefix"), 1);
+      assert.equal(yield* find("naïve"), 2);
+      assert.equal(yield* find("file.ts · L12"), 1);
+      assert.equal(yield* find("absent"), 0);
     }).pipe(Effect.provide(layerTest)),
   );
 

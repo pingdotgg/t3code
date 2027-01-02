@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
-import type { PullRequestEnvironmentTarget } from "./pullRequestEnvironmentFallback";
+import type { PullRequestEnvironmentTarget } from "@t3tools/client-runtime/pull-request-environment-fallback";
 
 const mocks = vi.hoisted(() => ({
   environments: [] as ReadonlyArray<WorkspaceEnvironment>,

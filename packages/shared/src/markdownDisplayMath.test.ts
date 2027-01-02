@@ -42,6 +42,12 @@ describe("markdownWithWholeDisplayMath", () => {
     expect(markdownWithWholeDisplayMath("$$\nx\n=\ny\n$$", false)).toBe("$$\nx\n=\ny\n$$");
     expect(markdownWithWholeDisplayMath("\\[\nx\n=\ny\n\\]", false)).toBe("\\[\nx\n=\ny\n\\]");
     expect(markdownWithWholeDisplayMath("\\[ x\n=\ny \\]", false)).toBe("\\[ x =\ny \\]");
+    const item = "- \\[\n  -\n  y\n  \\]\n  Next step\n  =========";
+    expect(markdownWithWholeDisplayMath(item, false)).toBe(item);
+    // `2.` is prose after `text` but a list item elsewhere, so its opener stays alone.
+    expect(markdownWithWholeDisplayMath("text\n2. \\[\n-\nx\n=\ny\n\\]", false)).toBe(
+      "text\n2. \\[\n-\nx =\ny\n\\]",
+    );
   });
 
   it("keeps the line break that ends a TeX comment for a parser that reads it", () => {
