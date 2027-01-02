@@ -10,12 +10,17 @@ import {
 
 describe("DesktopEarlyElectronStartup", () => {
   const joinPath = NodePath.posix.join;
+  const resolvePath = NodePath.posix.resolve;
+  const realPath = (path: string) => path;
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: { T3CODE_HOME: "/home/user/.t3-test" },
       homeDirectory: "/home/user",
+      isPackaged: true,
       joinPath,
+      resolvePath,
+      realPath,
       readFileString: (path) => {
         assert.equal(path, "/home/user/.t3-test/userdata/desktop-settings.json");
         return JSON.stringify({ linuxPasswordStore: "kwallet6" });
@@ -25,11 +30,47 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "kwallet6");
   });
 
+  it("resolves a relative T3CODE_HOME before reading early settings", () => {
+    const packagedPreference = resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "./work-profile" },
+      homeDirectory: "/home/user",
+      isPackaged: true,
+      joinPath,
+      resolvePath,
+      realPath,
+      readFileString: (path) => {
+        assert.equal(path, "/home/user/work-profile/userdata/desktop-settings.json");
+        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
+      },
+    });
+    const devPreference = resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "./work-profile" },
+      homeDirectory: "/home/user",
+      isPackaged: false,
+      joinPath,
+      resolvePath,
+      realPath,
+      readFileString: (path) => {
+        assert.equal(
+          path,
+          joinPath(resolvePath("./work-profile"), "userdata/desktop-settings.json"),
+        );
+        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
+      },
+    });
+
+    assert.equal(packagedPreference, "gnome-libsecret");
+    assert.equal(devPreference, "gnome-libsecret");
+  });
+
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},
       homeDirectory: "/home/user",
+      isPackaged: true,
       joinPath,
+      resolvePath,
+      realPath,
       readFileString: () => {
         throw new Error("missing");
       },
@@ -100,7 +141,10 @@ describe("Linux device scale persistence failures", () => {
   const input = {
     env: { T3CODE_HOME: "/isolated" },
     homeDirectory: "/home/user",
+    isPackaged: true,
     joinPath: NodePath.posix.join,
+    resolvePath: NodePath.posix.resolve,
+    realPath: (path: string) => path,
   };
 
   it("keeps startup available with default scaling when saved state cannot be read", () => {

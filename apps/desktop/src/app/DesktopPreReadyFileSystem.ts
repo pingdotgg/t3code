@@ -33,6 +33,9 @@ const syncFs = <A>(method: string, path: string, run: () => A) =>
   });
 
 /** @public */
+export const realPathSync = (path: string): string => NodeFS.realpathSync.native(path);
+
+/** @public */
 export const make = FileSystem.makeNoop({
   exists: (path) =>
     syncFs("exists", path, () => {

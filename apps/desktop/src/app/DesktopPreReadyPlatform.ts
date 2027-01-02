@@ -94,7 +94,10 @@ export const resolveEarlyLinuxElectronOptionsFromProcess = (
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
     env: process.env,
     homeDirectory,
+    isPackaged: Electron.app.isPackaged,
     joinPath: NodePath.posix.join,
+    resolvePath: NodePath.posix.resolve,
+    realPath: (path) => NodeFS.realpathSync.native(path),
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
   });
 
@@ -238,7 +241,10 @@ export const configureAfterSingleInstanceLock = Effect.fn(
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
+        isPackaged: Electron.app.isPackaged,
         joinPath: NodePath.posix.join,
+        resolvePath: NodePath.posix.resolve,
+        realPath: (path) => NodeFS.realpathSync.native(path),
         commandLine: Electron.app.commandLine,
         readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
         writeFileString: (path, value) => {
@@ -316,13 +322,14 @@ export const configureAfterSingleInstanceLock = Effect.fn(
                 pid: process.pid,
                 t3Home: Option.as(
                   linuxDesktopEntryConfig.t3Home,
-                  NodePath.posix.resolve(
-                    resolveDesktopBaseDir({
-                      homeDirectory,
-                      joinPath: NodePath.posix.join,
-                      t3Home: linuxDesktopEntryConfig.t3Home,
-                    }),
-                  ),
+                  resolveDesktopBaseDir({
+                    homeDirectory,
+                    isPackaged: Electron.app.isPackaged,
+                    joinPath: NodePath.posix.join,
+                    resolvePath: NodePath.posix.resolve,
+                    realPath: (path) => NodeFS.realpathSync.native(path),
+                    t3Home: linuxDesktopEntryConfig.t3Home,
+                  }),
                 ),
               }),
               { encoding: "utf8", mode: 0o755 },

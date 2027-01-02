@@ -13,12 +13,17 @@ import {
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
   type JoinPath,
+  type RealPath,
+  type ResolvePath,
 } from "./DesktopStatePaths.ts";
 
 interface EarlyDesktopSettingsInput {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
+  readonly isPackaged: boolean;
   readonly joinPath: JoinPath;
+  readonly resolvePath: ResolvePath;
+  readonly realPath: RealPath;
   readonly readFileString: (path: string) => string;
 }
 
@@ -51,12 +56,18 @@ const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
 function resolveEarlyDesktopSettingsPath(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
+  readonly isPackaged: boolean;
   readonly joinPath: JoinPath;
+  readonly resolvePath: ResolvePath;
+  readonly realPath: RealPath;
 }): string {
   const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
+    isPackaged: input.isPackaged,
     joinPath: input.joinPath,
+    resolvePath: input.resolvePath,
+    realPath: input.realPath,
     t3Home,
   });
   const stateDir = resolveDesktopStateDir({
