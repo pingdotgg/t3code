@@ -1970,7 +1970,9 @@ export function createServerEnvironmentAtoms<R, E>(
             spend?.byDay !== undefined &&
             spend.items.every(({ d }) => d !== undefined),
         );
-        return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
+        return Option.isSome(complete) &&
+          complete.value.marksServerReplies === 1 &&
+          complete.value.spend?.byQuarterHour !== undefined
           ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
               // A server that cannot load prices now answers without spend. A year that only lacks
