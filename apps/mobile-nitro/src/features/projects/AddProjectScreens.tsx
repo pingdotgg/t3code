@@ -49,7 +49,8 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type Ref, useCallback, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -76,8 +77,9 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { Note, SettingsPage } from "../settings/controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "../settings/controls.tsx";
 import {
   type AddProjectEnvironment,
   addProjectEnvironmentsAtom,
@@ -462,7 +464,9 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
   return { path, readPath, fieldProps, browseTo, resolveHomePath };
 }
 
-function FolderBrowser(props: {
+/** A page with `children` above the folders of `path`. */
+function FolderBrowserPage(props: {
+  readonly children: ReactNode;
   readonly environment: AddProjectEnvironment;
   readonly path: string;
   readonly onNavigate: (path: string) => void;
@@ -471,6 +475,7 @@ function FolderBrowser(props: {
   readonly disabled?: boolean;
 }) {
   const theme = useTheme();
+  const size = useTextRoles();
   const m = useMessages();
   const { environment } = props;
   const access = useFilesystemReadAccess(environment.environmentId);
@@ -515,55 +520,110 @@ function FolderBrowser(props: {
     if (browsePath.parentPath)
       props.onNavigate(getCloneDestinationPath(browsePath.parentPath, pinned));
   };
+  const rows = [
+    ...(!access.canReadFiles && !access.isPending
+      ? [
+          <Text
+            key="no-access"
+            fontSize={14}
+            color={theme.danger}
+            numberOfLines={0}
+            layout={{ padding: 18 }}
+          >
+            {access.error ?? m(msg("This connection cannot browse host folders."))}
+          </Text>,
+        ]
+      : []),
+    ...(failure === null
+      ? []
+      : [
+          <Text
+            key="failure"
+            fontSize={14}
+            color={failure.missing ? theme.secondary : theme.danger}
+            numberOfLines={0}
+            layout={{ padding: 18 }}
+          >
+            {failure.text}
+          </Text>,
+        ]),
+    ...(access.isPending || browseResult._tag === "Initial"
+      ? [
+          <View key="loading" layout={{ alignItems: "center", padding: 18 }}>
+            <ActivityIndicator />
+          </View>,
+        ]
+      : []),
+    ...(browsePath.canBrowseUp
+      ? [
+          <GroupedRow
+            key="up"
+            icon="arrow.turn.left.up"
+            title=".."
+            disabled={props.disabled === true}
+            onPress={up}
+          />,
+        ]
+      : []),
+    ...visibleEntries.map((entry) => (
+      <GroupedRow
+        key={`folder:${entry.fullPath}`}
+        icon="folder"
+        iconColor={theme.iconMuted}
+        title={entry.name}
+        disabled={props.disabled === true}
+        onPress={() => open(entry.name)}
+      />
+    )),
+  ];
+  // One List cell per row: a folder can hold thousands, and Android aborts the app when they all have views.
   return (
-    <GroupedSection title={m(msg("Browse folders"))}>
-      {!access.canReadFiles && !access.isPending ? (
-        <Text
-          key="no-access"
-          fontSize={14}
-          color={theme.danger}
-          numberOfLines={0}
-          layout={{ padding: 18 }}
-        >
-          {access.error ?? m(msg("This connection cannot browse host folders."))}
-        </Text>
-      ) : null}
-      {failure === null ? null : (
-        <Text
-          key="failure"
-          fontSize={14}
-          color={failure.missing ? theme.secondary : theme.danger}
-          numberOfLines={0}
-          layout={{ padding: 18 }}
-        >
-          {failure.text}
-        </Text>
-      )}
-      {access.isPending || browseResult._tag === "Initial" ? (
-        <View key="loading" layout={{ alignItems: "center", padding: 18 }}>
-          <ActivityIndicator />
-        </View>
-      ) : null}
-      {browsePath.canBrowseUp ? (
-        <GroupedRow
-          key="up"
-          icon="arrow.turn.left.up"
-          title=".."
-          disabled={props.disabled === true}
-          onPress={up}
-        />
-      ) : null}
-      {visibleEntries.map((entry) => (
-        <GroupedRow
-          key={entry.fullPath}
-          icon="folder"
-          iconColor={theme.iconMuted}
-          title={entry.name}
-          disabled={props.disabled === true}
-          onPress={() => open(entry.name)}
-        />
+    <SettingsPage lazy gap={0}>
+      <View key="above" layout={{ gap: SETTINGS_SECTION_GAP, paddingBottom: SETTINGS_SECTION_GAP }}>
+        {props.children}
+      </View>
+      <Text
+        key="title"
+        fontSize={size("footnote")}
+        fontWeight="medium"
+        color={theme.muted}
+        layout={{
+          paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+          paddingBottom: rem(0.5),
+        }}
+      >
+        {m(msg("Browse folders"))}
+      </Text>
+      {rows.map((row, index) => (
+        <FolderCardRow key={row.key} first={index === 0} last={index === rows.length - 1}>
+          {row}
+        </FolderCardRow>
       ))}
-    </GroupedSection>
+    </SettingsPage>
+  );
+}
+
+/** One row of a GroupedSection, as a list cell of its own. */
+function FolderCardRow(props: {
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly children: ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{ overflow: "hidden" }}
+      style={{
+        background: theme.groupedCard,
+        cornerRadius: props.first || props.last ? (Platform.OS === "android" ? 28 : 24) : 0,
+        maskedCorners: [
+          ...(props.first ? (["topLeft", "topRight"] as const) : []),
+          ...(props.last ? (["bottomLeft", "bottomRight"] as const) : []),
+        ],
+      }}
+    >
+      {props.children}
+    </View>
   );
 }
 
@@ -670,8 +730,8 @@ function LocalFolderScreen(props: {
     openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
   };
 
-  return (
-    <SettingsPage lazy>
+  const above = (
+    <>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -716,10 +776,14 @@ function LocalFolderScreen(props: {
           />
         </View>
       )}
-      {environment === null ? null : (
-        <FolderBrowser key="browser" environment={environment} path={path} onNavigate={browseTo} />
-      )}
-    </SettingsPage>
+    </>
+  );
+  return environment === null ? (
+    <SettingsPage lazy>{above}</SettingsPage>
+  ) : (
+    <FolderBrowserPage environment={environment} path={path} onNavigate={browseTo}>
+      {above}
+    </FolderBrowserPage>
   );
 }
 
@@ -881,8 +945,8 @@ export function AddProjectDestinationScreen() {
     });
   };
 
-  return (
-    <SettingsPage lazy>
+  const above = (
+    <>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -926,17 +990,20 @@ export function AddProjectDestinationScreen() {
           {canClone ? null : <Note>{m(msg("This connection cannot clone projects."))}</Note>}
         </View>
       )}
-      {environment === null ? null : (
-        <FolderBrowser
-          key="browser"
-          environment={environment}
-          path={path}
-          pinnedDirectoryName={cloneDirectoryName}
-          disabled={submitting}
-          onNavigate={browseTo}
-        />
-      )}
-    </SettingsPage>
+    </>
+  );
+  return environment === null ? (
+    <SettingsPage lazy>{above}</SettingsPage>
+  ) : (
+    <FolderBrowserPage
+      environment={environment}
+      path={path}
+      pinnedDirectoryName={cloneDirectoryName}
+      disabled={submitting}
+      onNavigate={browseTo}
+    >
+      {above}
+    </FolderBrowserPage>
   );
 }
 
