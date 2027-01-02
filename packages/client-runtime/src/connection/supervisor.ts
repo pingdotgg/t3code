@@ -383,6 +383,11 @@ export class EnvironmentSupervisor extends Context.Service<
     /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
     readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
+    /**
+     * The connection whose socket is still opening. Unlike `prepared`, it also names the one that
+     * replaces a live session whose resume probe is unanswered.
+     */
+    readonly connecting?: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
     readonly retryNow: Effect.Effect<void>;
@@ -484,6 +489,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
+  const connecting = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   const closed = yield* Deferred.make<void>();
   const activeLease = yield* Ref.make<Option.Option<ConnectedLease>>(Option.none());
   const lastHttpOriginCheck = yield* Ref.make<
@@ -924,6 +930,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       setLease(session, Option.none()),
       setLease(openingSession, Option.none()),
       setLease(prepared, Option.none()),
+      // A running replacement outlives the session it replaces.
+      Effect.suspend(() =>
+        replacement === undefined ? setLease(connecting, Option.none()) : Effect.void,
+      ),
     ],
     { discard: true },
   );
@@ -973,6 +983,33 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
+  // Readers send a credential to the connection named here. Off the network it was checked on, an
+  // unencrypted address can be another machine's, so it is not named again before the next check.
+  let leftCheckedNetwork = false;
+  const isEncrypted = ({ httpBaseUrl }: PreparedConnection) => httpBaseUrl.startsWith("https:");
+  const leaveNetwork = Effect.suspend(() => {
+    leftCheckedNetwork = true;
+    return SubscriptionRef.update(connecting, Option.filter(isEncrypted));
+  });
+  /** Without a connection, its address is about to be checked. */
+  const nameConnecting = (next?: PreparedConnection) =>
+    Effect.suspend(() => {
+      if (next === undefined) leftCheckedNetwork = false;
+      else if (!leftCheckedNetwork || isEncrypted(next)) {
+        return setLease(connecting, Option.some(next));
+      }
+      return Effect.void;
+    });
+
+  // Apart from `reportProgress`, which can repeat a step from before the device left the network.
+  const recordProgress = (
+    setup: EstablishmentProgress,
+    progress: ConnectionDriver.ConnectionDriverProgress,
+  ) =>
+    setup
+      .record(progress)
+      .pipe(Effect.andThen(nameConnecting("prepared" in progress ? progress.prepared : undefined)));
+
   const reportProgress = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -1004,9 +1041,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return yield* driver.connect(
       plan.entry,
       (progress) =>
-        setup
-          .record(progress)
-          .pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+        recordProgress(setup, progress).pipe(
+          Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress)),
+        ),
       {
         ...plan.options,
         onRouteFailure: (error) => {
@@ -1161,6 +1198,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     { setup, progress }: Omit<PendingReplacement, "fiber">,
     leftNetwork: boolean,
   ) {
+    yield* nameConnecting();
+    // Any other address can belong to another machine by now, so it is named once checked.
+    if (isEncrypted(lease.prepared)) yield* nameConnecting(lease.prepared);
     // On another network the old address is often gone, so there the checks only cost time.
     if (!leftNetwork) {
       yield* Effect.raceAll(
@@ -1170,11 +1210,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             Effect.filterOrFail((check) => check !== "silent"),
           ),
         ),
-      ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+      ).pipe(
+        Effect.andThen(nameConnecting(lease.prepared)),
+        Effect.ignore,
+        Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT),
+      );
     }
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, (next) =>
-      setup.record(next).pipe(Effect.andThen(SubscriptionRef.set(progress, Option.some(next)))),
+      recordProgress(setup, next).pipe(
+        Effect.andThen(SubscriptionRef.set(progress, Option.some(next))),
+      ),
     );
   });
   const makeReplacementReports = Effect.map(
@@ -1200,6 +1246,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* closeReplacement(losing.fiber).pipe(
       Effect.forkScoped({ startImmediately: true, uninterruptible: true }),
     );
+    yield* setLease(connecting, Option.none());
   }).pipe(Effect.uninterruptible);
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
@@ -1208,9 +1255,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const kept = replacementReady;
     replacement = undefined;
     replacementReady = false;
-    return (running === undefined ? Effect.void : closeReplacement(running.fiber)).pipe(
-      Effect.andThen(kept ? clearLease : Effect.void),
-    );
+    return (
+      running === undefined
+        ? Effect.void
+        : closeReplacement(running.fiber).pipe(Effect.andThen(setLease(connecting, Option.none())))
+    ).pipe(Effect.andThen(kept ? clearLease : Effect.void));
   }).pipe(Effect.uninterruptible);
 
   /** Connects a better route beside the live session, which ends only once the route works. */
@@ -1585,8 +1634,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         leftNetwork ||= isNetworkChange(signal);
         // One that began on the old network or before a long suspension is likely stuck.
         if (isNetworkChange(signal) || isLongResume(signal)) yield* cancelLosingReplacement;
-        // The socket most likely went with its network, so its answer is not worth a wait.
-        if (leftNetwork) return yield* startReplacement;
+        // The socket most likely went with its network or in the long suspension, so its answer is
+        // not worth a wait.
+        if (leftNetwork || isLongResume(signal)) return yield* startReplacement;
         if (replacement !== undefined || replacementDue !== undefined) return;
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });
@@ -1635,6 +1685,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           // A replacement that fails decides nothing: the probe still does.
           replacement = undefined;
+          yield* setLease(connecting, Option.none());
           const failure = probeEvent.exit.cause.reasons.find(Cause.isFailReason)?.error.error;
           if (failure?._tag === "ConnectionTransientError") {
             replacementDue = yield* Effect.forkChild(
@@ -1741,6 +1792,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // One that already failed decides nothing, so this attempt connects afresh.
     const pendingExit = pending?.fiber.pollUnsafe();
     const adopting = pendingExit !== undefined && Exit.isFailure(pendingExit) ? undefined : pending;
+    // Readers ask again only for a connection that was named anew.
+    if (adopting === undefined) yield* setLease(connecting, Option.none());
     if (!seamless) {
       yield* setLease(prepared, Option.none());
       if (adopting !== undefined) {
@@ -1919,6 +1972,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* setLease(prepared, Option.some(connectedLease.prepared));
     yield* setLease(session, Option.some(connectedLease.session));
     yield* setLease(openingSession, Option.none());
+    yield* setLease(connecting, Option.none());
     if (learner !== undefined) {
       yield* learner.subscribe.pipe(Effect.forkScoped);
     }
@@ -2253,15 +2307,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Ref.modify(intent, (current) => {
       const next = targetNetwork(network);
       return current.network === next
-        ? [false, current]
-        : ([true, { ...current, network: next }] as const);
+        ? [undefined, current]
+        : ([current.network, { ...current, network: next }] as const);
     }).pipe(
-      Effect.flatMap((changed) =>
-        changed
-          ? (network === "offline" ? Effect.void : forgetSilentRoutes).pipe(
+      Effect.flatMap((previous) =>
+        previous === undefined
+          ? Effect.void
+          : (network === "offline" ? Effect.void : forgetSilentRoutes).pipe(
+              // The device can come back on another network.
+              Effect.andThen([previous, network].includes("offline") ? leaveNetwork : Effect.void),
               Effect.andThen(signal({ _tag: "NetworkChanged", network })),
-            )
-          : Effect.void,
+            ),
       ),
     );
   // A restarted listener may have missed changes while it was down.
@@ -2284,7 +2340,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         reason === "application-active-long"
           ? forgetSilentRoutes
           : Effect.void
-        ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
+        ).pipe(
+          Effect.andThen(reason === "network-changed" ? leaveNetwork : Effect.void),
+          Effect.andThen(signal({ _tag: "Wakeup", reason })),
+        ),
       ),
     ),
   );
@@ -2372,6 +2431,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     session,
     openingSession,
     prepared,
+    connecting,
     connect,
     disconnect,
     retryNow,

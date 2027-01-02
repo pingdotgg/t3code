@@ -31,6 +31,10 @@ A subscription keeps a provider alive. [Background reads](../../packages/client-
 use bounded HTTP. Skip active readers, wait for pending saves and check freshness at write time.
 Preserve loaded history when refreshing the latest page.
 
+An open thread also reads that page while its socket connects. The page never marks the thread live.
+Older rows kept above it are only as new as their own cursor, so resume from that cursor and save
+only after the replay reaches them. Drop a page that does not join the rows held.
+
 ## Compressed socket frames
 
 A client with a zstd decoder offers it on the socket URL. The server then sends every RPC frame as

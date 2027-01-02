@@ -1080,6 +1080,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        // After a long absence the socket is rarely alive, so nothing waits for it.
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("50 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
       );
     },
   );

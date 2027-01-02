@@ -223,6 +223,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
   );
+  const connecting = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
     load: (_prepared, threadId) =>
       Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
@@ -240,6 +241,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     state: supervisorState,
     session: supervisorSession,
     prepared,
+    connecting,
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Ref.update(retryCount, (count) => count + 1),
@@ -391,6 +393,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastBackground,
     supervisorState,
     supervisorSession,
+    connecting,
     savedThreads,
     removedThreads,
     wakeups,
@@ -1353,6 +1356,36 @@ describe("EnvironmentThreads", () => {
         const saved = yield* Deferred.await(written);
         expect(projectionStatuses(saved.projection)).toEqual(settledStatuses);
         expect(saved).toMatchObject({ historyCursor: "older", hasMoreHistory: true });
+      }),
+    );
+
+    it.effect("does not save rows above a newer page before the resume brought their changes", () =>
+      Effect.gen(function* () {
+        const recent = command("recent-command", "completed", 0, 3);
+        const harness = yield* makeHarness({
+          cached: cachedProjection([...cached.turnItems, recent]),
+          cachedHistory,
+          completionMarker: true,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { snapshotSequence: 9, projection: cachedItem(recent) },
+            history: { historyCursor: "above-page", hasMoreHistory: true },
+          },
+          ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
+        });
+        yield* SubscriptionRef.set(harness.connecting, Option.some(PREPARED));
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 9);
+        yield* awaitSubscriptionCount(harness, 2);
+
+        yield* harness.reconcilePendingWork;
+        yield* TestClock.adjust("1 second");
+        expect(statuses(yield* SubscriptionRef.get(harness.threadState)).pending).toEqual([]);
+        expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.savedThreads)).toMatchObject([{ snapshotSequence: 9 }]);
       }),
     );
 
@@ -2771,6 +2804,35 @@ describe("EnvironmentThreads", () => {
         Option.isSome(value.data),
       );
       expect(loaded.status).toBe("live");
+      expect(Option.isNone(loaded.error)).toBe(true);
+    }),
+  );
+
+  it.effect("a page read while connecting ends the error of a failed first load", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        httpSnapshots: [
+          { _tag: "unavailable" },
+          {
+            _tag: "present",
+            snapshot: { snapshotSequence: 9, projection: BASE_PROJECTION },
+            history: { historyCursor: null, hasMoreHistory: false },
+          },
+        ],
+      });
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+
+      yield* SubscriptionRef.set(harness.connecting, Option.some(PREPARED));
+      const loaded = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.data),
+      );
       expect(Option.isNone(loaded.error)).toBe(true);
     }),
   );

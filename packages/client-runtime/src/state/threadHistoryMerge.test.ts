@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ConversationMessage,
+  OrchestrationV2PlanArtifact,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -23,7 +24,9 @@ import {
   applyHistoryRangeMeta,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
+  heldRowsAbovePage,
   historyGapSeamsByRow,
+  keepHeldRowsAbovePage,
   MAX_AUTO_CONTINUE_HISTORY_BYTES,
   MAX_AUTO_CONTINUE_HISTORY_ITEMS,
   MAX_AUTO_CONTINUE_HISTORY_PAGES,
@@ -271,6 +274,52 @@ describe("threadHistoryMerge", () => {
       historyCursor: "before-40",
       gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 50, ordinal: 91 }],
     });
+  });
+
+  it("joins rows held inside a page's gap only to a page whose prompt is held too", () => {
+    const held = [row(90), row(94), row(95)];
+    const page = [row(1), row(95)];
+    const gaps = [{ seamItemId: "item-95", ordinal: 96, afterOrdinal: 2, cursor: "before-95" }];
+    expect(heldRowsAbovePage([row(1), ...held], page, gaps)).toEqual([row(1), row(90), row(94)]);
+    expect(heldRowsAbovePage(held, page, gaps)).toBeNull();
+
+    // A gap below a retained turn cannot round-trip through the single leading gap cursor.
+    const joined = keepHeldRowsAbovePage(
+      { data: v2Projection, history: EMPTY_THREAD_HISTORY_META },
+      [row(0)],
+      {
+        data: { ...v2Projection, visibleTurnItems: page },
+        history: { ...EMPTY_THREAD_HISTORY_META, gaps },
+      },
+    );
+    expect(joined.history).toMatchObject({ expanded: true, gaps });
+  });
+
+  it("keeps the plans of the rows above a page, which a page can omit", () => {
+    const plan = (id: string, status: string) =>
+      ({ id, kind: "proposed_plan", status }) as unknown as OrchestrationV2PlanArtifact;
+    const above = ["plan-old", "plan-shared"].map((planId, index) => {
+      const { item, ...rest } = row(index);
+      return { ...rest, item: { ...item, type: "proposed_plan", planId } };
+    }) as unknown as ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    const { data } = keepHeldRowsAbovePage(
+      {
+        data: {
+          ...v2Projection,
+          plans: [plan("plan-old", "completed"), plan("plan-shared", "draft")],
+        },
+        history: EMPTY_THREAD_HISTORY_META,
+      },
+      above,
+      {
+        data: { ...v2Projection, plans: [plan("plan-shared", "active")] },
+        history: EMPTY_THREAD_HISTORY_META,
+      },
+    );
+    expect(data.plans.map(({ id, status }) => [id, status])).toEqual([
+      ["plan-old", "completed"],
+      ["plan-shared", "active"],
+    ]);
   });
 
   it("prepends older rows and dedupes by source identity", () => {

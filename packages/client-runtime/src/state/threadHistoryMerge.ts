@@ -49,6 +49,104 @@ export function oldestHistorySeam(
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
 }
 
+/**
+ * The held rows that a page of the newest rows leaves out above it, or null when it skips rows
+ * held or never loaded. A page's own gap counts only where the timeline holds nothing in it.
+ */
+export function heldRowsAbovePage(
+  held: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  gaps: ReadonlyArray<ThreadHistoryGap> = [],
+): ReadonlyArray<OrchestrationV2ProjectedTurnItem> | null {
+  const oldest = oldestHistorySeam(held);
+  if (oldest === undefined) return [];
+  const filled = gaps.find((gap) =>
+    held.some(({ item }) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal),
+  );
+  if (filled === undefined && page.some((row) => row.sourceItemId === oldest.seamItemId)) return [];
+  // The rows held inside the gap cannot go above a prompt that is older than they are.
+  if (filled !== undefined && !held.some(({ item }) => item.ordinal === filled.afterOrdinal)) {
+    return null;
+  }
+  const joinId = (filled ?? oldestHistorySeam(page))?.seamItemId;
+  const join = held.findIndex((row) => row.sourceItemId === joinId);
+  return join === -1 ? null : held.slice(0, join);
+}
+
+/**
+ * A row's ID and that of the message or plan its text streams into. One replayed change can carry
+ * both, so a record belongs to its row, also when a page without the row holds a newer copy.
+ */
+const streamedIds = (item: OrchestrationV2TurnItem): ReadonlyArray<string> =>
+  "messageId" in item
+    ? [item.id, item.messageId]
+    : item.type === "proposed_plan"
+      ? [item.id, item.planId]
+      : [item.id];
+
+/** Puts the held rows that `heldRowsAbovePage` found back above the page, with their records. */
+export function keepHeldRowsAbovePage(
+  held: { readonly data: OrchestrationV2ThreadProjection; readonly history: ThreadHistoryMeta },
+  above: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  page: { readonly data: OrchestrationV2ThreadProjection; readonly history: ThreadHistoryMeta },
+): {
+  readonly data: OrchestrationV2ThreadProjection;
+  readonly history: ThreadHistoryMeta;
+  /** IDs of the rows, messages, plans and subagents that are still as old as the held timeline. */
+  readonly heldIds: ReadonlySet<string>;
+} {
+  const inPage = new Set<string>([
+    ...page.data.visibleTurnItems.map((row) => row.sourceItemId),
+    ...page.data.turnItems.flatMap(streamedIds),
+    ...page.data.subagents.map((agent) => agent.id),
+  ]);
+  const heldIds = new Set<string>();
+  for (const { sourceItemId, item } of above) {
+    for (const id of [sourceItemId, ...streamedIds(item)]) heldIds.add(id);
+    if (item.type === "subagent") heldIds.add(item.subagentId);
+  }
+  for (const id of inPage) heldIds.delete(id);
+  const data = mergeRestoredHistoryMessagesIntoProjection(
+    mergeOlderMessagesIntoProjection(
+      mergeOlderSubagentsIntoProjection(
+        mergeOlderHistoryIntoProjection(page.data, above),
+        held.data.subagents.filter((agent) => heldIds.has(agent.id)),
+      ),
+      held.data.messages.filter((message) => heldIds.has(message.id)),
+    ),
+    above,
+  );
+  const pagePlanIds = new Set(page.data.plans.map((plan) => plan.id));
+  const heldPlans = held.data.plans.filter(
+    (plan) => heldIds.has(plan.id) && !pagePlanIds.has(plan.id),
+  );
+  const { topSeam: _topSeam, gaps: pageGaps = [], ...pageHistory } = page.history;
+  const { historyCursor, hasMoreHistory, topSeam } = held.history;
+  // A gap belongs to the timeline that holds the row it follows. Rows held inside a page's gap
+  // reach down to its end, so nothing is missing there.
+  const gaps = [
+    ...(held.history.gaps ?? []).filter((gap) =>
+      above.some(({ item }) => item.ordinal >= gap.afterOrdinal),
+    ),
+    ...pageGaps.filter((gap) => !above.some(({ item }) => item.ordinal > gap.afterOrdinal)),
+  ];
+  return {
+    data: { ...data, plans: [...heldPlans, ...data.plans] },
+    history: {
+      ...pageHistory,
+      // The cache can encode only one gap, immediately after the first visible row.
+      expanded:
+        gaps.length > 1 ||
+        (gaps.length === 1 && gaps[0]!.afterOrdinal !== data.visibleTurnItems[0]?.item.ordinal),
+      historyCursor,
+      hasMoreHistory,
+      ...(topSeam === undefined ? {} : { topSeam }),
+      ...(gaps.length === 0 ? {} : { gaps }),
+    },
+    heldIds,
+  };
+}
+
 export type CutOffRun = Pick<OrchestrationV2Run, "id" | "startedAt">;
 
 /** The finished run the loaded history starts inside. Its loaded rows cannot tell when it began. */
