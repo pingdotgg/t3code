@@ -885,3 +885,29 @@ index 39d2805..e7c759c 100644
  				bufferBefore,
  				bufferAfter: Math.max(0, (lineCount - startingLine - renderedLines) * lineHeight)
  			};
+diff --git a/dist/utils/getFiletypeFromFileName.js b/dist/utils/getFiletypeFromFileName.js
+index c9b75f3..ed5fb4b 100644
+--- a/dist/utils/getFiletypeFromFileName.js
++++ b/dist/utils/getFiletypeFromFileName.js
+@@ -376,7 +376,7 @@
+ 	}
+ 	const simpleMatch = fileName.match(/\.([^.]+)$/)?.[1] ?? "";
+ 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(simpleMatch)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(simpleMatch) ?? "text";
+-	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : null;
++	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : /(?:^|[/\\])\.env\.[^/\\]+$/.test(fileName) ? "dotenv" : null;
+ }
+ function replaceCustomExtensions(version, map) {
+ 	if (version <= customExtensionsVersion) return false;
+diff --git a/dist/worker/workerHandlers-YqMSd-dU.js b/dist/worker/workerHandlers-YqMSd-dU.js
+index b42d634..6069a8d 100644
+--- a/dist/worker/workerHandlers-YqMSd-dU.js
++++ b/dist/worker/workerHandlers-YqMSd-dU.js
+@@ -465,7 +465,7 @@
+ 	}
+ 	const simpleMatch = fileName.match(/\.([^.]+)$/)?.[1] ?? "";
+ 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(simpleMatch)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(simpleMatch) ?? "text";
+-	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : null;
++	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : /(?:^|[/\\])\.env\.[^/\\]+$/.test(fileName) ? "dotenv" : null;
+ }
+ function replaceCustomExtensions(version, map) {
+ 	if (version <= customExtensionsVersion) return false;
