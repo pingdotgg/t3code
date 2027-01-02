@@ -620,6 +620,14 @@ function overrideDefinition(name: string, schema: Schema.Json): Schema.Json {
   if (OpenStringEnumDefinitions.has(name)) return openStringEnum(schema);
   if (name === "ThreadItem") return acceptSubagentLaunchSelection(acceptImageFileIds(schema));
   if (name === "Account") return acceptGcpAccount(schema);
+  // The untitled enum also matches a choice with `enumNames` and strips them, so try it last.
+  if (
+    name === "McpElicitationEnumSchema" &&
+    isJsonSchemaNode(schema) &&
+    Array.isArray(schema.anyOf)
+  ) {
+    return { ...schema, anyOf: schema.anyOf.toReversed() };
+  }
   return schema;
 }
 
