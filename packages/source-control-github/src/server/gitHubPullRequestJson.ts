@@ -1195,10 +1195,16 @@ function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(p
     : null;
 }
 
-function linkedChecksState(pr: LinkedPullRequest) {
+function linkedChecksState(pr: LinkedPullRequest, requiredChecksEnforced: boolean) {
   const source = checkedMergeCommit(pr) ?? pr;
   const rollup = rollupChecksState(rollupStates([source]));
-  if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
+  if (
+    !requiredChecksEnforced ||
+    pr.state !== "OPEN" ||
+    pr.baseRef === null ||
+    rollup === "failing" ||
+    rollup === "pending"
+  ) {
     return rollup;
   }
   if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
@@ -1216,9 +1222,12 @@ export function toPullRequestSummary(
   pr:
     | LinkedPullRequest
     | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
+  requiredChecksEnforced = true,
 ): GitHubPullRequestSummary {
   const checksState =
-    "commits" in pr ? rollupChecksState(commitRollupStates(pr.commits)) : linkedChecksState(pr);
+    "commits" in pr
+      ? rollupChecksState(commitRollupStates(pr.commits))
+      : linkedChecksState(pr, requiredChecksEnforced);
   return {
     number: pr.number,
     title: pr.title,
@@ -1352,6 +1361,7 @@ export function toRepositoryMergeCapabilities(
 export function toPullRequestCore(
   result: CoreResult,
   all?: { readonly contexts: ReadonlyArray<GitHubCheckContext>; readonly truncated: boolean },
+  requiredChecksEnforced = true,
 ): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
@@ -1362,7 +1372,7 @@ export function toPullRequestCore(
   const checksTruncated = all?.truncated ?? contexts?.pageInfo.hasNextPage === true;
   const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
   const missing =
-    pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
+    requiredChecksEnforced && pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
       ? missingRequiredChecks(pr.baseRef, reported)
       : [];
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
@@ -1549,12 +1559,16 @@ export interface GitHubPullRequestChecksRead extends Pick<
 /** Null when one page of checks does not tell the whole story. */
 export function toPullRequestChecksRead(
   result: PullRequestChecks.Result,
+  requiredChecksEnforced = true,
 ): GitHubPullRequestChecksRead | null {
   const pr = result.repository?.pullRequest;
   const page = toPullRequestCheckContextsPage(result);
   if (pr == null || page === null || page.truncated || pr.baseRef?.rules?.pageInfo.hasNextPage)
     return null;
-  const missing = pr.state === "OPEN" ? missingRequiredChecks(pr.baseRef, page.contexts) : [];
+  const missing =
+    requiredChecksEnforced && pr.state === "OPEN"
+      ? missingRequiredChecks(pr.baseRef, page.contexts)
+      : [];
   return {
     state: toState(pr),
     headSha: page.headSha,
