@@ -380,8 +380,10 @@ function HostPressureAgentRow(props: {
             Dialog.confirm({
               title: gt`Force stop the agent?`,
               message: gt`Force stop kills ${{ name }}'s processes and ends its turn.`,
+              cancelText: gt`Keep running`,
               confirmText: gt`Force stop`,
               destructive: true,
+              icon: "stop",
               onConfirm: () => void forceStop(threadId, runId),
             });
           }}

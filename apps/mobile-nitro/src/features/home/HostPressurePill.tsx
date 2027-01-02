@@ -47,7 +47,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, confirm } from "../../ui/uikit.ts";
+import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { StoreUpdatePill, useOfferedStoreUpdate } from "../appStore/StoreUpdatePill.tsx";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage.ts";
 
@@ -465,10 +465,11 @@ function HostPressureAgentRow(props: {
             const latestRun = thread?.latestRun ?? null;
             const runId =
               latestRun !== null && latestRun.status !== "queued" ? latestRun.runId : null;
-            void confirm({
+            void confirmAlert({
               title: m(msg("Force stop the agent?")),
               message: m(msg`Force stop kills ${{ name }}'s processes and ends its turn.`),
-              confirmText: m(msg("Force stop")),
+              cancelTitle: m(msg("Keep running")),
+              confirmTitle: m(msg("Force stop")),
               destructive: true,
             }).then((confirmed) => {
               if (confirmed) void forceStop(threadId, runId);

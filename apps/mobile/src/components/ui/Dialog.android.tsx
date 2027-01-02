@@ -10,7 +10,7 @@ import {
   Text,
   useNativeState,
 } from "@expo/ui/jetpack-compose";
-import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
+import { padding, verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -196,6 +196,8 @@ function DialogPresentation(props: DialogPresentationProps) {
   const destructive = actions.some((action) => action.style === "destructive");
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
+  // Its longer button labels need more than Android's default dialog width to stay on one line.
+  const wide = props.request.icon === "stop";
   const renderAction = (action: AlertButton, index: number) => {
     const isDestructive = action.style === "destructive";
     const isPrimary = isDestructive || index === actions.length - 1;
@@ -228,7 +230,9 @@ function DialogPresentation(props: DialogPresentationProps) {
         properties={{
           dismissOnBackPress: props.closesOnBack ?? true,
           dismissOnClickOutside: props.closesOnOutsideTap ?? true,
+          usePlatformDefaultWidth: !wide,
         }}
+        modifiers={wide ? [padding(16, 0, 16, 0)] : undefined}
         tonalElevation={0}
         colors={{
           containerColor: colors["--color-card"],
@@ -240,7 +244,11 @@ function DialogPresentation(props: DialogPresentationProps) {
           <Column verticalArrangement={{ spacedBy: 16 }}>
             {destructive ? (
               <Icon
-                source={require("../../../assets/icons/delete.xml")}
+                source={
+                  props.request.icon === "stop"
+                    ? require("../../../assets/icons/stop.xml")
+                    : require("../../../assets/icons/delete.xml")
+                }
                 tint={colors["--color-danger-foreground"]}
                 size={24}
               />
@@ -317,7 +325,7 @@ interface DialogPresentationProps {
   readonly closesOnOutsideTap?: boolean;
   readonly request: Pick<
     ConfirmDialogRequest,
-    "title" | "message" | "cancelText" | "confirmText" | "destructive"
+    "title" | "message" | "cancelText" | "confirmText" | "destructive" | "icon"
   >;
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;
