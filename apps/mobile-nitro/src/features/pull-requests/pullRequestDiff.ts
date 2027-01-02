@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { filesOmittedFromViewedRead } from "@t3tools/client-runtime/pull-request-files-viewed";
+import { isViewedPressAnswered } from "@t3tools/client-runtime/pull-request-files-viewed";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -130,7 +130,6 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const [state, setState] = useState<ViewedState>({ key, presses: new Map(), error: null });
   const presses = state.key === key ? state.presses : null;
   const error = state.key === key ? state.error : null;
-  const omitted = useMemo(() => filesOmittedFromViewedRead(server), [server]);
   const isViewed = useCallback(
     (path: string) => {
       const press = presses?.get(path);
@@ -138,13 +137,12 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       if (
         press &&
         (press.readsAtWrite === undefined ||
-          press.readsAtWrite === reads ||
-          (press.viewed && omitted(path)))
+          !isViewedPressAnswered(reads, path, press.viewed, press.readsAtWrite))
       )
         return press.viewed;
       return server?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
     },
-    [omitted, presses, reads, server],
+    [presses, reads, server],
   );
   const canToggle = supported && allowed && server !== null;
   const toggle = useCallback(
@@ -163,7 +161,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
         { reportFailure: false },
       );
       const failure = commandError(response);
-      const readsAtWrite = appAtomRegistry.get(filesViewedReadsFamily(key));
+      const readsAtWrite = appAtomRegistry.get(filesViewedReadsFamily(key)).count;
       setState((current) => {
         // A newer press on this file owns its state; this reply is for an older one.
         if (current.key !== key || current.presses.get(path) !== press) return current;

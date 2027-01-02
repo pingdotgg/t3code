@@ -38,7 +38,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const markedPaths = marked.key === scopeKey ? marked.paths : null;
   const presses = state.key === scopeKey ? state.presses : {};
   const error = state.key === scopeKey ? state.error : null;
-  const overlay = viewedOverlay(presses, reads, query.data);
+  const overlay = viewedOverlay(presses, reads);
   const update = (change: (current: ViewedState) => ViewedState) =>
     setState((current) =>
       change(current.key === scopeKey ? current : { key: scopeKey, presses: {}, error: null }),
@@ -64,7 +64,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       input: { ...target.input, files: [{ path, viewed }] },
     });
     // A read completed by the time the write lands may predate it; the next one carries it.
-    const readsAtWrite = registry.get(readsAtom);
+    const readsAtWrite = registry.get(readsAtom).count;
     setState((current) => {
       if (current.key !== scopeKey || current.presses[path]?.version !== version) return current;
       if (response._tag === "Success")

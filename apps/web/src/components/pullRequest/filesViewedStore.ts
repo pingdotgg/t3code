@@ -1,4 +1,3 @@
-import { filesOmittedFromViewedRead } from "@t3tools/client-runtime/pull-request-files-viewed";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -98,17 +97,16 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   const settle = (scope: FilesViewedScope, answer: PullRequestFilesViewedResult | null) => {
     if (answer === null) return;
     const pending = new Set([...scope.queued.keys(), ...scope.sentBy.keys()]);
-    const omitted = filesOmittedFromViewedRead(answer);
+    const states = toFileViewedStates(answer);
     const answered = new Set<string>();
     for (const path of scope.answeredFrom) {
-      if (pending.has(path) || (scope.overlay.get(path) && omitted(path))) continue;
+      if (pending.has(path)) continue;
+      // Reads stop at a row limit that writes do not have: a saved mark can be missing from one.
+      if (answer.truncated && scope.overlay.get(path) && !states?.has(path)) continue;
       answered.add(path);
       scope.answeredFrom.delete(path);
     }
-    publish(
-      scope,
-      settleFileViewedOverlay(scope.overlay, toFileViewedStates(answer), pending, answered),
-    );
+    publish(scope, settleFileViewedOverlay(scope.overlay, states, pending, answered));
   };
 
   const flush = (key: string, scope: FilesViewedScope) => {
