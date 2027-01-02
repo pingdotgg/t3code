@@ -1605,7 +1605,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: detailLabel,
         persistence: detailPersistence,
         tag: WS_METHODS.pullRequestsDetail,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
+        execute: (input: PullRequestRef) =>
+          routedRequest(WS_METHODS.pullRequestsDetail, { ...input, reuseWatched: true }),
         staleTimeMs: 60_000,
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail

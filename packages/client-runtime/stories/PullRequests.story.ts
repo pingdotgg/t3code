@@ -813,7 +813,11 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           resolveMergeMethod: () => "squash",
           expectedHeadSha: "shown-head",
         }),
-        PullRequests.expectTrace({ pinnedHeadShas: ["checked-head", "shown-head"] }),
+        PullRequests.expectTrace({
+          pinnedHeadShas: ["checked-head", "shown-head"],
+          // Merge checks must not judge a detail that only a watch confirmed.
+          detailReuseWatched: [undefined, undefined],
+        }),
       );
     });
 
@@ -838,6 +842,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         }),
         PullRequests.refreshAtom("detail", { execute: true }),
         PullRequests.expectEntries("list", [{ mergeability: "conflicting" }]),
+        PullRequests.expectTrace({ detailReuseWatched: [true, true] }),
       ),
     );
 

@@ -481,6 +481,13 @@ export const PullRequestRef = Schema.Struct({
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
 
+export const PullRequestDetailInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  /** An open view's poll accepts a detail a server watch recently confirmed. Merge checks must not. */
+  reuseWatched: Schema.optional(Schema.Boolean),
+});
+export type PullRequestDetailInput = typeof PullRequestDetailInput.Type;
+
 export const PullRequestArtifactsInput = Schema.Struct({
   ...PullRequestRef.fields,
   page: PositiveInt,
