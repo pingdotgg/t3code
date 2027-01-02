@@ -4,6 +4,7 @@ import {
   providerInstanceInitials,
   providerInstanceTabMetrics,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -60,6 +61,8 @@ export interface SubagentBrand {
   readonly iconUrl: string | null;
   /** The instance badge, shown when an accent or a second account of the same kind needs it. */
   readonly showBadge: boolean;
+  /** The badge's letters, told apart from another account of the same kind with the same ones. */
+  readonly initials: string;
   /** Some instance there shows a badge, so the status dot moves to the top. */
   readonly anyInstanceBadge: boolean;
 }
@@ -97,6 +100,10 @@ export function subagentBrand(
         ? resolveOfficialAcpRegistryIconUrl(provider.iconUrl)
         : null,
     showBadge: entry !== undefined && shouldShowInstanceBadge(entry, entries),
+    initials:
+      entry === undefined
+        ? providerInstanceInitials(member.driver)
+        : resolveProviderInstanceInitials(entry, entries),
     anyInstanceBadge: entries.some((candidate) => shouldShowInstanceBadge(candidate, entries)),
   };
 }
@@ -108,6 +115,7 @@ export const driverBrand = (driver: string | null): SubagentBrand => ({
   accentColor: undefined,
   iconUrl: null,
   showBadge: false,
+  initials: providerInstanceInitials(driver ?? ""),
   anyInstanceBadge: false,
 });
 
@@ -169,7 +177,7 @@ export function subagentMark<Msg>(
               "pointer-events-none absolute right-[-0.1875rem] bottom-[-0.1875rem] z-10 flex size-2 rounded-full border border-background shadow-sm",
               accent === undefined ? "bg-card" : "bg-(--provider-accent)",
             )
-        : initialsTab(h, brand.displayName, accent !== undefined, {
+        : initialsTab(h, brand.initials, accent !== undefined, {
             corner,
             surface: options.surface ?? "var(--card)",
           }),
@@ -181,7 +189,7 @@ const rem = (px: number) => `${px / 16}rem`;
 /** apps/web ProviderInstanceIcon's account tab at its compact size: initials readable at 9px. */
 function initialsTab<Msg>(
   h: Html.H<Msg>,
-  displayName: string,
+  initials: string,
   accented: boolean,
   options: { readonly corner: boolean; readonly surface: string },
 ) {
@@ -209,7 +217,7 @@ function initialsTab<Msg>(
         .filter(Boolean)
         .join(";"),
     )
-    .children(providerInstanceInitials(displayName));
+    .children(initials);
 }
 
 export function subagentStatusDot(status: OrchestrationV2TurnItemStatus) {
