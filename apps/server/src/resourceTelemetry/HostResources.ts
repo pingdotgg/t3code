@@ -1317,7 +1317,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Averaging since the last snapshot counts the bursts a 200 ms look would miss.
     if (
       cpuIdleBetween(lastCpu, cpu) === null ||
-      // Usage from before a quota was added or changed says nothing about what is left of it now.
+      // Usage from before a quota was added, changed or removed says nothing about what is left now.
+      lastCpu?.limits.size !== cpu.limits.size ||
       Array.from(cpu.limits).some(([path, { quota }]) => lastCpu?.limits.get(path)?.quota !== quota)
     ) {
       previousCpu = cpu;
