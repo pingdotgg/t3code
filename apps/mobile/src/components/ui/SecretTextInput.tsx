@@ -6,7 +6,11 @@ import { AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./
 import { SecretRevealButton } from "./SecretRevealButton";
 import type { SecretTextInputProps } from "./SecretTextInput.types";
 
-/** Masked field for a value that must stay out of password managers and suggestions. */
+/**
+ * Masked field for a value that must stay out of suggestions. textContentType stays unset on
+ * purpose: an empty content type (what "none" and autoComplete="off" become) makes iOS resize the
+ * keyboard on every tap after a copy, so the Paste menu never opens.
+ */
 export function SecretTextInput({
   onMount,
   secret = true,
@@ -29,8 +33,6 @@ export function SecretTextInput({
         secureTextEntry={secret && !revealed}
         autoCorrect={false}
         autoCapitalize="none"
-        autoComplete="off"
-        textContentType="none"
         importantForAutofill="no"
         spellCheck={false}
         returnKeyType={returnKeyType}
