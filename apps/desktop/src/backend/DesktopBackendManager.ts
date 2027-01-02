@@ -873,6 +873,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const net = yield* NetService.NetService;
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
+  // A WSL preflight holds the lock for minutes at worst; a stop completes this to end it.
+  const resolvingConfig = yield* Ref.make(Option.none<Deferred.Deferred<void>>());
   const outputTail = yield* Ref.make("");
   const migrationProgress = yield* Ref.make<DatabaseMigrationProgress | null>(null);
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
@@ -938,6 +940,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               latest.ready ? { ...latest, ready: false } : latest,
             );
           }
+          const stopped = yield* Deferred.make<void>();
+          yield* Ref.set(resolvingConfig, Option.some(stopped));
           const config = yield* spec.configResolve.pipe(
             Effect.tapError((error) =>
               logInstanceError("failed to generate desktop backend configuration", {
@@ -945,7 +949,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               }),
             ),
             Effect.option,
+            Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(Option.none()))),
+            Effect.ensuring(Ref.set(resolvingConfig, Option.none())),
           );
+          if (yield* Deferred.isDone(stopped)) return;
           if (Option.isNone(config)) {
             if (current.desiredRunning) {
               yield* scheduleRestart("failed to generate desktop backend configuration");
@@ -1364,6 +1371,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const stop = Effect.fn("desktop.backendInstance.stop")(function* (options?: {
     readonly timeout?: Duration.Duration;
   }) {
+    yield* Option.match(yield* Ref.get(resolvingConfig), {
+      onNone: () => Effect.void,
+      onSome: (stopped) => Deferred.succeed(stopped, undefined),
+    });
     const { active, restartFiber, notifyShutdown } = yield* mutex.withPermits(1)(
       Effect.gen(function* () {
         const result = yield* SubscriptionRef.modify(state, (latest) => {

@@ -748,6 +748,23 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("stop does not wait for a configuration that is still resolving", () =>
+    Effect.gen(function* () {
+      const resolving = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        spawnerLayer: Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
+        configResolve: Deferred.succeed(resolving, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      const startFiber = yield* instance.start.pipe(Effect.forkChild);
+      yield* Deferred.await(resolving);
+      yield* instance.stop();
+      yield* Fiber.join(startFiber);
+      const snapshot = yield* instance.snapshot;
+      assert.isFalse(snapshot.desiredRunning);
+      assert.isFalse(snapshot.restartScheduled);
+    }),
+  );
+
   it.effect("restarts when start is requested during stop teardown", () =>
     Effect.gen(function* () {
       const starts = yield* Queue.unbounded<number>();

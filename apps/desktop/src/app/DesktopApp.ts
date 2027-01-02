@@ -309,7 +309,12 @@ const startLocalBackend = Effect.gen(function* () {
   if (settings.wslOnly === true && settings.wslBackendEnabled === true) {
     yield* desktopWindow.showConnectingSplash;
   }
-  yield* primaryBackend.start;
+  // Preparing a WSL backend can take minutes, and a quit must not wait for it.
+  const shutdown = yield* DesktopShutdown.DesktopShutdown;
+  yield* primaryBackend.start.pipe(Effect.raceFirst(shutdown.awaitRequest));
+  if (yield* Ref.get(state.quitting)) {
+    return false;
+  }
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
   // The renderer asks for this token first; minting it at readiness saves a round trip.

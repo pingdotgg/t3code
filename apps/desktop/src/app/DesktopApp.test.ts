@@ -95,6 +95,7 @@ interface StubbedDesktop {
   readonly windowStarted: Deferred.Deferred<void>;
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly initializeSnapShot?: Effect.Effect<void>;
+  readonly startBackend?: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
@@ -206,7 +207,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
           primary: Effect.succeed({
-            start: stub.record("backend"),
+            start: stub.record("backend").pipe(Effect.andThen(stub.startBackend ?? Effect.void)),
             currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
           }),
           list: Effect.succeed(stub.backends ?? []),
@@ -374,6 +375,27 @@ it.effect.each([false])(
       assert.isTrue(yield* shutdown.isComplete);
       assert.isTrue(yield* Deferred.isDone(registrationStopped));
     }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect("quits while the backend is still being prepared", () =>
+  Effect.gen(function* () {
+    const preparing = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: true,
+      environment: {},
+      fileSystem: FileSystem.layerNoop({}),
+      record: () => Effect.void,
+      windowStarted: yield* Deferred.make<void>(),
+      registerLinuxUrlHandler: Effect.void,
+      // A WSL preflight can install a runtime for minutes before the backend spawns.
+      startBackend: Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Deferred.await(preparing);
+    const shutdown = yield* DesktopShutdown.DesktopShutdown;
+    yield* shutdown.request;
+    yield* Fiber.await(app);
+    assert.isTrue(yield* shutdown.isComplete);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
 it.effect(
