@@ -1,8 +1,13 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import type { EditorChange } from "@pierre/diffs/edit";
+import { diffArrays, type ChangeObject } from "diff";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { fileReviewCommentMatches, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  fileLineRange,
+  fileReviewCommentMatches,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -58,6 +63,8 @@ interface LineEdit extends TextChange {
   readonly reachesLineEnd: boolean;
 }
 
+type LineChange = Omit<LineEdit, "start" | "end">;
+
 /** Redo maps an entry again; returning the same object keeps it equal to later history. */
 const lastMapped = new WeakMap<FileCommentAnnotationEntry, FileCommentAnnotationEntry>();
 
@@ -78,7 +85,7 @@ export function remapFileCommentAnnotations(
   );
   const edits = lineEdits(changes, editedText);
   // Pierre keys annotations by index, so merging or dropping one would remount an open draft
-  // after it and lose the typed text.
+  // after it and lose the caret.
   const hasDraft = current.some(({ metadata }) =>
     metadata.entries.some((entry) => entry.kind === "draft"),
   );
@@ -111,7 +118,10 @@ export function remapFileCommentAnnotations(
     return first || hasDraft ? [{ lineNumber, metadata: { entries } }] : [];
   });
   const restored = editorAnnotations.flatMap(({ lineNumber, metadata }) => {
-    const entries = metadata.entries.filter((entry) => saved.has(entry.id));
+    // A cancelled box would come back with the text of the one opened since.
+    const entries = metadata.entries.filter(
+      (entry) => saved.has(entry.id) && entry.kind !== "draft",
+    );
     return entries.length > 0 ? [{ lineNumber, metadata: { entries } }] : [];
   });
   return [...mapped, ...restored];
@@ -137,7 +147,7 @@ function lineEdits(changes: ReadonlyArray<TextChange>, editedText: EditedText): 
 /** Edits are sorted and use positions from before the change. */
 function mapRangeThroughEdits(
   range: { startLine: number; endLine: number },
-  edits: ReadonlyArray<LineEdit>,
+  edits: ReadonlyArray<LineChange>,
 ): { startLine: number; endLine: number; deleted: boolean } {
   const first = range.startLine - 1;
   const last = range.endLine - 1;
@@ -181,7 +191,8 @@ function mapRangeThroughEdits(
 }
 
 /**
- * The composer draft's comments on this file. Quotes have no text and are never shown inline.
+ * The composer draft's comments on this file, and the `draft` still being written. Quotes have no
+ * text and are never shown inline.
  * A comment whose code moved or changed is left out: once annotated, the next edit would replace
  * the code it quotes with whatever is on its lines now.
  */
@@ -189,6 +200,7 @@ export function restoreFileCommentAnnotations(
   reviewComments: ReadonlyArray<ReviewCommentContext>,
   relativePath: string,
   contents: string,
+  draft: FileCommentAnnotationEntry | null = null,
 ): FileCommentLineAnnotation[] {
   const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
   for (const comment of reviewComments) {
@@ -206,10 +218,68 @@ export function restoreFileCommentAnnotations(
     if (entries) entries.push(entry);
     else entriesByLine.set(endLine, [entry]);
   }
+  if (draft) {
+    entriesByLine.set(draft.endLine, [...(entriesByLine.get(draft.endLine) ?? []), draft]);
+  }
   return Array.from(entriesByLine, ([lineNumber, entries]) => ({
     lineNumber,
     metadata: { entries },
   }));
+}
+
+// A diff runs while the file is drawn, and costs lines times edits. Past this, the box keeps the line numbers the file still has.
+const MAX_LINE_EDITS = 400;
+
+/**
+ * The open comment box after its file changed outside the editor, moved as if that change had been
+ * typed. Null when its lines are past the end of the file: a hidden box would block a new comment.
+ */
+export function moveDraftEntry(
+  draft: FileCommentAnnotationEntry,
+  before: string,
+  after: string,
+): FileCommentAnnotationEntry | null {
+  if (before === after) return draft;
+  const lines = fileLineRange(after, 1, Infinity);
+  const runs = diffArrays(fileLineRange(before, 1, Infinity), lines, {
+    maxEditLength: MAX_LINE_EDITS,
+  });
+  const { startLine, deleted, ...moved } = mapRangeThroughEdits(draft, wholeLineEdits(runs ?? []));
+  const endLine = Math.min(moved.endLine, lines.length);
+  // A file cut above the comment can still end with an empty line, which is not its line.
+  const isCutOff = deleted && startLine === lines.length && draft.endLine > lines.length;
+  if (isCutOff || startLine > lines.length) return null;
+  if (startLine === draft.startLine && endLine === draft.endLine) return draft;
+  return { ...draft, startLine, endLine };
+}
+
+function wholeLineEdits(runs: ReadonlyArray<ChangeObject<string[]>>): LineChange[] {
+  const edits: LineChange[] = [];
+  let line = 0;
+  let removedLines = 0;
+  let addedLines = 0;
+  const endEdit = () => {
+    if (removedLines === 0 && addedLines === 0) return;
+    edits.push({
+      range: { start: { line, character: 0 }, end: { line: line + removedLines, character: 0 } },
+      text: "\n".repeat(addedLines),
+      lineDelta: addedLines - removedLines,
+      reachesLineEnd: false,
+    });
+    line += removedLines;
+    removedLines = 0;
+    addedLines = 0;
+  };
+  for (const { added, removed, count } of runs) {
+    if (added) addedLines += count;
+    else if (removed) removedLines += count;
+    else {
+      endEdit();
+      line += count;
+    }
+  }
+  endEdit();
+  return edits;
 }
 
 /** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */

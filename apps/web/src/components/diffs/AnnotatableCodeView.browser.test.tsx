@@ -7,6 +7,7 @@ import { act, render } from "../../../test/render";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileDiffIdentityKey } from "~/lib/diffRendering";
+import { isLineInFileDiff } from "../pullRequest/pullRequestDiff.logic";
 
 type ViewerProps = Omit<ComponentProps<typeof StyledDiffCodeView<unknown>>, "options"> & {
   options: {
@@ -42,6 +43,7 @@ vi.mock("./StyledDiffCodeView", () => ({
             <div
               key={`${annotation.side}:${annotation.lineNumber}`}
               data-annotation={`${annotation.side}:${annotation.lineNumber}`}
+              hidden={!isLineInFileDiff(item.fileDiff, "right", annotation.lineNumber)}
             >
               {props.renderAnnotation?.(annotation, item.fileDiff, item)}
             </div>
@@ -103,12 +105,16 @@ function view(
   );
 }
 
-function click(label: string) {
-  const button = Array.from(container.querySelectorAll("button")).find(
+function button(label: string) {
+  const found = Array.from(container.querySelectorAll("button")).find(
     (node) => node.textContent === label,
   );
-  if (!button) throw new Error(`Missing button: ${label}`);
-  return act(() => button.click());
+  if (!found) throw new Error(`Missing button: ${label}`);
+  return found;
+}
+
+function click(label: string) {
+  return act(() => button(label).click());
 }
 
 function editor() {
@@ -135,7 +141,12 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
   reset();
   range = nextRange;
   container = document.createElement("div");
-  return { [Symbol.dispose]: reset };
+  return {
+    [Symbol.dispose]: () => {
+      reset();
+      container.remove();
+    },
+  };
 }
 
 describe("diff comment drafts", () => {
@@ -175,5 +186,62 @@ describe("diff comment drafts", () => {
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+  });
+
+  it("comes back on its line after the view closes, until it is cancelled", async () => {
+    using _drafts = setup();
+    const textarea = () => container.querySelector("textarea");
+    document.body.append(container);
+    await using screen = await render(view([file("a.ts")], "thread-a"), { container });
+    await click("Comment on a.ts");
+    await typeComment("Keep this draft");
+
+    await screen.rerender(null);
+    await screen.rerender(view([file("a.ts")], "thread-b"));
+    expect(textarea()).toBeNull();
+
+    await screen.rerender(null);
+    // New files join the list last.
+    await screen.rerender(view([file("b.ts")], "thread-a"));
+    expect(textarea()).toBeNull();
+    const moved = file("a.ts", 2, "change", undefined, "@@ -1 +1,2 @@\n-old\n+inserted\n+new\n");
+    await screen.rerender(view([file("b.ts"), moved], "thread-a"));
+    expect(editor().value).toBe("Keep this draft");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
+
+    // The same code now also sits where the comment started.
+    const repeated = file("a.ts", 3, "change", undefined, "@@ -1 +1,2 @@\n-old\n+new\n+new\n");
+    await screen.rerender(view([file("b.ts"), repeated], "thread-a"));
+    await screen.rerender(null);
+    await screen.rerender(view([file("b.ts"), repeated], "thread-a"));
+    expect(editor().value).toBe("Keep this draft");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
+
+    // The viewer drops a box that is scrolled away. Back in view, it must not take the keyboard.
+    await screen.rerender(view([file("b.ts")], "thread-a"));
+    await screen.rerender(view([file("b.ts"), repeated], "thread-a"));
+    expect(document.activeElement).not.toBe(editor());
+
+    // Its line left the diff, so the box has nowhere to show and must not block another comment.
+    const reverted = file("a.ts", 4, "change", undefined, "@@ -9 +9 @@\n-two\n+three\n");
+    await screen.rerender(null);
+    await screen.rerender(view([file("b.ts"), reverted], "thread-a"));
+    expect(button("Comment on b.ts").disabled).toBe(false);
+    expect(container.querySelector("mark")).toBeNull();
+    // A file has no lines until it loads. Another comment started meanwhile would erase the text.
+    const unloaded = { ...moved, fileDiff: { ...moved.fileDiff, hunks: [] } };
+    await screen.rerender(null);
+    await screen.rerender(
+      view([file("b.ts"), unloaded], "thread-a", [{ ...unloaded.fileDiff, type: "change" }]),
+    );
+    expect(button("Comment on b.ts").disabled).toBe(true);
+    await screen.rerender(view([file("b.ts"), moved], "thread-a"));
+    expect(editor().value).toBe("Keep this draft");
+    expect(button("Comment on b.ts").disabled).toBe(true);
+
+    await click("Cancel");
+    await screen.rerender(null);
+    await screen.rerender(view([moved], "thread-a"));
+    expect(textarea()).toBeNull();
   });
 });

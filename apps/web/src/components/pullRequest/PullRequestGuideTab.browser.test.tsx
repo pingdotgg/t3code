@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { FileDiffMetadata } from "@pierre/diffs";
+import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -145,6 +146,56 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
   await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
+});
+
+it("keeps a guide draft through a rewrite only while its file is unchanged", async () => {
+  using _files = { [Symbol.dispose]: () => guideDiffFiles.clear() };
+  const path = "a.ts";
+  const excerpt = { path, side: "new", start: 1, end: 1, caption: "" } as const;
+  const stops = [{ ...threeStopGuide.stops[0]!, excerpts: [excerpt] }];
+  const tab = (headSha: string, line: string) => {
+    const patch = `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+${line}\n`;
+    guideDiffFiles.set(path, parsePatchFiles(patch, { cacheKeyPrefix: headSha })[0]!.files[0]!);
+    const guide = { ...threeStopGuide, headSha, stops };
+    return (
+      <PullRequestGuideTab
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number: 3 }}
+        writer={{ ...writer, data: { guide, run: null, currentHeadSha: headSha } }}
+        workspaceRoot="/workspace"
+        active
+        getShortcutContext={getShortcutContext}
+        canComment
+        rangeComments={false}
+        completionScope={null}
+        onAskAboutLines={null}
+        onAskAboutStop={null}
+        onFinishReview={null}
+        onOpenFile={() => {}}
+      />
+    );
+  };
+  await using screen = await render(tab("first", "alpha"));
+  const addedLine = screen.getByText("alpha", { exact: true });
+  await expect.element(addedLine).toBeVisible();
+  const root = addedLine.element().getRootNode() as ShadowRoot;
+  await userEvent.click(
+    root.querySelector<HTMLElement>('[data-column-number="1"][data-line-type="change-addition"]')!,
+  );
+  const input = screen.getByRole("textbox", { name: "Comment on lines a.ts:1" });
+  await input.fill("About alpha");
+  await screen.rerender(tab("second", "alpha"));
+  await expect.element(input).toHaveValue("About alpha");
+  await screen.rerender(tab("third", "beta"));
+  await expect.element(screen.getByText("beta", { exact: true })).toBeVisible();
+  await expect.element(input).not.toBeInTheDocument();
+  await screen.rerender(null);
+  await screen.rerender(tab("third", "beta"));
+  await expect.element(screen.getByText("beta", { exact: true })).toBeVisible();
+  await expect.element(input).not.toBeInTheDocument();
+  await screen.rerender(tab("fourth", "alpha"));
+  await expect.element(input).toHaveValue("About alpha");
+  await screen.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 it("leaves a non-Latin key to a shortcut configured on it", async () => {

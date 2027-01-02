@@ -67,6 +67,8 @@ export function PullRequestGuideTab({
     !canComment && onAskAboutLines === null
       ? null
       : {
+          draftKey: reviewKey,
+          environmentId,
           canComment,
           rangeComments,
           completionScope,

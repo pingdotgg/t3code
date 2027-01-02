@@ -1,15 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import {
-  DownloadIcon,
-  CopyIcon,
-  CheckIcon,
-  Code2Icon,
-  EyeIcon,
-  QuoteIcon,
-  Table2Icon,
-} from "lucide-react";
+import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { type MessageResolver } from "~/i18n/messages";
@@ -134,6 +127,7 @@ import {
   type FileCommentLineAnnotation,
   formatFileCommentRange,
   nextFileCommentId,
+  moveDraftEntry,
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
   promptFileCommentEntries,
@@ -163,6 +157,7 @@ import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
+import { LineCommentDraft } from "../diffs/LineCommentDraft";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
@@ -1223,7 +1218,14 @@ function WorkspaceSourcePreview({
   return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
+const unsentFileComments = createUnsentLineComments<{
+  readonly draft: FileCommentAnnotationEntry;
+  /** The file it was written on, to find its lines in a newer one. */
+  readonly contents: string;
+}>();
+
 interface EditableFileSurfaceProps {
+  viewKey: string;
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   cwd: string;
@@ -1244,6 +1246,7 @@ interface FileSelectionOverride {
 }
 
 function EditableFileSurface({
+  viewKey,
   environmentId,
   projectId,
   cwd,
@@ -1259,7 +1262,6 @@ function EditableFileSurface({
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const view = useOwnerWindow();
-  const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -1267,12 +1269,28 @@ function EditableFileSurface({
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
-    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
-  );
+  const [unsent] = useState(() => unsentFileComments.slot(environmentId, viewKey));
+  const [restored] = useState(() => unsent.read());
+  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() => {
+    // The same file can be open in the panel and the dialog. Cancel in one must not remove the
+    // comment submitted in the other, so each has its own id.
+    const draft = restored && { ...restored.anchor.draft, id: nextFileCommentId() };
+    return restoreFileCommentAnnotations(
+      reviewComments,
+      relativePath,
+      contents,
+      draft ? moveDraftEntry(draft, restored.anchor.contents, contents) : null,
+    );
+  });
+  const openDraft = lineAnnotations
+    .flatMap((annotation) => annotation.metadata.entries)
+    .find((entry) => entry.kind === "draft");
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
-  const selectedRange =
-    selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
+  const selectedRange = openDraft
+    ? { start: openDraft.startLine, end: openDraft.endLine }
+    : selectionOverride?.revealRequestId === revealRequestId
+      ? selectionOverride.range
+      : null;
   const setSelectedRange = (range: SelectedLineRange | null) => {
     setSelectionOverride({ revealRequestId, range });
   };
@@ -1295,10 +1313,10 @@ function EditableFileSurface({
   if (contents !== (editedContents ?? externalFile.contents)) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
-    // A reload from disk can remove the line a comment draft sits on; the draft would stay
-    // hidden yet keep line selection and the comment button off for the whole file.
+    const contentsBefore = editedContents ?? externalFile.contents;
+    const movedDraft = openDraft && moveDraftEntry(openDraft, contentsBefore, contents);
     const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
-    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
+    const linesBefore = fileLineRange(contentsBefore, 1, lastLine);
     const linesAfter = fileLineRange(contents, 1, lastLine);
     // The next edit requotes a comment from its lines, so one whose lines the reload changed is
     // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
@@ -1310,11 +1328,27 @@ function EditableFileSurface({
         .slice(start, entry.endLine)
         .some((line, index) => line !== linesAfter[start + index]);
     };
-    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
+    if (
+      movedDraft !== openDraft ||
+      lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))
+    ) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
-          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+          const entries = annotation.metadata.entries.flatMap((entry) => {
+            if (entry === openDraft) return movedDraft ? [movedDraft] : [];
+            return isStale(entry) ? [] : [entry];
+          });
+          // Pierre keys annotations by index. An emptied one stays while a box is open, or the box
+          // would be mounted again and take the keyboard.
+          if (entries.length === 0)
+            return movedDraft ? [{ ...annotation, metadata: { entries } }] : [];
+          // A box comes last in its group. The comments it moved away from stay on their line.
+          const lineNumber = entries.at(-1)!.endLine;
+          const stayed = entries.filter((entry) => entry.endLine !== lineNumber);
+          const moved = entries.filter((entry) => entry.endLine === lineNumber);
+          return [moved, stayed].flatMap((group) =>
+            group[0] ? [{ lineNumber: group[0].endLine, metadata: { entries: group } }] : [],
+          );
         }),
       );
     }
@@ -1363,7 +1397,7 @@ function EditableFileSurface({
     setLineAnnotations(remapped);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
+        if (entry.kind === "draft" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
           buildFileReviewComment({
@@ -1480,6 +1514,7 @@ function EditableFileSurface({
       endLine,
       text: "",
     };
+    unsent.discard();
     setLineAnnotations((current) => {
       const withoutDraft = current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
@@ -1507,9 +1542,12 @@ function EditableFileSurface({
       );
     });
   };
-  const hasOpenCommentForm = lineAnnotations.some((annotation) =>
-    annotation.metadata.entries.some((entry) => entry.kind === "draft"),
-  );
+  const hasOpenCommentForm = openDraft !== undefined;
+  // Only an open box may depend on the text, or each key typed would set up the viewer again.
+  const draftAnchor = openDraft && {
+    draft: openDraft,
+    contents: editedContents ?? externalFile.contents,
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs selection dismissal listeners on the editor surface DOM node
   useEffect(() => {
     const root = surfaceRef.current;
@@ -1640,37 +1678,39 @@ function EditableFileSurface({
               if (entries.length === 0) return null;
               return (
                 <div className="py-1">
-                  {entries.map((entry) => (
-                    <DiffCommentAnnotation
-                      key={entry.id}
-                      environmentId={environmentId}
-                      projectId={projectId}
-                      ownerKey={JSON.stringify([
+                  {entries.map((entry) => {
+                    const boxProps = {
+                      environmentId,
+                      projectId,
+                      ownerKey: JSON.stringify([
                         environmentId,
                         composerDraftTarget,
                         relativePath,
                         entry.id,
-                      ])}
-                      kind={entry.kind}
-                      rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine, messages)}
-                      text={entry.text}
-                      onCancel={() => removeAnnotationEntry(entry.id)}
-                      onComment={(text) => submitAnnotationEntry(entry.id, text)}
-                      onDelete={() => removeAnnotationEntry(entry.id)}
-                      {...(entry.kind === "draft"
-                        ? {
-                            secondaryAction: {
-                              label: gt({
-                                context: "verb, quotes selected code into the prompt",
-                              })`Quote`,
-                              icon: <QuoteIcon className="size-3" aria-hidden="true" />,
-                              allowEmpty: true,
-                              onAction: (text: string) => quoteAnnotationEntry(entry.id, text),
-                            },
-                          }
-                        : {})}
-                    />
-                  ))}
+                      ]),
+                      rangeLabel: formatFileCommentRange(entry.startLine, entry.endLine, messages),
+                      onCancel: () => removeAnnotationEntry(entry.id),
+                      onComment: (text: string) => submitAnnotationEntry(entry.id, text),
+                    };
+                    return draftAnchor && entry.kind === "draft" ? (
+                      <LineCommentDraft
+                        key={entry.id}
+                        {...boxProps}
+                        unsent={unsent}
+                        restored={restored}
+                        anchor={draftAnchor}
+                        onQuote={(text) => quoteAnnotationEntry(entry.id, text)}
+                      />
+                    ) : (
+                      <DiffCommentAnnotation
+                        key={entry.id}
+                        {...boxProps}
+                        kind="comment"
+                        text={entry.text}
+                        onDelete={() => removeAnnotationEntry(entry.id)}
+                      />
+                    );
+                  })}
                 </div>
               );
             }}
@@ -1704,6 +1744,7 @@ function RenderedMarkdownSurface({
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
+  | "viewKey"
   | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
@@ -2660,6 +2701,7 @@ function FilePreviewPanelContent({
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
                   key={`${threadRef.threadId}:${relativePath}`}
+                  viewKey={JSON.stringify([threadRef.threadId, relativePath])}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}

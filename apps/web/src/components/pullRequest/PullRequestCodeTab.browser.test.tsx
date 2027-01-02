@@ -440,7 +440,7 @@ it("scrolls to a file asked for as the tab opens", async () => {
 });
 
 // regression: #42199 an agent's push re-keyed every file and dropped the comment being typed
-it("keeps an inline draft across whitespace toggles and background refreshes", async () => {
+it("keeps an inline draft across whitespace toggles, background refreshes and reopening", async () => {
   const { environmentId } = setup({ paged: false });
   mocks.withTestFile = true;
   __setClientSettingsForTests({
@@ -496,6 +496,15 @@ it("keeps an inline draft across whitespace toggles and background refreshes", a
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
+
+  await screen.rerender(<div />);
+  await screen.rerender(reviewTab(1));
+  await expect.element(input()).toHaveValue("Unsent review note");
+  await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+  await screen.rerender(<div />);
+  await screen.rerender(reviewTab(1));
+  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
+  await expect.element(input()).not.toBeInTheDocument();
 });
 
 // An agent's push re-keys every file, which remounts the conversations drawn on their lines.

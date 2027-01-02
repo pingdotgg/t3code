@@ -5,6 +5,8 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
@@ -13,10 +15,12 @@ import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import {
+  buildFileDiffContentVersion,
   getRenderablePatch,
   useDiffThemeName,
   resolveFileDiffPreviousPath,
 } from "~/lib/diffRendering";
+import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import {
   buildDiffReviewComment,
@@ -25,7 +29,7 @@ import {
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 
-import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
+import { LineCommentDraft } from "../../diffs/LineCommentDraft";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
@@ -50,6 +54,9 @@ export interface ExcerptNoteMarker {
 }
 
 export interface ExcerptCommenting {
+  /** The pull request, to find its unfinished comments again. */
+  readonly draftKey: string;
+  readonly environmentId: EnvironmentId;
   readonly canComment: boolean;
   /** The host anchors a comment to a range of lines rather than to its last one. */
   readonly rangeComments: boolean;
@@ -73,10 +80,55 @@ interface ExcerptAnnotation {
 }
 
 export interface CommentDraft {
+  readonly fileVersion: number;
   readonly range: SelectedLineRange;
   readonly position: PullRequestReviewPosition;
   readonly startPosition?: PullRequestReviewPosition;
 }
+
+const unsentGuideComments = createUnsentLineComments<CommentDraft>();
+
+/** The comment being written on one diff of the guide, as it was left when that diff reopens. */
+export function useGuideCommentDraft(
+  commenting: ExcerptCommenting | null,
+  diffKey: ReadonlyArray<string | number>,
+  file: FileDiffMetadata | null,
+) {
+  const [unsent] = useState(() =>
+    unsentGuideComments.slot(
+      commenting?.environmentId,
+      JSON.stringify([commenting?.draftKey, ...diffKey]),
+    ),
+  );
+  const [restored] = useState(() => unsent.read());
+  const [anchor, setAnchor] = useState(restored?.anchor ?? null);
+  // A rewrite can keep the same excerpt mounted while changing the code on its lines.
+  const draft =
+    anchor && file && anchor.fileVersion === buildFileDiffContentVersion(file) ? anchor : null;
+  const [wasSeen, setWasSeen] = useState(false);
+  return {
+    unsent,
+    restored,
+    draft,
+    // A restored one can be on a line that folded again. Its box shows once that is unfolded, and
+    // until then must not hold up other comments.
+    isOpen: draft !== null && (wasSeen || draft !== restored?.anchor),
+    // Pierre keeps the box of a folded line mounted without a size.
+    watchBox: (box: HTMLElement | null) => {
+      if (!box) return;
+      return observeResize(box, () => {
+        if (box.offsetHeight > 0) setWasSeen(true);
+      });
+    },
+    open: (next: CommentDraft) => {
+      unsent.discard();
+      setAnchor(next);
+    },
+    close: () => setAnchor(null),
+  };
+}
+
+type GuideCommentDraftState = ReturnType<typeof useGuideCommentDraft>;
 
 type ExcerptSlice = NonNullable<ReturnType<typeof excerptSlice>>;
 
@@ -117,9 +169,13 @@ export function GuideExcerpt({
   onOpenFile: (path: string) => void;
 }) {
   const m = useMessages();
-  // Keep selections outside ExcerptDiff to survive head reloads.
-  const [draft, setDraft] = useState<CommentDraft | null>(null);
   const slice = excerptSlice(file, excerpt, m);
+  // Keep selections outside ExcerptDiff to survive head reloads.
+  const commentDraft = useGuideCommentDraft(
+    commenting,
+    [excerpt.path, excerpt.side, excerpt.start, excerpt.end],
+    file,
+  );
 
   return (
     <figure className="flex min-w-0 flex-col gap-1.5">
@@ -133,8 +189,7 @@ export function GuideExcerpt({
           excerpt={excerpt}
           file={file}
           slice={slice}
-          draft={draft}
-          setDraft={setDraft}
+          commentDraft={commentDraft}
           loadDiffFiles={loadDiffFiles}
           notes={notes}
           commenting={commenting}
@@ -169,8 +224,7 @@ function ExcerptDiff({
   excerpt,
   file,
   slice,
-  draft,
-  setDraft,
+  commentDraft,
   loadDiffFiles,
   notes,
   commenting,
@@ -179,14 +233,14 @@ function ExcerptDiff({
   excerpt: PullRequestReviewGuideExcerpt;
   file: FileDiffMetadata;
   slice: ExcerptSlice;
-  draft: CommentDraft | null;
-  setDraft: (draft: CommentDraft | null) => void;
+  commentDraft: GuideCommentDraftState;
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
   onOpenFile: (path: string) => void;
 }) {
   const m = useMessages();
+  const { draft, isOpen } = commentDraft;
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
@@ -239,11 +293,11 @@ function ExcerptDiff({
 
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
-    if (next !== null) setDraft(next);
+    if (next !== null) commentDraft.open(next);
     else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const gt = useGT();
-  const interactive = commenting !== null && draft === null;
+  const interactive = commenting !== null && !isOpen;
 
   const options = {
     diffStyle: "unified" as const,
@@ -268,7 +322,7 @@ function ExcerptDiff({
         fileDiff={slice.fileDiff}
         options={options}
         lineAnnotations={annotations}
-        selectedLines={draft?.range ?? null}
+        selectedLines={isOpen && draft ? draft.range : null}
         renderAnnotation={(annotation) => (
           <div className="font-sans">
             {annotation.metadata.markers.length > 0 ? (
@@ -293,8 +347,8 @@ function ExcerptDiff({
                 path={excerpt.path}
                 file={file}
                 draft={draft}
+                commentDraft={commentDraft}
                 commenting={commenting}
-                onClose={() => setDraft(null)}
               />
             ) : null}
           </div>
@@ -345,21 +399,23 @@ export function commentDraftFor(
 ): CommentDraft | null {
   if (range === null || commenting === null) return null;
   const anchor = resolveDiffReviewAnchor(file, range, commenting.rangeComments);
-  return anchor === null ? null : { range, ...anchor };
+  return anchor === null
+    ? null
+    : { range, ...anchor, fileVersion: buildFileDiffContentVersion(file) };
 }
 
 export function GuideCommentDraft({
   path,
   file,
   draft,
+  commentDraft,
   commenting,
-  onClose,
 }: {
   path: string;
   file: FileDiffMetadata;
   draft: CommentDraft;
+  commentDraft: GuideCommentDraftState;
   commenting: ExcerptCommenting;
-  onClose: () => void;
 }) {
   const gt = useGT();
   const onAskAgent = commenting.onAskAgent;
@@ -375,43 +431,48 @@ export function GuideCommentDraft({
       range: draft.range,
       text: request,
     });
-    onClose();
+    commentDraft.close();
     if (comment !== null) onAskAgent(comment, request);
   };
   return (
-    <DiffCommentAnnotation
-      kind="draft"
-      rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
-      text=""
-      completionScope={commenting.canComment ? commenting.completionScope : null}
-      placeholder={
-        commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
-      }
-      submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
-      submitTarget={commenting.canComment ? "review" : "draft"}
-      {...(commenting.canComment && onAskAgent !== null
-        ? {
-            secondaryAction: {
-              label: gt`Ask agent`,
-              onAction: (text: string) => askAgent(text),
-            },
-          }
-        : {})}
-      onCancel={onClose}
-      onComment={(body) => {
-        if (!commenting.canComment) {
-          askAgent(body);
-          return;
+    <div ref={commentDraft.watchBox}>
+      <LineCommentDraft
+        // A new comment can replace a hidden one in the same place, and must not take its text.
+        key={JSON.stringify(draft)}
+        unsent={commentDraft.unsent}
+        restored={commentDraft.restored}
+        anchor={draft}
+        rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
+        completionScope={commenting.canComment ? commenting.completionScope : null}
+        placeholder={
+          commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
         }
-        commenting.onComment({
-          path,
-          oldPath: previousPathOf(file, path),
-          position: draft.position,
-          startPosition: draft.startPosition,
-          body,
-        });
-        onClose();
-      }}
-    />
+        submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
+        submitTarget={commenting.canComment ? "review" : "draft"}
+        {...(commenting.canComment && onAskAgent !== null
+          ? {
+              secondaryAction: {
+                label: gt`Ask agent`,
+                onAction: (text: string) => askAgent(text),
+              },
+            }
+          : {})}
+        onCancel={commentDraft.close}
+        onComment={(body) => {
+          if (!commenting.canComment) {
+            askAgent(body);
+            return;
+          }
+          commenting.onComment({
+            path,
+            oldPath: previousPathOf(file, path),
+            position: draft.position,
+            startPosition: draft.startPosition,
+            body,
+          });
+          commentDraft.close();
+        }}
+      />
+    </div>
   );
 }

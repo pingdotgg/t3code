@@ -320,6 +320,7 @@
     "./source-control-clients": "./src/sourceControlClients.ts",
     "./pull-request-stack": "./src/pullRequestStack.ts",
     "./pull-request-agent-tasks": "./src/pullRequestAgentTasks.ts",
+    "./unsent-line-comments": "./src/unsentLineComments.ts",
     "./pull-request-review-drafts": "./src/pullRequestReviewDrafts.ts",
     "./review-diff-reuse": "./src/reviewDiffReuse.ts",
     "./review-guide-tour": "./src/reviewGuideTour.ts",

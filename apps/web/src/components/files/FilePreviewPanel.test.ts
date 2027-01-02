@@ -7,6 +7,7 @@ import { unlockOpenDocument } from "./openDocumentEncryption";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
+  moveDraftEntry,
   remapFileCommentAnnotations,
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
@@ -115,6 +116,37 @@ describe("file comment annotations", () => {
     expect(remapFileCommentAnnotations(current, current, changes, editedText)).toEqual(
       expected ? annotated(expected[0], expected[1]) : [],
     );
+  });
+
+  it.each([
+    ["lines added above and inside", "new\nline 1\nline 2\nline 3\nnew\nline 4\nline 5", [4, 7]],
+    ["its lines rewritten in place", "line 1\nline 2\nA\nB\nC\nline 6", [3, 5]],
+    ["its lines deleted with those around them", "line 1\nline 7\nline 8", [2, 2]],
+    ["its end cut off with the rest of the file", "line 1\nline 2\nline 3\nline 4", [3, 4]],
+    ["the file cut above it", "line 1\nline 2", null],
+  ] as const)("moves an unfinished comment through %s", (_label, after, expected) => {
+    const draft = { id: "draft", kind: "draft" as const, startLine: 3, endLine: 5, text: "" };
+    expect(moveDraftEntry(draft, contents, after)).toEqual(
+      expected && { ...draft, startLine: expected[0], endLine: expected[1] },
+    );
+  });
+
+  it.each([
+    ["a rewrite too large to follow", "old\n".repeat(1200), [2, 5], "a\nb\nc", [2, 3]],
+    ["its line, the last one, deleted", "a\nb\nc\n", [3, 3], "a\nb\n", [3, 3]],
+  ] as const)("keeps an unfinished comment in view through %s", (_label, before, at, after, to) => {
+    const draft = {
+      id: "draft",
+      kind: "draft" as const,
+      startLine: at[0],
+      endLine: at[1],
+      text: "",
+    };
+    expect(moveDraftEntry(draft, before, after)).toEqual({
+      ...draft,
+      startLine: to[0],
+      endLine: to[1],
+    });
   });
 });
 

@@ -1,3 +1,5 @@
+import { Persistence } from "@t3tools/client-runtime/platform";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -23,6 +25,7 @@ import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
   isRejectedSecondaryBootstrap,
+  layerEnvironmentOwnedDataCleanup,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
@@ -127,6 +130,28 @@ function makeBridge(
     },
   } as unknown as DesktopBridge;
 }
+
+it.effect("forgets a removed machine's unfinished line comments and keeps the others", () =>
+  Effect.gen(function* () {
+    const removed = EnvironmentId.make("environment-removed");
+    const kept = EnvironmentId.make("environment-kept");
+    const files = createUnsentLineComments<number>();
+    const diffs = createUnsentLineComments<number>();
+    for (const comments of [files, diffs]) {
+      for (const environmentId of [removed, kept]) {
+        comments.slot(environmentId, "view").save({ anchor: 1, text: "Unfinished" });
+      }
+    }
+
+    const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+    yield* cleanup.clear(removed);
+
+    for (const comments of [files, diffs]) {
+      expect(comments.slot(removed, "view").read()).toBeUndefined();
+      expect(comments.slot(kept, "view").read()?.text).toBe("Unfinished");
+    }
+  }).pipe(Effect.provide(layerEnvironmentOwnedDataCleanup)),
+);
 
 describe("desktop SSH pairing", () => {
   it.effect(

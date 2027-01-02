@@ -1101,6 +1101,78 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await expect.element(draftBox).not.toBeInTheDocument();
 });
 
+it("lets a loaded file be commented on while the file of an unfinished comment fails to load", async () => {
+  using context = setup("origin/orphan");
+  const metadata = preview();
+  const files = ["a.ts", "b.ts"].map((path) => ({
+    path,
+    previousPath: null,
+    additions: 1,
+    deletions: 1,
+  }));
+  const source = { ...metadata.sources[0]!, files };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const loaded = files.map((file) =>
+    AsyncResult.success({
+      ...source,
+      files: [file],
+      diff: `diff --git a/${file.path} b/${file.path}\n--- a/${file.path}\n+++ b/${file.path}\n@@ -1 +1 @@\n-old\n+new in ${file.path}\n`,
+    }),
+  );
+  const patches = loaded.map((patch) =>
+    Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(patch),
+  );
+  files.forEach((file, index) => state.patchByPath.set(file.path, patches[index]!));
+  // The panel is closed while the patch fails; unheld, the atom would start over as loaded.
+  context.registry.mount(patches[0]!);
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  const panel = () => (
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(panel());
+  const draftBox = screen.getByRole("textbox", { name: "Draft review comment", exact: true });
+  const comment = async (path: string) => {
+    const line = screen.getByText(`new in ${path}`, { exact: true });
+    await expect.element(line).toBeVisible();
+    await userEvent.hover(line);
+    const button = await vi.waitFor(() => {
+      const found = [...screen.container.querySelectorAll("diffs-container")]
+        .map((file) => file.shadowRoot?.querySelector<HTMLElement>("[data-utility-button]"))
+        .find((candidate) => candidate);
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await userEvent.click(button);
+  };
+  await comment("a.ts");
+  await userEvent.fill(draftBox, "Unfinished on a");
+
+  await screen.rerender(<div />);
+  await act(() => context.registry.set(patches[0]!, AsyncResult.fail(new Error("no patch"))));
+  await screen.rerender(panel());
+  await expect.element(screen.getByText("new in b.ts", { exact: true })).toBeVisible();
+  await expect.element(draftBox).not.toBeInTheDocument();
+
+  // Loading it again brings the comment back.
+  await act(() => context.registry.set(patches[0]!, loaded[0]!));
+  await expect.element(draftBox).toHaveValue("Unfinished on a");
+
+  await screen.rerender(<div />);
+  await act(() => context.registry.set(patches[0]!, AsyncResult.fail(new Error("no patch"))));
+  await screen.rerender(panel());
+  await comment("b.ts");
+  await expect.element(draftBox).toHaveValue("");
+});
+
 it("hides Latest turn in the diff scope menu until a turn completes", async () => {
   using context = setup("origin/orphan");
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
