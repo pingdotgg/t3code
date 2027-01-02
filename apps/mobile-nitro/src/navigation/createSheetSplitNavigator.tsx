@@ -46,6 +46,7 @@ import {
   PresentedGroup,
   useViewControllerSize,
 } from "./createSheetStackNavigator.tsx";
+import { ScreenErrorBoundary } from "./ScreenErrorBoundary.tsx";
 import {
   autoRevealInspectorVisibility,
   clearTabSplitLayout,
@@ -644,7 +645,9 @@ function SheetSplitNavigator({
                     <InspectorPaneContext.Provider
                       value={{ active, presentedInSheet, close: hideInspector, closeAndRun }}
                     >
-                      <View layout={{ flex: 1 }}>{pane.render()}</View>
+                      <ScreenErrorBoundary resetKey={focusedDescriptor.route.params}>
+                        <View layout={{ flex: 1 }}>{pane.render()}</View>
+                      </ScreenErrorBoundary>
                     </InspectorPaneContext.Provider>
                   </Activity>
                 );
@@ -665,7 +668,9 @@ function SheetSplitNavigator({
             <InspectorPaneContext.Provider
               value={{ active: true, presentedInSheet, close: hideInspector, closeAndRun }}
             >
-              {optionInspector}
+              <ScreenErrorBoundary resetKey={focusedDescriptor.route.params}>
+                {optionInspector}
+              </ScreenErrorBoundary>
             </InspectorPaneContext.Provider>
           </SplitRoleContext.Provider>
         </NavigationProvider>

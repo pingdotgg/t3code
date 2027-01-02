@@ -5,6 +5,7 @@ import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { guardedScreenLayout } from "../../navigation/ScreenErrorBoundary.tsx";
 import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
@@ -149,6 +150,7 @@ export function SettingsTab() {
   const m = useMessages();
   return (
     <SettingsStack.Navigator
+      screenLayout={guardedScreenLayout}
       tabName="SettingsTab"
       initialRouteName="Settings"
       screenOptions={routePresentation}

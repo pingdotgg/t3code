@@ -10,6 +10,7 @@ import {
 } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { guardedScreenLayout } from "../../navigation/ScreenErrorBoundary.tsx";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import { activeNavigationRouteAtom } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -57,7 +58,7 @@ export function WelcomeCoordinator() {
   return (
     <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={() => setVisible(false)}>
       <NavigationContainer>
-        <Stack.Navigator initialRouteName="Welcome">
+        <Stack.Navigator initialRouteName="Welcome" screenLayout={guardedScreenLayout}>
           <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
           <Stack.Screen
             name="AddEnvironment"

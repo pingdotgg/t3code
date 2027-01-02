@@ -40,6 +40,7 @@ import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
+import { guardedScreenLayout } from "./navigation/ScreenErrorBoundary.tsx";
 import {
   NAVIGATION_TAB_LABELS,
   type NavigationTab,
@@ -85,6 +86,7 @@ function ChatsTab() {
   const m = useMessages();
   return (
     <TabStack.Navigator
+      screenLayout={guardedScreenLayout}
       tabName="Chats"
       initialRouteName="Chats"
       screenOptions={routePresentation}
@@ -104,6 +106,7 @@ function PullRequestsTab() {
   const m = useMessages();
   return (
     <TabStack.Navigator
+      screenLayout={guardedScreenLayout}
       tabName="PullRequests"
       initialRouteName="PullRequestList"
       screenOptions={routePresentation}
@@ -123,6 +126,7 @@ function IssuesTab() {
   const m = useMessages();
   return (
     <TabStack.Navigator
+      screenLayout={guardedScreenLayout}
       tabName="IssuesTab"
       initialRouteName="IssueList"
       screenOptions={routePresentation}
@@ -141,7 +145,7 @@ function IssuesTab() {
 function UsageTab() {
   const m = useMessages();
   return (
-    <UsageStack.Navigator initialRouteName="Usage">
+    <UsageStack.Navigator initialRouteName="Usage" screenLayout={guardedScreenLayout}>
       <UsageStack.Screen
         name="Usage"
         component={UsageScreen}
