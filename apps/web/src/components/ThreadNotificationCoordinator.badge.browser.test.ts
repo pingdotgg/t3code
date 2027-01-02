@@ -360,10 +360,11 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
       const threads = [{ ...row, ...captain }];
       // A question comes back once the captain's turn is over, an approval stays all the time.
       const request = approval ? "approval" : done ? "user_input" : null;
+      // In the app the captain's row is observed a moment before what its threads ask.
+      state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
       Atom.batch(() => {
         registry.set(subagentAsksAtom, new Map(request ? [["thread", { askIds: asks }]] : []));
         registry.set(noRequestsAtom, new Map(request ? [["thread", request]] : []));
-        state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
       });
     }
   };

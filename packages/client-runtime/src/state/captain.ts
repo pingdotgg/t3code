@@ -829,13 +829,16 @@ export interface CaptainAskMemory {
   readonly known: ReadonlySet<string>;
   /** The run of the last news. */
   readonly toldRunId: string | null;
-  readonly restedRunId: string | null;
+  readonly runId: string | null;
+  /** Whether anything was open while the captain rested after that run. Null before it rests. */
+  readonly openAtRest: boolean | null;
 }
 
 /**
  * Whether a captain has news in `asks`. Its next turn hides a thread's question and brings it back,
- * so what was told is kept until a turn ends with nothing open. With `spoke`, a turn that told the
- * user something makes open asks news again, unless that turn had news before.
+ * so what was told is kept until a run after one that left nothing open. That waits for the next
+ * run because a turn's end can arrive a moment before the questions it brings back. With `spoke`, a
+ * turn that told the user something makes open asks news again, unless that turn had news before.
  */
 export function observeCaptainAsks(
   before: CaptainAskMemory | undefined,
@@ -843,23 +846,23 @@ export function observeCaptainAsks(
   asks: ReadonlyArray<string>,
   spoke = false,
 ): { readonly news: boolean; readonly memory: CaptainAskMemory } {
-  const resting = captain.status === "idle" || terminalRunStatus(captain.status);
-  const restedRunId = resting ? captain.latestRunId : (before?.restedRunId ?? null);
-  const known = before?.known ?? new Set<string>();
+  const runId = captain.latestRunId;
+  const sameRun = before?.runId === runId;
+  const known =
+    before === undefined || (!sameRun && before.openAtRest === false)
+      ? new Set<string>()
+      : before.known;
   const unknown = asks.some((id) => !known.has(id));
-  const news = unknown || (spoke && asks.length > 0 && before?.toldRunId !== captain.latestRunId);
-  // A resting captain also hides a new question until it wakes for it, which ends no turn.
-  const turnEnded = resting && restedRunId !== before?.restedRunId;
+  const news = unknown || (spoke && asks.length > 0 && before?.toldRunId !== runId);
+  const resting = captain.status === "idle" || terminalRunStatus(captain.status);
+  const openBefore = sameRun ? before.openAtRest : null;
   return {
     news,
     memory: {
-      known: unknown
-        ? new Set([...known, ...asks])
-        : asks.length === 0 && turnEnded
-          ? new Set()
-          : known,
-      toldRunId: news ? captain.latestRunId : (before?.toldRunId ?? null),
-      restedRunId,
+      known: unknown ? new Set([...known, ...asks]) : known,
+      toldRunId: news ? runId : (before?.toldRunId ?? null),
+      runId,
+      openAtRest: resting ? openBefore === true || asks.length > 0 : openBefore,
     },
   };
 }
