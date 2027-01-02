@@ -1713,7 +1713,6 @@ describe("AcpRegistryAdapter", () => {
         rawInput: { prompt: "Review the code", description: "Review", model: "requested-model" },
       };
       const reg = yield* openRegistryHarness({
-        settings: { source: "local", commandPath: "/opt/bin/qoder-acp" },
         runtime: {
           onPrompt: emitPrompt(
             ...claudeAccept(1),
