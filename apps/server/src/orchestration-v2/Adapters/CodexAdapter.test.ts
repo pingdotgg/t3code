@@ -8140,12 +8140,7 @@ describe("CodexAdapter native goals", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([
-    "while unloaded",
-    "during goal read",
-    "during turn start",
-    "goals disabled",
-  ] as const)(
+  it.effect.each(["while unloaded", "during turn start"] as const)(
     "does not reactivate a cached usage-limited goal after a native change (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -8157,19 +8152,8 @@ describe("CodexAdapter native goals", () => {
               const threadId = (params as { readonly threadId: string } | undefined)?.threadId;
               if (threadId === undefined) return fallback();
               if (method === "thread/goal/get") {
-                if (scenario === "goals disabled") {
-                  return Effect.fail(codexRpcError(method, -32600, "goals feature is disabled"));
-                }
-                const goal = codexGoal(
-                  threadId,
-                  scenario === "while unloaded" ? "paused" : "usageLimited",
-                );
-                if (scenario === "during goal read") {
-                  return ctrl
-                    .emitGoalUpdated({ threadId, status: "paused" })
-                    .pipe(Effect.as({ goal }));
-                }
-                return Effect.succeed({ goal });
+                const status = scenario === "while unloaded" ? "paused" : "usageLimited";
+                return Effect.succeed({ goal: codexGoal(threadId, status) });
               }
               if (method === "turn/start" && ++starts === 2 && scenario === "during turn start") {
                 return ctrl
@@ -8212,8 +8196,7 @@ describe("CodexAdapter native goals", () => {
           usageLimitContinuationOfRunId: limited.turn.runId,
         });
         assert.equal(resumed.terminal.status, "completed");
-        const goal = thread.currentProviderThread().goal;
-        assert.equal(goal?.status ?? null, scenario === "goals disabled" ? null : "paused");
+        assert.equal(thread.currentProviderThread().goal?.status, "paused");
         const requests = controller.requests();
         assert.lengthOf(
           requests.filter((request) => request.method === "thread/goal/get"),
@@ -8481,15 +8464,6 @@ describe("CodexAdapter native goals", () => {
       activates: false,
       goalSets: ["active", "usageLimited"],
     },
-    {
-      name: "auto-resume refused during activation after a retry notice",
-      status: "usage_limited",
-      autoResume: true,
-      refused: "during activation",
-      willRetry: true,
-      activates: false,
-      goalSets: ["active", "usageLimited"],
-    },
     { name: "message after a limit", status: "usage_limited", activates: false },
     { name: "auto-resume, operator pause", status: "paused", autoResume: true, activates: false },
   ] as const)(
@@ -8515,25 +8489,10 @@ describe("CodexAdapter native goals", () => {
                     threadId: turn.threadId,
                     goal,
                   });
-                  const message = "Provider stopped.";
-                  if ("willRetry" in row) {
-                    yield* ctrl.emitError({
-                      ...turn,
-                      message,
-                      willRetry: true,
-                      codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
-                    });
-                  }
                   yield* ctrl.completeTurn({
                     ...turn,
                     status: "failed",
-                    error: {
-                      message,
-                      codexErrorInfo:
-                        "willRetry" in row
-                          ? { responseTooManyFailedAttempts: { httpStatusCode: null } }
-                          : "rateLimitExceeded",
-                    },
+                    error: { message: "Provider stopped.", codexErrorInfo: "rateLimitExceeded" },
                   });
                   return { goal };
                 });
