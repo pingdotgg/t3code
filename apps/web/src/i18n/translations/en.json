@@ -12433,7 +12433,6 @@
   "aa0c68302867f8aa": "Provider removed, but its installed files remain",
   "7e711a0ac38e9d8c": "Refresh provider status",
   "7588f9ca8cb7e819": "This provider is no longer available on this device.",
-  "5331d5657b1f0a31": "Its saved settings, including any custom command, will be removed. It will also be turned off.",
   "434e8eab2cae6cc0": ["Can't start ", ["command"]],
   "19f8f13ec6f2eb91": ["Install ", ["provider"], ", or enter the full path to it."],
   "6fb46dcb3fdcdc6b": ["Change the command, or clear it to use ", ["command"], "."],

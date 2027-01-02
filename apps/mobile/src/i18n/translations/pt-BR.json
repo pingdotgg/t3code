@@ -8130,7 +8130,6 @@
   "5a4824588f511bd9": "modelos",
   "d6cd96276e3373fc": "As configurações salvas dele, incluindo qualquer comando personalizado, serão removidas.",
   "2d27e987622232bd": ["Remover o provedor ", ["provider"], "?"],
-  "5331d5657b1f0a31": "As configurações salvas dele, incluindo qualquer comando personalizado, serão removidas. Ele também será desativado.",
   "434e8eab2cae6cc0": ["Não foi possível iniciar ", ["command"]],
   "19f8f13ec6f2eb91": ["Instale o ", ["provider"], " ou informe o caminho completo."],
   "6fb46dcb3fdcdc6b": ["Altere o comando ou limpe-o para usar ", ["command"], "."],

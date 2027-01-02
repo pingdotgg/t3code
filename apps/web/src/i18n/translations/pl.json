@@ -13819,7 +13819,6 @@
   "aa0c68302867f8aa": "Dostawca usunięty, ale jego zainstalowane pliki pozostały",
   "7e711a0ac38e9d8c": "Odśwież status dostawcy",
   "7588f9ca8cb7e819": "Ten dostawca nie jest już dostępny na tym urządzeniu.",
-  "5331d5657b1f0a31": "Zapisane ustawienia tego dostawcy, w tym niestandardowe polecenie, zostaną usunięte. Dostawca zostanie też wyłączony.",
   "434e8eab2cae6cc0": ["Nie można uruchomić ", ["command"]],
   "19f8f13ec6f2eb91": ["Zainstaluj ", ["provider"], " lub podaj pełną ścieżkę."],
   "6fb46dcb3fdcdc6b": ["Zmień polecenie lub wyczyść je, aby używać ", ["command"], "."],

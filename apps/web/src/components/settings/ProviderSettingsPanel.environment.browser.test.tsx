@@ -421,26 +421,58 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await expect.element(page.getByRole("menuitem", { name: "Remove provider" })).toBeVisible();
   });
 
-  it("deletes a custom instance only once the user confirms", async () => {
+  it("deletes custom and configured default-off instances only once the user confirms", async () => {
     await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const customInstance = {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      displayName: "Work",
+    };
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: {
-        [customId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [customId]: customInstance,
+        [antigravityId]: {
+          driver: antigravity,
+          enabled: true,
+          config: { binaryPath: "/opt/antigravity/bin/agy" },
+        },
       },
     };
-    await using _screen = await render(panel({ openInstanceId: customId }));
-    const remove = async () => {
-      await userEvent.click(page.getByRole("button", { name: "More actions for Codex" }));
-      await userEvent.click(page.getByRole("menuitem", { name: "Remove provider" }));
-    };
-    await remove();
+    await setProviders([{ ...provider(), instanceId: antigravityId, driver: antigravity }]);
+    await using screen = await render(panel({ openInstanceId: antigravityId }));
+
+    await userEvent.click(page.getByRole("button", { name: "More actions for Antigravity" }));
+    await expect
+      .element(page.getByRole("menuitem", { name: "Reset to defaults" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove provider" }));
 
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Remove the Antigravity provider?"),
+      {
+        variant: "destructive",
+      },
+    );
 
     state.confirm.mockResolvedValue(true);
-    await remove();
+    await userEvent.click(page.getByRole("button", { name: "More actions for Antigravity" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove provider" }));
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: antigravityId,
+      }),
+    );
+    await vi.waitFor(() => expect(state.openInstance).toHaveBeenCalledWith(null));
+
+    state.openInstance.mockReset();
+    await screen.rerender(panel({ openInstanceId: customId }));
+    await userEvent.click(page.getByRole("button", { name: "More actions for Work" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove provider" }));
     await vi.waitFor(() =>
       expect(state.mutateProviderInstance).toHaveBeenCalledWith({
         operation: "remove",

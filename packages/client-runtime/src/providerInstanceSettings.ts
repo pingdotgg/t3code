@@ -22,6 +22,7 @@ import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   disallowedProviderMessage,
+  isUnconfiguredDefaultInstanceEnabled,
   requiredScopesForServerSettingsPatch,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -307,7 +308,6 @@ export const canManageProviderAccount = (
 
 const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
-const ALWAYS_LISTED_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 
 export interface ProviderInstanceRow {
   readonly instanceId: ProviderInstanceId;
@@ -352,15 +352,19 @@ export function deriveProviderInstanceRows(
       explicitInstance !== undefined && explicitInstance.driver !== driver;
     const hasDefaultSlot =
       definition.hasDefaultInstance !== false || explicitInstance !== undefined;
+    // Default-off slots only appear once added, so they delete like any other added instance.
+    const isAlwaysShown = isUnconfiguredDefaultInstanceEnabled(defaultInstanceId);
     if (
       hasDefaultSlot &&
       !slotTakenByOtherDriver &&
-      (ALWAYS_LISTED_DRIVERS.has(driver) ||
-        explicitInstance !== undefined ||
-        resolveProviderInstanceEnabled({ driver }) ||
-        defaultInstanceId === targetInstanceId)
+      (isAlwaysShown || explicitInstance !== undefined || defaultInstanceId === targetInstanceId)
     ) {
-      rows.push({ instanceId: defaultInstanceId, explicitInstance, driver, isDefault: true });
+      rows.push({
+        instanceId: defaultInstanceId,
+        explicitInstance,
+        driver,
+        isDefault: isAlwaysShown || explicitInstance === undefined,
+      });
     }
     rows.push(
       ...(byDriver.get(driver) ?? []).filter((row) => row.instanceId !== defaultInstanceId),
@@ -583,24 +587,18 @@ export function providerInstanceRemovalPrompt(
 ): { readonly question: string; readonly consequence: string } {
   const instance = explicitInstance ?? { driver };
   const provider = providerInstanceName(instance);
-  const removed = msg("Its saved settings, including any custom command, will be removed.");
+  const consequence = resolve(
+    msg("Its saved settings, including any custom command, will be removed."),
+  );
   if (!isDefault) {
     return {
       question: resolve(msg`Remove the ${{ provider }} provider?`),
-      consequence: resolve(removed),
+      consequence,
     };
   }
-  const turnsOff =
-    resolveProviderInstanceEnabled(instance) && !resolveProviderInstanceEnabled({ driver });
   return {
     question: resolve(msg`Reset the ${{ provider }} provider to its defaults?`),
-    consequence: resolve(
-      turnsOff
-        ? msg(
-            "Its saved settings, including any custom command, will be removed. It will also be turned off.",
-          )
-        : removed,
-    ),
+    consequence,
   };
 }
 

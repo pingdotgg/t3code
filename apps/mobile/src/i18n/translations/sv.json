@@ -7932,7 +7932,6 @@
   "5a4824588f511bd9": "modeller",
   "d6cd96276e3373fc": "Dess sparade inställningar, inklusive ett eventuellt anpassat kommando, tas bort.",
   "2d27e987622232bd": ["Ta bort leverantören ", ["provider"], "?"],
-  "5331d5657b1f0a31": "Dess sparade inställningar, inklusive ett eventuellt anpassat kommando, tas bort. Den stängs också av.",
   "434e8eab2cae6cc0": ["Det går inte att starta ", ["command"]],
   "19f8f13ec6f2eb91": ["Installera ", ["provider"], " eller ange den fullständiga sökvägen."],
   "6fb46dcb3fdcdc6b": ["Ändra kommandot eller rensa det för att använda ", ["command"], "."],

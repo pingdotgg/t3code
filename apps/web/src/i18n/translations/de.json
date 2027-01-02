@@ -13215,7 +13215,6 @@
   "aa0c68302867f8aa": "Anbieter entfernt, aber seine installierten Dateien sind noch vorhanden",
   "7e711a0ac38e9d8c": "Anbieterstatus aktualisieren",
   "7588f9ca8cb7e819": "Dieser Anbieter ist auf diesem Gerät nicht mehr verfügbar.",
-  "5331d5657b1f0a31": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Befehls, werden entfernt. Er wird außerdem ausgeschaltet.",
   "434e8eab2cae6cc0": [["command"], " kann nicht gestartet werden"],
   "19f8f13ec6f2eb91": ["Installiere ", ["provider"], " oder gib den vollständigen Pfad ein."],
   "6fb46dcb3fdcdc6b": ["Ändere den Befehl oder leere das Feld, um ", ["command"], " zu verwenden."],

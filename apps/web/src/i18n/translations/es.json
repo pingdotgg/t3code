@@ -12961,7 +12961,6 @@
   "aa0c68302867f8aa": "Proveedor quitado, pero quedan sus archivos instalados",
   "7e711a0ac38e9d8c": "Actualizar estado del proveedor",
   "7588f9ca8cb7e819": "Este proveedor ya no está disponible en este dispositivo.",
-  "5331d5657b1f0a31": "Se quitarán sus ajustes guardados, incluido cualquier comando personalizado. También se desactivará.",
   "434e8eab2cae6cc0": ["No se puede iniciar ", ["command"]],
   "19f8f13ec6f2eb91": ["Instala ", ["provider"], " o introduce su ruta completa."],
   "6fb46dcb3fdcdc6b": ["Cambia el comando o bórralo para usar ", ["command"], "."],

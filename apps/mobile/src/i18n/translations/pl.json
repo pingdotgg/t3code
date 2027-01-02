@@ -8802,7 +8802,6 @@
   "5a4824588f511bd9": "modele",
   "d6cd96276e3373fc": "Zapisane ustawienia tego dostawcy, w tym niestandardowe polecenie, zostaną usunięte.",
   "2d27e987622232bd": ["Usunąć dostawcę ", ["provider"], "?"],
-  "5331d5657b1f0a31": "Zapisane ustawienia tego dostawcy, w tym niestandardowe polecenie, zostaną usunięte. Dostawca zostanie też wyłączony.",
   "434e8eab2cae6cc0": ["Nie można uruchomić ", ["command"]],
   "19f8f13ec6f2eb91": ["Zainstaluj ", ["provider"], " lub podaj pełną ścieżkę."],
   "6fb46dcb3fdcdc6b": ["Zmień polecenie lub wyczyść je, aby używać ", ["command"], "."],

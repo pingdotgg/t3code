@@ -12921,7 +12921,6 @@
   "aa0c68302867f8aa": "Provedor removido, mas os arquivos instalados dele permanecem",
   "7e711a0ac38e9d8c": "Atualizar status do provedor",
   "7588f9ca8cb7e819": "Este provedor não está mais disponível neste dispositivo.",
-  "5331d5657b1f0a31": "As configurações salvas dele, incluindo qualquer comando personalizado, serão removidas. Ele também será desativado.",
   "434e8eab2cae6cc0": ["Não foi possível iniciar ", ["command"]],
   "19f8f13ec6f2eb91": ["Instale o ", ["provider"], " ou informe o caminho completo."],
   "6fb46dcb3fdcdc6b": ["Altere o comando ou limpe-o para usar ", ["command"], "."],

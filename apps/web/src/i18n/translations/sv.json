@@ -12707,7 +12707,6 @@
   "aa0c68302867f8aa": "Leverantören togs bort, men dess installerade filer finns kvar",
   "7e711a0ac38e9d8c": "Uppdatera leverantörsstatus",
   "7588f9ca8cb7e819": "Leverantören är inte längre tillgänglig på den här enheten.",
-  "5331d5657b1f0a31": "Dess sparade inställningar, inklusive ett eventuellt anpassat kommando, tas bort. Den stängs också av.",
   "434e8eab2cae6cc0": ["Det går inte att starta ", ["command"]],
   "19f8f13ec6f2eb91": ["Installera ", ["provider"], " eller ange den fullständiga sökvägen."],
   "6fb46dcb3fdcdc6b": ["Ändra kommandot eller rensa det för att använda ", ["command"], "."],
