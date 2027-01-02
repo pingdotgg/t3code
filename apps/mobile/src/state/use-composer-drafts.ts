@@ -1045,6 +1045,71 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
+// Side chats bypass the outbox. Keep the command on disk while the fork is pending,
+// without putting it back in the editor or combining it with a new message.
+interface UnsentSideChat {
+  readonly draft: ComposerDraft;
+  saved?: true;
+  archived?: ComposerDraft;
+}
+const unsentSideChats = new Map<string, UnsentSideChat>();
+
+export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
+  const pending: UnsentSideChat = { draft };
+  unsentSideChats.set(key, pending);
+  return {
+    onSent: () => {
+      if (unsentSideChats.get(key) !== pending) return;
+      unsentSideChats.delete(key);
+      // Off the disk at once, or a kill offers a sent question again. Until a save has held it,
+      // the one clearing the composer is still due and leaves it out.
+      if (pending.saved) schedulePersistComposerState(0);
+    },
+    /** Sign-out put the question with its account's drafts, so a failed start must not restore it. */
+    isArchived: () => pending.archived !== undefined,
+    /** Only after the start succeeded: a rejected one leaves the question with its account. */
+    dropArchived: () => {
+      if (!pending.archived) return;
+      // The same object, so a draft that replaced it stays even with equal text.
+      const drop = (drafts: Record<string, ComposerDraft>) =>
+        drafts[key] === pending.archived ? clearComposerDraftContentState(drafts, key) : drafts;
+      const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+      appAtomRegistry.set(composerCloudDraftsAtom, {
+        ...cloud,
+        signedOut: Object.fromEntries(
+          Object.entries(cloud.signedOut).map(([id, saved]) => [
+            id,
+            { ...saved, drafts: drop(saved.drafts) },
+          ]),
+        ),
+      });
+      // Signing back in first moves the archived copy to the live drafts.
+      updateComposerDrafts(drop);
+      schedulePersistComposerState();
+    },
+  };
+}
+
+function draftsForPersistence(drafts: Record<string, ComposerDraft>) {
+  if (unsentSideChats.size === 0) return drafts;
+  const saved = { ...drafts };
+  for (const [key, pending] of unsentSideChats) {
+    const { draft } = pending;
+    const live = drafts[key];
+    if (!live?.text && !live?.attachments.length && !live?.context?.records.length) {
+      saved[key] = {
+        ...draft,
+        ...live,
+        text: draft.text,
+        context: draft.context,
+        attachments: draft.attachments,
+      };
+      pending.saved = true;
+    }
+  }
+  return saved;
+}
+
 async function writePersistedComposerState(
   drafts: Record<string, ComposerDraft>,
   stickyModelSelection: ModelSelection | null,
@@ -1055,7 +1120,7 @@ async function writePersistedComposerState(
     const file = await getComposerDraftsFile();
     operation = "encode";
     const nonEmptyDrafts = Object.fromEntries(
-      Object.entries(drafts).filter(([, draft]) => !isEmptyDraft(draft)),
+      Object.entries(draftsForPersistence(drafts)).filter(([, draft]) => !isEmptyDraft(draft)),
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
@@ -1339,7 +1404,7 @@ registerComposerAttachmentUnusedHandler((attachment) => {
   scheduleUnusedComposerAttachmentCleanup([attachment]);
 });
 
-export function schedulePersistComposerState(): void {
+export function schedulePersistComposerState(delay = PERSIST_DEBOUNCE_MS): void {
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
   }
@@ -1362,7 +1427,7 @@ export function schedulePersistComposerState(): void {
         reportDraftSave(false);
       }
     });
-  }, PERSIST_DEBOUNCE_MS);
+  }, delay);
 }
 
 export function ensureComposerDraftsLoaded(): void {
@@ -1449,10 +1514,14 @@ export async function archiveCloudComposerDrafts(
   const current = appAtomRegistry.get(composerDraftsAtom);
   const remaining = { ...current };
   const savedDrafts = { ...cloud.signedOut[owner]?.drafts };
-  for (const [key, draft] of Object.entries(current)) {
+  for (const [key, draft] of Object.entries(draftsForPersistence(current))) {
     const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft);
     if (environmentId !== null && environmentIds.has(environmentId)) {
       savedDrafts[key] = draft;
+      const pending = unsentSideChats.get(key);
+      // A newer draft was archived in its place, so a failed start still has to restore it.
+      if (pending && draft !== current[key]) pending.archived = draft;
+      unsentSideChats.delete(key);
       delete remaining[key];
     }
   }
@@ -2337,6 +2406,7 @@ export function clearComposerDraft(
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
   abortComposerDraftOperations(draftKey);
+  if (unsentSideChats.delete(draftKey)) schedulePersistComposerState();
   markComposerDraftReset(draftKey);
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
@@ -2514,6 +2584,9 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
           environmentId,
     ),
   ];
+  for (const key of unsentSideChats.keys()) {
+    if (key.startsWith(environmentPrefix)) unsentSideChats.delete(key);
+  }
   abortComposerDraftOperationsWhere(
     (draftKey) =>
       draftKey.startsWith(environmentPrefix) ||

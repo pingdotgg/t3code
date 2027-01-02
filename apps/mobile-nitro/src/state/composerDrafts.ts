@@ -136,12 +136,17 @@ const state = Atom.make<{
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
-/** Messages that have not left yet. The file keeps them ahead of what was typed since. */
-const unsentMessages = new Set<{
+interface UnsentMessage {
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
-}>();
+  /** Set for a side command: the files it was sent with. Any other content keeps it out. */
+  readonly sideFiles: ReadonlyArray<{ readonly id: string }> | undefined;
+  saved?: true;
+}
+
+/** Messages that have not left yet. The file keeps them ahead of what was typed since. */
+const unsentMessages = new Set<UnsentMessage>();
 
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
@@ -249,8 +254,18 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+      const newestFirst = [...unsentMessages].reverse();
+      for (const { key, text, records, sideFiles } of newestFirst) {
+        if (!sideFiles) current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+      }
+      // Last, because one draft cannot hold a side command and a message for this thread.
+      for (const message of newestFirst) {
+        const { key, text, records, sideFiles } = message;
+        const draft = current[key] ?? EMPTY_DRAFT;
+        if (!sideFiles || !isEmptyComposerDraft(draft)) continue;
+        if (draftFiles(draft).some((file) => !sideFiles.some(({ id }) => id === file.id))) continue;
+        current[key] = putAhead(draft, text, records);
+        message.saved = true;
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
@@ -300,12 +315,12 @@ function save() {
     });
 }
 
-function scheduleSave() {
+function scheduleSave(delay = SAVE_DELAY_MS) {
   clearTimeout(timer);
   timer = setTimeout(() => {
     timer = undefined;
     save();
-  }, SAVE_DELAY_MS);
+  }, delay);
 }
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
@@ -421,12 +436,17 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  sideFiles?: ReadonlyArray<{ readonly id: string }>,
 ): () => void {
-  const message = { key, text, records };
+  const message: UnsentMessage = { key, text, records, sideFiles };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
-    if (unsentMessages.delete(message)) scheduleSave();
+    if (!unsentMessages.delete(message)) return;
+    if (!sideFiles) scheduleSave();
+    // Off the disk at once, or a kill offers a sent question again. Until a save has held it,
+    // the one clearing the composer is still due and leaves it out.
+    else if (message.saved) scheduleSave(0);
   };
 }
 

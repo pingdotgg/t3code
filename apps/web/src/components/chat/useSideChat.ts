@@ -40,6 +40,7 @@ export type SideChatMessage = Pick<
   "text" | "attachments" | "context"
 > & {
   readonly titleSeed: string;
+  readonly onSent: (() => void) | undefined;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
 };
 
@@ -181,7 +182,7 @@ export function useSideChat(input: {
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, draftAttachments: _draftAttachments, ...turnMessage } = message;
+      const { titleSeed, draftAttachments: _draftAttachments, onSent, ...turnMessage } = message;
       const turnId = CommandId.make(randomUUID());
       const messageId = newMessageId();
 
@@ -198,6 +199,7 @@ export function useSideChat(input: {
           interactionMode: "default",
           createdAt: new Date().toISOString(),
           resendAfterSocketLoss: false,
+          ...(onSent && { onSent }),
         },
       });
       if (turn._tag === "Failure") {

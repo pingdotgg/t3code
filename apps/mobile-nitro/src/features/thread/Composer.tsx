@@ -1455,7 +1455,7 @@ export const Composer = memo(function Composer(props: {
       references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
-    // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
+    // The outbox keeps a new chat. Side chats take their review comments below.
     let messageSent =
       props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
     const release = () => {
@@ -1533,9 +1533,16 @@ export const Composer = memo(function Composer(props: {
         records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      messageSent = keepUnsentMessage(
+        draftKey,
+        `/side ${reviewComments.text}`,
+        sideRecords,
+        sending,
+      );
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
+        onSent: messageSent,
         attachments: references,
         draftAttachments: sending,
         context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,

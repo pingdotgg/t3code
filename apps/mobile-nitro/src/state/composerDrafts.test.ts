@@ -13,7 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const {
   writeDocumentFile,
@@ -120,6 +120,7 @@ const {
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  setComposerDraftFiles,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -264,6 +265,42 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
   firstSent();
   secondSent();
   expect(await savedText()).toBe("Update the docs");
+});
+
+it("saves the side command and context only until dispatch, separate from newer text", async () => {
+  const key = "env:side";
+  const record = threadContextRecord(ref, "Build");
+  const text = `/side Check ${formatComposerContextReference(record)}`;
+  const saved = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts[key];
+  };
+  setComposerDraftText(key, text);
+  clearComposerDraft(key);
+  const sent = keepUnsentMessage(key, text, [record], []);
+  expect(readComposerDraft(key).text).toBe("");
+  expect(await saved()).toMatchObject({ text, context: { records: [record] } });
+  setComposerDraftText(key, "Next question");
+  expect(await saved()).toEqual({ text: "Next question" });
+  clearComposerDraft(key);
+  sent();
+  const messageSent = keepUnsentMessage(key, "Update the docs", []);
+  const sideSent = keepUnsentMessage(key, text, [record], []);
+  expect(await saved()).toEqual({ text: "Update the docs" });
+  messageSent();
+  expect(await saved()).toMatchObject({ text });
+  const photo = savedNewChat("", "photo").newChatPicks.attachments[0]!;
+  setComposerDraftFiles(key, ref.environmentId, [{ ...photo, kind: "image" }]);
+  expect(await saved()).toMatchObject({ text: "", files: { attachments: [{ id: "photo" }] } });
+  setComposerDraftFiles(key, ref.environmentId, []);
+  expect(await saved()).toMatchObject({ text });
+  // A kill right after dispatch must not find the question in the file.
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  sideSent();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts[key]).toBeUndefined();
+  expect(await saved()).toBeUndefined();
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

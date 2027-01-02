@@ -218,6 +218,7 @@ import {
   flushComposerDrafts,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
+  keepUnsentSideChat,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   moveComposerDraftContent,
@@ -1105,6 +1106,81 @@ describe("mobile composer drafts", () => {
     appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
     await releaseUnusedComposerAttachmentFiles([image]);
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(image.fileUri);
+  });
+
+  it("recovers a pending side question only until dispatch, without replacing a newer draft", async () => {
+    const key = "environment-1:thread-1";
+    const text = "/side Why did this fail?";
+    await waitForComposerDraftsLoaded();
+    const saved = async () => {
+      await flushComposerDrafts();
+      return decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument())).drafts[
+        key
+      ];
+    };
+    setComposerDraftText(key, text);
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,YWJj",
+      previewUri: "file:///photo.png",
+    };
+    appendComposerDraftAttachments(key, [image]);
+    const { onSent: sent } = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
+    onTestFinished(sent);
+    clearComposerDraftContent(key);
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+    expect(await saved()).toMatchObject({ text, attachments: [image] });
+    setComposerDraftText(key, "Next question");
+    expect((await saved())?.text).toBe("Next question");
+    clearComposerDraftContent(key);
+    expect((await saved())?.text).toBe(text);
+    // A kill right after dispatch must not find the question in the file.
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    sent();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(composerDraftFileMocks.getDocument()).not.toContain(text);
+  });
+
+  it("signing out keeps a pending side question with its account until it is sent", async () => {
+    const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => load.mockRestore());
+    const environmentId = EnvironmentId.make("cloud-environment");
+    await waitForComposerDraftsLoaded();
+    const start = (id: string) => {
+      const key = `${environmentId}:${id}`;
+      setComposerDraftText(key, "/side Why?");
+      const pending = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
+      clearComposerDraftContent(key);
+      return { key, pending };
+    };
+    const signOut = () =>
+      archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
+    const sent = start("sent");
+    const rejected = start("rejected");
+    const replaced = start("replaced");
+    const late = start("late");
+    await signOut();
+    for (const { pending } of [sent, rejected]) pending.onSent();
+    sent.pending.dropArchived();
+    expect(rejected.pending.isArchived()).toBe(true);
+    await restoreCloudComposerDrafts("account-b");
+    expect(getComposerDraftSnapshot(rejected.key).text).toBe("");
+    await restoreCloudComposerDrafts("account-a");
+    expect(getComposerDraftSnapshot(sent.key).text).toBe("");
+    expect(getComposerDraftSnapshot(rejected.key).text).toBe("/side Why?");
+    setComposerDraftText(replaced.key, "Keep this");
+    await signOut();
+    replaced.pending.dropArchived();
+    late.pending.dropArchived();
+    await restoreCloudComposerDrafts("account-a");
+    expect(getComposerDraftSnapshot(replaced.key).text).toBe("Keep this");
+    expect(getComposerDraftSnapshot(late.key).text).toBe("");
+    await clearComposerDraftsEnvironment(environmentId);
   });
 
   it("retains offline image bytes and newer edits when an early upload finishes", async () => {
