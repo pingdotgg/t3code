@@ -56,22 +56,27 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha }}
-          fetch-depth: 0
-
-      # The steps below run dependency and build scripts; they get no token.
-      - name: Drop checkout credentials
-        uses: ./.github/actions/drop-checkout-credentials
+          # Builds only read HEAD; tag checks use ls-remote.
+          fetch-depth: 1
 
       # A queued run can follow a build of the same fingerprint; manual runs always build.
+      # The token is still present for the remote tag lookup; no project code runs here.
       - id: record
         name: Check build record
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          if [ "$FORCE" != "true" ] && [ -n "$(git tag -l "$BUILD_TAG")" ]; then
-            echo "built=true" >> "$GITHUB_OUTPUT"
-            echo ":white_check_mark: android: \`$BUILD_TAG\` was built by an earlier run" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FORCE" != "true" ]; then
+            tag_sha="$(git ls-remote origin "refs/tags/$BUILD_TAG")"
+            if [ -n "$tag_sha" ]; then
+              echo "built=true" >> "$GITHUB_OUTPUT"
+              echo ":white_check_mark: android: \`$BUILD_TAG\` was built by an earlier run" >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
+
+      # The steps below run dependency and build scripts; they get no token.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
 
       - name: Build
         if: steps.record.outputs.built != 'true'
@@ -131,22 +136,27 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha }}
-          fetch-depth: 0
-
-      # The steps below run dependency and build scripts; they get no token.
-      - name: Drop checkout credentials
-        uses: ./.github/actions/drop-checkout-credentials
+          # Builds only read HEAD; tag checks use ls-remote.
+          fetch-depth: 1
 
       # A queued run can follow a build of the same fingerprint; manual runs always build.
+      # The token is still present for the remote tag lookup; no project code runs here.
       - id: record
         name: Check build record
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          if [ "$FORCE" != "true" ] && [ -n "$(git tag -l "$BUILD_TAG")" ]; then
-            echo "built=true" >> "$GITHUB_OUTPUT"
-            echo ":white_check_mark: ios: \`$BUILD_TAG\` was built by an earlier run" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FORCE" != "true" ]; then
+            tag_sha="$(git ls-remote origin "refs/tags/$BUILD_TAG")"
+            if [ -n "$tag_sha" ]; then
+              echo "built=true" >> "$GITHUB_OUTPUT"
+              echo ":white_check_mark: ios: \`$BUILD_TAG\` was built by an earlier run" >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
+
+      # The steps below run dependency and build scripts; they get no token.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
 
       - name: Build
         if: steps.record.outputs.built != 'true'
@@ -183,6 +193,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # record-build-tag checks the built commit is an ancestor of this ref.
           fetch-depth: 0
 
       - name: Record build
