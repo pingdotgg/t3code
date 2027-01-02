@@ -1,4 +1,5 @@
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
+import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -329,7 +330,13 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               id: "copy-path",
               title: m(msg("Copy path")),
               icon: "doc.on.doc",
-              onPress: () => copyText(props.path),
+              onPress: () =>
+                copyText(
+                  formatFilePathForClipboard(
+                    props.path,
+                    resolveWorkspaceFilePath(props.path, props.cwd),
+                  ),
+                ),
             },
             ...urlMenuItems(
               url,
@@ -531,7 +538,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       id: "copy-path",
       title: m(msg("Copy path")),
       icon: "doc.on.doc",
-      onPress: () => copyText(path),
+      onPress: () => copyText(formatFilePathForClipboard(path, absolutePath)),
     },
     ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
     ...(file === null
