@@ -3475,6 +3475,36 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           if (parentEnabled) {
+            const batch = { ...withPrompt, clientRequestId: "queued-follow-up" };
+            const created = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.isNotNull(created.runId);
+            const queued = yield* service.sendToThread(scope, {
+              threadId: created.threadId,
+              message: "Review the result next.",
+              mode: "queue",
+            });
+            assert.notEqual(queued.runId, created.runId);
+            const retry = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(retry.runId, created.runId);
+
+            // A steering restart keeps the run and puts the steering message in its place.
+            const { runs } = yield* orchestrator.getThreadProjection(created.threadId);
+            const firstRun = runs.find((run) => run.id === created.runId)!;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("event:steering-restart"),
+                  type: "run.updated",
+                  threadId: created.threadId,
+                  runId: firstRun.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...firstRun, userMessageId: MessageId.make("message:steering") },
+                },
+              ],
+            });
+            const restarted = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(restarted.runId, created.runId);
+
             const emojiAtLimit = yield* service.createThreads(scope, {
               threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",

@@ -48,7 +48,11 @@ import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegis
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import {
+  idleThreadProjection,
+  launchedMessage,
+  liveThreadShell,
+} from "../../McpToolAccess.testkit.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -236,6 +240,16 @@ const clientLaunchHarness = (input: {
                 title: launch.title,
                 modelSelection: launch.modelSelection ?? modelSelection,
               }),
+              messages:
+                launch.initialMessage === undefined
+                  ? []
+                  : [
+                      launchedMessage(
+                        launchedThreadId,
+                        RunId.make(`run:${launchedThreadId}`),
+                        launch.initialMessage,
+                      ),
+                    ],
               runs:
                 launch.initialMessage === undefined
                   ? []
