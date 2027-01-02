@@ -527,6 +527,9 @@ const make = Effect.gen(function* () {
       }).catch(() => undefined);
     };
     const remount = () => {
+      // As apps/web: removing the focused page leaves Chromium without a focused frame, and a
+      // click in the next page does not set one, so its keys would go to the app.
+      webview.blur();
       webview.remove();
       attachWebview(tab, tab.url, config);
     };
@@ -839,6 +842,7 @@ const make = Effect.gen(function* () {
     forgetDevTools(key);
     publishPictureInPicture();
     for (const dispose of tab.dispose) dispose();
+    tab.webview.blur();
     tab.wrapper.remove();
     const recorded = endRecording(key).catch(() => null);
     void enqueue(tab, () => recorded.then(() => bridge.closeTab(tab.runtimeTabId))).catch(
