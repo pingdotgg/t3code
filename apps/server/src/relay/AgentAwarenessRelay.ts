@@ -732,6 +732,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
     ) {
       yield* resetPublishedConnection;
+      yield* loadSubagentRequests;
       publishedRelayConfig = relayConfig;
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
@@ -1137,6 +1138,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     return "alert";
   });
 
+  const readLiveThreads = threads
+    .getAgentAwarenessSnapshot(undefined, {
+      completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+    })
+    .pipe(Effect.map((snapshot) => snapshot.threads));
+
   const readAwarenessThread = (threadId: ThreadId) =>
     threads
       .getAgentAwarenessSnapshot(threadId)
@@ -1194,6 +1201,16 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (topLevelThreadId === null) return;
     if (!subagentRequests.has(threadId)) subagentRequests.set(threadId, { topLevelThreadId });
     yield* enqueueTopLevelPublish(topLevelThreadId);
+  });
+
+  // These waits live in memory only. After a restart, a parent published without them goes out as
+  // running and then as waiting, which alerts the phone again.
+  const loadSubagentRequests = Effect.gen(function* () {
+    for (const thread of yield* readLiveThreads) {
+      if (waitingUser(thread) === null || subagentRequests.has(thread.id)) continue;
+      const topLevelThreadId = yield* findTopLevelThreadId(thread);
+      if (topLevelThreadId !== null) subagentRequests.set(thread.id, { topLevelThreadId });
+    }
   });
 
   // The map can miss a child's update while publishing is off or the relay is
@@ -1330,15 +1347,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
     const projectSnapshot = yield* projects.snapshot;
-    const activitySnapshot = yield* threads.getAgentAwarenessSnapshot(undefined, {
-      completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
-    });
     const activeThreadIds = new Set([
       ...resolveAgentAwarenessRelayActiveThreadIds({
         environmentId,
         startedAt,
         projects: projectSnapshot.projects,
-        threads: activitySnapshot.threads,
+        threads: yield* readLiveThreads,
       }),
       ...pendingRemovals,
     ]);

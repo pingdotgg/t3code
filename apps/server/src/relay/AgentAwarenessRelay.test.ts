@@ -1810,7 +1810,8 @@ it.effect("catches up after startup without polling after success", () =>
     yield* relay.start();
     yield* TestClock.adjust("1 second");
     yield* relay.drain;
-    assert.equal(catchUp.activitySnapshotReads, 1);
+    // A new connection also reads what subagents wait on.
+    assert.equal(catchUp.activitySnapshotReads, 2);
     assert.equal(publications.length, 1);
     assert.include(publications[0]?.state, {
       threadId: THREAD_ID,
@@ -1823,18 +1824,18 @@ it.effect("catches up after startup without polling after success", () =>
     yield* relay.requestCatchUp();
     yield* TestClock.adjust("1 second");
     yield* relay.drain;
-    assert.equal(catchUp.activitySnapshotReads, 1);
+    assert.equal(catchUp.activitySnapshotReads, 2);
 
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
     yield* relay.requestCatchUp();
     yield* TestClock.adjust("1 second");
     yield* relay.drain;
-    assert.equal(catchUp.activitySnapshotReads, 2);
+    assert.equal(catchUp.activitySnapshotReads, 3);
 
     const readsBeforeIdle = secretReads.length;
     // Stay under the heartbeat interval: a running thread is re-published every few minutes.
     yield* TestClock.adjust("3 minutes");
-    assert.equal(catchUp.activitySnapshotReads, 2);
+    assert.equal(catchUp.activitySnapshotReads, 3);
     assert.equal(secretReads.length, readsBeforeIdle);
 
     yield* secrets.set(
@@ -1844,8 +1845,38 @@ it.effect("catches up after startup without polling after success", () =>
     yield* relay.requestCatchUp();
     yield* TestClock.adjust("1 second");
     yield* relay.drain;
-    assert.equal(catchUp.activitySnapshotReads, 3);
+    assert.equal(catchUp.activitySnapshotReads, 5);
     assert.equal(publications.length, 2);
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
+  }),
+);
+
+it.effect("does not announce a parent as running after a restart while its subagent waits", () =>
+  Effect.gen(function* () {
+    const parent = shell({ status: "running" });
+    // A link card is the wait that outlives both its run and the server.
+    const child = waitingChild({
+      activityRunStatus: null,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("child-link-card"),
+        kind: "user_input",
+        createdAt: DateTime.makeUnsafe(NOW),
+        blocking: true,
+        userOnly: true,
+      },
+    });
+    const { relay, publications } = yield* makeTestRelay({
+      catchUpThreads: [parent, child],
+      readShell: (threadId) => Effect.succeed(threadId === child.id ? child : parent),
+    });
+    // The parent's cut-off run continues before catch-up starts.
+    yield* relay.publishThread(THREAD_ID);
+    yield* relay.start();
+    yield* TestClock.adjust("1 second");
+    yield* relay.drain;
+    assert.deepEqual(
+      publications.map((entry) => entry.state?.phase),
+      ["waiting_for_input"],
+    );
   }),
 );
