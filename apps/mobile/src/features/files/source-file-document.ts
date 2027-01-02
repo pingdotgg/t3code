@@ -54,6 +54,12 @@ export function prepareSourceFileDocument(contents: string): SourceFileDocument 
   return document;
 }
 
+/** The text followed by the lines `previous` had past its end, so a list drawing it keeps its length. */
+export function withPreviousTail(contents: string, previous: string): string {
+  const tail = previous.split("\n").slice(contents.split("\n").length);
+  return tail.length === 0 ? contents : [contents, ...tail].join("\n");
+}
+
 // Virtualization prevents document-wide selection; cap spans and fall back to a fully selectable string.
 export function boundedSelectableSourceTokens(
   tokens: ReadonlyArray<ReadonlyArray<HighlightedToken>> | null,
