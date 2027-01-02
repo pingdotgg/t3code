@@ -33,14 +33,6 @@ describe("contextCompactionTokenCounts", () => {
 });
 
 describe("liveThoughtLine", () => {
-  it("keeps wildcard extensions in file patterns alongside emphasis", () => {
-    expect(liveThoughtLine("Compare `src/*.ts` and `test/*.js` before *editing*.")).toBe(
-      "Compare src/*.ts and test/*.js before editing.",
-    );
-    expect(liveThoughtLine("Compare `src/*.{ts,tsx}` and `test/*.*`, then check *src/*.")).toBe(
-      "Compare src/*.{ts,tsx} and test/*.*, then check src/.",
-    );
-  });
   it.each([
     [
       "Use **bold**, ***both***, 这是**重点**内容 and **Read**/**Write**.",
@@ -80,7 +72,12 @@ describe("liveThoughtLine", () => {
     ["Redacted ****1234 here.", "Redacted ****1234 here."],
     ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
-  ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
+    [
+      "Compare `src/*.ts` and `test/*.{js,jsx}`, then *edit* *src/*.",
+      "Compare src/*.ts and test/*.{js,jsx}, then edit src/.",
+    ],
+    ["Compare apps/*/src and packages/*/src now.", "Compare apps/*/src and packages/*/src now."],
+  ])("strips emphasis markers and keeps literal asterisks in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 

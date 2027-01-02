@@ -1319,8 +1319,9 @@ const unlinkedText = (markdown: string) =>
 const plainText = (unlinked: string) =>
   stripBoldMarkers(unlinked)
     .replace(/`+|~~/g, "")
+    // A star after a slash is a wildcard when a slash or an extension follows: `src/*/a`, `src/*.ts`.
     .replace(
-      /(^|[^\w*])(?!(?<=[/\\])\*\.[\w{*?[])\*(?!\s)([^*\n]+)(?<!\s)(?!(?<=[/\\])\*\.[\w{*?[])\*(?![\w*])/g,
+      /(^|[^\w*])\*(?!\s|(?<=[/\\]\*)(?:[/\\]|\.[\w{*?[]))([^*\n]+)(?<!\s)\*(?![\w*]|(?<=[/\\]\*)(?:[/\\]|\.[\w{*?[]))/g,
       "$1$2",
     )
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
