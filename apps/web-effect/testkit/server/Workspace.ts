@@ -1,5 +1,6 @@
 import { type ProjectContentMatch, ProjectWriteFileError } from "@t3tools/contracts/project";
 import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { type WorkspaceFolder } from "@t3tools/contracts/workspaceFolders";
 import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
@@ -22,6 +23,8 @@ export interface WorkspaceOptions {
   readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
   /** Folders on the server's machine, by absolute path; any other path is missing. */
   readonly folders?: ReadonlyArray<string>;
+  /** What every project lists as its folders: repositories found inside it, then added ones. */
+  readonly listedFolders?: ReadonlyArray<WorkspaceFolder>;
   /** The server's project clones; none unless set. */
   readonly clones?: ReadonlyArray<ProjectCloneSnapshot>;
 }
@@ -109,7 +112,9 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
       return Effect.succeed({ relativePath });
     },
   );
-  answer(ctx.host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
+  answer(ctx.host, WS_METHODS.workspaceListFolders, () => ({
+    folders: options.listedFolders ?? [],
+  }));
   answer(ctx.host, WS_METHODS.filesystemGetMetadata, ({ paths }) => ({
     entries: paths.map((path) =>
       options.folders?.includes(path) === true ? { kind: "directory" as const } : null,

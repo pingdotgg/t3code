@@ -9,6 +9,7 @@ import {
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
 import {
+  addedTrackedFolders,
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
@@ -403,7 +404,7 @@ function memberRows(
       control: Button(h, {
         variant: "outline",
         size: "xs",
-        disabled: disabled || folders.length >= PROJECT_TRACKED_FOLDERS_MAX,
+        disabled: disabled || addedTrackedFolders(folders).length >= PROJECT_TRACKED_FOLDERS_MAX,
         onPress: DataProjectRepositoriesMessage.PressedAddFolder({ memberId: member.id }),
       }).children(
         LucideIcon(h, Plus, { size: 14 }).attr("class", "size-3.5"),

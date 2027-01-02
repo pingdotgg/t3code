@@ -1729,7 +1729,8 @@ export const ThreadDetailsCard = Html.component({
         machineLoad: [
           visible.machineLoad &&
             MachineLoadSection(h, {
-              key: "machine-load",
+              // Keyed so one machine's last sample never shows for another.
+              key: `machine-load:${props.environmentId}`,
               props: { environmentId: props.environmentId },
               fallback: () => h.div.class("hidden"),
             }),
