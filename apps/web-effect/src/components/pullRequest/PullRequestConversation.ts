@@ -1352,7 +1352,9 @@ export function SummaryTab(
     ),
     section(
       "comments",
-      m(msg`Comments (${{ count: activityPending ? "…" : (activity?.commentCount ?? 0) }})`),
+      m(
+        msg`Comments (${{ count: activityPending ? "…" : (activity?.commentCount ?? 0).toLocaleString(localeOf(m)) }})`,
+      ),
       [
         h.div.class("flex shrink-0 items-center gap-1").children(
           Menu.Root(h, {
