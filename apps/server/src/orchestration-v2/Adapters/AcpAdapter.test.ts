@@ -337,6 +337,7 @@ interface OpenAcpOptions {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
+  readonly resumeFromSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["resumeFromSession"];
   readonly initialNativeThreadId?: string;
   readonly requireExistingSession?: boolean;
   readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
@@ -416,6 +417,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
+    ...(options.resumeFromSession ? { resumeFromSession: options.resumeFromSession } : {}),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -3841,6 +3843,81 @@ describe("AcpAdapter", () => {
       );
       assert.deepEqual(withheld, [!answered, !answered]);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["before-prompt", "after-prompt", "child-session"] as const)(
+    "[#71139] an approval left open at quit is asked again in full access (%s)",
+    (timing) =>
+      Effect.gen(function* () {
+        const runtime = { onPrompt: () => Effect.never };
+        const askingSession = timing === "child-session" ? "child-session" : SESSION_ID;
+        const ask = (agent: FakeAcpRuntimeController, toolCallId: string, sessionId = SESSION_ID) =>
+          agent.requestPermission({
+            sessionId,
+            toolCall: { toolCallId, title: "build", kind: "execute" },
+            options: [
+              { optionId: "yes", name: "Allow", kind: "allow_once" },
+              { optionId: "no", name: "Reject", kind: "reject_once" },
+            ],
+          });
+        const scope = yield* Scope.make();
+        const original = yield* openAcpHarness({ runtimeMode: "approval-required", runtime }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        const first = yield* original.thread.startTurn("build");
+        yield* ask(original.controller(), "reissued", askingSession).pipe(Effect.forkScoped);
+        yield* first.awaitRequest();
+        yield* original.harness.session.leaveRequestsOpen!;
+        yield* Scope.close(scope, Exit.void);
+        const saved = original.harness.session.providerSession;
+        assert.deepEqual(saved.unansweredApprovals, {
+          nativeSessionId: SESSION_ID,
+          keys: [JSON.stringify([askingSession, "reissued"])],
+        });
+
+        const acp = yield* openAcpHarness({
+          initialNativeThreadId: SESSION_ID,
+          requireExistingSession: true,
+          runtimeMode: "full-access",
+          resumeFromSession: saved,
+          runtime,
+        });
+        // The same tool call id from another session is another approval.
+        if (timing === "before-prompt") {
+          assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "reissued", "other")));
+        }
+        const repeat = () =>
+          ask(acp.controller(), "reissued", askingSession).pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        const early = timing === "before-prompt" ? yield* repeat() : undefined;
+        const turn = yield* acp.thread.startTurn("continue");
+        const reply = early ?? (yield* repeat());
+        // A reply before the card means the repeat was judged as a new request.
+        const request = yield* turn
+          .awaitRequest((candidate) => candidate.status === "pending")
+          .pipe(
+            Effect.raceFirst(
+              Fiber.join(reply).pipe(
+                Effect.exit,
+                Effect.flatMap((exit) =>
+                  Effect.die(new Error(`Answered before the user chose: ${String(exit)}`)),
+                ),
+              ),
+            ),
+          );
+        assert.isUndefined(acp.harness.session.providerSession.unansweredApprovals);
+        yield* turn.respond({ requestId: request.id, decision: "decline" });
+        assert.deepEqual((yield* Fiber.join(reply)).outcome, {
+          outcome: "selected",
+          optionId: "no",
+        });
+        // Decided once: the same call asked again is judged by the current mode.
+        assert.deepEqual((yield* ask(acp.controller(), "reissued", askingSession)).outcome, {
+          outcome: "selected",
+          optionId: "yes",
+        });
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>

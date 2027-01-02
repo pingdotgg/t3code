@@ -173,15 +173,13 @@ export function withRosterTask(
 
 /** A subagent of a provider that can keep it running without T3 may have outlived the restart. */
 export function withSurvival(
-  work: ReadonlyArray<Work>,
+  work: Work,
   providerThread:
     | Pick<OrchestrationV2ProviderThread, "providerSubagentsMaySurviveRestart">
     | undefined,
-): ReadonlyArray<Work> {
-  return providerThread?.providerSubagentsMaySurviveRestart === true
-    ? work.map((entry) =>
-        entry.kind === "subagent" ? { ...entry, mayStillRun: true as const } : entry,
-      )
+): Work {
+  return work.kind === "subagent" && providerThread?.providerSubagentsMaySurviveRestart === true
+    ? { ...work, mayStillRun: true }
     : work;
 }
 
@@ -420,9 +418,14 @@ function isNoteSource(
 /**
  * Matches the Working-section hold: a shell or monitor wakes it only when the agent said it
  * waits on it. Most are dev servers and their watchdogs, so their note waits for the next
- * user message.
+ * user message. So does work that may still run: waking the agent for it would repeat it.
  */
-export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
+export function isAwaitedWork(work: Pick<Work, "kind" | "awaited" | "mayStillRun">): boolean {
+  return work.mayStillRun !== true && leavesRunUnfinished(work);
+}
+
+/** The run was waiting on this work, whether or not the restart ended it. */
+function leavesRunUnfinished(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 
@@ -470,7 +473,7 @@ export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
   return (run.status === "completed" || run.status === "cancelled") &&
-    (run.restartCancelledBackgroundWork ?? []).some(isAwaitedWork)
+    (run.restartCancelledBackgroundWork ?? []).some(leavesRunUnfinished)
     ? "interrupted"
     : run.status;
 }

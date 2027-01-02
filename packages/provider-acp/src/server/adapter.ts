@@ -1450,6 +1450,10 @@ function nativeThreadId(
   return Effect.succeed(id);
 }
 
+/** Tool call ids are unique only within the session that asks. */
+const approvalKey = (request: EffectAcpSchema.RequestPermissionRequest) =>
+  JSON.stringify([request.sessionId, request.toolCall.toolCallId]);
+
 function makeProviderThread(input: {
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId: ProviderInstanceId;
@@ -2745,6 +2749,8 @@ type PendingRuntimeRequest = {
   | {
       readonly type: "approval";
       readonly decision: Deferred.Deferred<ProviderApprovalDecision>;
+      /** Names this approval across a restart: transport request ids change on reconnect. */
+      readonly approvalKey: string;
       /** The tool asking, when it belongs to the root session, whose tools the turn tracks. */
       readonly toolCallId: string | undefined;
     }
@@ -3600,6 +3606,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // approvals and questions open at quit get no reply at all, by transport request id.
         let serverShuttingDown = false;
         const unansweredAtQuit = new Set<string>();
+        // Approvals an earlier quit left open in this native session. An agent that kept waiting
+        // repeats them under new request ids, and each still needs the user's own decision.
+        const carriedApprovals = input.resumeFromSession?.unansweredApprovals;
+        const unansweredApprovals = new Set(
+          carriedApprovals !== undefined &&
+            input.resumeFromSession?.driver === driver &&
+            input.resumeFromSession.providerInstanceId === options.instanceId &&
+            carriedApprovals.nativeSessionId === input.initialNativeThreadId
+            ? carriedApprovals.keys
+            : [],
+        );
         const nextElicitationOrdinal = yield* Ref.make(0);
         const snapshot = yield* Ref.make(emptySnapshotState());
 
@@ -4186,6 +4203,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let reportStartupPhase: (phase: string | undefined) => Effect.Effect<void> = () =>
           Effect.void;
         let reportRuntimeGone: Effect.Effect<void> = Effect.void;
+        let reportUnansweredApprovals: Effect.Effect<void> = Effect.void;
         const requireRuntimeRestart = Effect.gen(function* () {
           yield* Ref.set(runtimeRestartRequired, true);
           yield* reportRuntimeGone;
@@ -8368,12 +8386,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
-        const awaitRequestTurn = Effect.fnUntraced(function* (generation: number) {
-          if (
-            !followsAgentWorkState &&
-            !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
-          )
-            return true;
+        const awaitRequestTurn = Effect.fnUntraced(function* (
+          generation: number,
+          reissued = false,
+        ) {
+          const startsOwnTurn =
+            followsAgentWorkState ||
+            (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest === true);
+          if (!reissued && !startsOwnTurn) return true;
           while (true) {
             const waiting = yield* runRuntimeCallbackAtGeneration(
               generation,
@@ -8381,7 +8401,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                if (startsOwnTurn && sessionId !== null) yield* offerContinuationRun(sessionId);
                 return turnAttached;
               }),
             );
@@ -9088,6 +9108,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               requestId,
               transportRequestId,
               decision,
+              approvalKey: approvalKey(params),
               toolCallId: rootToolCallId,
               runtimeRequest,
               node,
@@ -10027,10 +10048,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
+              // The user was asked before the quit, so a mode that allows it now does not answer it.
+              const reissued = unansweredApprovals.has(approvalKey(nativeParams));
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                const disposition = (flavor.permissionDisposition ?? acpPermissionDisposition)(
+                  policy,
+                  request,
+                );
+                return reissued && disposition === "allow" ? "ask" : disposition;
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so
@@ -10051,11 +10080,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
               if (
+                // The agent can repeat it while the session loads, before a turn can show it.
+                reissued ||
                 (followsAgentWorkState &&
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
-                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                if (!(yield* awaitRequestTurn(handlerGeneration, reissued)))
                   return { outcome: { outcome: "cancelled" } } as const;
               }
               const admitted = yield* runRuntimeCallbackAtGeneration(
@@ -10081,15 +10112,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   const approvalContext = yield* activeContext;
                   yield* applySteerBoundaryPermissionRequest(approvalContext, params);
-                  return {
-                    _tag: "Pending" as const,
-                    pending: yield* beginApprovalRequest(
-                      approvalContext,
-                      params,
-                      handlerGeneration,
-                      transportRequestId,
-                    ),
-                  };
+                  const pending = yield* beginApprovalRequest(
+                    approvalContext,
+                    params,
+                    handlerGeneration,
+                    transportRequestId,
+                  );
+                  // Its card is open again, so a later repeat is a new request.
+                  if (reissued && unansweredApprovals.delete(approvalKey(nativeParams))) {
+                    yield* reportUnansweredApprovals;
+                  }
+                  return { _tag: "Pending" as const, pending };
                 }),
               );
               if (Option.isNone(admitted)) {
@@ -11188,6 +11221,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           updatedAt: createdAt,
           lastError: null,
         };
+        if (started.sessionId !== input.initialNativeThreadId) unansweredApprovals.clear();
+        if (carriedApprovals !== undefined && unansweredApprovals.size > 0) {
+          providerSession = { ...providerSession, unansweredApprovals: carriedApprovals };
+        }
+        reportUnansweredApprovals = Effect.gen(function* () {
+          const { unansweredApprovals: carried, ...session } = providerSession;
+          if (carried === undefined) return;
+          providerSession =
+            unansweredApprovals.size === 0
+              ? session
+              : { ...session, unansweredApprovals: { ...carried, keys: [...unansweredApprovals] } };
+          yield* emitProviderEvent({ type: "provider_session.updated", driver, providerSession });
+        });
         // Config options can first offer a model after setup, in a later
         // `config_option_update`. Upgrade-only: a partial update after that
         // must not revoke the switch mid-session.
@@ -14066,7 +14112,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const requests = [...(yield* Ref.get(pendingRuntimeRequests)).values()];
             if (serverShuttingDown) {
-              for (const request of requests) unansweredAtQuit.add(request.transportRequestId);
+              for (const request of requests) {
+                unansweredAtQuit.add(request.transportRequestId);
+                if (request.type === "approval") unansweredApprovals.add(request.approvalKey);
+              }
+              const nativeSessionId =
+                (yield* Ref.get(activeSessionId)) ?? input.initialNativeThreadId;
+              const { unansweredApprovals: _carried, ...session } = providerSession;
+              providerSession =
+                nativeSessionId == null || unansweredApprovals.size === 0
+                  ? session
+                  : {
+                      ...session,
+                      unansweredApprovals: { nativeSessionId, keys: [...unansweredApprovals] },
+                    };
             } else {
               yield* Effect.forEach(
                 requests,

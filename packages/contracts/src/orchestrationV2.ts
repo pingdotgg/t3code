@@ -1399,6 +1399,15 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 
 export const OrchestrationV2ProviderSession = Schema.Struct({
+  /** Approvals a server quit left unanswered. The agent's repeat of one is shown again, not judged as new. */
+  unansweredApprovals: Schema.optionalKey(
+    Schema.Struct({
+      /** The root native session they were asked in. */
+      nativeSessionId: Schema.String,
+      /** One key per approval: the asking native session and its tool call. */
+      keys: Schema.Array(Schema.String),
+    }),
+  ),
   id: ProviderSessionId,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
