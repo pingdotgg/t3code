@@ -108,7 +108,7 @@ function isCurrencyAmountQuery(query: string): boolean {
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
 export function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
+  return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
@@ -253,6 +253,15 @@ export function isSlashCommand(message: {
 /** `/clear` as the whole message arms a fresh session instead of sending. */
 export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
+}
+
+/**
+ * `/captain [prompt]` as the whole message: the thread becomes a captain, or starts as one, and
+ * the prompt is sent to it.
+ */
+export function parseCaptainCommand(text: string): { prompt: string } | null {
+  const match = /^\/captain(?=\s|$)([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
 
 export function isForkComposerCommand(text: string): boolean {

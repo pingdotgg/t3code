@@ -697,6 +697,37 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   return { rank: 2, key };
 }
 
+/** `agy` reports dust such as 0.0003% without a reset time on windows that have not started. */
+function hasStarted(window: ServerProviderUsageWindow): boolean {
+  return remainingPercent(window) < 100 || (window.usedPercent > 0 && resetMillis(window) !== null);
+}
+
+/**
+ * The windows a Limits page lists. Antigravity's Claude and GPT quotas wait behind "Other models"
+ * while none of them has started and the account pool has Gemini quotas to show instead.
+ */
+export function limitPageWindows(pool: LimitPool, showOtherModels: boolean) {
+  const windows = displayLimitWindows(pool);
+  const groups = new Map(windows.map((window) => [window, antigravityWindowGroup(window)]));
+  if (pool.driver !== "antigravity" || ![...groups.values()].some(({ rank }) => rank === 0)) {
+    return { windows, hasOtherModels: false };
+  }
+  // One used window keeps its whole family: a fresh 5-hour quota still depends on the weekly one.
+  const usedKeys = new Set(
+    windows
+      .filter(({ members }) => members.some(({ window }) => hasStarted(window)))
+      .map((window) => groups.get(window)?.key),
+  );
+  const visible = windows.filter((window) => {
+    const group = groups.get(window);
+    return group?.rank !== 1 || usedKeys.has(group.key);
+  });
+  return {
+    windows: showOtherModels ? windows : visible,
+    hasOtherModels: visible.length < windows.length,
+  };
+}
+
 function compareUsageWindows(
   driver: ServerProvider["driver"] | undefined,
   left: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
@@ -970,6 +1001,7 @@ export function collectLimitNotices(
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
+      if (limits?.usageAccessDenied) continue;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
@@ -1168,6 +1200,7 @@ export function hubRoutes(
   sources: UsageLimitSourceSnapshots,
   driver: ServerProvider["driver"],
   model: string | null,
+  options?: { readonly requireListedModel?: boolean },
 ): (account: UsageLimitSourceAccount) => boolean {
   // Claude Code's 1M-context suffix is not part of the model id a hub routes.
   const full = model?.replace(/\[1m\]$/i, "");
@@ -1178,6 +1211,7 @@ export function hubRoutes(
   const slug = lists(base) ? base : full;
   const listed = (account: UsageLimitSourceAccount) =>
     slug !== undefined && account.models?.includes(slug) === true;
+  if (options?.requireListedModel) return listed;
   const serving = new Set(
     sources.flatMap((source) => source.accounts.filter(listed).map((account) => account.driver)),
   );

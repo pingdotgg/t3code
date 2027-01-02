@@ -55,7 +55,17 @@ const KeybindingsInvalidEntryIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.invalid-entry"),
   message: TrimmedNonEmptyString,
   index: Schema.Number,
+  /** The fields as written in the file. One that is missing or not a string is left out. */
+  entry: Schema.optionalKey(
+    Schema.Struct({
+      key: Schema.optionalKey(Schema.String),
+      command: Schema.optionalKey(Schema.String),
+      when: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  invalidField: Schema.optionalKey(Schema.Literals(["key", "command", "when"])),
 });
+export type KeybindingsInvalidEntryIssue = typeof KeybindingsInvalidEntryIssue.Type;
 
 export const ServerConfigIssue = Schema.Union([
   KeybindingsMalformedConfigIssue,
@@ -1268,7 +1278,10 @@ export const ServerConfig = Schema.Struct({
   /** `secrets.storePasted` may read the key through a secret provider reference. */
   pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** T3's own projects folder. Older clients take any project directly inside it as a new one. */
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Where New project creates folders. Older servers omit it and use `newProjectsRoot`. */
+  newProjectDestination: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
    * it. A client that reconnects reads it to say why the host stopped
@@ -1356,8 +1369,11 @@ export const ServerUpsertKeybindingInput = Schema.Struct({
 });
 export type ServerUpsertKeybindingInput = typeof ServerUpsertKeybindingInput.Type;
 
+/** Unvalidated, so a rule the server reported as invalid can be removed too. */
 export const ServerRemoveKeybindingInput = Schema.Struct({
-  ...ServerUpsertKeybindingReplaceTarget.fields,
+  key: Schema.String,
+  command: Schema.String,
+  when: Schema.optional(Schema.String),
   overridesOnly: Schema.optionalKey(Schema.Boolean),
   keybindingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
 });
