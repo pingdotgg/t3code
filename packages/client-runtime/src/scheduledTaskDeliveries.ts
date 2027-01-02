@@ -69,12 +69,14 @@ export interface WebhookDeliveryBlock {
   readonly text: string;
 }
 
-/** What the prompt's block is called. A run that failed to start never sent it. */
+/** What the prompt's block is called. Without a run, or when it failed to start, none was sent. */
 export function webhookPromptTitle(
-  delivery: Pick<ScheduledTaskWebhookDelivery, "outcome" | "pendingWindow">,
+  delivery: Pick<ScheduledTaskWebhookDelivery, "outcome" | "pendingWindow" | "renderedPrompt">,
 ): string {
   if (delivery.pendingWindow) return msg("Scheduled run");
-  return delivery.outcome === "dispatch_failed" ? msg("Prompt") : msg("Prompt sent to the agent");
+  return delivery.outcome === "dispatch_failed" || delivery.renderedPrompt === null
+    ? msg("Prompt")
+    : msg("Prompt sent to the agent");
 }
 
 /** Everything the server kept about one request, in reading order. */
