@@ -51,6 +51,8 @@ const oauthServer = (
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
           held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;
+          /** The metadata that answers 503. */
+          outage: "resource" | "authorization server" | undefined;
           readonly close: () => void;
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
@@ -74,6 +76,10 @@ const oauthServer = (
                 scopes_supported: ["mcp"],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
+                // The document left at the root describes the whole host, not this server.
+                if (mock.outage === "resource") {
+                  return path.endsWith("/mcp") ? json(503, {}) : json(200, { resource: base });
+                }
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
               }
               if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
@@ -88,6 +94,7 @@ const oauthServer = (
                   ? "/tenant/.well-known/openid-configuration"
                   : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
+                if (mock.outage === "authorization server") return json(503, {});
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
@@ -138,6 +145,7 @@ const oauthServer = (
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
               | undefined,
+            outage: undefined as "resource" | "authorization server" | undefined,
             close: () => server.close(),
           };
           server.listen(0, "127.0.0.1", () => {
@@ -542,6 +550,24 @@ it.effect("reads no metadata past its size limit", () =>
     mock.close();
     assert.strictEqual(yield* oauth.status(server), "unreachable");
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect.each(["resource", "authorization server"] as const)(
+  "offers the sign-in again as soon as an outage of the %s metadata ends",
+  (outage) =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "recovering",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      mock.outage = outage;
+      assert.strictEqual(yield* oauth.status(server), "noSignIn");
+      mock.outage = undefined;
+      assert.strictEqual(yield* oauth.status(server), "signedOut");
+      assert.include((yield* oauth.start(server)).authorizationUrl, `${mock.base}/authorize`);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("authenticates a confidential client with Basic when the server lists no method", () =>

@@ -114,6 +114,13 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
 
+/** Whether any request of one discovery went unanswered, so its result can't be trusted to last. */
+interface DiscoveryLookup {
+  outage: boolean;
+}
+/** Statuses that say "not now"; any other, such as a 404, is the server's answer. */
+const isOutage = (status: number) => status >= 500 || status === 408 || status === 429;
+
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 const strings = (value: unknown): ReadonlyArray<string> =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -347,26 +354,38 @@ const make = Effect.gen(function* () {
    * A server may name its resource metadata only in the challenge to an unauthenticated request
    * (MCP authorization, RFC 9728 §5.1). Only an address on the server's own origin is followed.
    */
-  const challengedMetadata = (resource: URL) =>
+  const challengedMetadata = (resource: URL, lookup: DiscoveryLookup) =>
     http.execute(HttpClientRequest.get(resource.toString())).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.map((response) => {
+        if (isOutage(response.status)) lookup.outage = true;
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
         const url = named === undefined ? undefined : parseCredentialDestination(named);
         return response.status === 401 && url?.origin === resource.origin ? url : undefined;
       }),
-      Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
+      Effect.orElseSucceed(() => {
+        lookup.outage = true;
+        return undefined;
+      }),
+      Effect.flatMap((url) =>
+        url === undefined ? Effect.undefined : metadata(url.toString(), lookup),
+      ),
     );
 
-  const metadata = (url: string) =>
+  const metadata = (url: string, lookup: DiscoveryLookup) =>
     send(HttpClientRequest.get(url)).pipe(
-      Effect.map((response) => (response.status === 200 ? response.body : undefined)),
-      Effect.orElseSucceed(() => undefined),
+      Effect.map((response) => {
+        if (isOutage(response.status)) lookup.outage = true;
+        return response.status === 200 ? response.body : undefined;
+      }),
+      Effect.orElseSucceed(() => {
+        lookup.outage = true;
+        return undefined;
+      }),
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
@@ -376,16 +395,24 @@ const make = Effect.gen(function* () {
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
+    const lookup: DiscoveryLookup = { outage: false };
+    const keep = (value: Discovery | null) => {
+      // After an outage the result may be wrong or missing, so the next check asks again.
+      if (!lookup.outage) discovered.set(url, { at: now, value });
+      return value;
+    };
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
     const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+      (yield* metadata(
+        `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`,
+        lookup,
+      )) ??
+      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`, lookup)) ??
+      (yield* challengedMetadata(resource, lookup));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
-      discovered.set(url, { at: now, value: null });
-      return null;
+      return keep(null);
     }
     const servers = protectedResource?.authorization_servers;
     const issuerText =
@@ -394,15 +421,19 @@ const make = Effect.gen(function* () {
     if (issuer === undefined) return null;
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
-      (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
-      (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
+      (yield* metadata(
+        `${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`,
+        lookup,
+      )) ??
+      (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`, lookup)) ??
       // OpenID Connect Discovery appends to an issuer's path instead.
       (issuerPath === ""
         ? undefined
-        : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    discovered.set(url, { at: now, value });
-    return value;
+        : yield* metadata(
+            `${issuer.origin}${issuerPath}/.well-known/openid-configuration`,
+            lookup,
+          ));
+    return keep(discoveryFrom(issuer.toString(), protectedResource, authServer));
   });
 
   const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
