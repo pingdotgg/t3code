@@ -26,6 +26,7 @@ const EXTRA_OWNERS = [
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
+  [/^native\/mac-modifier-pair\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
@@ -40,6 +41,10 @@ const EXTRA_OWNERS = [
   [/^apps\/mobile\/modules\/(t3-highlights|t3-terminal)\//, ["@t3tools/mobile-nitro"]],
   [
     /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
+    ["@t3tools/mobile-nitro"],
+  ],
+  [
+    /^apps\/mobile\/modules\/t3-native-controls\/android\/src\/main\/java\/com\/t3tools\/media\//,
     ["@t3tools/mobile-nitro"],
   ],
 ];
