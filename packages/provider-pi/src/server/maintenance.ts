@@ -52,10 +52,31 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
 );
 
 /**
+ * Whether a wrapper script does nothing but `exec` a Pi in a project's node_modules, which
+ * `pi update --self` refuses. Any other command could configure Pi's updater or pick another Pi.
+ * Pi does update global installs behind a wrapper: npm keeps them in `lib/node_modules`, and pnpm,
+ * bun and Yarn under a `global` folder. A folder the script computes could be either.
+ */
+const launchesProjectInstall = (script: string) => {
+  const launch =
+    /^#!.*\n(?:[ \t]*(?:#.*)?\n)*[ \t]*exec[ \t]+(?:(?:\/\S*\/)?(?:node|bun)[ \t]+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))/.exec(
+      script,
+    );
+  const target = launch?.[1] ?? launch?.[2] ?? launch?.[3] ?? "";
+  const [, root = "", folder = ""] =
+    /^(.*\/([^/$`]+))\/node_modules\/(?:@earendil-works\/pi-coding-agent\/|\.bin\/pi$)/.exec(
+      target,
+    ) ?? [];
+  return (
+    folder !== "" && !/^(?:lib|\.{1,2})$/.test(folder) && !/\/(?:global|pnpm)(?:\/|$)/i.test(root)
+  );
+};
+
+/**
  * Pi's standalone bun-binary release ships export-html/ beside the executable (npm installs keep it
  * under dist/). Distro packages launch it from a wrapper script that `exec`s the release binary.
  */
-const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(function* (
+const inspectNativeInstall = Effect.fn("PiMaintenance.inspectNativeInstall")(function* (
   commandPath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -71,12 +92,14 @@ const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(funct
       Effect.orElseSucceed(() => null),
     );
   const direct = yield* releaseDir(commandPath);
-  if (direct !== null) return direct;
+  if (direct !== null) return { releaseDir: direct };
   const script = yield* readWrapperScript(commandPath);
   if (!script.startsWith("#!")) return null;
   const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
   const target = match?.[1] ?? match?.[2] ?? match?.[3];
-  return target === undefined ? null : yield* releaseDir(target);
+  const dir = target === undefined ? null : yield* releaseDir(target);
+  if (dir !== null) return { releaseDir: dir };
+  return launchesProjectInstall(script) ? { releaseDir: null } : null;
 });
 
 const decodeReleaseManifest = Schema.decodeUnknownOption(
@@ -105,11 +128,14 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   const update = capabilities.update;
   if (!context || update?.lockKey !== `${DRIVER_KIND}-native`) return capabilities;
   // The package-managed resolver may follow a shim, so check the executable it will run.
-  const releaseDir = yield* bunBinaryReleaseDir(update.executable);
-  if (releaseDir === null) return capabilities;
-  const packageName = (yield* isRebrandedRelease(releaseDir)) ? null : NPM_PACKAGE_NAME;
+  const install = yield* inspectNativeInstall(update.executable);
+  if (!install) return capabilities;
+  const packageName =
+    install.releaseDir !== null && (yield* isRebrandedRelease(install.releaseDir))
+      ? null
+      : NPM_PACKAGE_NAME;
   if (yield* hasConfiguredSelfUpdateCommand(context)) return { ...capabilities, packageName };
-  // `pi update --self` always refuses the bun-binary release.
+  // `pi update --self` always refuses the bun-binary release and project installs.
   return makeManualOnlyProviderMaintenanceCapabilities({
     provider: DRIVER_KIND,
     packageName,

@@ -44,6 +44,46 @@ const resolveStandalone = Effect.fn(function* (
 
 it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "offers a wrapper's self-update unless it only launches a project's Pi",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-maintenance-" });
+        const binaryPath = path.join(root, "pi-wrapper");
+        const resolve = Effect.fn(function* (command: string, env?: NodeJS.ProcessEnv) {
+          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\n${command} "$@"\n`);
+          yield* fileSystem.chmod(binaryPath, 0o755);
+          return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
+            binaryPath,
+            env: { PATH: "", PI_CODING_AGENT_DIR: root, ...env },
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        });
+        const cli = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
+
+        const project = yield* resolve(`exec node "/work/my app/${cli}"`);
+        assert.isNull(project.update);
+        assert.equal(project.packageName, "@earendil-works/pi-coding-agent");
+        assert.equal(project.installPath, yield* fileSystem.realPath(binaryPath));
+        assert.isNull((yield* resolve("exec $HOME/app/node_modules/.bin/pi")).update);
+
+        const selfUpdate = ["update", "--self"];
+        const configured = yield* resolve(`exec node "/work/my app/${cli}"`, {
+          PI_SELF_UPDATE_COMMAND: "my-updater",
+        });
+        assert.deepEqual(configured.update?.args, selfUpdate);
+        for (const command of [
+          `echo "Ignoring /work/app/${cli}" >&2\nexec node /opt/node/lib/${cli}`,
+          `export PI_SELF_UPDATE_COMMAND=my-updater\nexec node "/work/my app/${cli}"`,
+          `exec bun "$HOME/.bun/install/global/${cli}"`,
+          `exec node "$PI_ROOT/${cli}"`,
+        ]) {
+          assert.deepEqual((yield* resolve(command)).update?.args, selfUpdate, command);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "keeps the standalone release manual-only unless Pi has a self-update command",
     () =>
       Effect.gen(function* () {
