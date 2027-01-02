@@ -1,3 +1,4 @@
+import * as ProgressBuffer from "../orchestration-v2/ProgressBuffer.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -4699,7 +4700,7 @@ const make = Effect.gen(function* () {
       // the filter or the total. `cursor` counts `counted`, which includes threads with no shell.
       const { total, counted, decided, decodeShells } = yield* sql
         .withTransaction(readPage)
-        .pipe(NodeSqliteClient.readOnly, Effect.mapError(listFailure));
+        .pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(sql), Effect.mapError(listFailure));
       const shells = new Map(
         [...decided, ...(yield* decodeShells.pipe(Effect.mapError(listFailure)))].map((shell) => [
           shell.id,
