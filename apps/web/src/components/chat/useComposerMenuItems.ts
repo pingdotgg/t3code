@@ -68,6 +68,7 @@ const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
+const CAPTAIN_COMMAND_DESCRIPTION = msg("Make this thread a captain that runs other threads");
 const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const COMPOSER_APP_RESULT_LIMIT = 8;
 const COMPOSER_APP_BROWSE_LIMIT = 16;
@@ -91,6 +92,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  captainAvailable,
   forkAvailable,
   secretAvailable,
   compactSlashCommandAvailable,
@@ -114,6 +116,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly captainAvailable: boolean;
   readonly forkAvailable: boolean;
   readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
@@ -462,6 +465,17 @@ export function useComposerMenuItems({
                 command: "clear",
                 label: "/clear",
                 description: messages(CLEAR_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
+        ...(captainAvailable
+          ? ([
+              {
+                id: "slash:captain",
+                type: "slash-command",
+                command: "captain",
+                label: "/captain",
+                description: messages(CAPTAIN_COMMAND_DESCRIPTION),
               },
             ] as const)
           : []),

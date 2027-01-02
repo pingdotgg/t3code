@@ -1981,6 +1981,7 @@ describe("environment query lifecycle", () => {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       };
       const atoms = createTerminalEnvironmentAtoms(harness.runtime);
       const registry = AtomRegistry.make();

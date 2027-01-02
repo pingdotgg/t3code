@@ -316,6 +316,8 @@ export function trackSafePolygon(options: {
   readonly side: SafePolygonSide;
   readonly origin: SafePolygonPoint;
   readonly leaveEvent: SafePolygonLeaveEvent;
+  /** The popup lets pointer events through, so the pointer is on it by position, never by target. */
+  readonly clickThrough?: boolean | undefined;
   readonly hasOpenChild?: () => boolean;
   readonly onLand?: () => void;
   readonly onClose: () => void;
@@ -343,6 +345,7 @@ export function trackSafePolygon(options: {
     clearTimer();
     if (listenerAttached) {
       doc.removeEventListener(moveEventName, onMove);
+      doc.removeEventListener("pointerout", onPointerOut);
       listenerAttached = false;
     }
   };
@@ -402,6 +405,22 @@ export function trackSafePolygon(options: {
 
     const refRect = options.referenceRect ?? reference.getBoundingClientRect();
     const floatingRect = floating.getBoundingClientRect();
+    // Off the page no further move arrives to end the wait in the trough, so it gets the idle timer.
+    const leftPage = isLeave && event.relatedTarget === null;
+    if (
+      options.clickThrough &&
+      !leftPage &&
+      isInsideAxisAlignedRect(
+        event.clientX,
+        event.clientY,
+        floatingRect.left,
+        floatingRect.top,
+        floatingRect.right,
+        floatingRect.bottom,
+      )
+    ) {
+      return;
+    }
     const region = isPointInSafePolygon({
       point: { x: event.clientX, y: event.clientY },
       origin,
@@ -409,7 +428,7 @@ export function trackSafePolygon(options: {
       floatingRect,
       side,
     });
-    if (region === "trough") return;
+    if (region === "trough" && !leftPage) return;
     if (!isLeave && isCursorMovingSlowly(event.clientX, event.clientY)) {
       closeIfNoOpenChild();
       return;
@@ -431,9 +450,15 @@ export function trackSafePolygon(options: {
     });
   };
 
+  // Resting on a click-through popup has no idle timer, and leaving the page from there sends no move.
+  const onPointerOut = (event: PointerEvent) => {
+    if (event.relatedTarget === null) closeIfNoOpenChild();
+  };
+
   evaluate(options.leaveEvent);
   if (active) {
     doc.addEventListener(moveEventName, onMove);
+    if (options.clickThrough) doc.addEventListener("pointerout", onPointerOut);
     listenerAttached = true;
   }
 

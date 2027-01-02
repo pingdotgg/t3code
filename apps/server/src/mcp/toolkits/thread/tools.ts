@@ -10,6 +10,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -20,6 +21,10 @@ import {
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  OrchestratorMcpCaptainClaimInput,
+  OrchestratorMcpCaptainClaimResult,
+  OrchestratorMcpDelegationClaimsInput,
+  OrchestratorMcpDelegationClaimsResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
@@ -42,6 +47,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as CaptainClaims from "../../../peer/CaptainClaims.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -110,6 +116,23 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
+
+const CaptainThreadTool = Tool.make("t3_captain_thread", {
+  ...commandTool,
+  description:
+    "Take over a user thread or give back one you run. Use only when the user asks. `take_over`: move it under you with its history; no turn starts; active work goes on and wakes you when done. `give_back`: return it to the user; it goes on and stops reporting.",
+  parameters: Schema.Struct({
+    threadId: ThreadId,
+    // Not `OrchestratorMcpEnvironmentTarget`: the call stays with the captain and names the thread's.
+    environmentId: Schema.optional(EnvironmentId),
+    action: Schema.Literals(["take_over", "give_back"]),
+  }),
+  dependencies: [...commandTool.dependencies, CaptainClaims.CaptainClaims],
+})
+  .annotate(Tool.Title, "Take over a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.captainsOnly);
 
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
@@ -314,14 +337,40 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
+  ...commandTool,
+  description:
+    "List the threads here that claim a parent in `parentEnvironmentId`, or release the claims in `release` so those threads stand on their own.",
+  parameters: OrchestratorMcpDelegationClaimsInput,
+  success: OrchestratorMcpDelegationClaimsResult,
+  dependencies: [...commandTool.dependencies, RemoteDelegation.RemoteDelegation],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
+const ThreadCaptainClaimTool = Tool.make("t3_thread_captain_claim", {
+  ...commandTool,
+  description: "Hand a thread here to a captain in the calling environment, or release it.",
+  parameters: OrchestratorMcpCaptainClaimInput,
+  success: OrchestratorMcpCaptainClaimResult,
+  dependencies: [...commandTool.dependencies, CaptainClaims.CaptainClaims],
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
+  CaptainThreadTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  ThreadDelegationClaimsTool,
+  ThreadCaptainClaimTool,
 );

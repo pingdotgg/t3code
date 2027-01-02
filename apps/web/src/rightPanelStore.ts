@@ -417,6 +417,11 @@ const attachmentSurface = (attachment: ChatFileAttachment): RightPanelSurface =>
   attachment,
 });
 
+export function reservedPanelTerminalIds(surface: RightPanelSurface): string[] {
+  // A split tab keeps the original pane’s id even after that pane closes.
+  return surface.kind === "terminal" ? [surface.resourceId, ...surface.terminalIds] : [];
+}
+
 const terminalSurface = (terminalId: string): RightPanelSurface => ({
   id: `terminal:${terminalId}`,
   kind: "terminal",

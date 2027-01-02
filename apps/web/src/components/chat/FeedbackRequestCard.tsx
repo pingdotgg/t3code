@@ -199,7 +199,10 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
             {feedbackTraceSummary(preview.trace, m)}
           </CollapsibleTrigger>
           <CollapsiblePanel>
-            <ol className="mt-2 flex max-h-80 min-w-0 flex-col gap-1 overflow-y-auto font-mono text-xs">
+            <ol
+              aria-keyshortcuts="Space Shift+Space"
+              className="mt-2 flex max-h-80 min-w-0 flex-col gap-1 overflow-y-auto font-mono text-xs"
+            >
               {feedbackTraceLines(preview.trace, m).map((entry) => (
                 <li key={entry.key} className="min-w-0">
                   <span className="text-muted-foreground">{entry.line}</span>

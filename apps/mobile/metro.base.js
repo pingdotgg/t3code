@@ -10,6 +10,7 @@ const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-par
 const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
+const generatedBuildInfoRoot = path.join(__dirname, ".generated", "build-info");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
 config.resolver = {
@@ -27,6 +28,30 @@ config.resolver = {
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
+    "@t3tools/mobile-build-info": generatedBuildInfoRoot,
+  },
+};
+
+// Load a module where it is first used, so a launch evaluates what Home needs and no other screen.
+// What acts when it loads needs a bare import (`import "./x"`) in a file that imports nothing else
+// from it, or Metro joins the two. Packages load as before: some depend on it, and a lookup at each
+// use slows Effect's hot loops by 40%.
+const installedPackages = `${path.sep}node_modules${path.sep}`;
+const { getTransformOptions } = config.transformer;
+config.transformer = {
+  ...config.transformer,
+  getTransformOptions: async (...args) => {
+    const options = await getTransformOptions(...args);
+    return {
+      ...options,
+      transform: {
+        ...options.transform,
+        // Metro only asks whether a file's path is in the list.
+        inlineRequires: {
+          blockList: new Proxy({}, { has: (_list, file) => file.includes(installedPackages) }),
+        },
+      },
+    };
   },
 };
 

@@ -481,3 +481,50 @@ it.effect.each(["Turn off and open", "Quit"])(
       assert.equal(events.includes("quit"), choice === "Quit");
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
+
+it.effect("waits for a starting background service that records itself after 11 seconds", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-service-" });
+    const stateDir = path.join(baseDir, "userdata");
+    yield* fs.makeDirectory(stateDir);
+    const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+    yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+    lock.exec("BEGIN EXCLUSIVE;");
+
+    let runtimeState = "";
+    const events: string[] = [];
+    const ready = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: true,
+      answerDialog: ({ buttons = [] }) => {
+        events.push("prompt");
+        return buttons.indexOf("Turn off and open");
+      },
+      environment: { platform: "win32", isPackaged: false, path, baseDir, stateDir },
+      fileSystem: Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readFileString: () => Effect.sync(() => runtimeState),
+      }),
+      record: (event) =>
+        Effect.suspend(() => {
+          events.push(event);
+          return event === "ready" ? Deferred.succeed(ready, undefined) : Effect.void;
+        }),
+      windowStarted: yield* Deferred.make<void>(),
+      registerLinuxUrlHandler: Effect.void,
+    });
+    yield* Deferred.await(ready);
+    yield* TestClock.adjust("11 seconds");
+    runtimeState = JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true });
+    yield* TestClock.adjust("1 minute");
+    yield* (yield* DesktopShutdown.DesktopShutdown).request;
+    yield* Fiber.join(app);
+
+    assert.include(events, "prompt");
+    assert.include(events, "window");
+    assert.notInclude(events, "backend");
+    assert.notInclude(events, "quit");
+  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);

@@ -621,7 +621,7 @@ describe("composerDraftStore context persistence", () => {
     store.addTerminalContexts(threadRef, [terminal]);
     store.addPreviewAnnotation(threadRef, annotation);
     const terminalLink = formatTerminalContextReference(terminal);
-    const prompt = `Inspect ${terminalLink}. Apply [Retry note](t3-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
+    const prompt = `Inspect!${terminalLink}. Apply![Retry note](t3-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
     store.setPrompt(threadRef, prompt);
     let state = useComposerDraftStore.getState();
     const merge = useComposerDraftStore.persist.getOptions().merge!;
@@ -756,6 +756,21 @@ describe("composerDraftStore context persistence", () => {
     const seedText = (uploader: DraftActions) => uploader.setPrompt(threadRef, "draft");
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
+
+    it("distinguishes another tab's unsent work from a draft just cleared here", async () => {
+      const { uploader, editor } = await openTabs(seedSettings);
+      const { hasComposerDraftFromAnotherTab } = await import("./composerDraftStore");
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
+
+      seedText(uploader);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
+
+      editor.setPrompt(threadRef, "local draft");
+      await vi.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, "");
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
+    });
 
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);

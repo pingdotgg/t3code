@@ -1700,6 +1700,7 @@ export function BrowserSettingsPanel() {
   const subsection = useSettingsSubsection();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const showsExternalBrowsers = useAnyExternalBrowsersEnabled();
   const desktopOnly = !isElectron;
   const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
   const scope = useSettingsScope();

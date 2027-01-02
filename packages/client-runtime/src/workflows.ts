@@ -1138,7 +1138,7 @@ export function workflowOneLine(text: string): string {
   const code: string[] = [];
   const stripped = line
     .replace(/^(?:>\s*)+/, "")
-    .replace(/^([-*]|\d+\.)\s+/, "")
+    .replace(/^([-*+]|\d+[.)])\s+/, "")
     .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`);
   const plain = stripMarkdownLinks(stripped)
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
