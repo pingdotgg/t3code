@@ -3,10 +3,12 @@ import type { M } from "gt-i18n";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
+  isLiveSubagentShell,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
@@ -37,6 +39,8 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import type { PendingBackgroundWorkItem } from "./threadExecution.ts";
+import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import {
   arrayElementsEqual,
   parseProjectRefCollectionKey,
@@ -60,6 +64,48 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
   ProjectId,
   ReadonlyArray<ScopedThreadRef>
 > = new Map();
+
+interface RunningSubagent {
+  readonly environmentId: EnvironmentId;
+  /** Pending tasks identify local children by thread id. Linked tasks have no local child. */
+  readonly childThreadId: ThreadId | undefined;
+  readonly instanceId: OrchestrationV2ThreadShell["providerInstanceId"];
+}
+
+export type RunningSubagentSource =
+  | number
+  | ReadonlyArray<OrchestrationV2PendingBackgroundTask | PendingBackgroundWorkItem>;
+
+/** Show one mark per provider and count the rest, including agents with no shell yet. */
+export function runningSubagentIcons(
+  agents: ReadonlyArray<RunningSubagent>,
+  providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ThreadListProvider>>,
+  source: RunningSubagentSource,
+) {
+  const children =
+    typeof source === "number"
+      ? []
+      : source.flatMap((task) => (task.kind === "subagent" ? [task.childThreadId] : []));
+  const count = typeof source === "number" ? source : children.length;
+  const limit = Math.min(2, count);
+  const providers: ThreadListProvider[] = [];
+  for (const agent of agents) {
+    if (providers.length >= limit) break;
+    if (children.length && !children.includes(agent.childThreadId)) continue;
+    const provider = providersByEnvironment
+      .get(agent.environmentId)
+      ?.find((entry) => entry.instanceId === agent.instanceId);
+    if (
+      provider &&
+      !providers.some(
+        (shown) => shown.driver === provider.driver && shown.iconUrl === provider.iconUrl,
+      )
+    ) {
+      providers.push(provider);
+    }
+  }
+  return { providers, remaining: count - providers.length };
+}
 
 // An async question outlives the subagent's run, but once that run ends the
 // parent is no longer waiting on the answer, so it stops counting as input.
@@ -1235,6 +1281,51 @@ export function createEnvironmentThreadShellAtoms(input: {
     (thread) => asksParent(thread) || hasOpenQuestion(thread),
   );
 
+  // The parent has no pending background tasks during a turn. Its live children
+  // already identify the running instances, including on linked environments.
+  const runningSubagentsAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const agents: RunningSubagent[] = [];
+      for (const { environmentId, thread } of get(childrenByParentKeyAtom).get(key) ?? []) {
+        if (
+          !thread.lineage.sideChat &&
+          thread.archivedAt === null &&
+          isLiveSubagentShell(thread) &&
+          get(input.connectionPhaseAtom(environmentId)) === "connected"
+        ) {
+          agents.push({
+            environmentId,
+            childThreadId: thread.delegatedFrom ? undefined : thread.id,
+            instanceId: thread.providerInstanceId,
+          });
+        }
+      }
+      // Some provider-native agents only have a turn item. Use the parent's
+      // already loaded projection for those, without requesting thread detail.
+      if (
+        input.subagentsSourceAtom &&
+        agents.length < (get(quietThreadShellAtomFamily(key))?.runningSubagentCount ?? 0)
+      ) {
+        const ref = parseThreadKey(key);
+        const source = get(input.subagentsSourceAtom(ref));
+        for (const agent of source?.subagents ?? []) {
+          if (
+            !agent.childThreadId &&
+            !agent.remoteChild &&
+            isOrchestrationV2WorkActive(agent.status)
+          ) {
+            agents.push({
+              environmentId: ref.environmentId,
+              childThreadId: undefined,
+              instanceId: agent.modelSelection?.instanceId ?? agent.providerInstanceId,
+            });
+          }
+        }
+      }
+      return agents;
+    }).pipe(Atom.withEquality(sameData), Atom.withLabel(`running-subagents:${key}`)),
+  );
+
   const captainWorkersAtomFamily = Atom.family((key: string) => {
     let previous: ReadonlyArray<CaptainWorker> = [];
     return Atom.make((get) => {
@@ -1796,6 +1887,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     captainThreadInputsAtom: (ref: ScopedThreadRef) =>
       captainThreadInputsAtomFamily(threadKey(ref)),
     captainWorkersAtom: (ref: ScopedThreadRef) => captainWorkersAtomFamily(threadKey(ref)),
+    runningSubagentsAtom: (ref: ScopedThreadRef) => runningSubagentsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),

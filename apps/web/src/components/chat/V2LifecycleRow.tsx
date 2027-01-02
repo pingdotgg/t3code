@@ -628,6 +628,15 @@ function SubagentTimelineLink(props: {
       progress={agent?.progress ?? props.progress}
     />
   );
+  const avatar = (
+    <EnvironmentSubagentAvatar
+      environmentId={props.parentRef.environmentId}
+      providerInstanceId={props.providerInstanceId}
+      driver={props.driver}
+      remote={remote}
+      plain
+    />
+  );
   if (props.background) {
     const { action, onOpen } = props.background;
     const showDetail = detail && detail !== props.title;
@@ -652,6 +661,7 @@ function SubagentTimelineLink(props: {
             />
           }
         >
+          {avatar}
           <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
             <span
               className={cn(
@@ -693,15 +703,7 @@ function SubagentTimelineLink(props: {
   const row = {
     "data-v2-item-type": "subagent",
     "aria-description": hideActivity ? undefined : statusLabel,
-    icon: (
-      <EnvironmentSubagentAvatar
-        environmentId={props.parentRef.environmentId}
-        providerInstanceId={props.providerInstanceId}
-        driver={props.driver}
-        remote={remote}
-        plain
-      />
-    ),
+    icon: avatar,
     label: (
       <span className="flex min-w-0 items-baseline gap-2">
         <span

@@ -43,8 +43,9 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import { RunningSubagentIcons } from "./SubagentRow";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -2525,6 +2526,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : null,
     // A captain's own line counts its threads.
     subagents: thread.captain ? 0 : (thread.runningSubagentCount ?? 0),
+    threadId: thread.id,
     timeLabel,
     metrics,
     tone: {
@@ -3119,6 +3121,7 @@ export interface ThreadRowItemContent {
   } | null;
   /** Subagents the thread is running. */
   readonly subagents: number;
+  readonly threadId?: ThreadId;
   readonly timeLabel: string;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
@@ -3349,7 +3352,15 @@ export function threadRowItemNode(
       return content.subagents > 0 ? (
         <View className="flex-row items-center gap-1">
           <SymbolView name="robot" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
+          {content.threadId ? (
+            <RunningSubagentIcons
+              threadRef={{ environmentId: content.environmentId, threadId: content.threadId }}
+              source={content.subagents}
+              textClassName={tone.text}
+            />
+          ) : (
+            <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
+          )}
         </View>
       ) : null;
     case "time":

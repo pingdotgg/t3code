@@ -10,6 +10,7 @@ import type {
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -35,6 +36,7 @@ import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  runningSubagentIcons,
   resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
@@ -413,6 +415,71 @@ describe("v2 thread shell lists", () => {
     expect(lists).toEqual([[root.id]]);
     stop();
     dispose();
+    registry.dispose();
+  });
+
+  it("shows live child providers from their own environments even while the parent is running", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const root = { ...v2ThreadShell, status: "running" as const, runningSubagentCount: 3 };
+    const ref = { environmentId, threadId: root.id };
+    const child = {
+      ...root,
+      id: ThreadId.make("child"),
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const remote = {
+      ...root,
+      id: ThreadId.make("remote"),
+      delegatedFrom: { ...ref, title: root.title },
+    };
+    const codex = {
+      instanceId: root.providerInstanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+    };
+    const claude = { ...codex, driver: ProviderDriverKind.make("claudeAgent") };
+    const providers = new Map([
+      [environmentId, [codex]],
+      [remoteEnvironmentId, [claude]],
+    ]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, child, { ...child, id: ThreadId.make("second") }],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [remote] });
+    const active = threads.runningSubagentsAtom(ref);
+    expect(runningSubagentIcons(registry.get(active), providers, 3)).toEqual({
+      providers: [codex, claude],
+      remaining: 1,
+    });
+    const task = { kind: "subagent" as const, taskId: "linked" };
+    expect(runningSubagentIcons(registry.get(active), providers, [task]).providers).toEqual([
+      claude,
+    ]);
+    expect(
+      runningSubagentIcons(registry.get(active), providers, [{ ...task, childThreadId: child.id }])
+        .providers,
+    ).toEqual([codex]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        root,
+        { ...child, status: "completed" },
+        {
+          ...child,
+          id: ThreadId.make("side"),
+          lineage: { ...child.lineage, sideChat: true },
+        },
+      ],
+    });
+    expect(runningSubagentIcons(registry.get(active), providers, 1)).toEqual({
+      providers: [claude],
+      remaining: 0,
+    });
     registry.dispose();
   });
 

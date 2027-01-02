@@ -4,6 +4,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import { RunningSubagentIcons } from "../RunningSubagentIcons";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -1824,7 +1825,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       label={subagentsLabel}
     >
       <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
-      {runningSubagents}
+      <RunningSubagentIcons threadRef={threadRef} source={runningSubagents} />
     </SharedTooltipTrigger>
   ) : null;
   // The status takes the time's place, wherever the layout puts the time.

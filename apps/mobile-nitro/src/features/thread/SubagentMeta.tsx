@@ -6,6 +6,11 @@ import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  runningSubagentIcons,
+  type RunningSubagentSource,
+} from "@t3tools/client-runtime/state/threads";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
   type BadgedServerProvider,
   resolveBadgedServerProviders,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
@@ -27,6 +32,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { threadListEnvironmentsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -205,6 +211,47 @@ export function useSubagentProvider(
 }
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
+
+export function RunningSubagentIcons(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly source: RunningSubagentSource;
+  readonly color: string;
+  readonly opacity?: number;
+}) {
+  const agents = useAtomValue(environmentThreadShells.runningSubagentsAtom(props.threadRef));
+  const providersByEnvironment = useAtomValue(
+    threadListEnvironmentsAtom,
+    (value) => value.providersByEnvironmentId,
+  );
+  const { providers, remaining } = runningSubagentIcons(
+    agents,
+    providersByEnvironment,
+    props.source,
+  );
+  const sidebar = typeof props.source === "number";
+  const label = (text: string) => (
+    <Text fontSize={13} color={props.color}>
+      {text}
+    </Text>
+  );
+  if (!providers.length) return sidebar ? label(String(remaining)) : null;
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+      {sidebar ? label("(") : null}
+      {providers.map((provider) => (
+        <ProviderIcon
+          key={`${provider.driver}:${provider.iconUrl ?? ""}`}
+          driver={provider.driver}
+          iconUrl={provider.iconUrl}
+          size={12}
+          opacity={props.opacity ?? 1}
+        />
+      ))}
+      {sidebar ? label(")") : null}
+      {remaining > 0 ? label(`+${remaining}`) : null}
+    </View>
+  );
+}
 
 export function SubagentProviderMark(props: {
   readonly provider: SubagentProvider;

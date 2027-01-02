@@ -73,6 +73,11 @@ import {
 } from "../pull-requests/pullRequestPresentation.ts";
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import {
+  RunningSubagentIcons,
+  SubagentProviderMark,
+  useSubagentProvider,
+} from "./SubagentMeta.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 
 const REVIEW_LABELS = {
@@ -217,9 +222,17 @@ function SectionTitle(props: { readonly text: string }) {
   );
 }
 
+function AgentIcon(props: {
+  environmentId: EnvironmentId;
+  agent: Parameters<typeof useSubagentProvider>[1];
+}) {
+  const provider = useSubagentProvider(props.environmentId, props.agent);
+  return <SubagentProviderMark provider={provider} size={14} />;
+}
+
 function AgentRow(props: {
   readonly row: Sections["agents"][number];
-  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
   readonly target: SubagentThreadTarget | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
 }) {
@@ -241,6 +254,11 @@ function AgentRow(props: {
       layout={{ minHeight: 56, justifyContent: "center", gap: 2, paddingTop: 6, paddingBottom: 6 }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {agent ? (
+          <AgentIcon environmentId={props.threadRef.environmentId} agent={agent} />
+        ) : item.childThreadId ? (
+          <RunningSubagentIcons threadRef={props.threadRef} source={[item]} color={theme.muted} />
+        ) : null}
         <Text
           fontSize={14}
           fontWeight="medium"
@@ -255,7 +273,7 @@ function AgentRow(props: {
             {status}
           </Text>
         ) : null}
-        {agent ? <Elapsed environmentId={props.environmentId} timing={agent} /> : null}
+        {agent ? <Elapsed environmentId={props.threadRef.environmentId} timing={agent} /> : null}
       </View>
       {progress && progress !== title ? (
         <Text fontSize={12} color={theme.muted} numberOfLines={1}>
@@ -647,7 +665,7 @@ export function ThreadBackgroundWorkScreen() {
               <AgentRow
                 key={row.item.taskId}
                 row={row}
-                environmentId={environmentId}
+                threadRef={threadRef}
                 target={subagentThreadTarget(
                   row,
                   environmentId,
@@ -754,6 +772,7 @@ export function BackgroundWorkLines(props: {
         <BackgroundWorkLine
           threadRef={props.threadRef}
           icon="user.exclamation"
+          items={userAction.items}
           title={userAction.title}
           stop={showBackground ? null : stopControl}
           onClose={null}
@@ -763,6 +782,7 @@ export function BackgroundWorkLines(props: {
         <BackgroundWorkLine
           threadRef={props.threadRef}
           icon={background.waiting ? "person.2" : "terminal"}
+          items={background.items}
           title={background.title}
           stop={stopControl}
           onClose={props.onClose}
@@ -774,6 +794,7 @@ export function BackgroundWorkLines(props: {
 
 function BackgroundWorkLine(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly items: ReadonlyArray<PendingBackgroundWorkItem>;
   readonly icon: string;
   readonly title: string;
   readonly stop: {
@@ -816,6 +837,13 @@ function BackgroundWorkLine(props: {
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
         <Icon name={props.icon} size={13} color={theme.foreground} />
+        {props.items.some((item) => item.kind === "subagent") ? (
+          <RunningSubagentIcons
+            threadRef={props.threadRef}
+            source={props.items}
+            color={theme.muted}
+          />
+        ) : null}
         <Text
           fontSize={13}
           fontWeight="medium"

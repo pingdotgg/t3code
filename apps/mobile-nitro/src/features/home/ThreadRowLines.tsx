@@ -6,7 +6,7 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   findSearchTokenRanges,
@@ -24,6 +24,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { RunningSubagentIcons } from "../thread/SubagentMeta.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
@@ -201,6 +202,7 @@ export interface ThreadRowItemContent {
     readonly nameLabel: string | null;
   } | null;
   readonly subagents: number;
+  readonly threadId?: ThreadId;
   readonly timeLabel: string;
 }
 
@@ -441,9 +443,18 @@ export function renderThreadRowToken(
       return (
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
-            {String(content.subagents)}
-          </Text>
+          {content.threadId ? (
+            <RunningSubagentIcons
+              threadRef={{ environmentId: content.environmentId, threadId: content.threadId }}
+              source={content.subagents}
+              color={tertiary}
+              opacity={opacity}
+            />
+          ) : (
+            <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
+              {String(content.subagents)}
+            </Text>
+          )}
         </View>
       );
     }
