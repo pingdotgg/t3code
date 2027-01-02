@@ -170,6 +170,14 @@ const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>
 );
 const noServerBrowserTabsAtom = Atom.make(0);
 
+/** The thread's last picked browser tab, kept while folding or rotating unmounts the inspector. */
+export const pickedBrowserTabAtom = Atom.family((threadKey: string) =>
+  Atom.make<string | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`nitro-picked-browser-tab:${threadKey}`),
+  ),
+);
+
 export function useThreadServerBrowserTabs(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;

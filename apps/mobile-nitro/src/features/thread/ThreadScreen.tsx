@@ -125,7 +125,11 @@ import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../stat
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
-import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
+import {
+  pickedBrowserTabAtom,
+  useServerBrowserEnabled,
+  useThreadServerBrowserTabCount,
+} from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
@@ -945,9 +949,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     enabled: deviceSupportEnabled,
   });
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
-  const openBrowserPreview = () => {
+  const openBrowserPreview = (tabId?: string) => {
+    if (tabId !== undefined) {
+      appAtomRegistry.set(pickedBrowserTabAtom(scopedThreadKey(threadRef)), tabId);
+    }
     if (canUseInspectorColumn) toggleInspectorMode("browser");
-    else openBrowserPreviewScreen();
+    else openBrowserPreviewScreen(tabId);
   };
   const openDevicePreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("device");

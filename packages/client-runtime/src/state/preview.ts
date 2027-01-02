@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { HtmlPreviewColor } from "@t3tools/contracts/preview";
+import { HtmlPreviewColor, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
@@ -16,6 +16,21 @@ import {
 
 const idleHtmlPreviewTheme = Atom.make(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
+
+/** The browser tab to show: the first of `preferredTabIds` still open, else the tab updated last. */
+export function resolveBrowserTab(
+  tabs: ReadonlyArray<PreviewSessionSnapshot>,
+  preferredTabIds: ReadonlyArray<string | null>,
+): PreviewSessionSnapshot | null {
+  for (const tabId of preferredTabIds) {
+    const preferred = tabs.find((tab) => tab.tabId === tabId);
+    if (preferred !== undefined) return preferred;
+  }
+  return tabs.reduce<PreviewSessionSnapshot | null>(
+    (latest, tab) => (latest === null || tab.updatedAt > latest.updatedAt ? tab : latest),
+    null,
+  );
+}
 
 export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,

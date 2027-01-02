@@ -1,4 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { resolveBrowserTab } from "@t3tools/client-runtime/state/preview";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
@@ -8,7 +10,7 @@ import { View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useThreadServerBrowserTabs } from "../../state/preview.ts";
+import { pickedBrowserTabAtom, useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -16,7 +18,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
-import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
+import { browserTabTitle, browserTabUrl } from "./browserTabs.ts";
 import { openLocalPreview } from "./openLocalPreview.ts";
 import {
   type PreviewPictureInPictureState,
@@ -52,13 +54,19 @@ export function BrowserPreviewScreen(props?: {
   const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
   const focused = useIsFocused();
   const foreground = useAppForeground();
+  const [pickedTabId, pickTab] = useAtom(
+    pickedBrowserTabAtom(scopedThreadKey({ environmentId, threadId })),
+  );
   const [selectedTabId, setSelectedTabId] = useState(initialTabId ?? null);
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
-  const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
+  const tab = resolveBrowserTab(
+    tabs,
+    inspector === undefined ? [selectedTabId] : [pickedTabId, selectedTabId],
+  );
   const pdfUri =
     tab?.navStatus._tag === "Success" ? previewPdfAssetUrl(tab.navStatus.url, httpBaseUrl) : null;
   const tabId = tab?.tabId ?? null;
@@ -80,6 +88,7 @@ export function BrowserPreviewScreen(props?: {
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
+    pickTab(next);
     if (inspector === undefined) navigation.setParams({ tabId: next });
   };
   const live = (focused && foreground) || pictureInPicture.active;

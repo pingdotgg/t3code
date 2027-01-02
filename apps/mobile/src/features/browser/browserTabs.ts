@@ -4,13 +4,6 @@ import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-export function latestBrowserTab(tabs: ReadonlyArray<PreviewSessionSnapshot>) {
-  return tabs.reduce<PreviewSessionSnapshot | null>(
-    (latest, tab) => (latest === null || tab.updatedAt > latest.updatedAt ? tab : latest),
-    null,
-  );
-}
-
 export function browserTabUrl(tab: PreviewSessionSnapshot) {
   return tab.navStatus._tag === "Idle" ? "" : tab.navStatus.url;
 }
