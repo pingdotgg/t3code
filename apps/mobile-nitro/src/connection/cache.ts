@@ -1,4 +1,5 @@
 import {
+  HostYield,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   Persistence,
   rememberServerConfigDigest,
@@ -49,6 +50,8 @@ const waitForLaunchSettled = Effect.callback<void>((resume) => {
 }).pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid);
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
+// Only saves wait until scrolling stops, not everything that yields.
+const encodeWhileIdle = Effect.provideService(HostYield, yieldToScrollIdle);
 
 type Operation = Persistence.ConnectionPersistenceError["operation"];
 
@@ -364,16 +367,14 @@ const loadRecord = <A, B, E>(input: {
  * cached snapshot while the subscription catches up; the RN app keeps the same records in SQLite.
  */
 export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
-  const encodeShell = makeStoredShellSnapshotEncoder({
-    rowsPerChunk: 8,
-    yieldToHost: yieldToScrollIdle,
-  });
+  const encodeShellRows = makeStoredShellSnapshotEncoder({ rowsPerChunk: 8 });
+  const encodeShell = (stored: Parameters<typeof encodeShellRows>[0]) =>
+    encodeShellRows(stored).pipe(encodeWhileIdle);
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
   const serverConfigReuse = makeServerConfigReuse();
-  const encodeThread = makeStoredThreadSnapshotEncoder({
-    format: "compact",
-    yieldToHost: yieldToScrollIdle,
-  });
+  const encodeThreadRows = makeStoredThreadSnapshotEncoder({ format: "compact" });
+  const encodeThread = (stored: Parameters<typeof encodeThreadRows>[0]) =>
+    encodeThreadRows(stored).pipe(encodeWhileIdle);
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("NitroCache.loadShell")((environmentId) =>

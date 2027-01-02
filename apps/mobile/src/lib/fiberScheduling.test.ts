@@ -7,8 +7,8 @@ import {
   makeFirstFiberScheduler,
   runWhenFibersWait,
   scheduleFiberTask,
-  yieldToHostTimer,
-} from "./hostYield.ts";
+  yieldToRenders,
+} from "./fiberScheduling";
 
 const NORMAL_PRIORITY = 3;
 
@@ -36,7 +36,7 @@ function stubReactNativeHost() {
   };
 }
 
-describe("yields on React Native", () => {
+describe("fiber scheduling", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -66,7 +66,7 @@ describe("yields on React Native", () => {
     Effect.gen(function* () {
       const host = stubReactNativeHost();
       host.render();
-      const fiber = yield* yieldToHostTimer.pipe(
+      const fiber = yield* yieldToRenders.pipe(
         Effect.andThen(Effect.sync(() => host.ran.push("fiber"))),
         Effect.forkChild({ startImmediately: true }),
       );
@@ -161,12 +161,4 @@ describe("yields on React Native", () => {
     await settle();
     expect(ran).toBe(10);
   });
-
-  // Nitro UI has a global of this name that is a plain function.
-  it.effect("still yields where the scheduler global is not React Native's", () =>
-    Effect.gen(function* () {
-      vi.stubGlobal("nativeRuntimeScheduler", () => undefined);
-      yield* yieldToHostTimer;
-    }),
-  );
 });

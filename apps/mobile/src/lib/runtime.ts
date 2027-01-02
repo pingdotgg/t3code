@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 
+import { HostYield } from "@t3tools/client-runtime/platform";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 
 import * as Dpop from "../features/cloud/dpop";
@@ -12,6 +13,7 @@ import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as ZstdDecoder from "../native/zstdDecoder";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
+import { yieldToRenders } from "./fiberScheduling";
 import { liveFetch } from "./liveFetch";
 import { isProtectedDataAvailableSync, whenProtectedDataAvailable } from "./protectedData";
 
@@ -36,6 +38,7 @@ const layerRuntime = Layer.mergeAll(
   ManagedRelayLayer.layer(configuredRelayUrl()),
   NativeWebSocket.layer,
   ZstdDecoder.layer,
+  Layer.succeed(HostYield, yieldToRenders),
 ).pipe(
   Layer.provideMerge(Dpop.layer),
   Layer.provideMerge(layerHttpClient),
