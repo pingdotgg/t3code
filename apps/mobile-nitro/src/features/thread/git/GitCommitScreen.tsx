@@ -24,6 +24,7 @@ import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
 import {
+  excludeListedFiles,
   pendingCreatedBranchForDraft,
   reconcileCommitSelectionBranch,
   type RetainedCommitDraft,
@@ -247,7 +248,7 @@ export function GitCommitScreen() {
                 tone="text"
                 compact
                 onPress={() =>
-                  setExcluded(allSelected ? new Set(files.map((file) => file.path)) : new Set())
+                  setExcluded(allSelected ? excludeListedFiles(excluded, files) : new Set())
                 }
               />
             ) : null}

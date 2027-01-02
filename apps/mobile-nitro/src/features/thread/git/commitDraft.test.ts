@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  excludeListedFiles,
   pendingCreatedBranchForDraft,
   reconcileCommitSelectionBranch,
   type RetainedCommitDraft,
@@ -9,6 +10,13 @@ import {
 
 describe("commitDraft", () => {
   const key = "env-1\u0000/repo";
+
+  it("keeps a file excluded earlier out of the commit when it is not listed for Deselect all", () => {
+    expect([...excludeListedFiles(new Set(["secret.env"]), [{ path: "a.ts" }])]).toEqual([
+      "secret.env",
+      "a.ts",
+    ]);
+  });
 
   it("preserves excluded files when a failed feature-branch commit leaves the new branch checked out", () => {
     const excluded = new Set(["later.ts"]);

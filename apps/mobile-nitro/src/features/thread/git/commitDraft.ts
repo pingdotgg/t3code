@@ -5,6 +5,14 @@ export interface RetainedCommitDraft {
   readonly createdBranch: string | null | undefined;
 }
 
+/** Leaves out every listed file, and keeps out a file excluded before that left the list since. */
+export function excludeListedFiles(
+  excluded: ReadonlySet<string>,
+  files: ReadonlyArray<{ readonly path: string }>,
+): ReadonlySet<string> {
+  return new Set([...excluded, ...files.map((file) => file.path)]);
+}
+
 export function pendingCreatedBranchForDraft(input: {
   readonly retained: RetainedCommitDraft | undefined;
   readonly consumedTransfer: RetainedCommitDraft | undefined;
