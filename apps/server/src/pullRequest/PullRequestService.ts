@@ -1825,9 +1825,7 @@ const make = Effect.gen(function* () {
       createdAt: input.item.createdAt,
       updatedAt: input.item.updatedAt,
       observedAt: input.observedAt,
-      ...(input.item.checksState === undefined || input.item.checksState === null
-        ? {}
-        : { checksState: input.item.checksState }),
+      ...(input.item.checksState === undefined ? {} : { checksState: input.item.checksState }),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
         input.item.author?.login.toLowerCase() !== viewer &&

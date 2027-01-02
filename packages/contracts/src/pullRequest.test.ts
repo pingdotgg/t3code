@@ -5,7 +5,9 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  PullRequestChecksState,
   type PullRequestDetail,
+  PullRequestListEntry,
   PullRequestListResult,
   resolvePullRequestAuthorFilter,
 } from "./pullRequest.ts";
@@ -70,18 +72,32 @@ const LIST_RESULT: PullRequestListResult = {
   nextCursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|1" },
 };
 
+const previousListEntry = Schema.Struct({
+  ...PullRequestListEntry.fields,
+  checksState: Schema.optional(PullRequestChecksState),
+});
+const previousList = Schema.Struct({
+  ...PullRequestListResult.fields,
+  entries: Schema.Array(previousListEntry),
+});
+const decodePreviousList = Schema.decodeSync(Schema.toCodecJson(previousList));
+
 describe("PullRequestListResult", () => {
   /**
    * The RPC builds this codec at call time, so a shape it cannot lower — an open-keyed record
    * with an optional value, for one — fails as an interrupted request rather than as a schema
    * error.
    */
-  it("round-trips through the JSON codec the RPC serializes with", () => {
+  it("round-trips cleared checks while older clients read them as unknown", () => {
     const codec = Schema.toCodecJson(PullRequestListResult);
+    const entry = LIST_RESULT.entries[0]!;
+    const result = { ...LIST_RESULT, entries: [entry, { ...entry, number: 2, checksState: null }] };
+    const encoded = Schema.encodeSync(codec)(result);
 
-    const decoded = Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(LIST_RESULT));
+    expect(Schema.decodeSync(codec)(encoded)).toStrictEqual(result);
 
-    expect(decoded).toStrictEqual(LIST_RESULT);
+    const previous = decodePreviousList(encoded);
+    expect(previous.entries.map((row) => row.checksState)).toEqual([undefined, undefined]);
   });
 });
 
