@@ -461,6 +461,85 @@ describe("V2 thread find", () => {
     ),
   );
 
+  it.effect("finds a message sent with send_to_user as the chat shows it", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const sentMessage = "The **release** is ready.\n\n★ Insight ─────\nShip the release.\n─────";
+      yield* putItems([
+        item("before", 1, "Start the release"),
+        {
+          ...item("sent", 2, ""),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__send_to_user",
+          input: { message: sentMessage },
+          output: { sentMessage },
+        },
+        item("after", 3, "Done"),
+      ]);
+      const search = (query: string) =>
+        projection.searchThread({ threadId, query, index: 1, findSentMessages: true });
+
+      const release = yield* search("release is");
+      assert.deepEqual(release.match, { entryId: "sent", runId, occurrence: 0 });
+      assert.deepEqual((yield* search("release")).navigation, [
+        { entryId: "before", runId, count: 1, startIndex: 0 },
+        { entryId: "sent", runId, count: 2, startIndex: 1 },
+      ]);
+      // Chat shows insight blocks in sent messages as written.
+      assert.equal((yield* search("★ Insight")).totalMatches, 1);
+      // Clients that cannot mark sent messages would keep scrolling back to one.
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "release" })).totalMatches,
+        1,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds in a captain's chat what that chat shows", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const { thread: created } = yield* projection.getThreadRecords(threadId, []);
+      yield* commit([
+        {
+          id: EventId.make("event:captain"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: at(10),
+          payload: { ...created, captain: { promotedAt: DateTime.formatIso(at(10)) } },
+        },
+      ]);
+      const during = (minute: number) => ({ startedAt: at(minute), completedAt: at(minute) });
+      const wrote = (id: string, ordinal: number, createdBy: "user" | "agent") => ({
+        ...item(id, ordinal, "release", "user_message"),
+        ...during(ordinal),
+        createdBy,
+      });
+      yield* putItems([
+        { ...item("before", 1, "release"), ...during(5) },
+        wrote("asked", 11, "user"),
+        wrote("woken", 12, "agent"),
+        { ...item("own text", 13, "release"), ...during(13) },
+        {
+          ...item("sent", 14, ""),
+          ...during(14),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__message_user",
+          input: { message: "release" },
+          output: { sentMessage: "release" },
+        },
+      ]);
+      const found = (skipCaptainWork: boolean) =>
+        projection
+          .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
+          .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
+
+      const shown = ["before", "asked", "sent"];
+      assert.deepEqual(yield* found(true), shown);
+      assert.deepEqual(yield* found(false), ["before", "asked", "woken", "own text", "sent"]);
+      assert.deepEqual(yield* found(true), shown);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -777,6 +856,38 @@ describe("V2 thread find", () => {
           1,
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reloads only uncached message bodies when the Find snapshot exceeds its budget", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("before", 1, "An earlier needle"),
+        item("oversized", 2, `A large needle. ${"progress ".repeat(120_000)}Done.`),
+        item("after", 3, "A later needle"),
+      ]);
+      yield* projection.searchThread({ threadId, query: "large" });
+
+      const loadedIds: string[] = [];
+      const result = yield* projection.searchThread({ threadId, query: "needle", index: 1 }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (query.includes("AS empty_text")) {
+            const rows = JSON.parse(String(params[1])) as Array<{ id: string }>;
+            loadedIds.push(...rows.map((row) => row.id));
+          }
+          return Effect.succeed(statement);
+        }),
+      );
+
+      assert.deepEqual(loadedIds, ["oversized"]);
+      assert.equal(result.totalMatches, 3);
+      assert.deepEqual(
+        result.navigation?.map(({ entryId }) => entryId),
+        ["before", "oversized", "after"],
+      );
+      assert.equal(result.match?.entryId, "oversized");
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("reuses the timeline index a page already built", () =>

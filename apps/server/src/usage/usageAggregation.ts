@@ -149,6 +149,33 @@ export function usageTimestampFilter(
   };
 }
 
+/** The period a bucket for this time falls in, as `hourStart` or else `day`, clamped to the window. */
+export function usagePeriodOf(
+  options: Pick<
+    AggregateOptions,
+    "timeZone" | "sinceDay" | "untilDay" | "sinceTimeMs" | "untilTimeMs"
+  >,
+): (timestampMs: number) => string {
+  const { sinceTimeMs, untilTimeMs } = options;
+  if (sinceTimeMs !== undefined && untilTimeMs !== undefined) {
+    return (timestampMs) => {
+      const clamped = Math.min(Math.max(timestampMs, sinceTimeMs), untilTimeMs - 1);
+      return new Date(
+        sinceTimeMs + Math.floor((clamped - sinceTimeMs) / HOUR_MS) * HOUR_MS,
+      ).toISOString();
+    };
+  }
+  const toDay = makeDayFormatter(options.timeZone);
+  return (timestampMs) => {
+    const day = toDay(timestampMs) ?? options.sinceDay;
+    return day < options.sinceDay
+      ? options.sinceDay
+      : day > options.untilDay
+        ? options.untilDay
+        : day;
+  };
+}
+
 export function resolveModelAliases(
   aliases: Readonly<Record<string, string>>,
 ): ReadonlyMap<string, string> {
@@ -177,7 +204,10 @@ export function resolveModelAliases(
 }
 
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
-function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
+export function keepsUsageRecord(
+  filter: UsageModelFilter | undefined,
+  record: UsageRecord,
+): boolean {
   if (filter === undefined) return true;
   const model = record.model.trim();
   const matches = (selector: UsageModelSelector) =>
