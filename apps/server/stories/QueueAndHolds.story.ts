@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
@@ -631,5 +632,91 @@ describe("Spec: Queue and Holds", () => {
         );
       }),
     );
+  });
+
+  describe("[#26987] PR updates that queue behind a turn", () => {
+    const story = Story.make({ name: "queued-pr-updates" });
+    const t1 = Thread.ref("queued-pr-updates");
+    const a = "aaaaaaaaaa";
+    const b = "bbbbbbbbbb";
+    const comment = (number: number, text: string, headSha = a) =>
+      Thread.prNews(t1, number, text, { outcome: "updated", headSha, includesRemarks: true });
+    const failed = (number: number, text: string, headSha = a) =>
+      Thread.prNews(t1, number, text, { outcome: "failed", headSha });
+    const working = [
+      Story.runningTurn(t1, "work"),
+      Story.when(Thread.watchPr(t1, 7), Thread.watchPr(t1, 8)),
+    ];
+    const told = (index: number, text: string, outcome: string) =>
+      Story.projection(t1, ({ runs, messages }) => {
+        const message = messages.find((candidate) => candidate.id === runs[index]?.userMessageId);
+        assert.deepEqual([message?.text, message?.notification?.outcome], [text, outcome]);
+      });
+
+    it.effect("share one turn, which leaves out what a push outdated", () =>
+      story(
+        ...working,
+        Story.when(comment(7, "Comment on 7"), failed(7, "Checks failed on 7")),
+        Story.runs(t1, ["running", "queued"]),
+        told(1, "Comment on 7\n\nChecks failed on 7", "failed"),
+        Story.when(
+          Thread.prNews(t1, 8, "Checks passed on 8", { outcome: "completed", headSha: a }),
+          comment(7, "Another comment on 7", b),
+        ),
+        Story.runs(t1, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "Comment on 7\n\nChecks passed on 8\n\nAnother comment on 7"),
+        // A delegated task would not wait for a queued "updated" run.
+        told(1, "Comment on 7\n\nChecks passed on 8\n\nAnother comment on 7", "completed"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+      ),
+    );
+
+    it.effect("stay behind a user message queued before them", () =>
+      story(
+        ...working,
+        Story.when(comment(7, "Before")),
+        Story.advance("1 second"),
+        Story.when(Thread.queue(t1, "User message")),
+        Story.advance("1 second"),
+        Story.when(comment(7, "After"), failed(8, "Also after")),
+        Story.runs(t1, ["running", "queued", "queued", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "Before"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "User message"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "After\n\nAlso after"),
+      ),
+    );
+
+    it.effect.each(["ended", "resumed"] as const)(
+      "are told by the state of their watch: %s",
+      (watch) =>
+        story(
+          ...working,
+          Story.when(comment(7, "On 7"), failed(8, "On 8")),
+          Story.advance("1 second"),
+          Story.when(Thread.unwatchPr(t1, 8)),
+          ...(watch === "resumed"
+            ? [Story.advance("1 second"), Story.when(Thread.watchPr(t1, 8))]
+            : []),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.turnStarts(t1, watch === "resumed" ? "On 7\n\nOn 8" : "On 7"),
+          Story.runs(t1, ["completed", "running"]),
+        ),
+    );
+
+    it.effect("start another turn when one would exceed the input limit", () => {
+      const long = (name: string) => name.padEnd(PROVIDER_SEND_TURN_MAX_INPUT_CHARS * 0.6, ".");
+      return story(
+        ...working,
+        Story.when(comment(7, long("First")), comment(7, long("Second")), comment(8, "Third")),
+        Story.runs(t1, ["running", "queued", "queued"]),
+        told(1, long("First"), "updated"),
+        told(2, `${long("Second")}\n\nThird`, "updated"),
+      );
+    });
   });
 });

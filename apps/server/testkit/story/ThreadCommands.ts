@@ -753,10 +753,15 @@ export const Thread = {
     threadId: ThreadId,
     number: number,
     text: string,
-    options: { readonly outcome: "failed" | "updated"; readonly checksPending: boolean },
+    options: {
+      readonly outcome: "failed" | "completed" | "updated";
+      readonly checksPending?: boolean;
+      readonly headSha?: string;
+      readonly includesRemarks?: true;
+    },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `prNews (#${number}: ${text})`,
+    label: `prNews (#${number}: ${quote(text)})`,
     threadId,
     build: (ctx, tid) =>
       projectionOf(ctx.orchestrator, tid).pipe(
@@ -772,14 +777,19 @@ export const Thread = {
           repository: "pingdotgg/t3code",
           number,
           startedAt: watch.startedAt,
-          watch: { ...watch, checksPending: options.checksPending },
+          watch: {
+            ...watch,
+            headSha: options.headSha ?? watch.headSha,
+            checksPending: options.checksPending ?? false,
+          },
           wake: {
             messageId: ctx.nextMessageId("pr-news"),
             text,
+            ...(options.includesRemarks && { includesRemarks: true }),
             notification: {
               source: { kind: "monitor" as const },
               outcome: options.outcome,
-              summary: text,
+              summary: text.slice(0, 100),
             },
           },
         })),

@@ -16,6 +16,7 @@ import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps evaluatePullRequestWatch pure.
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
@@ -761,14 +762,16 @@ export interface PullRequestWatchWake {
   readonly notification: OrchestrationV2Notification;
 }
 
-/** One wake for news on several pull requests, with the closing instructions said once. */
+/** One wake for several updates, with the closing instructions said once. */
 export function combinePullRequestWatchWakes(
   wakes: readonly [PullRequestWatchWake, ...ReadonlyArray<PullRequestWatchWake>],
 ): PullRequestWatchWake {
   if (wakes.length === 1) return wakes[0];
+  // The first line names the pull request; several updates on one keep its singular closing.
+  const onePullRequest = new Set(wakes.map(({ text }) => text.split("\n", 1)[0])).size === 1;
   const closings = [
     [`\n\n${PULL_REQUEST_ENDED_CLOSING}`, PULL_REQUEST_ENDED_CLOSING],
-    [`\n\n${WATCHING_CLOSING}`, WATCHING_CLOSING_PLURAL],
+    [`\n\n${WATCHING_CLOSING}`, onePullRequest ? WATCHING_CLOSING : WATCHING_CLOSING_PLURAL],
   ] as const;
   const outcomes = wakes.map((wake) => wake.notification.outcome);
   return {
@@ -783,12 +786,13 @@ export function combinePullRequestWatchWakes(
     ].join("\n\n"),
     notification: {
       source: { kind: "monitor" },
+      // A delegated task does not wait for a queued "updated" wake, so one completed part counts.
       outcome: outcomes.includes("failed")
         ? "failed"
-        : outcomes.every((outcome) => outcome === "completed")
+        : outcomes.includes("completed")
           ? "completed"
           : "updated",
-      summary: wakes.map((wake) => wake.notification.summary).join("; "),
+      summary: [...new Set(wakes.map((wake) => wake.notification.summary))].join("; "),
     },
   };
 }
@@ -876,6 +880,55 @@ export function combineQueuedCheckNotice(
       notification: { ...message.notification, source: { ...previous, approvalBatch: batch } },
     };
   }
+}
+
+/** Each update a wake tells, with its own section; none when a part cannot be told alone. */
+function sectionedStamps({ text, notification }: PullRequestWatchWake) {
+  const { source, outcome, summary } = notification;
+  if (source.kind !== "monitor" || source.pullRequest === undefined) return [];
+  const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
+  const sectioned = stamps.flatMap((stamp) => {
+    const section = stamp.section ?? (stamps.length === 1 ? { text, outcome, summary } : undefined);
+    return section === undefined ? [] : [{ ...stamp, section }];
+  });
+  return sectioned.length === stamps.length ? sectioned : [];
+}
+
+/**
+ * The last queued run's wake with `wake` added, so updates that wait together take one turn.
+ * Undefined unless that run is a pull request wake too: an update never passes another message.
+ */
+export function foldIntoQueuedWake(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  wake: PullRequestWatchWake,
+) {
+  const incoming = sectionedStamps(wake);
+  if (incoming.length === 0) return;
+  const last = queuedRunsInDeliveryOrder(projection).at(-1);
+  const message = projection.messages.find((candidate) => candidate.id === last?.userMessageId);
+  if (message?.notification === undefined) return;
+  const [first, ...rest] = sectionedStamps({
+    text: message.text,
+    notification: message.notification,
+  });
+  if (first === undefined) return;
+  const otherPullRequests = [...rest, ...incoming];
+  const sectionWake = ({ section: { text, outcome, summary } }: typeof first) => ({
+    text,
+    notification: { source: { kind: "monitor" as const }, outcome, summary },
+  });
+  const combined = combinePullRequestWatchWakes([
+    sectionWake(first),
+    ...otherPullRequests.map(sectionWake),
+  ]);
+  return {
+    ...message,
+    text: combined.text,
+    notification: {
+      ...combined.notification,
+      source: { kind: "monitor" as const, pullRequest: first, otherPullRequests },
+    },
+  };
 }
 
 export function pullRequestWatchMessage(input: {
