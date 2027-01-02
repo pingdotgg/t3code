@@ -107,6 +107,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { PhoneAlertHoldSetting } from "./PhoneAlertHoldSetting";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { SideDockSettings } from "./SideDockSettings";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -553,6 +554,15 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
       ? [gt`Two-line folder rows`]
       : []),
+    ...(settings.sideDockEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockEnabled ||
+    settings.sideDockTikTokEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockTikTokEnabled ||
+    settings.sideDockInstagramEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockInstagramEnabled ||
+    settings.sideDockXEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockXEnabled ||
+    settings.sideDockYouTubeShortsEnabled !==
+      DEFAULT_UNIFIED_SETTINGS.sideDockYouTubeShortsEnabled ||
+    settings.sideDockFacebookEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockFacebookEnabled
+      ? [gt`Side Dock`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -771,6 +781,12 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
       boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
+      sideDockEnabled: DEFAULT_UNIFIED_SETTINGS.sideDockEnabled,
+      sideDockTikTokEnabled: DEFAULT_UNIFIED_SETTINGS.sideDockTikTokEnabled,
+      sideDockInstagramEnabled: DEFAULT_UNIFIED_SETTINGS.sideDockInstagramEnabled,
+      sideDockXEnabled: DEFAULT_UNIFIED_SETTINGS.sideDockXEnabled,
+      sideDockYouTubeShortsEnabled: DEFAULT_UNIFIED_SETTINGS.sideDockYouTubeShortsEnabled,
+      sideDockFacebookEnabled: DEFAULT_UNIFIED_SETTINGS.sideDockFacebookEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1070,6 +1086,8 @@ export function GeneralSettingsPanel() {
         />
         <BoringSidebarRow />
       </SettingsSection>
+
+      <SideDockSettings />
 
       <SettingsSection {...subsection("confirmations")}>
         <SettingsRow

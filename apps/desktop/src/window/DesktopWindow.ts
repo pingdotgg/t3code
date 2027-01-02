@@ -45,6 +45,14 @@ import {
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
 import { trackHostComposition } from "../preview/GuestInput.ts";
+import {
+  attachSocialDockGuest,
+  ensureSocialDockSession,
+  isAllowedSocialDockNavigationUrl,
+  isClearingSocialDockSession,
+  isSocialDockSession,
+  SOCIAL_DOCK_PARTITION,
+} from "../socialDock/Session.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -803,6 +811,28 @@ export const make = Effect.gen(function* () {
       void trackHostComposition(window.webContents).catch(() => {});
     });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+      if (params.partition === SOCIAL_DOCK_PARTITION) {
+        if (
+          isClearingSocialDockSession() ||
+          !params.src ||
+          !isAllowedSocialDockNavigationUrl(params.src)
+        ) {
+          event.preventDefault();
+          return;
+        }
+        webPreferences.session = ensureSocialDockSession();
+        webPreferences.disableHtmlFullscreenWindowResize = true;
+        webPreferences.sandbox = true;
+        webPreferences.contextIsolation = true;
+        webPreferences.nodeIntegration = false;
+        webPreferences.nodeIntegrationInSubFrames = false;
+        webPreferences.nodeIntegrationInWorker = false;
+        webPreferences.webviewTag = false;
+        webPreferences.webSecurity = true;
+        webPreferences.allowRunningInsecureContent = false;
+        delete webPreferences.preload;
+        return;
+      }
       if (
         typeof params.partition !== "string" ||
         !previewManager.isBrowserPartition(params.partition)
@@ -958,6 +988,10 @@ export const make = Effect.gen(function* () {
     };
     installContextMenu(window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
+      if (isSocialDockSession(contents.session)) {
+        attachSocialDockGuest(contents);
+        return;
+      }
       installContextMenu(window, contents, true);
       void runPromise(previewManager.prepareWebview(contents));
     });
