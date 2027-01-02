@@ -62,9 +62,10 @@ import { preferencesAtom, readPreferences, savePreferences } from "../../state/p
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { SourceView } from "../files/SourceView.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { ChangedFilesInspectorPane } from "./ChangedFilesInspectorPane.tsx";
-import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
+import { getCachedNativeReviewDiffData, withReviewNotice } from "./nativeReviewDiffAdapter.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
   inlineReviewComment,
@@ -303,10 +304,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         .map(inlineReviewComment),
     [pending, section?.id],
   );
-  const data = useMemo(
-    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments, locale, resolve: m }),
-    [parsed, comments, locale, m],
-  );
+  const data = useMemo(() => {
+    const diff = getCachedNativeReviewDiffData({
+      parsedDiff: parsed,
+      comments,
+      locale,
+      resolve: m,
+    });
+    return parsed.kind === "files" ? withReviewNotice(diff, parsed.notice) : diff;
+  }, [parsed, comments, locale, m]);
 
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -435,7 +441,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ? (access.error ?? m(msg("This connection cannot read local diffs.")))
           : null;
   const empty =
-    data.rows.length === 0
+    data.rows.length === 0 && parsed.kind !== "raw"
       ? error
         ? {
             icon: "exclamationmark.triangle",
@@ -617,6 +623,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
             ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
             : {})}
+        />
+      ) : parsed.kind === "raw" ? (
+        <SourceView
+          path="changes.diff"
+          contents={parsed.text}
+          notice={[parsed.reason, parsed.notice].filter(Boolean).join(" ")}
+          wordWrap={wordWrap}
+          refreshing={loading || pull.refreshing}
+          onRefresh={pull.onRefresh}
         />
       ) : (
         <ReviewDiffView

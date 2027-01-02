@@ -665,3 +665,15 @@ export function getCachedNativeReviewDiffData(
   });
   return data;
 }
+
+/** Puts a note about the whole diff, such as that it was cut short, above its first file. */
+export function withReviewNotice(
+  data: NativeReviewDiffData,
+  notice: string | null,
+): NativeReviewDiffData {
+  if (notice === null) return data;
+  return {
+    ...data,
+    rows: [{ kind: "notice", id: "review-notice", text: notice, tone: "warning" }, ...data.rows],
+  };
+}
