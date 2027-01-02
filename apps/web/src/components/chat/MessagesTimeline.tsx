@@ -146,6 +146,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
+  HoldTimelineRowCtx,
   SelectedTimelineRowIdsCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -392,6 +393,8 @@ interface MessagesTimelineProps {
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
+  /** Follows the end again once a details block that paused it leaves the list at its end. */
+  onResumeFollow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
   /** Composer space to center the empty state against; held steady through collapse. */
@@ -467,6 +470,9 @@ export function MessagesTimeline({
     </McpServerIconsProvider>
   );
 }
+
+/** Longer than the details panel's 200 ms height animation: following earlier moves the title. */
+const DETAILS_SETTLE_MS = 300;
 
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
@@ -551,6 +557,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
+  onResumeFollow,
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
   topFadeEnabled = false,
@@ -1556,6 +1563,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleMinimapRefresh();
     if (layoutResizedRef.current) pinEndOnResize();
   });
+  // Threads whose live follow a details block paused, until follow resumes.
+  const pausedFollowThreadsRef = useRef(new Set<string>());
+  const pausedFollowTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const resumePausedFollow = useStableCallback(() => {
+    if (!pausedFollowThreadsRef.current.has(listIdentityKey)) return;
+    if (!resolveTimelineIsAtEnd(listRef.current?.getState())) return;
+    pausedFollowThreadsRef.current.delete(listIdentityKey);
+    onResumeFollow?.();
+  });
+  const holdDetailsRow = useStableCallback((rowId: string) => {
+    // An anchored new turn is not following the end yet.
+    if (
+      !anchoredEndSpace &&
+      (pausedFollowThreadsRef.current.has(listIdentityKey) || liveFollowEnabled)
+    ) {
+      pausedFollowThreadsRef.current.add(listIdentityKey);
+      viewportRef.current?.navigate({ releasesFollow: true });
+      clearTimeout(pausedFollowTimerRef.current);
+      // Two frames in, the panel is laid out and its animation runs, however long the render took.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          clearTimeout(pausedFollowTimerRef.current);
+          pausedFollowTimerRef.current = setTimeout(resumePausedFollow, DETAILS_SETTLE_MS);
+        }),
+      );
+    }
+    preserveDisclosurePosition(rowId, true);
+  });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
   // streamed content; measuring per content frame would force a layout on every chunk.
@@ -1918,23 +1953,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null;
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
-      {gapControls(item.id)}
-      <div
-        className="messages-timeline-row-frame"
-        onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
-      >
+      <HoldTimelineRowCtx value={holdDetailsRow}>
+        {gapControls(item.id)}
         <div
-          // An HTML preview can run wider than this lane, which stays the chat column's width.
-          className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
-          data-timeline-root="true"
+          className="messages-timeline-row-frame"
+          onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
         >
-          <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
-          </AudioPreviewUnmountContext>
+          <div
+            // An HTML preview can run wider than this lane, which stays the chat column's width.
+            className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
+            data-timeline-root="true"
+          >
+            <AudioPreviewUnmountContext value={onAudioUnmount}>
+              <TimelineRowContent row={item} />
+            </AudioPreviewUnmountContext>
+          </div>
         </div>
-      </div>
+      </HoldTimelineRowCtx>
     </TimelineRowCtx>
   );
   const listExtraData = {
