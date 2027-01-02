@@ -214,17 +214,11 @@ function ForgeMediaAttachment(props: {
   const theme = useTheme();
   const m = useMessages();
   const media = useForgeMediaUrl(props.url, props.location);
-  const [knownKind, setKnownKind] = useState<{
-    readonly url: string;
-    readonly kind: "image" | "video";
-  } | null>(null);
-  const resolvedKind = knownKind?.url === props.url ? knownKind.kind : null;
-  const kind = props.kind === "unknown" ? resolvedKind : props.kind;
+  const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
+  const kind = props.kind === "unknown" ? knownKind : props.kind;
   const detected = useAtomValue(pullRequestMediaKind(kind === null ? media.uri : null));
   const detectedKind = detected._tag === "Success" ? detected.value : null;
-  if (kind === null && detectedKind !== null) {
-    setKnownKind({ url: props.url, kind: detectedKind });
-  }
+  if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
 
   const name =
     props.caption ||
