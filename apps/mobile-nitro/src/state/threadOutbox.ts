@@ -12,6 +12,7 @@ import {
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
+import { checkoutPullRequestLinkInput } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -453,6 +454,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
+      linkCheckoutPullRequest(chat);
       await finish(chat, uploaded.references);
       return;
     }
@@ -462,6 +464,24 @@ async function deliver(chat: QueuedNewChat) {
   } finally {
     inFlight.delete(chat.messageId);
   }
+}
+
+/** Best effort, as on web: the thread already exists, so its delivery never waits for the link. */
+function linkCheckoutPullRequest(chat: QueuedNewChat) {
+  if (chat.pullRequestReference === undefined || chat.workspaceMode !== "worktree") return;
+  const input = checkoutPullRequestLinkInput({
+    capabilities: appAtomRegistry.get(serverEnvironment.configValueAtom(chat.environmentId))
+      ?.environment.capabilities,
+    threadId: chat.threadId,
+    url: chat.pullRequestReference,
+  });
+  if (input === null) return;
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.linkPullRequest,
+    { environmentId: chat.environmentId, input },
+    { label: "link checked-out pull request" },
+  );
 }
 
 function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback: string) {

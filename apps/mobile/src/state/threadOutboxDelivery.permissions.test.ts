@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   interaction: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  link: vi.fn(),
   removeStoredMessage: vi.fn(async () => {}),
   pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
@@ -123,6 +124,7 @@ vi.mock("./threads", async () => {
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
+      linkPullRequest: state.command(Effect, state.link),
     },
     environmentThreadShells: { threadShellsAtom: state.threadShells },
     threadFamilies: {
@@ -295,6 +297,7 @@ beforeEach(() => {
     state.runtime,
     state.interaction,
     state.checkout,
+    state.link,
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
@@ -355,6 +358,18 @@ describe("queued PR checkout", () => {
       worktreePath: preparedCheckout.worktreePath,
     });
     expect(bootstrap.prepareWorktree).toBeUndefined();
+    expect(state.link).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "secondary",
+      input: {
+        threadId: "new-pr-thread",
+        host: "github.com",
+        repository: "acme/repo",
+        repositoryUrl: "https://github.com/acme/repo",
+        number: 123,
+        url: "https://github.com/acme/repo/pull/123",
+        source: "manual",
+      },
+    });
     expect(remaining()).toEqual([]);
   });
 

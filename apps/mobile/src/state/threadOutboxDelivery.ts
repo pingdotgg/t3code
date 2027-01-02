@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
+import { checkoutPullRequestLinkInput } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -1323,6 +1324,22 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
+    const pullRequestLink = creation.pullRequestReference
+      ? checkoutPullRequestLinkInput({
+          capabilities: currentConfig.environment.capabilities,
+          threadId: queuedMessage.threadId,
+          url: creation.pullRequestReference,
+        })
+      : null;
+    if (pullRequestLink) {
+      // Best effort, as on web: the thread already exists, so its delivery never waits for the link.
+      yield* threadEnvironment.linkPullRequest
+        .run(appAtomRegistry, {
+          environmentId: queuedMessage.environmentId,
+          input: pullRequestLink,
+        })
+        .pipe(Effect.ignoreCause({ log: "Warn" }), Effect.forkDetach({ startImmediately: true }));
+    }
     const finish = Effect.gen(function* () {
       const outcome = yield* completeQueuedMessageDelivery(
         persistedMessage,

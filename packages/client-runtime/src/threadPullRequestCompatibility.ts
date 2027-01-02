@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import type { EnvironmentThreadShell } from "./state/models.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
 import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
 
 /** "unsupported" until the environment's server config has loaded. */
@@ -52,4 +53,23 @@ export function planThreadPullRequestMutation({
     case "unsupported":
       return null;
   }
+}
+
+/** The link for a thread that was started in a pull request's checkout; null when it cannot link. */
+export function checkoutPullRequestLinkInput({
+  url,
+  ...target
+}: {
+  capabilities: ExecutionEnvironmentCapabilities | null | undefined;
+  threadId: ThreadId;
+  url: string;
+}) {
+  const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  if (parsed === undefined) return null;
+  const mutation = planThreadPullRequestMutation({
+    ...target,
+    reference: { ...parsed, url },
+    linked: true,
+  });
+  return mutation?.type === "thread.pull-request.link" ? mutation.input : null;
 }
