@@ -2321,12 +2321,17 @@ describe("MessagesTimeline attachments", () => {
     await vi.waitFor(() => expect(page(23)).not.toBeNull());
 
     using _timers = fakeTimers();
+    // waitFor would advance fake time, and on a slow machine past the scroll's settle delay.
+    const mounted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (viewport.querySelector('[data-timeline-row-id="page-0"]') === null) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(viewport, { attributes: true, childList: true, subtree: true });
+    });
     viewport.scrollTop = 0;
-    // waitFor advances fake time by its interval, which must stay under the scroll's settle delay.
-    await vi.waitFor(
-      () => expect(viewport.querySelector('[data-timeline-row-id="page-0"]')).not.toBeNull(),
-      { interval: 1 },
-    );
+    await mounted;
     expect(page(0)).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(page(0)).not.toBeNull();
