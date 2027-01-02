@@ -17,7 +17,7 @@ import { formatProviderDriverKindLabel } from "../../providerModels";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { environmentSession, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -170,6 +170,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   // Welcome refuses Set up without this, so the banner offers it only with it.
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const sessionUnknown = useAtomValue(
+    environmentSession.sessionStateAtom(environmentId),
+    (session) => session._tag === "Initial",
+  );
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     label: "Refresh provider status",
   });
@@ -188,7 +192,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     setIsRefreshing(false);
   };
 
-  if (!status || getProviderStatusBannerKey(status) === null) {
+  // Before the first connection this is a saved status, and the setup offer needs the session.
+  if (!status || sessionUnknown || getProviderStatusBannerKey(status) === null) {
     return null;
   }
 

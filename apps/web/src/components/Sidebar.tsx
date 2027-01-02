@@ -51,6 +51,7 @@ import {
   resolveOlderSettledScopes,
   canLeadThreadList,
   searchThreadList,
+  threadGroupSnoozeTargets,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -4496,7 +4497,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ))
                             }
                             timestampFormat={timestampFormat}
-                            onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
+                            onSnooze={(choice) => {
+                              const members = outline.members.flatMap(({ environmentId, id }) => {
+                                const live = readThreadShell(scopeThreadRef(environmentId, id));
+                                return live?.group?.id === outline.group.id ? [live] : [];
+                              });
+                              const targets = threadGroupSnoozeTargets(
+                                members,
+                                new Date().toISOString(),
+                              );
+                              if (targets.length > 0) void snoozeThreads(targets, choice);
+                            }}
                             onWake={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               for (const member of outline.members)
