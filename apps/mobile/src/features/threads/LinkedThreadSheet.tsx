@@ -23,7 +23,7 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
 import { AppState, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,6 +32,8 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { splitMarkdownDetails } from "../../lib/markdownDetails";
+import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
 import {
@@ -49,6 +51,7 @@ import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { CommandOutputNotice } from "./thread-command-output";
+import { MarkdownDetailsFold } from "./ThreadFeed";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -155,6 +158,42 @@ function ActivityRow(props: {
   );
 }
 
+/** An agent's text, its `<details>` blocks folded as on the thread screen. */
+function LinkedThreadReply(props: {
+  readonly markdown: string;
+  /** The reply's reference definitions, passed down by the enclosing fold. */
+  readonly definitions?: ReadonlyArray<string>;
+}) {
+  const { markdown } = props;
+  const styles = useMarkdownPreviewStyles();
+  const m = useMessages();
+  const { blocks, definitions } = useMemo(() => {
+    const blocks = splitMarkdownDetails(markdown, m);
+    const whole = blocks.length === 1 && blocks[0]!.kind === "markdown";
+    return {
+      blocks,
+      definitions: props.definitions ?? (whole ? [] : markdownReferenceDefinitions(markdown)),
+    };
+  }, [m, markdown, props.definitions]);
+  return blocks.map((block) =>
+    block.kind === "details" ? (
+      <MarkdownDetailsFold
+        key={block.sourceOffset}
+        summary={block.summary}
+        initiallyOpen={block.open}
+      >
+        <LinkedThreadReply markdown={block.body} definitions={definitions} />
+      </MarkdownDetailsFold>
+    ) : block.markdown.trim() ? (
+      <SelectableMarkdownText
+        key={block.sourceOffset}
+        markdown={withReferenceDefinitions(block.markdown, definitions)}
+        textStyle={styles.nativeTextStyle}
+      />
+    ) : null,
+  );
+}
+
 /**
  * One entry of the thread's feed, as the thread screen's own feed model has it. Only reading
  * rows are drawn: what needs the thread's environment (files, visuals, apps) is left out.
@@ -164,7 +203,6 @@ function LinkedThreadEntry(props: {
   readonly target: LinkedThreadTarget;
 }) {
   const { entry } = props;
-  const styles = useMarkdownPreviewStyles();
   const m = useMessages();
   if (entry.type === "activity-group") {
     return (
@@ -177,12 +215,7 @@ function LinkedThreadEntry(props: {
   }
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
-    return (
-      <SelectableMarkdownText
-        markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
-        textStyle={styles.nativeTextStyle}
-      />
-    );
+    return <LinkedThreadReply markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
@@ -192,10 +225,7 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <SelectableMarkdownText
-      markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
-      textStyle={styles.nativeTextStyle}
-    />
+    <LinkedThreadReply markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
   );
 }
 

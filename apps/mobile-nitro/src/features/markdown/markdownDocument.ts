@@ -2,6 +2,7 @@ import { appLinkIcon } from "@t3tools/client-runtime/app-links";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { splitMarkdownDetails } from "@t3tools/shared/markdownDetails";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
@@ -391,6 +392,14 @@ export type MarkdownPart =
       readonly kind: "template";
       readonly line: number;
       readonly template: CodexArtifactTemplate;
+    }
+  | {
+      readonly kind: "details";
+      readonly line: number;
+      /** Empty when the fold names none. */
+      readonly summary: string;
+      readonly text: string;
+      readonly open: boolean;
     };
 
 export function markdownCitationRange(
@@ -403,7 +412,7 @@ export function markdownCitationRange(
   let text = "";
   let offset = 0;
   for (const [index, part] of parts.entries()) {
-    if (part.kind !== "markdown") continue;
+    if (part.kind !== "markdown" && part.kind !== "details") continue;
     const block = rendered(index);
     if (!block) continue;
     if (text) text += "\n";
@@ -1122,9 +1131,69 @@ const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
   );
 });
 
-/** `markdownParts` of an agent's text, also split around the templates Codex saved. */
-export function markdownPartsWithTemplates(markdown: string): ReadonlyArray<MarkdownPart> {
+function partsWithTemplates(markdown: string): ReadonlyArray<MarkdownPart> {
   return markdown.includes(TEMPLATE_DIRECTIVE) ? templateParts(markdown) : markdownParts(markdown);
+}
+
+const DETAILS_OPEN = /<details\b/i;
+
+// Folds split first, so a template or an image inside a fold stays inside it.
+function splitFolds(
+  markdown: string,
+  split: (text: string) => ReadonlyArray<MarkdownPart>,
+): ReadonlyArray<MarkdownPart> {
+  const segments = splitMarkdownDetails(markdown, markdownWithHtmlScriptNumbers);
+  if (!segments.some((segment) => segment.kind === "details")) return split(markdown);
+  // Each piece renders as its own document, so it carries the reply's link definitions.
+  const definitions = markdownReferenceDefinitions(markdown);
+  const prefix = definitions.length > 0 ? `${definitions.join("\n")}\n\n` : "";
+  const prefixLines = prefix.split("\n").length - 1;
+  const withDefinitions = (text: string) =>
+    prefix && text.includes("[") && !text.startsWith(prefix) ? prefix + text : text;
+  const parts: MarkdownPart[] = [];
+  let line = 0;
+  let scanned = 0;
+  for (const segment of segments) {
+    line += markdown.slice(scanned, segment.sourceOffset).split("\n").length - 1;
+    scanned = segment.sourceOffset;
+    // `line` keys the parts, so a segment that starts on the last one's line takes the next.
+    const start = Math.max(line, (parts.at(-1)?.line ?? -1) + 1);
+    if (segment.kind === "details") {
+      parts.push({
+        kind: "details",
+        line: start,
+        summary: segment.summary,
+        text: withDefinitions(segment.body),
+        open: segment.open,
+      });
+      continue;
+    }
+    // An image can name its URL in a definition on the other side of a fold.
+    const source = withDefinitions(segment.markdown);
+    const added = source === segment.markdown ? 0 : prefixLines;
+    for (const part of split(source)) {
+      const at = start + Math.max(0, part.line - added);
+      if (part.kind !== "markdown") parts.push({ ...part, line: at });
+      else if (part.text.trim() && part.text.trim() !== prefix.trim())
+        parts.push({ kind: "markdown", line: at, text: withDefinitions(part.text) });
+    }
+  }
+  return parts;
+}
+
+const agentParts = cached((markdown) => splitFolds(markdown, partsWithTemplates));
+
+/** An agent's text split only around its folds, where its images and templates are not drawn. */
+export const foldedMarkdownParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
+  const whole = (text: string): ReadonlyArray<MarkdownPart> => [
+    { kind: "markdown", line: 0, text },
+  ];
+  return DETAILS_OPEN.test(markdown) ? splitFolds(markdown, whole) : whole(markdown);
+});
+
+/** `markdownParts` of an agent's text, also split around its folds and the templates Codex saved. */
+export function agentMarkdownParts(markdown: string): ReadonlyArray<MarkdownPart> {
+  return DETAILS_OPEN.test(markdown) ? agentParts(markdown) : partsWithTemplates(markdown);
 }
 
 /**

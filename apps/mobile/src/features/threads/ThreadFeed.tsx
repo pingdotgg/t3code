@@ -1708,7 +1708,7 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
-function MarkdownDetailsFold(props: {
+export function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
   readonly children: ReactNode;

@@ -192,7 +192,13 @@ function LinkedThreadEntry(props: {
     );
   }
   if (entry.type === "sent-message") {
-    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+    return (
+      <Markdown
+        folds
+        foldKey={`${props.target.threadId}:${entry.id}`}
+        text={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+      />
+    );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
@@ -212,7 +218,11 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
+    <Markdown
+      folds
+      foldKey={`${props.target.threadId}:${entry.id}`}
+      text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+    />
   );
 }
 
