@@ -1825,7 +1825,10 @@ function ThreadListRowView(props: ThreadRowData) {
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
   const syncDimmed =
     context.syncing === true &&
-    (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");
+    (folderCard?.syncDimmed ??
+      (thread.captain
+        ? threadCardStatus(thread, item.item.wokeAt, context).syncDimmed
+        : resolveThreadListRowStatus(thread) === "ready"));
   const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
