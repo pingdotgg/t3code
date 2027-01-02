@@ -24,6 +24,7 @@ import {
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
 import {
   markdownFileEmbedLabel,
+  opensSvgInFileScreen,
   resolveMarkdownMediaPreview,
   retargetMarkdownMediaPreview,
 } from "../../lib/markdownMedia";
@@ -242,8 +243,8 @@ export function FileMarkdownPreview(props: {
   });
   const openMedia = (href: string, imageEmbed = false) => {
     const media = resolvePreview(href, imageEmbed);
-    if (!media || media.kind === "file") {
-      const fileLink = resolveMarkdownLinkPresentation(href);
+    const fileLink = resolveMarkdownLinkPresentation(href);
+    if (!media || media.kind === "file" || opensSvgInFileScreen(fileLink)) {
       if (props.captured || fileLink.kind !== "file") return false;
       const target = resolveMarkdownFileLinkPath(
         props.cwd,

@@ -249,6 +249,7 @@ import { Toast } from "../../components/ui/Toast";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import {
   markdownFileEmbedLabel,
+  opensSvgInFileScreen,
   resolveMarkdownMediaPreview,
   retargetMarkdownMediaPreview,
 } from "../../lib/markdownMedia";
@@ -4125,7 +4126,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       workspaceRoot: props.workspaceRoot,
       imageEmbed,
     });
-    if (media && media.kind !== "file") {
+    const presentation = resolveMarkdownLinkPresentation(href);
+    if (media && media.kind !== "file" && !opensSvgInFileScreen(presentation)) {
       void Haptics.selectionAsync();
       const scope = markdownLinkScope;
       const openMediaPreview = (preview = media) => {
@@ -4162,7 +4164,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               return;
             }
             if (result._tag === "Success" && result.value === null) {
-              const presentation = resolveMarkdownLinkPresentation(href);
               if (presentation.kind === "file") {
                 const target = await findFileLinkTarget(
                   presentation.path,
@@ -4190,7 +4191,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return;
     }
 
-    const presentation = resolveMarkdownLinkPresentation(href);
     if (presentation.kind === "file") {
       const path = resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory());
       if (path === null) return;
