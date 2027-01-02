@@ -6635,6 +6635,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (yield* Ref.get(activeTurns)).get(payload.turnId) ??
               (yield* Ref.get(settledTurns)).get(payload.turnId);
             if (context === undefined) return;
+            if (context.closedCommandItemIds?.has(payload.itemId)) return;
             yield* emitProviderEvent({
               type: "command_output.delta",
               driver: CODEX_PROVIDER,
@@ -7183,8 +7184,69 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           });
         });
 
-        // Unloading an idle thread kills its terminals without completing
-        // their command items, while the shared provider session stays alive.
+        // Taken before the unload request: a turn that starts while it is in flight runs on the
+        // reloaded thread and keeps its commands. Untraced: an in-memory lookup inside the unload span.
+        const turnsBeforeUnload = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const matches = new Set<ActiveCodexTurnContext>();
+          for (const turns of [yield* Ref.get(activeTurns), yield* Ref.get(settledTurns)]) {
+            for (const context of turns.values()) {
+              if (context.providerThread.nativeThreadRef?.nativeId === nativeThreadId) {
+                matches.add(context);
+              }
+            }
+          }
+          return matches;
+        });
+
+        // Unloading kills terminals without completing their command items. The shared
+        // provider session and persistent tools can outlive the native thread.
+        const closeSettledTurns = Effect.fn("CodexAdapter.closeSettledTurns")(
+          function* (turns: ReadonlySet<ActiveCodexTurnContext>) {
+            const completedAt = yield* DateTime.now;
+            for (const context of turns) {
+              const { nativeTurnId } = context;
+              if ((yield* Ref.get(settledTurns)).get(nativeTurnId) !== context) continue;
+              const commands = (yield* Ref.get(runningCommandItemsByTurn)).get(nativeTurnId);
+              const cancelled = (yield* Ref.get(unknownOutcomeCommandItemsByTurn)).get(
+                nativeTurnId,
+              );
+              const closed = new Set([
+                ...(context.closedCommandItemIds ?? []),
+                ...(commands?.keys() ?? []),
+                ...(cancelled ?? []),
+              ]);
+              context.closedCommandItemIds = closed;
+              yield* terminalizeRunningCommandItems(
+                context,
+                nativeTurnId,
+                "interrupted",
+                completedAt,
+              );
+              yield* Ref.update(runningCommandItemsByTurn, (current) => {
+                if (!current.has(nativeTurnId)) return current;
+                const updated = new Map(current);
+                updated.delete(nativeTurnId);
+                return updated;
+              });
+              yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) => {
+                if (!current.has(nativeTurnId)) return current;
+                const updated = new Map(current);
+                updated.delete(nativeTurnId);
+                return updated;
+              });
+              // A closed command will never consume its stop marker in item/completed.
+              yield* Ref.update(userStoppedCommandItemIds, (current) =>
+                current.size === 0 ? current : current.difference(closed),
+              );
+              yield* clearImageWork(context);
+              yield* releaseSettledTurnIfIdle(nativeTurnId);
+            }
+          },
+          Effect.orDie,
+          Effect.uninterruptible,
+          turnTerminalizationPermit.withPermits(1),
+        );
+
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
             const closing = threadClosings.get(payload.threadId);
@@ -7194,47 +7256,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closedThread = rootProviderThreads.get(payload.threadId);
             if (closedThread !== undefined) threadCwds.delete(closedThread.id);
             yield* endOrphanTurn(payload.threadId);
+            const turns = yield* turnsBeforeUnload(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
-          }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const completedAt = yield* DateTime.now;
-                for (const context of (yield* Ref.get(settledTurns)).values()) {
-                  if (context.providerThread.nativeThreadRef?.nativeId !== payload.threadId)
-                    continue;
-                  const commands = (yield* Ref.get(runningCommandItemsByTurn)).get(
-                    context.nativeTurnId,
-                  );
-                  const cancelled = (yield* Ref.get(unknownOutcomeCommandItemsByTurn)).get(
-                    context.nativeTurnId,
-                  );
-                  context.closedCommandItemIds = new Set([
-                    ...(context.closedCommandItemIds ?? []),
-                    ...(commands?.keys() ?? []),
-                    ...(cancelled ?? []),
-                  ]);
-                  yield* terminalizeRunningCommandItems(
-                    context,
-                    context.nativeTurnId,
-                    "interrupted",
-                    completedAt,
-                  );
-                  yield* Ref.update(runningCommandItemsByTurn, (current) => {
-                    const updated = new Map(current);
-                    updated.delete(context.nativeTurnId);
-                    return updated;
-                  });
-                  yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) => {
-                    const updated = new Map(current);
-                    updated.delete(context.nativeTurnId);
-                    return updated;
-                  });
-                  yield* clearImageWork(context);
-                  yield* releaseSettledTurnIfIdle(context.nativeTurnId);
-                }
-              }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
-            ),
-          ),
+            yield* closeSettledTurns(turns);
+          }),
         );
 
         yield* client.handleServerNotification("item/autoApprovalReview/completed", (payload) =>
@@ -9795,16 +9820,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const pending = threadClosings.get(nativeThreadId);
             const closing = pending ?? Deferred.makeUnsafe<void>();
             threadClosings.set(nativeThreadId, closing);
+            const turns = yield* turnsBeforeUnload(nativeThreadId);
             const { status } = yield* client.request("thread/unsubscribe", {
               threadId: nativeThreadId,
             });
             if (status === "notLoaded" || (status === "notSubscribed" && pending === undefined)) {
-              if (threadClosings.get(nativeThreadId) === closing) {
+              const ownsClosing = threadClosings.get(nativeThreadId) === closing;
+              if (ownsClosing) {
                 threadClosings.delete(nativeThreadId);
                 loadedConfig.delete(nativeThreadId);
                 endMcpStartupLoad(nativeThreadId);
               }
               yield* Deferred.succeed(closing, undefined);
+              if (ownsClosing && status === "notLoaded") yield* closeSettledTurns(turns);
             }
             return closing;
           },
@@ -11106,7 +11134,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ) {
                   archivedThreads.add(nativeThreadId);
                 }
+                let turns: ReadonlySet<ActiveCodexTurnContext> | undefined;
                 if (!archivedThreads.has(nativeThreadId)) {
+                  turns = yield* turnsBeforeUnload(nativeThreadId);
                   yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
                     Effect.tapError((cause) =>
                       Effect.sync(() => {
@@ -11123,6 +11153,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 loadedConfig.delete(nativeThreadId);
                 endMcpStartupLoad(nativeThreadId);
+                if (turns !== undefined) yield* closeSettledTurns(turns);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
