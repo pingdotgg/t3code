@@ -218,7 +218,7 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
       }),
   };
 
-  yield* Effect.scoped(
+  const beforeRestart = yield* Effect.scoped(
     runOrchestratorV2ProviderReplayScenario(
       {
         name: "provider_thread_resume/cursor:first-runtime",
@@ -250,6 +250,7 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
   );
 
   assertBaseProjection({
+    beforeRestart,
     result,
     transcript: input.transcript,
     runCount: 2,
@@ -312,7 +313,7 @@ describe("orchestrator replay recovery", () => {
           ),
         };
 
-        yield* runOrchestratorV2ProviderReplayScenario(
+        const beforeRestart = yield* runOrchestratorV2ProviderReplayScenario(
           {
             name: "provider_thread_resume/codex:first-runtime",
             transcript,
@@ -339,6 +340,7 @@ describe("orchestrator replay recovery", () => {
         );
 
         assertBaseProjection({
+          beforeRestart,
           result,
           transcript,
           runCount: 2,

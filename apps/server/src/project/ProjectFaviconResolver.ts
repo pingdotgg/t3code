@@ -442,13 +442,13 @@ const make = Effect.gen(function* () {
     // A decoded NUL fails `stat` instead of missing.
     if (clean.includes("\0")) return [];
     const candidates = [path.join("public", clean), clean];
-    // HTML in a subfolder is a Vite `root` (e.g. "src", "web"): a relative href resolves against
-    // that folder, and an absolute one is served from the folder's own `public/`.
+    // A nested Vite root serves both public assets and source files at either URL spelling.
     const htmlDir = sourceFile.endsWith(".html") ? path.dirname(sourceFile) : ".";
     if (htmlDir !== ".") {
-      candidates.push(
-        path.join(htmlDir, href.trim().startsWith("/") ? path.join("public", clean) : clean),
-      );
+      const asset = path.join(htmlDir, "public", clean);
+      const source = path.join(htmlDir, clean);
+      if (href.trim().startsWith("/")) candidates.push(asset, source);
+      else candidates.push(source, asset);
     }
     return candidates;
   };
@@ -535,9 +535,11 @@ const make = Effect.gen(function* () {
       return null;
     }
     const source = yield* optionOnMissing(
-      fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
-        Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
-        Effect.scoped,
+      WorkspacePaths.projectFileProbe(
+        fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
+          Effect.scoped,
+        ),
       ),
     ).pipe(
       Effect.mapError(
@@ -599,7 +601,17 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* projectFileLoader.load(projectCwd);
+    const projectFile = yield* projectFileLoader.load(projectCwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectFaviconResolutionError({
+            operation: "read-source",
+            workspaceRoot: projectCwd,
+            absolutePath: cause.filePath,
+            cause,
+          }),
+      ),
+    );
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
         projectCwd,

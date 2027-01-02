@@ -37,9 +37,6 @@ describe("scheduleDraftForTask", () => {
         coalesceWindowSeconds: "240",
       }),
     ).toMatchObject({ dedupe: { ...dedupe, coalesceWindowSeconds: 240 } });
-    expect(
-      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
-    ).toMatchObject({ dedupe: {} });
     for (const coalesceWindowSeconds of ["9", "3601", "1.5", "abc"]) {
       expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds })).toBeNull();
     }
@@ -102,8 +99,8 @@ describe("scheduleFromDraft", () => {
 
   it.each([
     ["1.5", 90_000],
-    ["2,5", 150_000],
     [" 2,5 ", 150_000],
+    ["۲٫۵", 150_000],
     [String(60_001 / 60_000), 60_001],
   ])("preserves a valid %s minute interval when saving", (intervalMinutes, everyMs) => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes })).toEqual({

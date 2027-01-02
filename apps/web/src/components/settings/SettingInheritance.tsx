@@ -26,12 +26,16 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
+import type {
+  ProjectOverrideEntry,
+  ScopedSettingsTarget,
+  SettingField,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   isProjectScopedSettingKey,
   overrideChangesField,
   pickSettingField,
-} from "./scopedSettings";
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -177,7 +181,7 @@ export function isEnvironmentSettingCustomized(
 
 /** Matches resolveProjectSettings order. */
 export function settingInheritanceLayers(
-  target: ScopedSettingsTarget,
+  target: Omit<ScopedSettingsTarget, "environment">,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
   resolve: MessageResolver = mSource,
@@ -351,6 +355,7 @@ export function SettingInheritance({
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         layers,
         winningLayer,
+        source: isProjectScopedSettingKey(key) ? target.sources[key] : "environment",
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
@@ -527,7 +532,11 @@ export function SettingInheritance({
                   </>
                 )}
                 {canApplyToAll &&
-                chains.some((other) => !Equal.equals(other.resolution, first.resolution)) &&
+                chains.some(
+                  (other) =>
+                    other.source !== first.source ||
+                    !Equal.equals(other.resolution.settings, first.resolution.settings),
+                ) &&
                 winningLayer?.key === (target.projectId === null ? "environment" : "project") ? (
                   <div className="px-2.5 pt-1.5">
                     <ApplyToAll settingKey={key} field={field} source={target} />

@@ -77,7 +77,9 @@ export interface AppModelOption {
   isCustom: boolean;
   isDefault?: boolean;
   isLegacy?: boolean;
+  notice?: string;
   isUnavailable?: boolean;
+  isHidden?: boolean;
 }
 
 function appendUnavailableDynamicModelSelection(
@@ -115,6 +117,7 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
+  if (model.notice) option.notice = model.notice;
   return option;
 }
 
@@ -136,9 +139,10 @@ function applyInstanceModelPreferences(
 ): AppModelOption[] {
   const hiddenModels = new Set(preferences.hiddenModels);
   return sortModelsForProviderInstance(
-    options.filter(
-      (option) => option.isCustom || !hiddenModels.has(option.slug) || option.slug === keptSlug,
-    ),
+    options.flatMap((option) => {
+      if (option.isCustom || !hiddenModels.has(option.slug)) return [option];
+      return option.slug === keptSlug ? [{ ...option, isHidden: true }] : [];
+    }),
     { modelOrder: preferences.modelOrder },
   );
 }

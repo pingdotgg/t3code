@@ -1,9 +1,6 @@
 import { type M, msg, type Msg } from "gt-i18n";
 
-/** What a switch needs of an environment: the name its note uses. */
-export interface SwitchEnvironment {
-  readonly label: string;
-}
+type SwitchEnvironment = { readonly label: string };
 
 /** A switch's value on one environment, and why this client can't change it there. */
 export interface SwitchTarget<Environment extends SwitchEnvironment> {

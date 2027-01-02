@@ -42,6 +42,7 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
+import { REPORT_WAIT } from "./state/scopedSettingsWriter.ts";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
 
 export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
@@ -113,12 +114,6 @@ const pendingAccessChangesAtom = Atom.make<ReadonlyArray<PendingAccessChange>>([
   Atom.keepAlive,
   Atom.withLabel("access-settings:pending"),
 );
-
-/**
- * How long a saved value stands in for a report that hasn't come. An environment can skip straight
- * to a newer value, which looks the same as an old report, so its word counts after this.
- */
-const REPORT_WAIT = "5 seconds";
 
 /** What a switch is read from, by identity: it is replaced when the environment reports again. */
 const settingSource = (id: AccessSettingId, { config, link }: AccessSettingsEnvironment): unknown =>
@@ -422,14 +417,10 @@ export function createAccessSettingWriter(app: {
     ReturnType<typeof createCloudLinkCommands>,
     "link" | "unlink" | "updatePreferences"
   >;
-  readonly updateSettings: AtomCommand<
-    {
-      readonly environmentId: EnvironmentId;
-      readonly input: { readonly patch: ServerSettingsPatch };
-    },
-    unknown,
-    unknown
-  >;
+  readonly saveSettings: (
+    environmentId: EnvironmentId,
+    patch: ServerSettingsPatch,
+  ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly refreshRelayEnvironments: AtomCommand<void, unknown, unknown>;
   readonly onTunnelsChanged: () => void;
 }) {
@@ -492,19 +483,9 @@ export function createAccessSettingWriter(app: {
     const blocked = on ? target?.blocked.on : target?.blocked.off;
     if (blocked != null) return { refused: blocked };
     if (id === "approval" || id === "preview") {
-      return runAtomCommand(
-        registry,
-        app.updateSettings,
-        {
-          environmentId,
-          input: {
-            patch:
-              id === "approval"
-                ? { requireConnectDeviceApproval: on }
-                : { enablePreviewTunnel: on },
-          },
-        },
-        quiet,
+      return app.saveSettings(
+        environmentId,
+        id === "approval" ? { requireConnectDeviceApproval: on } : { enablePreviewTunnel: on },
       );
     }
     const { link, relayProviderKind } = current;

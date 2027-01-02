@@ -17,10 +17,12 @@ import type {
   ToolActivityIcon,
   ToolActivitySource,
 } from "@t3tools/contracts/providerRuntime";
+import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { nodesKeepAttempts } from "@t3tools/client-runtime/work-log/attempt-nodes";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -463,7 +465,7 @@ function projectedWorkEntry(
     case "system_notice":
       return {
         ...common,
-        label: item.message,
+        label: systemNoticeLabel(item.message, resolve),
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
@@ -1007,7 +1009,7 @@ function reuseTimelineEntries(
     !shallow(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
     !shallow(input.attempts, before.attempts) ||
-    !shallow(input.nodes, before.nodes) ||
+    !nodesKeepAttempts(before.nodes, input.nodes, before.visibleTurnItems) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {
@@ -1153,7 +1155,8 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   };
 }
 
-// Run ordinals keep increasing after a rewind; only visible local runs define predecessors.
+// Run ordinals keep increasing after a rewind. A predecessor is a local run that is still in the
+// thread, also one that a captain's chat leaves out.
 export function deriveRevertTurnCountByUserMessageId(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
@@ -1169,6 +1172,16 @@ export function deriveRevertTurnCountByUserMessageId(input: {
         .filter(isRewindableCheckpoint)
         .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
     );
+  // A captain's chat leaves out the turns its threads started, and an edit must not undo them.
+  // A settled run has a checkpoint even when its turn never started.
+  const turnCountBefore = new Map<RunId, number>();
+  let before = 0;
+  for (const { runId } of input.checkpoints.toSorted(
+    (a, b) => a.checkpointTurnCount - b.checkpointTurnCount,
+  )) {
+    turnCountBefore.set(runId, before);
+    before = turnCountByRunId.get(runId) ?? before;
+  }
   const targetByRunId = new Map<RunId, number | undefined>();
   const byUserMessageId = new Map<ChatMessage["id"], number>();
   const historyGaps = input.historyGaps ?? [];
@@ -1215,7 +1228,8 @@ export function deriveRevertTurnCountByUserMessageId(input: {
     if (message.role !== "user" || message.runId === input.unsettledRunId) continue;
     if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
     const target = targetByRunId.get(runId);
-    if (target !== undefined) byUserMessageId.set(message.id, target);
+    if (target === undefined) continue;
+    byUserMessageId.set(message.id, Math.max(target, turnCountBefore.get(runId) ?? 0));
   }
   return byUserMessageId;
 }

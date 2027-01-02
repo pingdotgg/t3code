@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SecureStore from "expo-secure-store";
 
+import { readSecureItem } from "../lib/launchReads";
+
 const MobileSecureStorageOperation = Schema.Literals(["read", "write", "delete"]);
 
 export class MobileSecureStorageError extends Schema.TaggedError<MobileSecureStorageError>()(
@@ -31,7 +33,7 @@ export class MobileSecureStorage extends Context.Service<
 const make = MobileSecureStorage.of({
   getItem: Effect.fn("MobileSecureStorage.getItem")((key) =>
     Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(key),
+      try: () => readSecureItem(key),
       catch: (cause) => new MobileSecureStorageError({ operation: "read", key, cause }),
     }),
   ),

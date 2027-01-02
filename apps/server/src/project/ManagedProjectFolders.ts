@@ -2,7 +2,16 @@ import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSche
 import { GitCommandError, type GitManagerServiceError } from "@t3tools/contracts/git";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
-import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  foldLatinDiacritics,
+  isAbsolutePath,
+  isExplicitRelativePath,
+  isWindowsAbsolutePath,
+  newProjectFolderName,
+  normalizeProjectPathForComparison,
+} from "@t3tools/shared/path";
+import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,6 +30,9 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -67,6 +79,10 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
+// The receipt of this command is what identifies the No project after its folder moved.
+const scratchProjectCommandId = (projectId: string) =>
+  CommandId.make(`scratch-project:${projectId}`);
+
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
 // The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.
@@ -103,7 +119,50 @@ export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCrea
   }
 }
 
-export type NamedProjectError = NamedProjectFolderError | NamedProjectCreateError;
+export class NamedProjectsRootError extends Schema.TaggedError<NamedProjectsRootError>()(
+  "NamedProjectsRootError",
+  {
+    folder: Schema.String,
+    reason: Schema.Literals(["invalid", "missing", "unwritable"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    const problem = {
+      invalid: `"${this.folder}" is not a full folder path on this machine.`,
+      missing: `The folder ${this.folder} does not exist.`,
+      unwritable: `Could not write to ${this.folder}.`,
+    }[this.reason];
+    return `${problem} Check Projects folder in Settings → Threads.`;
+  }
+}
+
+export type NamedProjectError =
+  | NamedProjectFolderError
+  | NamedProjectCreateError
+  | NamedProjectsRootError;
+
+/**
+ * Where named projects go for the `addProjectBaseDirectory` setting, read as the Add project
+ * browser reads it. Null when the path belongs to another OS or is relative to an open project.
+ */
+export function resolveNamedProjectsRoot(
+  setting: string,
+  defaultRoot: string,
+  path: Path.Path,
+  home: string,
+): string | null {
+  if (setting === "") return defaultRoot;
+  const folder = setting.startsWith("~\\") ? setting.replaceAll("\\", "/") : setting;
+  if (isExplicitRelativePath(folder)) return null;
+  if (path.sep === "/" && isWindowsAbsolutePath(folder)) return null;
+  const root = isAbsolutePath(folder)
+    ? path.resolve(folder)
+    : path.resolve(path.join(home, folder === "~" ? "" : folder.replace(/^~\//, "")));
+  return normalizeProjectPathForComparison(root) === normalizeProjectPathForComparison(defaultRoot)
+    ? defaultRoot
+    : root;
+}
 
 export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
@@ -111,6 +170,12 @@ export class ManagedProjectFolders extends Context.Service<
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
     /** Like scratchRoot, but waits out failed Git checks until Git answers. */
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
+    /**
+     * Points the No project and its threads at today's scratch folder when the data folder was
+     * moved or renamed, even if a symlink keeps the old path working. Settles once per process; a
+     * failed move, or one waiting for Scratch to be available, is tried again by the next caller.
+     */
+    readonly relocateScratchProject: Effect.Effect<void>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -118,10 +183,13 @@ export class ManagedProjectFolders extends Context.Service<
       readonly threadId: ThreadId;
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
+    /** T3's own folder for named projects, used while no projects folder is set. */
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
       readonly name: string;
+      /** Create in the chosen projects folder. Older clients expect `namedProjectsRoot`. */
+      readonly useProjectsFolder?: boolean;
       readonly scripts?: readonly ProjectScript[];
     }) => Effect.Effect<
       {
@@ -137,6 +205,7 @@ export class ManagedProjectFolders extends Context.Service<
 const folderWords = (text: string) =>
   foldLatinDiacritics(text)
     .toLowerCase()
+    .replace(/['‘’]/g, "")
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
     .slice(0, 5)
@@ -238,7 +307,10 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
@@ -325,17 +397,93 @@ const make = Effect.gen(function* () {
       .makeDirectory(folder, { recursive: true })
       .pipe(Effect.mapError((cause) => new ScratchFolderError({ folder, cause })));
 
+  const isMissing = (folder: string) =>
+    fileSystem.stat(folder).pipe(
+      Effect.as(false),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+    );
+
+  // A rename can leave a symlink at the old name. A project already at the current folder or its
+  // real path is the one scratchProjectRoot uses, so nothing may move onto it.
+  const isOldNameOf = Effect.fnUntraced(function* (previousRoot: string, root: string) {
+    const target = yield* fileSystem.realPath(root).pipe(Effect.option);
+    const previousTarget = yield* fileSystem.realPath(previousRoot).pipe(Effect.option);
+    if (Option.isNone(target) || !Option.contains(previousTarget, target.value)) return false;
+    const current = yield* projectStore.list({ workspaceRoots: [root, target.value] });
+    return current.length === 0;
+  });
+
+  /** False when a needed move did not happen and can be tried again. */
+  const relocateIfMoved = Effect.fn("ManagedProjectFolders.relocateIfMoved")(
+    function* (project: ProjectStore.ProjectRow, root: string) {
+      const previousRoot = project.workspaceRoot;
+      if (previousRoot === root || path.basename(previousRoot) !== path.basename(root)) return true;
+      const receipt = yield* receipts.getProjectByCommandId(
+        scratchProjectCommandId(project.projectId),
+      );
+      if (!Option.exists(receipt, ({ status }) => status === "accepted")) return true;
+      const missing = yield* isMissing(previousRoot);
+      if (!missing && !(yield* isOldNameOf(previousRoot, root))) return true;
+      if (Result.isFailure(yield* scratchProbe)) return false;
+      yield* makeScratchFolder(root);
+      yield* projects.update({
+        commandId: CommandId.make(`scratch-project-relocate:${yield* random.uuidV4()}`),
+        projectId: project.projectId,
+        workspaceRoot: root,
+        ...(missing ? { expectedMissingWorkspaceRoot: previousRoot } : {}),
+        moveThreadFolders: true,
+      });
+      return true;
+    },
+    // Another project already owns the new folder, so trying again cannot help.
+    Effect.catchTags({ ProjectConflictError: () => Effect.succeed(true) }),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to move the No project to the current data folder.", cause).pipe(
+        Effect.as(false),
+      ),
+    ),
+  );
+
+  const [relocateOnce] = yield* Effect.cachedInvalidateWithTTL(
+    projectStore.list().pipe(
+      Effect.flatMap(
+        Effect.forEach((project) =>
+          relocateIfMoved(project, scratchFolderRoot(config.baseDir, path)),
+        ),
+      ),
+      Effect.map((settled) => settled.every(Boolean)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to look for a moved No project.", cause).pipe(Effect.as(false)),
+      ),
+      // An interrupted caller must not leave its interruption cached for the others.
+      Effect.uninterruptible,
+      Effect.withSpan("ManagedProjectFolders.relocateScratchProject"),
+    ),
+    // A move that did not happen, remembered as done, would let a second No project in.
+    Exit.match({
+      onSuccess: (settled) => (settled ? Duration.infinity : Duration.zero),
+      onFailure: () => Duration.zero,
+    }),
+  );
+  const relocateScratchProject = Effect.asVoid(relocateOnce);
+
   const ensureScratchProject: ManagedProjectFolders["Service"]["ensureScratchProject"] = Effect.gen(
     function* () {
       const probedRoot = yield* scratchProbe.pipe(Effect.flatMap(Effect.fromResult));
       yield* makeScratchFolder(probedRoot);
+      if (!(yield* relocateOnce)) {
+        return yield* new ScratchProjectError({
+          workspaceRoot: probedRoot,
+          cause: "The existing No project could not be moved to this folder.",
+        });
+      }
       const workspaceRoot = yield* scratchProjectRoot(probedRoot);
       const id = yield* random
         .uuidV4()
         .pipe(Effect.mapError((cause) => new ScratchProjectError({ workspaceRoot, cause })));
       const bootstrapped = yield* projects
         .bootstrap({
-          commandId: CommandId.make(`scratch-project:${id}`),
+          commandId: scratchProjectCommandId(id),
           projectId: ProjectId.make(id),
           title: "No project",
           workspaceRoot,
@@ -414,28 +562,58 @@ const make = Effect.gen(function* () {
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
+    useProjectsFolder: boolean,
   ) {
-    yield* fileSystem
-      .makeDirectory(namedProjectsRoot, { recursive: true })
-      .pipe(
-        Effect.mapError(
-          (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
-        ),
-      );
+    const setting = useProjectsFolder
+      ? (yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
+          ),
+        )).addProjectBaseDirectory
+      : "";
+    const root = resolveNamedProjectsRoot(
+      setting,
+      namedProjectsRoot,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (root === null) {
+      return yield* new NamedProjectsRootError({ folder: setting, reason: "invalid" });
+    }
+    const custom = root !== namedProjectsRoot;
+    if (custom) {
+      // A missing folder is often an unplugged drive or another machine's path, so never create it.
+      const info = yield* fileSystem
+        .stat(root)
+        .pipe(
+          Effect.catch((cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed(null)
+              : Effect.fail(
+                  new NamedProjectsRootError({ folder: root, reason: "unwritable", cause }),
+                ),
+          ),
+        );
+      if (info?.type !== "Directory") {
+        return yield* new NamedProjectsRootError({ folder: root, reason: "missing" });
+      }
+    } else {
+      yield* fileSystem
+        .makeDirectory(root, { recursive: true })
+        .pipe(Effect.mapError((cause) => new NamedProjectFolderError({ folder: root, cause })));
+    }
     const folderName = newProjectFolderName(name);
-    const claimed = yield* claimFreeFolder(
+    const claimed = yield* claimFreeFolder<NamedProjectError>(
       (attempt) =>
         Effect.succeed(
           attempt > MAX_NAMED_FOLDER_ATTEMPTS
             ? Option.none()
-            : Option.some(
-                path.join(
-                  namedProjectsRoot,
-                  attempt === 1 ? folderName : `${folderName}-${attempt}`,
-                ),
-              ),
+            : Option.some(path.join(root, attempt === 1 ? folderName : `${folderName}-${attempt}`)),
         ),
-      (folder, cause) => new NamedProjectFolderError({ folder, cause }),
+      (folder, cause) =>
+        custom
+          ? new NamedProjectsRootError({ folder: root, reason: "unwritable", cause })
+          : new NamedProjectFolderError({ folder, cause }),
       // A project whose folder was removed from disk still owns its path. Checked after the claim
       // because getByWorkspaceRoot fails on a missing folder.
       (folder) =>
@@ -446,7 +624,7 @@ const make = Effect.gen(function* () {
     );
     if (Option.isSome(claimed)) return claimed.value;
     return yield* new NamedProjectFolderError({
-      folder: path.join(namedProjectsRoot, folderName),
+      folder: path.join(root, folderName),
       cause: `Every folder name for "${folderName}" is taken.`,
     });
   });
@@ -498,7 +676,7 @@ const make = Effect.gen(function* () {
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const workspaceRoot = yield* claimNamedFolder(input.name);
+    const workspaceRoot = yield* claimNamedFolder(input.name, input.useProjectsFolder === true);
     const removeFolder = fileSystem
       .remove(workspaceRoot, { recursive: true })
       .pipe(Effect.ignoreCause);
@@ -514,7 +692,7 @@ const make = Effect.gen(function* () {
     const project = yield* projects
       .create({
         commandId: CommandId.make(`named-project:${id}`),
-        projectId: ProjectId.make(id),
+        projectId: namedProjectId(id),
         title: input.name,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
@@ -545,6 +723,7 @@ const make = Effect.gen(function* () {
   return ManagedProjectFolders.of({
     scratchRoot,
     settledScratchRoot,
+    relocateScratchProject,
     ensureScratchProject,
     isScratchProject,
     folderForThread,
@@ -553,4 +732,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ManagedProjectFolders, make);
+export const layer = Layer.effect(ManagedProjectFolders, make).pipe(
+  Layer.provide(Layer.merge(ProjectStore.layer, CommandReceiptStore.layer)),
+);

@@ -66,8 +66,16 @@ const CURRENT_ORIGIN = {
 } as const;
 
 const RECENT_ORIGIN: Persistence.ShellCacheOrigin = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
-const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true } as const;
-const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = { ...RECENT_ORIGIN, ...FAMILY_FLAGS };
+const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = {
+  ...RECENT_ORIGIN,
+  omitIdleSubagents: true,
+  omitOlderSettled: true,
+};
+const FAMILY_FLAGS = {
+  omitIdleSubagents: true,
+  omitOlderSettled: true,
+  omitOlderDelegatedTasks: true,
+} as const;
 const FAMILY_CAPABILITIES = {
   repositoryIdentity: true,
   shellThreadFamilies: true,
@@ -90,6 +98,7 @@ type RecordedShellSub = RecordedRpcSubscription<OrchestrationV2ShellStreamItemTy
 interface RecordedHttpShellQuery {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
+  readonly omitOlderDelegatedTasks?: true;
   readonly resumeFrom: number | undefined;
 }
 
@@ -219,6 +228,9 @@ const requireSub = (state: ClientStoryState, box: HostRef, name?: string): Recor
 const parseHttpShellQuery = (url: URL): RecordedHttpShellQuery => ({
   omitIdleSubagents: url.searchParams.get("omitIdleSubagents") === "1",
   omitOlderSettled: url.searchParams.get("omitOlderSettled") === "1",
+  ...(url.searchParams.get("omitOlderDelegatedTasks") === "1"
+    ? { omitOlderDelegatedTasks: true as const }
+    : {}),
   resumeFrom: url.searchParams.has("resumeFrom")
     ? Number(url.searchParams.get("resumeFrom"))
     : undefined,
@@ -488,12 +500,17 @@ export const Shell = {
     };
   },
 
-  threadRemoved(sequence: number, threadId: string | ThreadId): OrchestrationV2ShellStreamItemType {
+  threadRemoved(
+    sequence: number,
+    threadId: string | ThreadId,
+    options?: { readonly deleted?: true },
+  ): OrchestrationV2ShellStreamItemType {
     return {
       kind: "thread.removed",
       sequence,
       location: "active",
       threadId: typeof threadId === "string" ? ThreadId.make(threadId) : threadId,
+      ...options,
     };
   },
 
