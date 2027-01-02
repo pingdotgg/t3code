@@ -5094,6 +5094,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#70636] continues with a run OpenCode started while the history was being read", () =>
+    Effect.gen(function* () {
+      const offer =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const running = activeSeq({ [SESSION]: { type: "running" } });
+      const resume = yield* Deferred.make<void>();
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...running,
+          ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+          ...openRequests(),
+          ...running,
+          ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+          textEnded(ASSISTANT, "First."),
+          execOk(),
+          execStart(),
+          textEnded("msg_next", "Next."),
+          execOk(),
+          // Shown at once, so its arrival proves the events before it are held.
+          ev("permission.asked", shellAsk),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/message") && ++reads === 2 ? Deferred.await(resume) : Effect.void,
+        },
+      ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.awaitRequest();
+      yield* Deferred.succeed(resume, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const next = yield* startContinuation(thread, yield* Deferred.await(offer));
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["First.", "Next."]);
+    }),
+  );
+
   it.effect.each([{ run: "still going" }, { run: "already over" }])(
     "[#70636] stops a turn whose history cannot be read after a reconnect, its run $run",
     ({ run }) =>

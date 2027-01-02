@@ -4815,6 +4815,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    /** Keeps an event of a run OpenCode started on its own until that run has a turn. */
+    const holdForWake = (
+      event: OpenCode2Client.OpenCode2StreamEvent,
+      sessionId: string | undefined,
+    ) => {
+      const holder = sessionId === undefined ? undefined : holderOf(sessionId);
+      const held = holder?.wakes.at(-1);
+      if (holder === undefined || held === undefined) return false;
+      held.events.push(event);
+      if (
+        sessionId === holder.sessionId &&
+        (event.type === "unreadable.execution.ended" || executionEnd(event.type))
+      ) {
+        held.running = false;
+      }
+      return true;
+    };
+
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "mcp.status.changed") {
         for (const { mcp } of threads.values()) {
@@ -4953,18 +4971,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
-      const holder = sessionId === undefined ? undefined : holderOf(sessionId);
-      const held = holder?.wakes.at(-1);
-      if (holder !== undefined && held !== undefined) {
-        held.events.push(event);
-        if (
-          sessionId === holder.sessionId &&
-          (event.type === "unreadable.execution.ended" || executionEnd(event.type))
-        ) {
-          held.running = false;
-        }
-        return;
-      }
+      if (holdForWake(event, sessionId)) return;
       const turn = threads.get(sessionId ?? "")?.active;
       const missed = unread.get(turn);
       // Shown once the history before them is read; a stopped turn only needs its end.
@@ -5678,6 +5685,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
+        // A turn sent after Stop ended the unread one missed nothing.
+        if (retried !== undefined && !unread.has(turn)) continue;
         turn.missedEvents = true;
         // A turn waits for its subagents' history.
         if (retried === undefined && unread.has(turn)) continue;
@@ -5764,7 +5773,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             unread.delete(turn);
             if (state.active !== turn) return;
             yield* applyHistory;
-            for (const event of missed) yield* route(event, sessionId);
+            for (const event of missed) {
+              if (!holdForWake(event, sessionId)) yield* route(event, sessionId);
+            }
             if (retried === undefined) return;
             if (state.active === turn) yield* reconcileSteers(state, turn);
             yield* syncRosterAncestors(state);
