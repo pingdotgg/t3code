@@ -37,7 +37,10 @@ test("only a plain x.y.z stable version becomes the latest release", () => {
     make_latest: true,
   });
   const candidate = stableVersion("1.2.3-rc.1");
-  assert.deepEqual([candidate.is_prerelease, candidate.make_latest], [true, false]);
+  assert.deepEqual(
+    [candidate.cli_dist_tag, candidate.is_prerelease, candidate.make_latest],
+    ["next", true, false],
+  );
   for (const version of ["", "main", "1.2", "1.2.3 "]) {
     assert.throws(() => stableVersion(version), /Invalid release version/);
   }
