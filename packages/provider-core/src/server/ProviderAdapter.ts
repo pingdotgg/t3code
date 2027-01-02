@@ -690,6 +690,8 @@ export interface ProviderAdapterTurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
+  /** The prompt a restart continuation is still answering. `message` is the server's own. */
+  readonly promptSuggestionMessage?: ProviderAdapterTurnMessage;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;

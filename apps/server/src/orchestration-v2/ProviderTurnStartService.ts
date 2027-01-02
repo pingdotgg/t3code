@@ -19,6 +19,7 @@ import {
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
@@ -138,6 +139,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
+  restartContinuationChain,
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
@@ -1026,6 +1028,73 @@ export const layer: Layer.Layer<
         });
         return "settled" as const;
       },
+    );
+
+    /** The prompt a restart continuation is still answering, so suggestions follow its sender. */
+    const resolveRestartPromptSuggestionMessage = Effect.fn(
+      "ProviderTurnStartService.resolveRestartPromptSuggestionMessage",
+    )(
+      function* (input: {
+        readonly run: OrchestrationV2Run;
+        readonly attempt: OrchestrationV2RunAttempt;
+        readonly message: OrchestrationV2ConversationMessage;
+        readonly projection: Pick<
+          OrchestrationV2ThreadProjection,
+          "runs" | "attempts" | "providerTurns"
+        >;
+      }) {
+        const { run, attempt, message, projection } = input;
+        if (run.restartContinuationOfRunId === undefined) return undefined;
+        // A steering restart replaced the continuation's prompt on this run.
+        if (attempt.reason === "steering_restart") return { ...message, messageId: message.id };
+        const chain = restartContinuationChain(
+          run,
+          projection.runs,
+          projection.providerTurns,
+          projection.attempts,
+        );
+        const origin = chain.at(-1);
+        if (origin === undefined) return undefined;
+
+        const { turnItems } = yield* projectionStore.getThreadRecords(run.threadId, ["turnItems"], {
+          turnItemTypes: ["user_message"],
+          turnItemStatuses: ["completed"],
+          turnItemRunIds: chain.map((source) => source.id),
+        });
+        // Newest first. Only steers delivered to a run's active attempt can replace its prompt.
+        const promptIds = chain.flatMap((source) =>
+          turnItems
+            .filter((item) => item.runId === source.id && item.nodeId === source.rootNodeId)
+            .toSorted((left, right) => right.ordinal - left.ordinal)
+            .flatMap((item) =>
+              item.type === "user_message" &&
+              item.messageId !== source.userMessageId &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+                ? [item.messageId]
+                : [],
+            ),
+        );
+        const originAttempt = projection.attempts.find(
+          (source) => source.id === origin.activeAttemptId,
+        );
+        const opening =
+          origin.manualContinuationOfRunId !== undefined &&
+          originAttempt?.reason !== "steering_restart"
+            ? unsentManualContinuationSource(origin, projection)
+            : origin;
+        if (opening !== undefined) promptIds.push(opening.userMessageId);
+
+        const messages = yield* projectionStore.getMessagesById(run.threadId, promptIds);
+        for (const id of promptIds) {
+          const prompt = messages.get(id);
+          if (prompt === undefined) return undefined;
+          // Delegated results and notices arrive as steers but are not prompts.
+          if (prompt.delegatedCompletion === undefined && prompt.notification === undefined)
+            return { ...prompt, messageId: prompt.id };
+        }
+        return undefined;
+      },
+      Effect.orElseSucceed(() => undefined),
     );
 
     /** Joined steers stay queued until the provider takes the prompt, so a failed start loses none. */
@@ -2125,12 +2194,19 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const promptSuggestionMessage = yield* resolveRestartPromptSuggestionMessage({
+        run,
+        attempt,
+        message,
+        projection: { ...projection, providerTurns },
+      });
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
             appThread: projection.thread,
             message,
+            ...(promptSuggestionMessage === undefined ? {} : { promptSuggestionMessage }),
             resume: manualResume,
             restartContinuationOfRunId: run.restartContinuationOfRunId,
           }),
@@ -4741,6 +4817,7 @@ export const layer: Layer.Layer<
           subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
         ),
         providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
+        ...(promptSuggestionMessage === undefined ? {} : { promptSuggestionMessage }),
         resume: manualResume && unsentResumeMessage === undefined,
         nativeThreadHasTurns:
           acceptedAttempts.some(

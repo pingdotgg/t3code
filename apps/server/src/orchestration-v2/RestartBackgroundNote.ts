@@ -962,6 +962,42 @@ export function isRestartNoteContinuation(
   );
 }
 
+/**
+ * Interrupted runs a restart continuation is finishing, newest first, back to the one that took
+ * the prompt. Empty when the turn had already settled and the restart only reports lost work.
+ */
+export function restartContinuationChain(
+  run: Pick<OrchestrationV2Run, "id" | "restartContinuationOfRunId">,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
+  >,
+  attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "id" | "reason">>,
+): ReadonlyArray<OrchestrationV2Run> {
+  const chain: Array<OrchestrationV2Run> = [];
+  let current = run;
+  while (current.restartContinuationOfRunId !== undefined) {
+    const sourceId = current.restartContinuationOfRunId;
+    const source = runs.find((candidate) => candidate.id === sourceId);
+    if (
+      source === undefined ||
+      chain.includes(source) ||
+      source.status === "completed" ||
+      source.status === "waiting" ||
+      latestProviderTurnForAttempt(providerTurns, source.activeAttemptId)?.status === "completed"
+    )
+      return [];
+    chain.push(source);
+    if (
+      attempts.find((attempt) => attempt.id === source.activeAttemptId)?.reason ===
+      "steering_restart"
+    )
+      break;
+    current = source;
+  }
+  return chain;
+}
+
 function isNoteContinuation(
   run: Pick<OrchestrationV2Run, "restartContinuationOfRunId">,
   lookup: ContinuationLookup,
