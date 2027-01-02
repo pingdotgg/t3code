@@ -2,6 +2,7 @@ import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import * as Subscription from "effect/ui/Subscription";
 import { unansweredUsageAccessRequests } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
@@ -22,12 +23,13 @@ import { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { formatDateTimeShort, formatDayShort } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
-import { isCompatibleUsageContractVersion } from "@t3tools/shared/usageMerge";
+import { isCompatibleUsageContractVersion, mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { appModalTitlebarInsets } from "../lib/nativeTitlebar.ts";
 import { msg, plural, part } from "gt-i18n";
 import { RefreshCw, X } from "lucide";
@@ -328,6 +330,41 @@ interface UsageData {
 
 const errorText = <E extends UsageError>(result: AsyncResult.AsyncResult<unknown, E>) =>
   Option.getOrNull(Option.map(AsyncResult.error(result), usageErrorText));
+
+/**
+ * Whether the results still hold the model whose details are open. Results not in yet keep them,
+ * as apps/web keeps the last shown answer while the next loads.
+ */
+const showsSelectedModel = (
+  props: UsageProps,
+  model: UsageModel,
+  queries: Parameters<typeof usageData>[0],
+) => {
+  if (model.metric === "limits") return false;
+  const answers = usageData(queries, model.days).answers;
+  const hidden = new Set<UsageProviderKind>(model.hiddenProviders);
+  const answered = selectedKeys(props).flatMap((environmentId) => {
+    const summary = answers[environmentId]?.summary ?? null;
+    return summary === null
+      ? []
+      : [
+          {
+            environmentId,
+            label: environmentId,
+            summary: {
+              ...summary,
+              buckets: summary.buckets.filter((bucket) => !hidden.has(bucket.provider)),
+            },
+          },
+        ];
+  });
+  return (
+    answered.length === 0 ||
+    mergeUsage(answered, USAGE_CONTRACT_VERSION).models.some(
+      (entry) => `${entry.provider}:${entry.model}` === model.selectedModel,
+    )
+  );
+};
 
 const usageData = (
   queries: {
@@ -1073,12 +1110,20 @@ const UsageViewBase = Html.component({
           }),
         ),
     },
-    subscriptions: ({ model, queries }) => {
+    subscriptions: ({ model, props, queries }) => {
       const keybindings = Option.match(AsyncResult.value(queries.environment), {
         onNone: () => DEFAULT_RESOLVED_KEYBINDINGS,
         onSome: (environment) => environment.keybindings,
       });
       return [
+        // apps/web's UsageModelDialogHost: a model that leaves the results drops its details, so
+        // its return doesn't reopen them.
+        model.selectedModel !== null &&
+          !showsSelectedModel(props, model, queries) &&
+          Subscription.make(
+            `usage-model-left:${model.selectedModel}`,
+            Stream.make(UsageMessage.RequestedCloseModelDialog()),
+          ),
         HtmlSubscription.onDocument("keydown", (press) => {
           if (press.defaultPrevented || press.repeat || press.composing || press.editable) {
             return undefined;

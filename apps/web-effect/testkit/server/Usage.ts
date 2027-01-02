@@ -5,17 +5,22 @@ import {
 } from "@t3tools/contracts/providerUsageLimits";
 import { type UsageAccessRequest, type UsageSummary } from "@t3tools/contracts/usage";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import { answer, type WsPayload } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 
 import { USAGE_SUMMARY } from "../fixtures/Usage.ts";
 import type { ServerContext } from "./Context.ts";
+
+/** One summary read as the client asks it: provisional, plain, or waiting for slow sources. */
+export type UsageSummaryRead = WsPayload<typeof WS_METHODS.serverGetUsageSummary>;
 import { usageInstanceEntries } from "@t3tools/shared/usageLimits";
 
 /** What the server's usage scan found; its limits are each provider's `usageLimits` in config. */
 export interface UsageOptions {
   /** The scan's buckets and sources; a month of Claude Code and Codex unless set. */
   readonly summary?: UsageSummary;
+  /** Answers each summary read in its place, for a story whose scan changes between reads. */
+  readonly readSummary?: (input: UsageSummaryRead) => Effect.Effect<UsageSummary>;
   /** Spending a reset credit answers only once this completes, for a story that reads it in flight. */
   readonly resetCreditHeld?: Effect.Effect<void>;
 }
@@ -45,12 +50,17 @@ export const install = (ctx: ServerContext, options: UsageOptions = {}) => {
       })),
     );
   };
-  const summaries = answer(host, WS_METHODS.serverGetUsageSummary, (input) => ({
-    ...(options.summary ?? USAGE_SUMMARY),
-    sinceDay: input.sinceDay,
-    untilDay: input.untilDay,
-    accessRequests: accessRequests(),
-  }));
+  const summaries = answer(host, WS_METHODS.serverGetUsageSummary, (input) =>
+    Effect.map(
+      options.readSummary?.(input) ?? Effect.succeed(options.summary ?? USAGE_SUMMARY),
+      (summary) => ({
+        ...summary,
+        sinceDay: input.sinceDay,
+        untilDay: input.untilDay,
+        accessRequests: accessRequests(),
+      }),
+    ),
+  );
   const rateRefreshes = answer(
     host,
     WS_METHODS.serverRefreshUsageRates,

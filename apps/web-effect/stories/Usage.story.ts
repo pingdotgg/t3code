@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { storedLocally, writeFromAnotherTab } from "../testkit/FakeBrowser.ts";
+import { USAGE_SUMMARY } from "../testkit/fixtures/Usage.ts";
 import { codex, provider, replay } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -304,6 +305,60 @@ it.effect(
                     },
                   },
                 },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+// The saved scan lists Opus while a source still scans, the plain read drops it, and the read that
+// waits for the slow source brings it back.
+const dropped = Deferred.makeUnsafe<void>();
+const returned = Deferred.makeUnsafe<void>();
+const scanning = {
+  ...USAGE_SUMMARY,
+  sources: USAGE_SUMMARY.sources.map((source) => ({ ...source, refreshing: true as const })),
+};
+
+it.effect(
+  "Usage keeps a model's details closed once it leaves the results and comes back, as apps/web (#70805)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const modelDialog = HtmlLocator.role("dialog", { name: "claude-opus-4-5" });
+      yield* play.click(HtmlLocator.role("button", { name: "Tokens" }));
+      yield* play.click(HtmlLocator.role("button", { name: /claude-opus-4-5/ }));
+      yield* play.expect(modelDialog).toExist();
+
+      yield* Deferred.succeed(dropped, undefined);
+      yield* play.expect(modelDialog).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("button", { name: /claude-opus-4-5/ })).toBeAbsent();
+
+      yield* Deferred.succeed(returned, undefined);
+      yield* play.expect(HtmlLocator.role("button", { name: /claude-opus-4-5/ })).toExist();
+      yield* play.expect(modelDialog).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/usage",
+            primary: {
+              serverConfig: { providers: [replay, codex, claude], settings: answered },
+              usage: {
+                readSummary: (input) =>
+                  input.provisional === true
+                    ? Effect.succeed(scanning)
+                    : input.awaitRefresh === true
+                      ? Effect.as(Deferred.await(returned), USAGE_SUMMARY)
+                      : Effect.as(Deferred.await(dropped), {
+                          ...scanning,
+                          buckets: scanning.buckets.filter(
+                            (bucket) => bucket.model !== "claude-opus-4-5",
+                          ),
+                        }),
               },
             },
           }),
