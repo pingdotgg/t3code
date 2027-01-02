@@ -136,7 +136,7 @@ type SupervisorSignal =
 type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
 interface PendingRetryTrace {
-  readonly previousAttempt: Tracer.Span;
+  readonly previousAttempt: Tracer.ExternalSpan;
   readonly failureCount: number;
   readonly delayMs: number;
   readonly reason: ConnectionAttemptError["reason"];
@@ -190,7 +190,7 @@ const setLease = <A>(
 
 interface TracedAttemptFailure {
   readonly error: ConnectionAttemptError;
-  readonly attemptSpan: Option.Option<Tracer.Span>;
+  readonly attemptSpan: Option.Option<Tracer.ExternalSpan>;
 }
 
 type AttemptOutcome =
@@ -208,7 +208,7 @@ type AttemptOutcome =
     };
 
 interface EstablishedLease {
-  readonly attemptSpan: Option.Option<Tracer.Span>;
+  readonly attemptSpan: Option.Option<Tracer.ExternalSpan>;
   readonly lease: ConnectionDriver.EnvironmentConnectionLease;
   /** Connected to move a live session to a better route. */
   readonly upgraded?: boolean;
@@ -1059,9 +1059,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // The span must end with the ConnectionAttemptError itself: the exporter
     // can only describe an Error-like failure, and a TracedAttemptFailure
     // wrapper reached it as "[object Object]". The wrapper is added outside.
-    let attemptSpan = Option.none<Tracer.Span>();
+    let attemptSpan = Option.none<Tracer.ExternalSpan>();
     const traced = Effect.gen(function* () {
-      attemptSpan = Option.some(yield* Effect.currentSpan.pipe(Effect.orDie));
+      // A finished span holds the lease in its exit. Linking it directly keeps every past session alive.
+      const { traceId, spanId, sampled } = yield* Effect.currentSpan.pipe(Effect.orDie);
+      attemptSpan = Option.some(Tracer.externalSpan({ traceId, spanId, sampled }));
       yield* Effect.annotateCurrentSpan({
         "environment.id": target.environmentId,
         "environment.target.kind": target._tag,
@@ -1106,7 +1108,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     return effect.pipe(
       Effect.map((lease) => ({
-        attemptSpan: Option.none<Tracer.Span>(),
+        attemptSpan: Option.none<Tracer.ExternalSpan>(),
         lease,
       })),
       Effect.mapError((error): TracedAttemptFailure => ({
@@ -2134,7 +2136,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
-      const attemptSpan: Option.Option<Tracer.Span> = outcome.failure.attemptSpan;
+      const attemptSpan: Option.Option<Tracer.ExternalSpan> = outcome.failure.attemptSpan;
       const error: ConnectionAttemptError = outcome.failure.error;
       if (!outcome.established) {
         latestFailure = error;

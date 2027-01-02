@@ -5,6 +5,8 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
@@ -17,6 +19,45 @@ const { Auth, Connection, Onboarding, Shell } = Story;
 type HostRef = ReturnType<typeof Story.Host.define>;
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
+  it.effect("links a relay retry without retaining the previous session", () =>
+    Effect.gen(function* () {
+      const remote = Story.Host.define("env-retry-trace", {
+        label: "Remote Box",
+        httpBaseUrl: "https://retry.example.test",
+      });
+      const attempts: Array<Tracer.Span> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          if (span.name === "relay.connection.attempt") attempts.push(span);
+          return span;
+        },
+      });
+      yield* Story.make({
+        name: "relay-retry-trace",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [remote],
+        extraLayer: Layer.succeed(Tracer.Tracer, tracer),
+      })(
+        Story.Relay.linkHost(remote),
+        Story.Client.registerRelay(remote),
+        Story.Client.awaitConnected(remote, { minGeneration: 1 }),
+        Story.Host.dropSockets(remote, { code: 1012 }),
+        Story.Client.awaitPhase(remote, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(remote, { minGeneration: 2 }),
+      );
+      expect(attempts).toHaveLength(2);
+      const [first, retry] = attempts;
+      expect(retry?.links[0]?.span).toMatchObject({
+        _tag: "ExternalSpan",
+        spanId: first?.spanId,
+        traceId: first?.traceId,
+        sampled: first?.sampled,
+      });
+    }),
+  );
+
   it.effect(
     "ignores offline for primary, gates relay while offline, honors retryNow, and prioritizes disconnect over wakeups",
     () => {
