@@ -1278,7 +1278,10 @@ export const ServerConfig = Schema.Struct({
   /** `secrets.storePasted` may read the key through a secret provider reference. */
   pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** T3's own projects folder. Older clients take any project directly inside it as a new one. */
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Where New project creates folders. Older servers omit it and use `newProjectsRoot`. */
+  newProjectDestination: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
    * it. A client that reconnects reads it to say why the host stopped
