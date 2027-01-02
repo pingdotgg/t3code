@@ -1117,6 +1117,25 @@ export function antigravityApprovalPresentation(
       return { prompt: `Read ${path}` };
     }
   }
+  // call_mcp_tool's title names only the tool; the person approves the server and arguments too.
+  // Only its rawInput counts: a shell title naming an MCP call may run other commands as well.
+  const mcpIdentity =
+    parsed.toolCall === undefined ||
+    firstNonBlankString(request.toolCall.rawInput, ["ServerName"]) === undefined
+      ? undefined
+      : extractMcpToolCallIdentity(parsed.toolCall);
+  if (mcpIdentity !== undefined) {
+    const target = `${mcpIdentity.server}/${mcpIdentity.tool}`;
+    // Presented like Codex's MCP tool approvals: an app access request naming the server.
+    return {
+      requestKind: "mcp-elicitation",
+      appName: mcpIdentity.server,
+      prompt:
+        mcpIdentity.input === undefined || isEmptyRecord(mcpIdentity.input)
+          ? target
+          : `${target}\n${boundText(JSON.stringify(mcpIdentity.input, null, 2))}`,
+    };
+  }
   return undefined;
 }
 
