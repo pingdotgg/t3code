@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -251,6 +252,65 @@ describe("AcpSessionRuntime", () => {
       expect(yield* runtime.notify("_test/exit", {}).pipe(Effect.flip)).toBe(event.error);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.live("sends no reply to an open permission request when the session closes", () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-acp-close-"));
+    const stdinLogPath = NodePath.join(tempDir, "stdin.ndjson");
+    // Logs each line it reads, and asks for permission while its prompt is open.
+    const agent = `
+      const fs = require("node:fs");
+      const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+      process.on("SIGTERM", () => setTimeout(() => process.exit(0), 100));
+      require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+        fs.appendFileSync(process.env.STDIN_LOG, line + "\\n");
+        const message = JSON.parse(line);
+        if (message.method === "initialize")
+          send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        if (message.method === "session/new") send({ id: message.id, result: { sessionId: "s1" } });
+        if (message.method === "session/prompt")
+          send({
+            id: 900,
+            method: "session/request_permission",
+            params: {
+              sessionId: "s1",
+              toolCall: { toolCallId: "tool-1", title: "Run cmd", kind: "execute" },
+              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+            },
+          });
+      });
+    `;
+    return Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const asked = yield* Deferred.make<void>();
+      const runtime = yield* AcpSessionRuntime.make({
+        spawn: {
+          command: process.execPath,
+          args: ["-e", agent],
+          env: { STDIN_LOG: stdinLogPath },
+        },
+        cwd: process.cwd(),
+        clientInfo: { name: "t3-test", version: "0.0.0" },
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      yield* runtime.handleRequestPermission(() =>
+        Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      yield* runtime.start();
+      yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "run a command" }] })
+        .pipe(Effect.forkIn(scope));
+      yield* Deferred.await(asked);
+      yield* Scope.close(scope, Exit.void);
+      const replies = NodeFS.readFileSync(stdinLogPath, "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line))
+        .filter((message) => message.id === 900);
+      assert.deepEqual(replies, []);
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  });
 
   it.effect("retires a native runtime when its prompt caller is interrupted", () =>
     Effect.gen(function* () {

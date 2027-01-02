@@ -455,6 +455,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const terminationHandled = yield* Ref.make(false);
   const terminationFailure = yield* Deferred.make<never, AcpError.AcpError>();
   const extPending = yield* Ref.make(new Map<string, AcpPendingRequest>());
+  /** Requests from the peer that await a reply; true once the peer withdrew the request. */
+  const openServerRequests = new Map<string, boolean>();
 
   const ensureActive = Ref.get(terminationHandled).pipe(
     Effect.flatMap((terminated) => (terminated ? Deferred.await(terminationFailure) : Effect.void)),
@@ -480,6 +482,21 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     // ACP has no such method; agents log it as an error and cannot act on it, so drop it.
     if (message._tag === "Interrupt") {
       return;
+    }
+    if (message._tag === "Exit") {
+      const requestKey = acpRequestIdentity(message.requestId);
+      const withdrawn = openServerRequests.get(requestKey) === true;
+      openServerRequests.delete(requestKey);
+      // A handler interrupted by nothing the peer sent was stopped by this side closing. The
+      // peer gets no reply to that request: an error would read as an answer nobody gave.
+      if (
+        !withdrawn &&
+        message.exit._tag === "Failure" &&
+        message.exit.cause.length > 0 &&
+        message.exit.cause.every((reason) => reason._tag === "Interrupt")
+      ) {
+        return;
+      }
     }
     yield* ensureActive;
     yield* logProtocol({
@@ -842,7 +859,13 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             onSuccess: ({ requestId }) =>
               requestId === null
                 ? Effect.void
-                : Queue.offer(serverQueue, { _tag: "Interrupt", requestId }).pipe(Effect.asVoid),
+                : Effect.suspend(() => {
+                    const requestKey = acpRequestIdentity(requestId);
+                    if (openServerRequests.has(requestKey)) {
+                      openServerRequests.set(requestKey, true);
+                    }
+                    return Queue.offer(serverQueue, { _tag: "Interrupt", requestId });
+                  }).pipe(Effect.asVoid),
           }),
         );
       }
@@ -883,7 +906,15 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       );
     }
 
-    return observeIncoming.pipe(Effect.andThen(Queue.offer(serverQueue, message)), Effect.asVoid);
+    return observeIncoming.pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          openServerRequests.set(acpRequestIdentity(message.id), false);
+          return Queue.offer(serverQueue, message);
+        }),
+      ),
+      Effect.asVoid,
+    );
   };
 
   const forwardToRpcClient = (

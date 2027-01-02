@@ -482,11 +482,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       cause: [{ _tag: "Die", defect: "private defect" }],
       error: { code: -32603, message: "Internal error" },
     },
-    {
-      name: "interruption",
-      cause: [{ _tag: "Interrupt", fiberId: undefined }],
-      error: { code: -32603, message: "Internal error" },
-    },
   ] as const)("emits a standard ACP error for a core $name", ({ cause, error }) =>
     Effect.gen(function* () {
       const { stdio, output } = yield* makeInMemoryStdio();
@@ -506,6 +501,72 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         id: 0,
         error,
       });
+    }),
+  );
+
+  it.effect.each([
+    { name: "sends no reply", withdraw: false, replies: [1] },
+    { name: "still replies to a request the peer withdrew", withdraw: true, replies: [0, 1] },
+  ] as const)("$name when a request handler is interrupted", ({ withdraw, replies }) =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        serverRequestMethods: new Set(["session/request_permission"]),
+        interruptCancelledRequests: true,
+      });
+      const received = yield* Queue.unbounded<unknown>();
+      yield* transport.serverProtocol
+        .run((_clientId, message) => Queue.offer(received, message).pipe(Effect.asVoid))
+        .pipe(Effect.forkScoped);
+      const permissionRequest = (id: number) =>
+        encodeUnknownJsonString({
+          jsonrpc: "2.0",
+          id,
+          method: "session/request_permission",
+          params: {
+            sessionId: "session-1",
+            toolCall: { toolCallId: "tool-1", title: "Allow mock action" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          },
+        }) + "\n";
+      yield* Queue.offer(input, encoder.encode(permissionRequest(0) + permissionRequest(1)));
+      yield* Queue.take(received);
+      yield* Queue.take(received);
+      if (withdraw) {
+        yield* Queue.offer(
+          input,
+          encoder.encode(
+            encodeUnknownJsonString({
+              jsonrpc: "2.0",
+              method: "$/cancel_request",
+              params: { requestId: 0 },
+            }) + "\n",
+          ),
+        );
+        assert.deepEqual(yield* Queue.take(received), { _tag: "Interrupt", requestId: 0 });
+      }
+
+      yield* transport.serverProtocol.send(0, {
+        _tag: "Exit",
+        requestId: 0,
+        exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: undefined }] },
+      });
+      yield* transport.serverProtocol.send(0, {
+        _tag: "Exit",
+        requestId: 1,
+        exit: { _tag: "Failure", cause: [{ _tag: "Die", defect: "private defect" }] },
+      });
+
+      const written: Array<unknown> = [];
+      for (const _ of replies) written.push(JSON.parse(yield* Queue.take(output)));
+      assert.deepEqual(
+        written,
+        [
+          { jsonrpc: "2.0", id: 0, error: { code: -32800, message: "Request cancelled" } },
+          { jsonrpc: "2.0", id: 1, error: { code: -32603, message: "Internal error" } },
+        ].filter((reply) => replies.some((id) => id === reply.id)),
+      );
     }),
   );
 
