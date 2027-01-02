@@ -543,6 +543,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  useAtomMount(environmentThreadShells.openThreadRowsAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));

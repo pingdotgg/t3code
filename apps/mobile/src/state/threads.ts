@@ -78,6 +78,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
+  threadRows: threadFamilies,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,

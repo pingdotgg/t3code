@@ -75,6 +75,7 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
   useExcludedSubagentIds,
+  useSubagentFamily,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -563,6 +564,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
   const excludedChildIds = useExcludedSubagentIds(ref);
+  useSubagentFamily(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();

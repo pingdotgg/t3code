@@ -777,6 +777,7 @@ function ThreadDetailBody(
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  useAtomMount(environmentThreadShells.openThreadRowsAtom(props.selectedThreadDetailRef));
   const hasSubagents = useAtomValue(threadHasSubagentsAtom(props.selectedThreadDetailRef));
   const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(props.selectedThreadDetailRef));
   const workflowAgents = useAtomValue(

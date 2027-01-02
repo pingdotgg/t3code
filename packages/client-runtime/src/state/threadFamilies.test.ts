@@ -4,6 +4,7 @@ import {
   OrchestrationV2GetShellSnapshotError,
   type OrchestrationV2GetThreadFamilyInput,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -30,6 +31,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import {
   applyShellStreamEvent,
@@ -41,6 +43,9 @@ import {
   createThreadHasSubagentsAtom,
   threadFamilyRead,
 } from "./threadFamilies.ts";
+import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+
+const noTags = Atom.make<ReadonlyArray<string> | null>(null);
 
 const row = (id: string, title = id) =>
   ({ id: ThreadId.make(id), title }) as unknown as OrchestrationV2ThreadShell;
@@ -339,6 +344,94 @@ describe("createThreadFamilyAtoms", () => {
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
+    }),
+  );
+
+  it.effect("brings in an open thread the shell leaves out and its loaded agents' rows only", () =>
+    Effect.gen(function* () {
+      const { replies, requests, runtime } = yield* makeFamilyServer();
+      const open = { ...v2ThreadShell, id: ThreadId.make("open") };
+      const agent = (id: string): OrchestrationV2ThreadShell => ({
+        ...v2ThreadShell,
+        id: ThreadId.make(id),
+        lineage: {
+          parentThreadId: open.id,
+          rootThreadId: open.id,
+          relationshipToParent: "subagent",
+        },
+      });
+      const shell: EnvironmentShellState = {
+        ...EMPTY_SHELL_STATE,
+        status: "live",
+        generation: 1,
+        snapshot: Option.some({
+          schemaVersion: 1,
+          snapshotSequence: 3,
+          projects: [],
+          threads: [agent("listed")],
+          archivedThreads: [],
+        }),
+      };
+      const task = (id: string, status: "completed" | "running" = "completed") =>
+        ({ status, childThreadId: ThreadId.make(id) }) as OrchestrationV2Subagent;
+      const source = Atom.make({ subagents: [task("listed"), task("idle"), task("archived")] });
+      const families = createThreadFamilyAtoms(runtime, () =>
+        Atom.make(AsyncResult.success(shell)),
+      );
+      const shells = createEnvironmentThreadShellAtoms({
+        catalogValueAtom: Atom.make({ isReady: false, entries: new Map() }),
+        connectionPhaseAtom: () => Atom.make("connected" as const),
+        snapshotAtom: families.snapshotAtom,
+        shellStateAtom: () => Atom.make(shell),
+        threadFamilyAtom: families.familyAtom,
+        subagentsSourceAtom: () => source,
+        threadRows: families,
+        hiddenThreadTagsAtom: () => noTags,
+        threadGroupsEnabledAtom: () => Atom.make(true),
+      });
+      const ref = { environmentId: TARGET.environmentId, threadId: open.id };
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+        Effect.sync(() => registry.dispose()),
+      );
+      const ids = () =>
+        registry.get(families.snapshotAtom(TARGET.environmentId))?.threads.map(({ id }) => id);
+      const reply = Effect.fn("test.replyRows")(function* (
+        onlyThreadIds: ReadonlyArray<string>,
+        threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+      ) {
+        yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads }));
+        yield* AtomRegistry.getResult(
+          registry,
+          families.threadRowsAtom(
+            TARGET.environmentId,
+            open.id,
+            onlyThreadIds.map((id) => ThreadId.make(id)),
+          ),
+          { suspendOnWaiting: true },
+        );
+      });
+      registry.mount(families.snapshotAtom(TARGET.environmentId));
+      registry.mount(shells.openThreadRowsAtom(ref));
+      const excluded = shells.excludedOpenSubagentIdsAtom(ref);
+      registry.mount(excluded);
+
+      yield* reply(["open", "idle", "archived"], [open, agent("idle")]);
+      expect(ids()).toEqual(["listed", "open", "idle"]);
+      expect(registry.get(shells.quietThreadShellAtom(ref))?.id).toBe("open");
+      expect(registry.get(excluded)).toEqual(new Set(["archived"]));
+
+      // An earlier turn loads: only its agent is read, and the rows already here stay.
+      registry.set(source, {
+        subagents: [task("earlier"), ...registry.get(source).subagents, task("new", "running")],
+      });
+      expect(ids()).toEqual(["listed", "open", "idle"]);
+      expect(registry.get(excluded)).toEqual(new Set(["archived"]));
+      yield* reply(["earlier"], [agent("earlier")]);
+      expect(ids()).toEqual(["listed", "open", "idle", "earlier"]);
+      expect(requests.map(({ onlyThreadIds }) => onlyThreadIds)).toEqual([
+        ["open", "idle", "archived"],
+        ["earlier"],
+      ]);
     }),
   );
 

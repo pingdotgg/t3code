@@ -757,29 +757,35 @@ export function useWorkflowAgentCounts(ref: ScopedThreadRef | null) {
 const NO_SUBAGENTS_ATOM = Atom.make(false);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 
-const threadNeedsFamilyAtomFamily = Atom.family((key: string) => {
+const threadNeedsChildRowsAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) =>
     hasSettledDelegatedChild(get(environmentThreadDetails.threadOutlineAtom(ref))?.projection),
-  ).pipe(Atom.withLabel(`web-thread-subagents-needs-family:${key}`));
+  ).pipe(Atom.withLabel(`web-thread-subagents-needs-rows:${key}`));
 });
 
 const NO_EXCLUDED_CHILDREN = Atom.make(null);
 
+/** Loaded agents whose thread is gone, and their rows, without reading the thread's family. */
 export function useExcludedSubagentIds(ref: ScopedThreadRef | null) {
-  const key = ref === null ? null : threadKey(ref);
-  const needsFamily = useAtomValue(
-    key === null ? NO_SUBAGENTS_ATOM : threadNeedsFamilyAtomFamily(key),
+  const needsRows = useAtomValue(
+    ref === null ? NO_SUBAGENTS_ATOM : threadNeedsChildRowsAtomFamily(threadKey(ref)),
   );
-  useAtomMount(
-    ref === null || !needsFamily
-      ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(ref.environmentId, ref.threadId, "subagents"),
-  );
+  useAtomMount(environmentThreadShells.openThreadRowsAtom(needsRows ? ref : null));
   return useAtomValue(
-    ref === null || !needsFamily
+    ref === null || !needsRows
       ? NO_EXCLUDED_CHILDREN
-      : environmentThreadShells.excludedSubagentIdsAtom(ref),
+      : environmentThreadShells.excludedOpenSubagentIdsAtom(ref),
+  );
+}
+
+/** Brings in the family of a thread with finished agents, for a view that lists them all. */
+export function useSubagentFamily(ref: ScopedThreadRef) {
+  const needsRows = useAtomValue(threadNeedsChildRowsAtomFamily(threadKey(ref)));
+  useAtomMount(
+    needsRows
+      ? threadFamilies.mountAtom(ref.environmentId, ref.threadId, "subagents")
+      : NO_FAMILY_MOUNT_ATOM,
   );
 }
 
@@ -790,8 +796,8 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
       currentThreadId: ref.threadId,
       projection: get(environmentThreadDetails.threadOutlineAtom(ref))?.projection ?? null,
       shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
-      excludedChildIds: get(threadNeedsFamilyAtomFamily(key))
-        ? get(environmentThreadShells.excludedSubagentIdsAtom(ref))
+      excludedChildIds: get(threadNeedsChildRowsAtomFamily(key))
+        ? get(environmentThreadShells.excludedOpenSubagentIdsAtom(ref))
         : null,
     }),
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));

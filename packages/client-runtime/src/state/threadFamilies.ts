@@ -4,6 +4,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2GetThreadFamilyInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
@@ -32,6 +33,11 @@ import {
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+
+type FamilyReadLimit = Pick<
+  OrchestrationV2GetThreadFamilyInput,
+  "firstSubagentOnly" | "passedOver" | "onlyThreadIds"
+>;
 
 interface MountedRows {
   readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily> | null>;
@@ -179,6 +185,8 @@ function threadFamilyRowsMissingFromShell(input: {
   return missing;
 }
 
+export type ThreadFamilyAtoms = ReturnType<typeof createThreadFamilyAtoms>;
+
 /**
  * Shells with `omitIdleSubagents` or `omitOlderSettled` leave rows to on-demand reads: a family is
  * every active thread sharing a `lineage.rootThreadId`, read once per shell generation; shelf pages
@@ -207,8 +215,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
     execute: Effect.fn("ThreadFamilies.read")(function* (input: {
       readonly threadId: ThreadId;
       readonly generation: number;
-      /** Reads one subagent that is not one of these. Null reads the whole family. */
-      readonly passedOver: ReadonlyArray<ThreadId> | null;
+      /** Limits the read to some rows. Null reads the whole family. */
+      readonly limit: FamilyReadLimit | null;
     }) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
@@ -224,9 +232,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
         threadId: input.threadId,
-        ...(input.passedOver === null
-          ? {}
-          : { firstSubagentOnly: true, passedOver: input.passedOver }),
+        ...input.limit,
         compactShell: true,
         compactIds: true,
       });
@@ -236,8 +242,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
     environmentId: EnvironmentId,
     threadId: ThreadId,
     generation: number,
-    passedOver: ReadonlyArray<ThreadId> | null = null,
-  ) => familyQueryAtom({ environmentId, input: { threadId, generation, passedOver } });
+    limit: FamilyReadLimit | null = null,
+  ) => familyQueryAtom({ environmentId, input: { threadId, generation, limit } });
 
   const familyAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
@@ -254,19 +260,21 @@ export function createThreadFamilyAtoms<R, ER, E>(
       Atom.withLabel(`environment-shell-removals:${environmentId}`),
     ),
   );
-  const firstSubagentAtom = Atom.family((key: string) => {
-    const [environmentId, threadId, passedOver] = JSON.parse(key) as [
+  const limitedReadAtom = Atom.family((key: string) => {
+    const [environmentId, threadId, limit] = JSON.parse(key) as [
       EnvironmentId,
       ThreadId,
-      ReadonlyArray<ThreadId>,
+      FamilyReadLimit,
     ];
     return Atom.make((get) => {
       const generation = get(generationAtom(environmentId));
       return generation === 0
         ? AWAITING_AUTHORITATIVE_SHELL
-        : get(queryFor(environmentId, threadId, generation, passedOver));
-    }).pipe(Atom.withLabel(`environment-thread-first-subagent:${key}`));
+        : get(queryFor(environmentId, threadId, generation, limit));
+    }).pipe(Atom.withLabel(`environment-thread-family-limited:${key}`));
   });
+  const limitedRead = (environmentId: EnvironmentId, threadId: ThreadId, limit: FamilyReadLimit) =>
+    limitedReadAtom(JSON.stringify([environmentId, threadId, limit]));
   const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
     JSON.stringify([environmentId, threadId]);
 
@@ -490,7 +498,13 @@ export function createThreadFamilyAtoms<R, ER, E>(
       environmentId: EnvironmentId,
       threadId: ThreadId,
       passedOver: ReadonlyArray<ThreadId>,
-    ) => firstSubagentAtom(JSON.stringify([environmentId, threadId, passedOver])),
+    ) => limitedRead(environmentId, threadId, { firstSubagentOnly: true, passedOver }),
+    /** Only these rows, without the family. An older server returns the whole family. */
+    threadRowsAtom: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      onlyThreadIds: ReadonlyArray<ThreadId>,
+    ) => limitedRead(environmentId, threadId, { onlyThreadIds }),
     removedAtAtom,
     /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
     mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
