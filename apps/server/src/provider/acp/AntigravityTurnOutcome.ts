@@ -42,30 +42,14 @@ const MAX_TURN_METADATA_BYTES = 16 * 1024 * 1024;
 // stops at the next error, so each start scans its own span and the match stays linear.
 const API_ERROR =
   /Error (\d{3}), Message: ((?:(?!, Status: |Error \d{3}, Message: ).)+), Status: ([A-Z_]+|\d{3}[^,\n]*)/s;
-const KNOWN_GRPC_STATUS_PATTERN =
-  "CANCELLED|UNKNOWN|INVALID_ARGUMENT|DEADLINE_EXCEEDED|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNIMPLEMENTED|INTERNAL|UNAVAILABLE|DATA_LOSS|UNAUTHENTICATED";
 // Antigravity 1.5 writes "STATUS (code NNN): message". A gateway can use the HTTP code as STATUS.
-// A protobuf length byte before STATUS can be an ASCII letter (e.g. 0x4d 'M' before PERMISSION_DENIED),
-// so match canonical gRPC codes and numeric HTTP statuses before falling back to generic uppercase.
-const KNOWN_STATUS_ERROR = new RegExp(
-  `(${KNOWN_GRPC_STATUS_PATTERN}|\\d{3}) \\(code (\\d{3})\\): (\\P{Cc}+)`,
-  "u",
-);
+// The protobuf length byte before STATUS can itself be an ASCII letter, so a known gRPC name
+// wins over the generic match, which would read `MPERMISSION_DENIED`.
+const GRPC_STATUS_ERROR =
+  /(CANCELLED|UNKNOWN|INVALID_ARGUMENT|DEADLINE_EXCEEDED|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNIMPLEMENTED|INTERNAL|UNAVAILABLE|DATA_LOSS|UNAUTHENTICATED) \(code (\d{3})\): (\P{Cc}+)/u;
 const STATUS_ERROR = /((?<![A-Z_])[A-Z_]+|\d{3}) \(code (\d{3})\): (\P{Cc}+)/u;
 // Newer Antigravity builds attach the HTTP JSON body (pretty-printed or compact) to the error step.
 const ERROR_JSON_START = /\{\s*"error"\s*:/g;
-const decodeApiErrorEnvelope = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        code: Schema.Number,
-        message: Schema.optionalKey(Schema.String),
-        status: Schema.optionalKey(Schema.String),
-        details: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-      }),
-    }),
-  ),
-);
 const decodeVerificationError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -89,9 +73,6 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
-const RATE_LIMIT_EXCEEDED = /\breason"?\s*:\s*"?RATE_LIMIT_EXCEEDED\b/;
-const QUOTA_PERIOD_MESSAGE =
-  /\b(?:individual quota reached|reached your (?:antigravity |current )?quota|quota (?:reached|exhausted))\b/iu;
 const UNAUTHENTICATED_ERROR = /(?:\bHTTP\s+401\b|"code"\s*:\s*401\b|\bUNAUTHENTICATED\b)/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
@@ -338,14 +319,12 @@ function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | unde
   for (const [, amount, unit] of delay.matchAll(GO_DURATION_PART)) {
     delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!] ?? 0);
   }
-  if (!Number.isFinite(delayMs) || delayMs <= 0) return undefined;
-  const target = DateTime.make(DateTime.toEpochMillis(now) + delayMs);
-  return Option.isSome(target) ? DateTime.formatIso(target.value) : undefined;
+  return delayMs > 0 ? DateTime.formatIso(DateTime.add(now, { milliseconds: delayMs })) : undefined;
 }
 
 // Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name.
 function statusError(text: string) {
-  const match = KNOWN_STATUS_ERROR.exec(text) ?? STATUS_ERROR.exec(text);
+  const match = GRPC_STATUS_ERROR.exec(text) ?? STATUS_ERROR.exec(text);
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
 }
 
@@ -407,29 +386,6 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
   return false;
 }
 
-export interface AntigravityFailureContext {
-  readonly httpStatus?: number;
-  readonly reason?: "QUOTA_EXHAUSTED" | "RATE_LIMIT_EXCEEDED";
-}
-
-const failureContexts = new WeakMap<OrchestrationV2ProviderFailure, AntigravityFailureContext>();
-
-function withFailureContext(
-  failure: OrchestrationV2ProviderFailure,
-  context: AntigravityFailureContext,
-): OrchestrationV2ProviderFailure {
-  if (context.httpStatus !== undefined || context.reason !== undefined) {
-    failureContexts.set(failure, context);
-  }
-  return failure;
-}
-
-export function antigravityFailureContext(
-  failure: OrchestrationV2ProviderFailure,
-): AntigravityFailureContext | undefined {
-  return failureContexts.get(failure);
-}
-
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -440,7 +396,6 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
-      readonly rateLimited?: true;
     }
   | undefined {
   const errorText =
@@ -453,38 +408,15 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
-  const explicitRateLimit = RATE_LIMIT_EXCEEDED.test(text);
-  if (explicitRateLimit && apiError === null) {
-    return {
-      failure: withFailureContext(
-        makeProviderFailure({
-          class: "provider_error",
-          message: "Antigravity rate limit reached. Try again shortly.",
-          code: "RATE_LIMIT_EXCEEDED",
-          retryable: true,
-          resetAt: resetAtFrom(text, now) ?? null,
-        }),
-        { httpStatus: 429, reason: "RATE_LIMIT_EXCEEDED" },
-      ),
-      threadDisposition: "reusable",
-      rateLimited: true,
-    } as const;
-  }
-  if (!explicitRateLimit && (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text))) {
+  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
-      withFailureContext(
-        makeProviderFailure({
-          class: "usage_limit",
-          message: "You have reached your Antigravity quota for this period.",
-          code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
-          retryable: true,
-          resetAt: resetAtFrom(text, now) ?? null,
-        }),
-        {
-          ...(apiError === null ? {} : { httpStatus: Number(apiError[1]) }),
-          reason: "QUOTA_EXHAUSTED",
-        },
-      ),
+      makeProviderFailure({
+        class: "usage_limit",
+        message: "You have reached your Antigravity quota for this period.",
+        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+        retryable: true,
+        resetAt: resetAtFrom(text, now) ?? null,
+      }),
     );
   }
   if (INVALID_THINKING_SIGNATURE.test(text)) {
@@ -514,16 +446,13 @@ function turnFailure(
   const verification = verificationErrorInfo(text);
   if (verification !== undefined) {
     return reusable(
-      withFailureContext(
-        makeProviderFailure({
-          class: "permission_error",
-          message: "Verify your Google account, then retry this turn.",
-          code: "VALIDATION_REQUIRED",
-          retryable: false,
-          verificationUrl: verification.metadata?.validation_url,
-        }),
-        { httpStatus: 403 },
-      ),
+      makeProviderFailure({
+        class: "permission_error",
+        message: "Verify your Google account, then retry this turn.",
+        code: "VALIDATION_REQUIRED",
+        retryable: false,
+        verificationUrl: verification.metadata?.validation_url,
+      }),
     );
   }
   if (
@@ -532,16 +461,13 @@ function turnFailure(
       : apiError[1] === "401" || apiError[3] === "UNAUTHENTICATED"
   ) {
     return reusable(
-      withFailureContext(
-        makeProviderFailure({
-          class: "permission_error",
-          message:
-            "Antigravity rejected your credentials. Sign in again or check your credentials in Settings, then retry this turn.",
-          code: "UNAUTHENTICATED",
-          retryable: false,
-        }),
-        { httpStatus: 401 },
-      ),
+      makeProviderFailure({
+        class: "permission_error",
+        message:
+          "Antigravity rejected your credentials. Sign in again or check your credentials in Settings, then retry this turn.",
+        code: "UNAUTHENTICATED",
+        retryable: false,
+      }),
     );
   }
   if (apiError === null) {
@@ -594,181 +520,16 @@ function turnFailure(
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
-  const trimmedMessage = message!.trim();
-  const limitReason = !rateLimited
-    ? undefined
-    : RATE_LIMIT_EXCEEDED.test(text)
-      ? "RATE_LIMIT_EXCEEDED"
-      : QUOTA_PERIOD_MESSAGE.test(trimmedMessage)
-        ? "QUOTA_EXHAUSTED"
-        : undefined;
-  const failure = withFailureContext(
-    makeProviderFailure({
-      class: rateLimited ? "usage_limit" : "provider_error",
-      message: trimmedMessage,
-      code: status ?? null,
-      retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
-      resetAt: resetAtFrom(text, now) ?? null,
-    }),
-    {
-      httpStatus: Number(httpStatus),
-      ...(limitReason === undefined ? {} : { reason: limitReason }),
-    },
-  );
+  const failure = makeProviderFailure({
+    class: rateLimited ? "usage_limit" : "provider_error",
+    message: message!.trim(),
+    code: status ?? null,
+    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
+    resetAt: resetAtFrom(text, now) ?? null,
+  });
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);
-}
-
-const DISABLED_ACCOUNT_BANNER = /^⚠\uFE0F?\s+This service has been disabled in this account\b/imu;
-const VERIFICATION_REQUIRED_BANNER = /^⚠\uFE0F?\s+Verification Required\b/imu;
-const USAGE_LIMIT_BANNER = /^⚠\uFE0F?\s+Usage Limit Reached\b/imu;
-const AGENT_ERROR_BANNER = /^⚠\uFE0F?\s+/u;
-const AGENT_ERROR_PREFIX = new RegExp(
-  `^(?:agent executor error:|generating and executing:|API error \\(attempt \\d+\\):|Error \\d{3}, Message:|(?:${KNOWN_GRPC_STATUS_PATTERN}|\\d{3}) \\(code \\d{3}\\):|request failed: stream idle timeout\\b|There was a network issue connecting to the server, please try again\\.)`,
-  "u",
-);
-
-/** Parses an upstream failure agy streamed as message text when the session log cannot be read. */
-export function antigravityStreamedFailure(
-  text: string,
-  now?: DateTime.Utc,
-): OrchestrationV2ProviderFailure | undefined {
-  const sample = text.trim().slice(0, MAX_ERROR_PAYLOAD_BYTES);
-  if (sample.length === 0) return undefined;
-  const hasErrorBanner = AGENT_ERROR_BANNER.test(sample);
-  const body = hasErrorBanner ? sample.replace(AGENT_ERROR_BANNER, "") : sample;
-  const envelopeJson = body.startsWith("{") ? balancedJsonObject(body, 0) : undefined;
-  const envelope =
-    envelopeJson === undefined
-      ? undefined
-      : Option.getOrUndefined(decodeApiErrorEnvelope(envelopeJson));
-  if (envelope !== undefined) {
-    const verification =
-      envelopeJson === undefined ? undefined : verificationErrorInfo(envelopeJson);
-    if (verification !== undefined) {
-      return withFailureContext(
-        makeProviderFailure({
-          class: "permission_error",
-          message: "Verify your Google account, then retry this turn.",
-          code: "VALIDATION_REQUIRED",
-          retryable: false,
-          verificationUrl: verification.metadata?.validation_url,
-        }),
-        { httpStatus: 403 },
-      );
-    }
-    const httpStatus = envelope.error.code;
-    const status = envelope.error.status ?? null;
-    if (httpStatus === 401 || status === "UNAUTHENTICATED") {
-      return withFailureContext(
-        makeProviderFailure({
-          class: "permission_error",
-          message:
-            "Antigravity rejected your credentials. Sign in again or check your credentials in Settings, then retry this turn.",
-          code: "UNAUTHENTICATED",
-          retryable: false,
-        }),
-        { httpStatus: 401 },
-      );
-    }
-    const detailsText =
-      envelope.error.details === undefined ? "" : JSON.stringify(envelope.error.details);
-    const message =
-      envelope.error.message?.trim() || "Antigravity stopped this turn because of an error.";
-    const rateLimited = httpStatus === 429 || status === "RESOURCE_EXHAUSTED";
-    const explicitRateLimit = RATE_LIMIT_EXCEEDED.test(detailsText);
-    const limitReason = !rateLimited
-      ? undefined
-      : explicitRateLimit
-        ? "RATE_LIMIT_EXCEEDED"
-        : QUOTA_EXHAUSTED.test(detailsText) || QUOTA_PERIOD_MESSAGE.test(message)
-          ? "QUOTA_EXHAUSTED"
-          : undefined;
-    return withFailureContext(
-      makeProviderFailure({
-        class: rateLimited
-          ? "usage_limit"
-          : httpStatus === 403
-            ? "permission_error"
-            : "provider_error",
-        message:
-          limitReason === "QUOTA_EXHAUSTED"
-            ? "You have reached your Antigravity quota for this period."
-            : message,
-        code: status,
-        retryable: rateLimited || httpStatus >= 500,
-        resetAt: resetAtFrom(detailsText, now) ?? resetAtFrom(message, now) ?? null,
-      }),
-      {
-        httpStatus,
-        ...(limitReason === undefined ? {} : { reason: limitReason }),
-      },
-    );
-  }
-  if (AGENT_ERROR_PREFIX.test(body)) {
-    return turnFailure(
-      "end_turn",
-      {
-        type: ERROR_STEP_TYPE,
-        status: DONE_STEP_STATUS,
-        payload: new TextEncoder().encode(body),
-        reachedModel: false,
-        lostStreamAt: undefined,
-        repeatedStreamEof: false,
-        promptFinished: false,
-        blankReply: false,
-      },
-      now,
-    )?.failure;
-  }
-  if (DISABLED_ACCOUNT_BANNER.test(sample)) {
-    return withFailureContext(
-      makeProviderFailure({
-        class: "permission_error",
-        message: "This service has been disabled in this account.",
-        code: "PERMISSION_DENIED",
-        retryable: false,
-      }),
-      { httpStatus: 403 },
-    );
-  }
-  if (VERIFICATION_REQUIRED_BANNER.test(sample)) {
-    return withFailureContext(
-      makeProviderFailure({
-        class: "permission_error",
-        message: "Verify your Google account, then retry this turn.",
-        code: "VALIDATION_REQUIRED",
-        retryable: false,
-      }),
-      { httpStatus: 403 },
-    );
-  }
-  if (USAGE_LIMIT_BANNER.test(sample)) {
-    if (RATE_LIMIT_EXCEEDED.test(sample)) {
-      return withFailureContext(
-        makeProviderFailure({
-          class: "provider_error",
-          message: "Antigravity rate limit reached. Try again shortly.",
-          code: "RATE_LIMIT_EXCEEDED",
-          retryable: true,
-          resetAt: resetAtFrom(sample, now) ?? null,
-        }),
-        { httpStatus: 429, reason: "RATE_LIMIT_EXCEEDED" },
-      );
-    }
-    return withFailureContext(
-      makeProviderFailure({
-        class: "usage_limit",
-        message: "You have reached your Antigravity quota for this period.",
-        code: "QUOTA_EXHAUSTED",
-        retryable: true,
-        resetAt: resetAtFrom(sample, now) ?? null,
-      }),
-      { httpStatus: 429, reason: "QUOTA_EXHAUSTED" },
-    );
-  }
-  return undefined;
 }
 
 // agy retries an empty answer itself, but takes one of only whitespace as final.

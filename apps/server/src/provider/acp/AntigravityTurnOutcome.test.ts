@@ -9,7 +9,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 
 import {
-  antigravityStreamedFailure,
   readAntigravityTurnUsage,
   watchAntigravityPromptOutcome,
 } from "./AntigravityTurnOutcome.ts";
@@ -126,6 +125,11 @@ const STATUS_NOT_FOUND_ERROR = Buffer.concat([
   Buffer.from(
     'NOT_FOUND (code 404): Requested entity was not found.\u001a\u0080\u0001HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
   ),
+]);
+// The length byte 0x4d is an ASCII 'M' directly before the status name.
+const STATUS_PERMISSION_DENIED_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x4d]),
+  Buffer.from("PERMISSION_DENIED (code 403): This service has been disabled in this account."),
 ]);
 // Antigravity 1.5 states the quota reset only as a Go duration in its message.
 const STATUS_QUOTA_ERROR = Buffer.concat([
@@ -621,6 +625,13 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
         );
       }
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_PERMISSION_DENIED_ERROR],
+        ]))?.failure,
+        { code: "PERMISSION_DENIED", retryable: false },
+      );
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       assert.deepEqual(
         yield* turn([], { stopReason: "refusal" }),
@@ -630,24 +641,6 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "QUOTA_EXHAUSTED",
           retryable: true,
         }),
-      );
-      assert.deepEqual(
-        yield* turn(
-          [
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, errorPayload("reason:RATE_LIMIT_EXCEEDED")],
-          ],
-          { stopReason: "refusal" },
-        ),
-        {
-          ...reusable({
-            class: "provider_error",
-            message: "Antigravity rate limit reached. Try again shortly.",
-            code: "RATE_LIMIT_EXCEEDED",
-            retryable: true,
-          }),
-          rateLimited: true,
-        },
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -953,110 +946,6 @@ describe("readAntigravityTurnUsage", () => {
 
       insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
       assert.isUndefined(yield* readAntigravityTurnUsage(start));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("antigravityStreamedFailure", () => {
-  it("classifies streamed Antigravity warning banners without misreading quoted status prose", () => {
-    assert.deepInclude(
-      antigravityStreamedFailure(
-        "\n⚠ This service has been disabled in this account for violation of Terms of Service.\n\nSubmit Appeal: https://antigravity.google.com/appeal\n",
-      ),
-      { class: "permission_error", code: "PERMISSION_DENIED", retryable: false },
-    );
-    assert.deepInclude(
-      antigravityStreamedFailure("⚠ Verification Required: verify your Google account."),
-      { class: "permission_error", code: "VALIDATION_REQUIRED", retryable: false },
-    );
-    assert.deepInclude(
-      antigravityStreamedFailure(
-        "⚠ Usage Limit Reached\n\nYou have reached your current quota for this period.",
-      ),
-      { class: "usage_limit", code: "QUOTA_EXHAUSTED", retryable: true },
-    );
-    assert.deepInclude(
-      antigravityStreamedFailure(
-        "⚠ Usage Limit Reached\n\nreason:RATE_LIMIT_EXCEEDED: retry shortly",
-      ),
-      { class: "provider_error", code: "RATE_LIMIT_EXCEEDED", retryable: true },
-    );
-    assert.deepInclude(
-      antigravityStreamedFailure(
-        JSON.stringify({
-          error: {
-            code: 503,
-            status: "UNAVAILABLE",
-            message: "Error 400, Message: bad, Status: INVALID_ARGUMENT",
-          },
-        }),
-      ),
-      { class: "provider_error", code: "UNAVAILABLE", retryable: true },
-    );
-    assert.deepInclude(
-      antigravityStreamedFailure(
-        "PERMISSION_DENIED (code 403): This service has been disabled in this account.",
-      ),
-      { class: "provider_error", code: "PERMISSION_DENIED", retryable: false },
-    );
-    assert.isUndefined(
-      antigravityStreamedFailure("Title: Fix PERMISSION_DENIED (code 403): login blocked"),
-    );
-    assert.isUndefined(
-      antigravityStreamedFailure("⚠ Title: Fix Error 400, Message: bad, Status: INVALID_ARGUMENT"),
-    );
-  });
-
-  it.effect("handles protobuf-framed status codes and out-of-range retry delays", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profileDirectory = yield* fs.makeTempDirectoryScoped();
-      const sessionId = "d3a8a596-2a3b-42b0-9f16-5a996e4b7c21";
-      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-      yield* fs.makeDirectory(conversations, { recursive: true });
-      const dbPath = path.join(conversations, `${sessionId}.db`);
-      let nextIndex = 0;
-      const append = (payload: Uint8Array) => {
-        const db = new NodeSqlite.DatabaseSync(dbPath);
-        try {
-          db.exec(
-            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
-          );
-          db.prepare("INSERT INTO steps VALUES (?, ?, ?)").run(nextIndex++, ERROR_MESSAGE, payload);
-        } finally {
-          db.close();
-        }
-      };
-
-      const checkFramed = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-      // 0x4d ('M') is a valid protobuf length varint immediately preceding PERMISSION_DENIED.
-      append(
-        Buffer.concat([
-          Buffer.from([0x12, 0x4d]),
-          Buffer.from(
-            "PERMISSION_DENIED (code 403): This service has been disabled in this account.",
-          ),
-        ]),
-      );
-      assert.deepInclude(failureOf(yield* checkFramed({ stopReason: "end_turn" }))?.failure, {
-        code: "PERMISSION_DENIED",
-        retryable: false,
-      });
-
-      const checkOverflow = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-      append(
-        errorPayload(
-          "Error 429, Message: Rate limit exceeded., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:999999999999999h]]",
-        ),
-      );
-      const overflowFailure = failureOf(yield* checkOverflow({ stopReason: "end_turn" }))?.failure;
-      assert.deepInclude(overflowFailure, {
-        class: "usage_limit",
-        code: "RESOURCE_EXHAUSTED",
-        retryable: true,
-      });
-      assert.isUndefined(overflowFailure?.resetAt);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

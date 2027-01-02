@@ -62,7 +62,7 @@ const isProviderFailure = Schema.is(OrchestrationV2ProviderFailure);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission, billing or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL =
-  /\b(?:40[13]|payment required|forbidden|unauthori[sz]ed|unauthenticated|requires authentication|permission_denied|validation_required|quota(?:_exhausted)?|usage limit)\b/iu;
+  /\b(?:40[13]|payment required|forbidden|unauthori[sz]ed|requires authentication|quota|usage limit)\b/iu;
 
 const isRetryableFailure = (error: unknown) => {
   if (!isTextGenerationError(error)) return true;

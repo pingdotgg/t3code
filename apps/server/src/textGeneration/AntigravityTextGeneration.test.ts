@@ -30,7 +30,6 @@ type TextRuntime = Effect.Success<ReturnType<AntigravityTextGenerationOptions["m
 
 const requestContext = { requestId: "test-request", method: "test" };
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
-const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 const ERROR_STEP_TYPE = 17;
 const modelSelection = {
   instanceId: ProviderInstanceId.make("antigravity-test"),
@@ -57,7 +56,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly outputs?: ReadonlyArray<string>;
     readonly prompt?: (context: PromptContext) => Effect.Effect<AcpSchema.PromptResponse, AcpError>;
     readonly sessionId?: string;
-    readonly corruptDb?: boolean;
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
@@ -122,14 +120,14 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               }
             }
             yield* fs.makeDirectory(brainDirectory, { recursive: true });
-            if (options.corruptDb || !isNativeSessionId(nativeSessionId)) {
+            if (options.sessionId !== undefined) {
               yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
             } else {
               yield* Effect.sync(() => {
                 const db = new NodeSqlite.DatabaseSync(`${sessionBase}.db`);
                 try {
                   db.exec(
-                    "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY AUTOINCREMENT, step_type INTEGER, status INTEGER, step_payload BLOB)",
+                    "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
                   );
                 } finally {
                   db.close();
@@ -584,129 +582,51 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     }),
   );
 
-  it.effect("surfaces upstream failures from the native session log before cleaning it up", () =>
+  it.effect("reports the backend failure from the session log before cleaning it up", () =>
     Effect.gen(function* () {
-      const disabledFixture = yield* makeFixture({
-        prompt: ({ emit, appendStep }) =>
-          Effect.gen(function* () {
-            yield* appendStep(
-              ERROR_STEP_TYPE,
-              Buffer.from(
-                "PERMISSION_DENIED (code 403): This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
-              ),
-            );
-            yield* emit({
-              sessionUpdate: "agent_message_chunk",
-              content: {
-                type: "text",
-                text: "⚠ This service has been disabled in this account for violation of Terms of Service.\n\nSubmit Appeal: https://antigravity.google.com/appeal",
-              },
-            });
-            return { stopReason: "end_turn" as const };
-          }),
-      });
-      const disabledError = yield* disabledFixture.textGeneration
-        .generateThreadTitle(disabledFixture.titleInput)
-        .pipe(Effect.flip);
-      expect(disabledError.detail).toBe(
-        "Antigravity is disabled for this account (HTTP 403 PERMISSION_DENIED).",
-      );
-      expect(disabledError.cause).toMatchObject({
-        code: "PERMISSION_DENIED",
-        retryable: false,
-      });
-      yield* disabledFixture.assertCleaned;
-
-      const rateLimitFixture = yield* makeFixture({
-        prompt: ({ appendStep }) =>
-          appendStep(
-            ERROR_STEP_TYPE,
-            Buffer.from(
-              "Error 429, Message: Quota exceeded for requests per minute., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED]]",
-            ),
-          ).pipe(Effect.as({ stopReason: "refusal" as const })),
-      });
-      const rateLimitError = yield* rateLimitFixture.textGeneration
-        .generateThreadTitle(rateLimitFixture.titleInput)
-        .pipe(Effect.flip);
-      expect(rateLimitError.detail).toBe(
-        "Antigravity rate limit reached (HTTP 429). Try again shortly.",
-      );
-      yield* rateLimitFixture.assertCleaned;
-
-      const refinedFixture = yield* makeFixture({
-        prompt: ({ emit, appendStep }) =>
-          Effect.gen(function* () {
-            yield* appendStep(ERROR_STEP_TYPE, Buffer.from("unexpected planner failure"));
-            yield* emit({
-              sessionUpdate: "agent_message_chunk",
-              content: {
-                type: "text",
-                text: '{"error":{"code":400,"message":"bad request"}}',
-              },
-            });
-            return { stopReason: "end_turn" as const };
-          }),
-      });
-      const refinedError = yield* refinedFixture.textGeneration
-        .generateThreadTitle(refinedFixture.titleInput)
-        .pipe(Effect.flip);
-      expect(refinedError.detail).toBe(
-        "Antigravity failed the text generation request (HTTP 400).",
-      );
-      expect(refinedError.cause).toMatchObject({ retryable: false });
-      yield* refinedFixture.assertCleaned;
-
-      const refusalFixture = yield* makeFixture({
-        prompt: () => Effect.succeed({ stopReason: "refusal" as const }),
-      });
-      const refusalError = yield* refusalFixture.textGeneration
-        .generateThreadTitle(refusalFixture.titleInput)
-        .pipe(Effect.flip);
-      expect(refusalError.detail).toBe("You have reached your Antigravity quota for this period.");
-      yield* refusalFixture.assertCleaned;
-    }),
-  );
-
-  it.effect("falls back to streamed error banners when the session log is unreadable", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture({
-        corruptDb: true,
-        outputs: [
-          '⚠ agent executor error: Error 400, Message: {"raw":"payload"}, Status: INVALID_ARGUMENT, Details: []',
-          "⚠ agent executor error: Error 502, Message: upstream gateway down, Status: 502 Bad Gateway, Details: []",
-          '{"title":"Fix Error 400, Message: bad, Status: INVALID_ARGUMENT"}',
-          "Here is a title: Repair login",
-        ],
-      });
-
-      const backendError = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.flip);
-      expect(backendError.detail).toBe(
-        "Antigravity failed the text generation request (INVALID_ARGUMENT).",
-      );
-      expect(backendError.cause).toMatchObject({
-        code: "INVALID_ARGUMENT",
-        message: '{"raw":"payload"}',
-      });
-
-      const gatewayError = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.flip);
-      expect(gatewayError.detail).toBe(
-        "Antigravity failed the text generation request (HTTP 502).",
-      );
-
-      expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
-        title: "Fix Error 400, Message: bad, Status: INVALID_ARGUMENT",
-      });
-
-      const invalidOutput = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.flip);
-      expect(invalidOutput.detail).toBe("Antigravity returned invalid structured output.");
-      yield* fixture.assertCleaned;
+      const disabled =
+        "PERMISSION_DENIED (code 403): This service has been disabled in this account for violation of Terms of Service.";
+      const quota = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.";
+      const rateLimit =
+        "Error 429, Message: Quota exceeded for requests per minute., Status: RESOURCE_EXHAUSTED, Details: []";
+      for (const { logged, streamed, detail, retryable } of [
+        {
+          logged: disabled,
+          streamed: "⚠ This service has been disabled in this account.",
+          detail: "Antigravity is disabled for this account (PERMISSION_DENIED).",
+          retryable: false,
+        },
+        {
+          logged: quota,
+          streamed: "",
+          detail: "You have reached your Antigravity quota for this period.",
+          retryable: true,
+        },
+        {
+          logged: rateLimit,
+          streamed: "",
+          detail: "Antigravity rate limit reached. Try again shortly.",
+          retryable: true,
+        },
+      ]) {
+        const fixture = yield* makeFixture({
+          prompt: ({ emit, appendStep }) =>
+            Effect.gen(function* () {
+              yield* appendStep(ERROR_STEP_TYPE, Buffer.from(logged));
+              yield* emit({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: streamed },
+              });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        const error = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.flip);
+        expect(error.detail).toBe(detail);
+        expect(error.cause).toMatchObject({ retryable });
+        yield* fixture.assertCleaned;
+      }
     }),
   );
 });

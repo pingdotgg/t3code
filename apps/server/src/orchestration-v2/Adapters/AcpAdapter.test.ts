@@ -748,7 +748,6 @@ describe("AcpAdapter", () => {
       const t1 = yield* acp.thread.turn("turn 1");
       assert.equal(t1.terminal.status, "failed");
       assert.deepEqual(t1.terminal.failure, quota);
-      assert.isUndefined("rateLimited" in t1.terminal ? t1.terminal.rateLimited : undefined);
       const t2 = yield* acp.thread.turn("turn 2");
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");
@@ -784,38 +783,6 @@ describe("AcpAdapter", () => {
       yield* Fiber.join(stop);
       assert.equal(t4Term.status, "interrupted");
       assert.equal(t4Term.threadDisposition, "broken");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("propagates rateLimited from a prompt outcome failure to turn.terminal", () =>
-    Effect.gen(function* () {
-      const rateLimit = {
-        class: "provider_error",
-        message: "Antigravity rate limit reached. Try again shortly.",
-        code: "RATE_LIMIT_EXCEEDED",
-        retryable: true,
-      } as const;
-      const acp = yield* openAcpHarness({
-        flavor: {
-          watchPromptOutcome: () =>
-            Effect.succeed(() =>
-              Effect.succeed({
-                failure: rateLimit,
-                threadDisposition: "reusable" as const,
-                rateLimited: true as const,
-              }),
-            ),
-        },
-        runtime: {
-          onPrompt: () => Effect.succeed(END_TURN),
-        },
-      });
-      const turn = yield* acp.thread.turn("turn 1");
-      if (turn.terminal.status !== "failed") {
-        assert.fail(`Expected failed terminal, got ${turn.terminal.status}`);
-      }
-      assert.deepEqual(turn.terminal.failure, rateLimit);
-      assert.isTrue(turn.terminal.rateLimited);
     }).pipe(Effect.provide(layerTest)),
   );
 
