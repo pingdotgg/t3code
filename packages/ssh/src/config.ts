@@ -215,16 +215,19 @@ function resolveConfiguredValue(
 }
 
 function resolveConfiguredHostname(alias: string, rules: ReadonlyArray<HostRule>) {
-  const hostname = resolveConfiguredValue(alias, "hostname", rules);
-  if (hostname === undefined) return alias;
+  const hostname = resolveConfiguredValue(alias, "hostname", rules) ?? null;
   if (hostname === null || /%(?!h)/u.test(hostname) || hostname.includes("$")) return null;
   return hostname.replaceAll("%h", alias);
 }
 
-// An uncertain port cannot rule out an explicit known_hosts sibling.
+// "*" when the port is uncertain, so the alias still covers every known_hosts port.
 function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
   const port = resolveConfiguredValue(alias, "port", rules);
   return port === undefined ? "22" : (port ?? "*");
+}
+
+function configuredPortHint(port: string): Pick<DesktopDiscoveredSshHost, "configuredPort"> {
+  return port === "22" ? {} : { configuredPort: port === "*" ? null : Number(port) };
 }
 
 const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
@@ -265,8 +268,7 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
         if (alias.length > 0 && !hasSshPattern(alias)) aliases.add(alias);
       }
     } else if (directive === "match") {
-      // Only standalone Match all is unconditional. Never evaluate other criteria.
-      condition = args?.length === 1 && args[0]!.toLowerCase() === "all" ? ["*"] : null;
+      condition = null;
     } else if (directive === "hostname") {
       hostNameRules.push({
         conditions,
@@ -408,40 +410,33 @@ export const discoverSshHosts = Effect.fnUntraced(
     const knownHosts = yield* readKnownHosts(path.join(sshDirectory, "known_hosts"));
     const discovered = new Map<string, DesktopDiscoveredSshHost>();
 
-    // Omit the default. A null hint means the config could not be evaluated statically.
-    const portHint = (port: string) =>
-      port === "22" ? {} : { configuredPort: port === "*" ? null : Number(port) };
-
-    const portRules = hostNameRules.filter((rule) => rule.directive !== "hostname");
-    const hostnameRules = hostNameRules.filter((rule) => rule.directive !== "port");
+    const configuredNames = new Set<string>();
     const configuredDestinations = new Set<string>();
     for (const alias of configAliases) {
-      const hostname = resolveConfiguredHostname(alias, hostnameRules);
-      const port = resolveConfiguredPort(alias, portRules);
-      if (hostname !== null && port !== "*") {
-        configuredDestinations.add(`${hostname.toLowerCase()}\u0000${port}`);
+      const hostname = resolveConfiguredHostname(alias, hostNameRules);
+      const port = resolveConfiguredPort(alias, hostNameRules);
+      for (const name of hostname === null ? [alias] : [alias, hostname]) {
+        configuredNames.add(name.toLowerCase());
+        configuredDestinations.add(`${name.toLowerCase()}\u0000${port}`);
       }
       discovered.set(alias, {
         alias,
         hostname: hostname ?? alias,
         username: null,
         port: null,
-        ...portHint(port),
+        ...configuredPortHint(port),
         source: "ssh-config",
       });
     }
 
     for (const { hostname, port } of knownHosts) {
-      const configuredPort = resolveConfiguredPort(hostname, portRules);
-      const configuredHostname = resolveConfiguredHostname(hostname, hostnameRules);
-      // An explicit port overrides the alias's Port, but never its HostName.
-      if (configAliases.has(hostname)) {
-        if (port === null || String(port) === configuredPort) continue;
-      } else if (
-        configuredHostname !== null &&
-        configuredDestinations.has(
-          `${configuredHostname.toLowerCase()}\u0000${port ?? configuredPort}`,
-        )
+      const name = hostname.toLowerCase();
+      // A port-less entry connects as `ssh <host>`, so a matching alias's Port applies to it.
+      if (
+        port === null
+          ? configuredNames.has(name)
+          : configuredDestinations.has(`${name}\u0000${port}`) ||
+            configuredDestinations.has(`${name}\u0000*`)
       ) {
         continue;
       }
@@ -450,8 +445,9 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname,
         username: null,
         port,
-        ...portHint(configuredPort),
-        ...(configuredHostname === hostname ? {} : { configuredHostname }),
+        ...(port === null
+          ? configuredPortHint(resolveConfiguredPort(hostname, hostNameRules))
+          : {}),
         source: "known-hosts",
       });
     }

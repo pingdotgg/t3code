@@ -387,10 +387,9 @@ export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
 export interface DesktopDiscoveredSshHost extends DesktopSshEnvironmentTarget {
-  // Discovery hint only. A null port still delegates selection to OpenSSH.
+  // The port SSH config gives a host listed without one. Absent means 22, null means unknown.
+  // For comparison only: OpenSSH still picks the port when connecting.
   readonly configuredPort?: number | null;
-  // Comparison only. Null means the known_hosts name may be redirected by SSH config.
-  readonly configuredHostname?: string | null;
   source: DesktopSshHostSource;
 }
 
@@ -400,7 +399,6 @@ export const DesktopDiscoveredSshHostSchema = Schema.Struct({
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
   configuredPort: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  configuredHostname: Schema.optionalKey(Schema.NullOr(Schema.String)),
   source: DesktopSshHostSourceSchema,
 });
 

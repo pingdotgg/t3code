@@ -254,40 +254,20 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
 export function unsavedSshHosts(
   hosts: ReadonlyArray<DesktopDiscoveredSshHost>,
   saved: ReadonlyArray<DesktopSshEnvironmentTarget>,
-) {
-  if (saved.length === 0 || hosts.length === 0) return hosts;
-  const configuredPorts = new Map<string, number | null>();
-  // Older discovery results only expose HostName on the matching config row.
-  const configuredNames = new Map<string, string>();
-  for (const host of hosts) {
-    if (host.source === "ssh-config") configuredNames.set(host.alias, host.hostname);
-    if (host.configuredPort !== undefined) configuredPorts.set(host.alias, host.configuredPort);
-  }
-  const effectivePort = ({ alias, port }: DesktopSshEnvironmentTarget) => {
-    const configured = configuredPorts.get(alias);
-    return port ?? (configured === undefined ? 22 : configured);
-  };
-  const aliases = new Set<string>();
-  const addresses = new Set<string>();
-  const key = (name: string, port: number | null, username: string | null) =>
-    JSON.stringify([name, port, username]);
-  for (const target of saved) {
-    const port = effectivePort(target);
-    // Discovery usually omits the user. Keep explicit users distinct when present.
-    for (const user of [target.username, null]) {
-      aliases.add(key(target.alias, port, user));
-      addresses.add(key(target.hostname.toLowerCase(), port, user));
-    }
+): ReadonlyArray<DesktopDiscoveredSshHost> {
+  const savedPorts = new Map<string, Set<number | null>>();
+  for (const { alias, port } of saved) {
+    const ports = savedPorts.get(alias);
+    if (ports) ports.add(port);
+    else savedPorts.set(alias, new Set([port]));
   }
   return hosts.filter((host) => {
-    const port = effectivePort(host);
-    if (aliases.has(key(host.alias, port, host.username))) return false;
-    // Different config aliases may share an address but have different SSH options.
-    if (host.source === "ssh-config") return true;
-    const hostname =
-      host.configuredHostname === undefined
-        ? (configuredNames.get(host.alias) ?? host.hostname)
-        : host.configuredHostname;
-    return hostname === null || !addresses.has(key(hostname.toLowerCase(), port, host.username));
+    const ports = savedPorts.get(host.alias);
+    if (ports === undefined) return true;
+    const configuredPort = host.configuredPort === undefined ? 22 : host.configuredPort;
+    const port = host.port ?? configuredPort;
+    // With an unknown port, any save of this alias may be this host.
+    if (port === null) return false;
+    return !ports.has(port) && !(ports.has(null) && port === configuredPort);
   });
 }

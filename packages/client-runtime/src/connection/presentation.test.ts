@@ -162,126 +162,34 @@ describe("connection presentation", () => {
   });
 });
 
-it("matches only saved destinations across users, ports and repeated saves", () => {
-  const users = [null, "dev", "admin"];
-  const ports = [null, 22, 2222, 2223];
-  for (const alias of ["box", "2001:db8::1", "box:22"]) {
-    for (const configuredPort of [22, 2222]) {
-      for (const username of users) {
-        for (const port of ports) {
-          const saved = { alias, hostname: "box.example", username, port };
-          const other = { ...saved, alias: "other", hostname: "other" };
-          for (const user of users) {
-            for (const candidate of ports) {
-              const host: DesktopDiscoveredSshHost = {
-                alias,
-                hostname: alias,
-                username: user,
-                configuredPort,
-                port: candidate,
-                source: candidate === null ? "ssh-config" : "known-hosts",
-              };
-              const matches =
-                (user === null || user === username) &&
-                (port ?? configuredPort) === (candidate ?? configuredPort);
-              for (const entries of [
-                [saved, other, saved],
-                [other, saved],
-              ]) {
-                expect(unsavedSshHosts([host], entries)).toEqual(matches ? [] : [host]);
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-});
-
-it("keeps distinct aliases sharing an address and avoids formatted address collisions", () => {
-  const saved = { alias: "box", hostname: "2001:db8::1", username: "dev", port: 2222 };
-  const config = {
-    ...saved,
-    source: "ssh-config",
-    port: null,
-    configuredPort: 2222,
-    username: null,
-  } as const;
-  const alternate = { ...config, alias: "admin" };
-  const literal = { ...config, alias: "box:2222" };
-  const address = { ...config, source: "known-hosts", alias: saved.hostname, port: 2222 } as const;
-  const sibling = { ...address, port: 2223 };
-  expect(unsavedSshHosts([config, alternate, literal, address, sibling], [saved])).toEqual([
-    alternate,
-    literal,
-    sibling,
-  ]);
-});
-
-it("uses the implicit default only when config does not specify a port", () => {
-  const host = {
-    alias: "box",
-    hostname: "box",
-    username: null,
-    port: null,
+describe("unsavedSshHosts", () => {
+  const base = { alias: "box", hostname: "box", username: null };
+  const known = (port: number): DesktopDiscoveredSshHost => ({
+    ...base,
+    port,
     source: "known-hosts",
-  } as const;
-  const standard = { ...host, port: 22 };
-  const alternate = { ...host, port: 2223 };
-  const hosts = [host, standard, alternate];
-  expect(unsavedSshHosts(hosts, [standard])).toEqual([alternate]);
-  expect(unsavedSshHosts(hosts, [host, alternate])).toEqual([]);
-  const wildcard = hosts.map((h) => ({ ...h, configuredPort: 2222 }));
-  expect(unsavedSshHosts(wildcard, [alternate, host])).toEqual([wildcard[1]]);
-  const unknown = { ...host, configuredPort: null };
-  expect(unsavedSshHosts([unknown, standard], [standard])).toEqual([unknown]);
-});
-
-it("distinguishes SSH aliases and port hints by case but folds hostnames", () => {
-  const upper = {
-    alias: "Box",
-    hostname: "ONE.example",
-    username: null,
+  });
+  const config = (configuredPort?: number | null): DesktopDiscoveredSshHost => ({
+    ...base,
+    hostname: "box.example",
     port: null,
-    configuredPort: 2222,
+    ...(configuredPort === undefined ? {} : { configuredPort }),
     source: "ssh-config",
-  } as const;
-  const lower = { ...upper, alias: "box", hostname: "two.example" };
-  const address = {
-    ...upper,
-    alias: "one.example",
-    hostname: "one.example",
-    port: 2222,
-    source: "known-hosts",
-  } as const;
-  const saved = { ...upper, port: 2222 };
-  expect(unsavedSshHosts([upper, lower, address], [saved])).toEqual([lower]);
-  const sibling = { ...lower, configuredPort: 2223 };
-  expect(unsavedSshHosts([upper, sibling], [saved])).toEqual([sibling]);
-});
+  });
+  const saved = (port: number) => ({ ...base, hostname: "box.example", username: "dev", port });
 
-it("compares a known_hosts port against the destination of its SSH alias", () => {
-  const office = {
-    alias: "office",
-    hostname: "common",
-    username: null,
-    port: null,
-    configuredPort: 2222,
-    source: "ssh-config",
-  } as const;
-  const common = { ...office, alias: "common", hostname: "other.example" };
-  const known = { ...office, alias: "common", port: 2223, source: "known-hosts" } as const;
-  const saved = { ...office, username: "dev", port: 2223 };
-  const hosts = [office, common, known];
-  expect(unsavedSshHosts(hosts, [saved])).toEqual(hosts);
-  expect(unsavedSshHosts(hosts, [{ ...saved, hostname: "OTHER.example" }])).toEqual([
-    office,
-    common,
-  ]);
-  expect(unsavedSshHosts([office, known], [saved])).toEqual([office]);
-  const wildcard = { ...known, configuredHostname: "other.example" };
-  expect(unsavedSshHosts([wildcard], [saved])).toEqual([wildcard]);
-  expect(unsavedSshHosts([wildcard], [{ ...saved, hostname: "other.example" }])).toEqual([]);
-  const uncertain = { ...known, configuredHostname: null };
-  expect(unsavedSshHosts([office, uncertain], [saved])).toEqual([office, uncertain]);
+  it.each([
+    ["a known_hosts sibling", [known(2222), known(2223)], 2222, [known(2223)]],
+    ["a sibling of the config port", [config(2222), known(2223)], 2222, [known(2223)]],
+    [
+      "the config host when its sibling is saved",
+      [config(2222), known(2223)],
+      2223,
+      [config(2222)],
+    ],
+    ["a sibling of the default port", [config(), known(2223)], 22, [known(2223)]],
+    ["nothing when the config port is unknown", [config(null)], 2222, []],
+  ] as const)("keeps %s", (_name, hosts, port, expected) => {
+    expect(unsavedSshHosts(hosts, [saved(port)])).toEqual(expected);
+  });
 });

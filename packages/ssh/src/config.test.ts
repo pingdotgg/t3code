@@ -2,8 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { DesktopDiscoveredSshHostSchema } from "@t3tools/contracts/ipc";
-import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
 
 import { discoverSshHosts, parseKnownHosts } from "./config.ts";
@@ -121,97 +119,43 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps config port hints separate from explicit known_hosts ports across IPC", () =>
+  it.effect("reports the port SSH config gives hosts listed without one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const homeDir = yield* makeTempHomeDir();
-      const dir = path.join(homeDir, ".ssh");
-      yield* fs.makeDirectory(dir);
+      const sshDir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(sshDir);
       yield* fs.writeFileString(
-        path.join(dir, "config"),
-        "Host box\n HostName box.example\n Port 2222\nHost *.lab\n Port 2200\n",
+        path.join(sshDir, "config"),
+        [
+          "Host box",
+          "  Port 2222",
+          "Host *.lab",
+          "  Port 2200",
+          "Host plain",
+          "  Port 22",
+          "Match user dev",
+          "  Port 2201",
+          "Host unsure",
+        ].join("\n"),
       );
       yield* fs.writeFileString(
-        path.join(dir, "known_hosts"),
-        [
-          "[box]:2222",
-          "[box.example]:2222",
-          "[box]:2223",
-          "[box]:2223",
-          "other.lab",
-          "[other.lab]:22",
-        ]
-          .map((name) => name + " ssh-ed25519 AAAA")
-          .join("\n"),
+        path.join(sshDir, "known_hosts"),
+        "[box]:2223 ssh-ed25519 AAAA\nother.lab ssh-ed25519 AAAA\n",
       );
-      const hosts = yield* discoverSshHosts({ homeDir });
-      const schema = Schema.Array(DesktopDiscoveredSshHostSchema);
-      const encoded = yield* Schema.encodeEffect(schema)(hosts);
-      const decoded = yield* Schema.decodeEffect(schema)(encoded);
-      assert.deepEqual(
-        decoded.map((h) => [h.source, h.alias, h.hostname, h.port, h.configuredPort]),
-        [
-          ["ssh-config", "box", "box.example", null, 2222],
-          ["known-hosts", "box", "box", 2223, 2222],
-          ["known-hosts", "other.lab", "other.lab", null, 2200],
-          ["known-hosts", "other.lab", "other.lab", 22, 2200],
-        ],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
 
-  it.effect("uses a standalone Match all port while keeping conditional matches uncertain", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const homeDir = yield* makeTempHomeDir();
-      const dir = path.join(homeDir, ".ssh");
-      yield* fs.makeDirectory(dir);
-      const config = path.join(dir, "config");
-      yield* fs.writeFileString(config, "Host box\n HostName box.example\nMatch all\n Port 2222\n");
-      yield* fs.writeFileString(path.join(dir, "known_hosts"), "[box]:2223 ssh-ed25519 AAAA\n");
       const hosts = yield* discoverSshHosts({ homeDir });
       assert.deepEqual(
-        hosts.map((h) => [h.alias, h.port, h.configuredPort]),
+        hosts.map((host) => [host.alias, host.port, host.configuredPort]),
         [
           ["box", null, 2222],
-          ["box", 2223, 2222],
+          ["box", 2223, undefined],
+          ["other.lab", null, 2200],
+          ["plain", null, undefined],
+          ["unsure", null, null],
         ],
       );
-      yield* fs.writeFileString(config, "Host box\nMatch final all\n Port 2222\n");
-      assert.strictEqual((yield* discoverSshHosts({ homeDir }))[0]?.configuredPort, null);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("distinguishes redirected and uncertain known_hosts names from literal addresses", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const homeDir = yield* makeTempHomeDir();
-      const dir = path.join(homeDir, ".ssh");
-      yield* fs.makeDirectory(dir);
-      const config = path.join(dir, "config");
-      const office = "Host office\n HostName common\n User dev\n Port 2222\n";
-      yield* fs.writeFileString(path.join(dir, "known_hosts"), "[common]:2223 ssh-ed25519 AAAA\n");
-      for (const [rule, expected] of [
-        ["Host common\n HostName other.example\n User dev\n Port 2222", "other.example"],
-        ["Host comm*\n HostName other.example", "other.example"],
-        ["Match final all\n HostName other.example", null],
-        ["Host common\n Include %h.conf", null],
-      ] as const) {
-        yield* fs.writeFileString(config, office + rule);
-        const hosts = yield* discoverSshHosts({ homeDir });
-        const schema = Schema.Array(DesktopDiscoveredSshHostSchema);
-        const decoded = yield* Schema.decodeEffect(schema)(
-          yield* Schema.encodeEffect(schema)(hosts),
-        );
-        const known = decoded.find((h) => h.source === "known-hosts");
-        assert.deepEqual(
-          [known?.alias, known?.hostname, known?.port, known?.configuredHostname],
-          ["common", "common", 2223, expected],
-        );
-      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
