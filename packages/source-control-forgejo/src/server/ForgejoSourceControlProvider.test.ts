@@ -850,6 +850,61 @@ it.effect(
   },
 );
 
+it.effect("shows the comments of a Forgejo pull request when one reaction read fails", () => {
+  const user = { login: "maria" };
+  const comments = [12, 13, 14].map((id) => ({
+    id,
+    body: `comment ${id}`,
+    user,
+    created_at: `2026-09-12T00:00:${id}Z`,
+  }));
+  return Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const activity = yield* provider.getChangeRequestActivity({
+      cwd: "/repo",
+      repository: "maria/project",
+      host: "forgejo.test",
+      number: 2,
+    });
+    assert.deepStrictEqual(
+      activity.comments.map((entry) => [entry.id, entry.reactions?.length]),
+      [
+        ["12", 1],
+        ["13", undefined],
+        // Comment 13 was deleted in the meantime, which says nothing about the others.
+        ["14", 1],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mock(ForgejoCli.ForgejoCli)({
+        api: (input) => {
+          const path = input.path.split("?")[0]!;
+          if (path.endsWith("/comments/13/reactions")) {
+            return Effect.fail(
+              new ForgejoCli.ForgejoCliError({
+                command: "gt",
+                cwd: "/w",
+                reason: "not-found",
+                detail: "Not found.",
+              }),
+            );
+          }
+          const body =
+            path === "user"
+              ? user
+              : path.endsWith("/issues/2/comments")
+                ? comments
+                : /comments.+reactions$/.test(path)
+                  ? [{ content: "+1", user }]
+                  : [];
+          return encodeJsonEffect(body).pipe(Effect.orDie, Effect.map(processOutput));
+        },
+      }),
+    ),
+  );
+});
+
 it.effect("lists each Forgejo assignee once as a reviewer candidate", () => {
   const paths: string[] = [];
   return Effect.gen(function* () {

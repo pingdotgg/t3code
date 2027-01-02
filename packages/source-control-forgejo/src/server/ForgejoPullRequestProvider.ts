@@ -44,6 +44,7 @@ import {
   forgejoChecks,
   forgejoReactions,
 } from "./forgejoPullRequestJson.ts";
+import { makeForgejoReactionReads } from "./forgejoReactionReads.ts";
 import {
   addForgejoWipPrefix,
   exceedsForgejoTitleByteLimit,
@@ -593,6 +594,7 @@ export const make = Effect.gen(function* () {
     getViewerPermissions: getPermissions,
     getChangeRequestActivity: Effect.fn("ForgejoPullRequestProvider.getChangeRequestActivity")(
       function* (input) {
+        const orWithoutReactions = makeForgejoReactionReads();
         const [comments, reviews, commits, reactions, viewer] = yield* Effect.all(
           [
             // Issue comments ignore page/limit; fetch this unpaginated endpoint once.
@@ -608,7 +610,9 @@ export const make = Effect.gen(function* () {
               { ...input, path: `${pullPath(input)}/commits?files=false&verification=false` },
               ForgejoCommit,
             ),
-            page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction),
+            orWithoutReactions(
+              page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction),
+            ),
             getViewer(input),
           ],
           { concurrency: 5 },
@@ -649,12 +653,20 @@ export const make = Effect.gen(function* () {
           ({ comment, reactionId }) =>
             (reactionId === undefined
               ? Effect.succeed([])
-              : readArray(
-                  { ...input, path: `${repoPath(input)}/issues/comments/${reactionId}/reactions` },
-                  ForgejoReaction,
+              : orWithoutReactions(
+                  readArray(
+                    {
+                      ...input,
+                      path: `${repoPath(input)}/issues/comments/${reactionId}/reactions`,
+                    },
+                    ForgejoReaction,
+                  ),
                 )
             ).pipe(
-              Effect.map((rows) => ({ ...comment, reactions: forgejoReactions(rows, viewer) })),
+              Effect.map((rows) => ({
+                ...comment,
+                ...(rows && { reactions: forgejoReactions(rows, viewer) }),
+              })),
             ),
           { concurrency: 4 },
         );
@@ -686,7 +698,7 @@ export const make = Effect.gen(function* () {
             })),
           ),
           commits: commits.items.map(forgejoCommit),
-          reactions: forgejoReactions(reactions.items, viewer),
+          ...(reactions && { reactions: forgejoReactions(reactions.items, viewer) }),
         };
       },
     ),

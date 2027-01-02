@@ -46,6 +46,7 @@ import {
   forgejoActor,
   forgejoReactions,
 } from "./forgejoPullRequestJson.ts";
+import { makeForgejoReactionReads } from "./forgejoReactionReads.ts";
 
 const KIND = IssueTrackerKind.make("forgejo");
 
@@ -383,6 +384,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       path: string,
       before: CommentKey | undefined,
       viewer: string,
+      orWithoutReactions = makeForgejoReactionReads(),
     ) =>
       readArray(target, operation, `${path}/comments`, ForgejoComment).pipe(
         Effect.flatMap((rows) => {
@@ -406,15 +408,17 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           return Effect.forEach(
             selected,
             (comment) =>
-              readArray(
-                target,
-                operation,
-                `${repoPath(target.scope)}/issues/comments/${comment.id}/reactions`,
-                ForgejoReaction,
+              orWithoutReactions(
+                readArray(
+                  target,
+                  operation,
+                  `${repoPath(target.scope)}/issues/comments/${comment.id}/reactions`,
+                  ForgejoReaction,
+                ),
               ).pipe(
                 Effect.map((reactions) => ({
                   ...forgejoIssueComment(comment),
-                  reactions: forgejoReactions(reactions, viewer),
+                  ...(reactions && { reactions: forgejoReactions(reactions, viewer) }),
                 })),
               ),
             { concurrency: 4 },
@@ -575,7 +579,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
 
       getIssue: (input) =>
         issueTarget("getIssue", input).pipe(
-          Effect.flatMap(({ path }) =>
+          Effect.map((target) => ({ ...target, orWithoutReactions: makeForgejoReactionReads() })),
+          Effect.flatMap(({ path, orWithoutReactions }) =>
             Effect.all(
               [
                 getIssue(input, "getIssue", path),
@@ -588,12 +593,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   `${path}/timeline`,
                   Schema.NullOr(ForgejoTimelineEntry),
                 ).pipe(Effect.map((rows) => rows.filter((row) => row !== null))),
-                readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
+                orWithoutReactions(
+                  readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
+                ),
+                Effect.succeed(orWithoutReactions),
               ],
               { concurrency: 3 },
             ),
           ),
-          Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
+          Effect.flatMap(([issue, repository, viewer, timeline, reactions, orWithoutReactions]) =>
             Effect.all(
               [
                 commentsPage(
@@ -602,6 +610,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   issuePath(input.scope, issue.number),
                   undefined,
                   viewer,
+                  orWithoutReactions,
                 ),
                 linkedPullRequests(input, timeline),
               ],
@@ -613,7 +622,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 viewer,
                 viewerPermissions: permissions(repository, issue, viewer),
                 states: ISSUE_STATES,
-                reactions: forgejoReactions(reactions, viewer),
+                ...(reactions && { reactions: forgejoReactions(reactions, viewer) }),
                 comments: conversation.comments,
                 commentsCursor: conversation.nextCursor,
                 events: timeline.flatMap((entry) => forgejoIssueEvent(entry) ?? []),

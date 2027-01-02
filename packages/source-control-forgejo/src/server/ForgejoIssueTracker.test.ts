@@ -151,16 +151,18 @@ function tracker(
   return ForgejoIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(ForgejoCli.ForgejoCli)({
-        api: (input) => {
-          const result = onApi(input);
-          return isForgejoCliError(result)
-            ? Effect.fail(result)
-            : Effect.succeed(
-                TestSourceControlHost.processOutput(result.stdout, {
-                  stderr: result.stderr ?? "",
-                }),
-              );
-        },
+        api: (input) =>
+          // Lazy, as the real request is: one that never runs is never counted.
+          Effect.suspend(() => {
+            const result = onApi(input);
+            return isForgejoCliError(result)
+              ? Effect.fail(result)
+              : Effect.succeed(
+                  TestSourceControlHost.processOutput(result.stdout, {
+                    stderr: result.stderr ?? "",
+                  }),
+                );
+          }),
       }),
     ),
   );
@@ -481,6 +483,39 @@ describe("ForgejoIssueTracker", () => {
         expect(pages.map((page) => page.length)).toEqual(sizes);
         expect(pages.flat()).toEqual(range(1, count));
       }
+    }),
+  );
+
+  it.effect("shows the comments of an issue whose reactions are refused", () =>
+    Effect.gen(function* () {
+      const reactionReads: string[] = [];
+      const api = yield* tracker((input) => {
+        const [route = ""] = input.path.split("?");
+        if (route === "repos/acme/web/issues/42/comments") {
+          return { stdout: encode(forgejoComments(50)) };
+        }
+        if (route.endsWith("/reactions")) {
+          reactionReads.push(route);
+          if (reactionReads.length === 5) {
+            return new ForgejoCli.ForgejoCliError({
+              command: "gt",
+              cwd: "/w",
+              reason: "rate-limit",
+              detail: "Forgejo API rate limit exceeded.",
+            });
+          }
+          return { stdout: encode([{ content: "eyes", user: { login: "theo" } }]) };
+        }
+        return answer(input.path);
+      });
+      const issue = yield* api.getIssue(TARGET);
+
+      expect(ids(issue.comments)).toEqual(range(1, 50));
+      expect(issue.reactions).toHaveLength(1);
+      expect(issue.comments[0]?.reactions).toHaveLength(1);
+      // Unknown, not none. A server that limits requests is not asked 45 more times.
+      expect(issue.comments[49]?.reactions).toBeUndefined();
+      expect(reactionReads.length).toBeLessThan(10);
     }),
   );
 
