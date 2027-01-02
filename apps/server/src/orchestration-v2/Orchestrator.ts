@@ -3019,8 +3019,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           task.childThreadId === childThreadId && task.runId !== null ? [task.runId] : [],
         ),
       );
-      for (const parentRunId of parentRunIds) {
-        yield* offerDelegatedCompletionDelivery(parentThreadId, parentRunId);
+      const { runs } = yield* projectionStore.getThreadRecords(parentThreadId, ["runs"], {
+        runIds: [...parentRunIds],
+        delegatedDeliveriesOnly: true,
+      });
+      for (const run of runs) {
+        yield* offerDelegatedCompletionDelivery(parentThreadId, run.id);
       }
     });
 

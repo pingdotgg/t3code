@@ -5436,7 +5436,7 @@ it.effect("sends read no execution nodes; a restart looks up only the root node"
   }).pipe(Effect.provide(layerLiveSessionTest)),
 );
 
-it.effect("a wake reads a delegated child's history only to join an open follow-up", () =>
+it.effect("a delegated child's wake and turn end read only the open work they need", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -5590,5 +5590,46 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     });
     assert.equal((yield* send("joins-owner", "wake")).delegatedTaskId, first.delegatedTaskId);
     assert.lengthOf(yield* tasks, 4);
+
+    const turnEndStatements = Effect.gen(function* () {
+      let count = 0;
+      yield* orchestrator.recoverDelegatedTask(childThreadId).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          count += 1;
+          return Effect.succeed(statement);
+        }),
+      );
+      return count;
+    });
+    yield* turnEndStatements;
+    const beforeSettledRuns = yield* turnEndStatements;
+    const settled = { status: "completed" as const, completedAt: now };
+    yield* eventSink.write({
+      events: Array.from({ length: 20 }, (_, index) => {
+        const runId = RunId.make(`run:wake:settled:${index}`);
+        const taskId = NodeId.make(`node:wake:settled:${index}`);
+        const scope = { threadId: parentThreadId, runId, occurredAt: now };
+        return [
+          {
+            ...scope,
+            id: EventId.make(`event:wake:settled-run:${index}`),
+            type: "run.created" as const,
+            payload: {
+              ...parentRun,
+              ...settled,
+              id: runId,
+              ordinal: parentRun.ordinal + index + 1,
+            },
+          },
+          {
+            ...scope,
+            id: EventId.make(`event:wake:settled-task:${index}`),
+            type: "subagent.updated" as const,
+            payload: { ...original, ...settled, id: taskId, runId, result: "Done" },
+          },
+        ];
+      }).flat(),
+    });
+    assert.equal(yield* turnEndStatements, beforeSettledRuns);
   }).pipe(Effect.provide(layerTest)),
 );
