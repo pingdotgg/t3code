@@ -2644,7 +2644,6 @@ const make = Effect.gen(function* () {
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);
-    if (visible) tab.revealUnconfirmed = false;
     return {
       available: true,
       visible,
@@ -3369,7 +3368,8 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
-              tab.revealUnconfirmed = reveal === undefined;
+              // A desktop that has not reported yet has not confirmed anything either.
+              tab.revealUnconfirmed = reveal === undefined && !isVisible(tab, true);
               const { offscreen } = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
@@ -4675,6 +4675,15 @@ const make = Effect.gen(function* () {
         crashedPages.delete(id);
         const tab = tabs.get(id);
         if (tab?.desktop) dropTab(tab, false);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  yield* desktopChannel.shown.pipe(
+    Stream.runForEach((key) =>
+      Effect.sync(() => {
+        const tab = tabs.get(tabKey(key.threadId, key.tabId));
+        if (tab) tab.revealUnconfirmed = false;
       }),
     ),
     Effect.forkScoped,
