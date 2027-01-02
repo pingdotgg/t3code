@@ -2,13 +2,16 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { findCachedScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  canOpenScratchProject,
+  findCachedScratchProject,
+  openScratchProjectOrCached,
+} from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -43,11 +46,11 @@ type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverCo
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
-  readonly projects?: () => ReadonlyArray<EnvironmentProject>;
+  readonly projects: () => ReadonlyArray<EnvironmentProject>;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
-  const findEnvironment = (environmentId: EnvironmentId | null): ScratchEnvironment | undefined => {
+  const findEnvironment = (environmentId: EnvironmentId | null) => {
     let environment: ScratchEnvironment | undefined;
     for (const entry of input.environments()) {
       if (entry.environmentId === environmentId) environment = entry;
@@ -55,59 +58,62 @@ export function createScratchProjectActions(input: {
     return environment;
   };
 
-  const cachedScratchFor = (environmentId: EnvironmentId | null): EnvironmentProject | null => {
-    if (environmentId === null || !input.projects) return null;
-    const environment = findEnvironment(environmentId);
-    return findCachedScratchProject(
-      input.projects(),
-      environmentId,
-      environment?.serverConfig?.scratchWorkspaceRoot,
-    );
-  };
-
   const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
     const environment = findEnvironment(environmentId);
-    return (
-      availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig) ??
-      cachedScratchFor(environmentId)?.workspaceRoot ??
-      null
-    );
+    return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
-  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
-    const primary = input.primaryEnvironmentId();
-    if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
-    if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
-    const offering = [...input.environments()].filter(
-      (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
+  const pickScratchEnvironment = (
+    fallback: EnvironmentId | null,
+    offers: (environment: ScratchEnvironment) => boolean,
+  ): EnvironmentId | null => {
+    const offering = new Set(
+      [...input.environments()].filter(offers).map((environment) => environment.environmentId),
     );
-    return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
+    const primary = input.primaryEnvironmentId();
+    if (primary !== null && offering.has(primary)) return primary;
+    if (fallback !== null && offering.has(fallback)) return fallback;
+    return offering.size === 1 ? ([...offering][0] ?? null) : null;
   };
+
+  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null =>
+    pickScratchEnvironment(
+      fallback,
+      (environment) =>
+        availableScratchWorkspaceRoot(environment.connection.phase, environment.serverConfig) !==
+        null,
+    ) ??
+    pickScratchEnvironment(fallback, (environment) =>
+      canOpenScratchProject(
+        {
+          environmentId: environment.environmentId,
+          connectionState: environment.connection.phase,
+        },
+        environment.serverConfig,
+        input.projects(),
+      ),
+    );
 
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle?: string,
   ): Promise<EnvironmentProject | null> => {
-    const environment = findEnvironment(environmentId);
-    const cachedScratch = cachedScratchFor(environmentId);
-    if (environment?.connection.phase !== "connected" && cachedScratch !== null) {
-      return cachedScratch;
-    }
     const command = projectEnvironment.openScratch;
-    const result = await runAtomCommand(
-      input.registry,
-      command,
-      { environmentId, input: {} },
-      { label: command.label, reportFailure: false, reportDefect: true },
-    );
+    const result = await openScratchProjectOrCached({
+      connected: findEnvironment(environmentId)?.connection.phase === "connected",
+      cached: findCachedScratchProject(input.projects(), environmentId),
+      open: () =>
+        runAtomCommand(
+          input.registry,
+          command,
+          { environmentId, input: {} },
+          { label: command.label, reportFailure: false, reportDefect: true },
+        ),
+    });
     if (result._tag === "Success") return result.value;
     if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      if (cachedScratch !== null && shouldRetryThreadOutboxDelivery(error)) {
-        return cachedScratch;
-      }
-      await reportScratchFailure(error, failureTitle);
+      await reportScratchFailure(squashAtomCommandFailure(result), failureTitle);
     }
     return null;
   };

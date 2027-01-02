@@ -1,5 +1,7 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { findCachedScratchProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  canOpenScratchProject,
+  findCachedScratchProject,
+} from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -42,25 +44,18 @@ export function useLogicalProjectEnvironments(
   };
   if (scratchDraft) {
     for (const environment of environments) {
-      const scratchRoot = availableScratchWorkspaceRoot(
-        environment.connection.phase,
-        environment.serverConfig,
-      );
-      const cachedScratch =
-        environment.environmentId === activeProject.environmentId
-          ? activeProject
-          : findCachedScratchProject(
-              allProjects,
-              environment.environmentId,
-              environment.serverConfig?.scratchWorkspaceRoot,
-            );
-      if (scratchRoot === null && cachedScratch === null) continue;
-      const scratchProject =
-        cachedScratch ??
-        allProjects.find(
-          (p) => p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
+      const { environmentId, serverConfig } = environment;
+      const connectionState = environment.connection.phase;
+      if (environmentId === activeProject.environmentId) {
+        pushEnvironment(environmentId, activeProject.id);
+      } else if (
+        canOpenScratchProject({ environmentId, connectionState }, serverConfig, allProjects)
+      ) {
+        pushEnvironment(
+          environmentId,
+          findCachedScratchProject(allProjects, environmentId)?.id ?? null,
         );
-      pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
+      }
     }
   } else {
     for (const project of selectGroupProjectPerEnvironment(

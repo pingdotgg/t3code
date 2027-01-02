@@ -11,7 +11,7 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
+import { openScratchProjectOrCached } from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -212,17 +212,6 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     selectNewChatProject(project.environmentId, project.id);
     navigation.goBack();
   };
-  const applyScratchProject = (project: EnvironmentProject) => {
-    dismissKeyboard();
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
-    });
-    navigation.goBack();
-  };
   const startScratch = async () => {
     if (
       environmentId === null ||
@@ -233,37 +222,40 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     ) {
       return;
     }
-    if (context.target?.connected !== true && context.cachedScratchProject !== null) {
-      applyScratchProject(context.cachedScratchProject);
-      return;
-    }
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.openScratch,
-      { environmentId, input: {} },
-      { reportFailure: false, signal: request.signal },
-    );
+    const result = await openScratchProjectOrCached({
+      connected: context.target?.connected === true,
+      cached: context.cachedScratchProject,
+      open: () =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.openScratch,
+          { environmentId, input: {} },
+          { reportFailure: false, signal: request.signal },
+        ),
+    });
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
     pendingScratchRef.current = null;
     if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        if (context.cachedScratchProject !== null && shouldRetryThreadOutboxDelivery(error)) {
-          applyScratchProject(context.cachedScratchProject);
-          return;
-        }
         alert(
           mNow(msg("Could not start without a project")),
-          errorDisplayMessage(error, mNow) ??
+          errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
             mNow(msg("The folder for threads without a project could not be created.")),
         );
       }
       return;
     }
-    applyScratchProject(result.value);
+    updateNewChat({
+      environmentId: result.value.environmentId,
+      projectId: result.value.id,
+      workspaceMode: "local",
+      baseBranch: null,
+      repositories: null,
+    });
+    navigation.goBack();
   };
 
   return (

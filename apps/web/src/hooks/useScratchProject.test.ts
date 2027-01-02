@@ -30,6 +30,7 @@ function actions(
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primary,
+    projects: () => [],
     registry: AtomRegistry.make(),
     handleNewThread: async () => null,
   });
@@ -41,30 +42,32 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
   });
 
-  it("reuses a cached scratch project while the environment is offline", async () => {
+  it("uses a cached scratch project offline, but prefers a connected environment", async () => {
     const cachedScratch = {
-      environmentId: remote,
-      id: "scratch-proj" as ProjectId,
+      environmentId: local,
+      id: "scratch" as ProjectId,
       title: "Scratch",
-      workspaceRoot: "/remote/scratch",
-      isScratch: true as const,
+      workspaceRoot: "/local/scratch",
+      isScratch: true,
     } as EnvironmentProject;
-    const offline = createScratchProjectActions({
-      environments: () => [
-        {
-          environmentId: remote,
-          connection: { phase: "reconnecting" },
-          serverConfig: { scratchWorkspaceRoot: "/remote/scratch" },
-        } as never,
-      ],
-      primaryEnvironmentId: () => null,
-      projects: () => [cachedScratch],
-      registry: AtomRegistry.make(),
-      handleNewThread: async () => null,
-    });
+    const offline = {
+      environmentId: local,
+      connection: { phase: "reconnecting" },
+      serverConfig: { scratchWorkspaceRoot: "/local/scratch" },
+    } as never;
+    const withEnvironments = (environments: never[]) =>
+      createScratchProjectActions({
+        environments: () => environments,
+        primaryEnvironmentId: () => local,
+        projects: () => [cachedScratch],
+        registry: AtomRegistry.make(),
+        handleNewThread: async () => null,
+      });
 
-    expect(offline.scratchWorkspaceRootFor(remote)).toBe("/remote/scratch");
-    expect(offline.scratchEnvironmentId(remote)).toBe(remote);
-    await expect(offline.openScratchProject(remote)).resolves.toBe(cachedScratch);
+    const connected = scratchEnvironment(remote, "/remote/scratch");
+    expect(withEnvironments([offline, connected]).scratchEnvironmentId(remote)).toBe(remote);
+    const onlyOffline = withEnvironments([offline]);
+    expect(onlyOffline.scratchEnvironmentId(null)).toBe(local);
+    await expect(onlyOffline.openScratchProject(local)).resolves.toBe(cachedScratch);
   });
 });

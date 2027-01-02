@@ -1,8 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  availableScratchWorkspaceRoot,
-  getCloneDirectoryName,
-} from "@t3tools/client-runtime/operations/projects";
+import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
@@ -15,6 +12,11 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  findCachedScratchProject,
+  openScratchProjectOrCached,
+  scratchReadyEnvironments,
+} from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -256,18 +258,15 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 }
 
 async function openScratchDraft(request: LinkedDraftRequest) {
-  const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const ready = scratchReadyEnvironments(
+    appAtomRegistry.get(workspaceConnections.environmentsAtom),
+    (environmentId) => appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+    projects,
+  );
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
-    environments
-      .filter(
-        (environment) =>
-          availableScratchWorkspaceRoot(
-            environment.connectionState,
-            appAtomRegistry.get(serverEnvironment.configValueAtom(environment.environmentId)),
-          ) !== null,
-      )
-      .map((environment) => environment.environmentId),
+    ready.map((environment) => environment.environmentId),
   );
   if (environmentId === null) {
     alert(
@@ -276,12 +275,20 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     );
     return;
   }
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    projectEnvironment.openScratch,
-    { environmentId, input: {} },
-    { reportFailure: false },
-  );
+  const result = await openScratchProjectOrCached({
+    connected: ready.some(
+      (environment) =>
+        environment.environmentId === environmentId && environment.connectionState === "connected",
+    ),
+    cached: findCachedScratchProject(projects, environmentId),
+    open: () =>
+      runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.openScratch,
+        { environmentId, input: {} },
+        { reportFailure: false },
+      ),
+  });
   if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

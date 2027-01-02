@@ -17,8 +17,11 @@ import {
   groupIconFallbacks,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { findCachedScratchProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  findCachedScratchProject,
+  openScratchProjectOrCached,
+} from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -323,27 +326,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   async function startScratch(): Promise<void> {
     if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
     const environmentId = scratchOption.environmentId;
-    const cachedScratch = findCachedScratchProject(
-      projects,
-      environmentId,
-      serverConfigs.get(environmentId)?.scratchWorkspaceRoot,
-    );
-    if (!connectedEnvironmentIds.has(environmentId) && cachedScratch !== null) {
-      await selectProject(cachedScratch);
-      return;
-    }
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await openScratch({ environmentId, input: {} });
+    const result = await openScratchProjectOrCached({
+      connected: connectedEnvironmentIds.has(environmentId),
+      cached: findCachedScratchProject(projects, environmentId),
+      open: () => openScratch({ environmentId, input: {} }),
+    });
     if (request.signal.aborted) return;
     if (result._tag === "Failure") {
       pendingScratchRef.current = null;
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        if (cachedScratch !== null && shouldRetryThreadOutboxDelivery(error)) {
-          await selectProject(cachedScratch);
-          return;
-        }
         Dialog.alert(
           gt`Could not start without a project`,
           errorDisplayMessage(error, m) ??
@@ -531,7 +525,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     />
                   </View>
                   {canStartScratch ? (
-                    <View className="mt-1">
+                    <View>
                       <Button
                         label={gt`Start without a project`}
                         tone="secondary"

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
-import { findCachedScratchProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { findCachedScratchProject } from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
@@ -155,17 +156,13 @@ export function useNewChatContext(draft: NewChatDraft) {
           ),
         )?.title ?? project.title);
   const cachedScratchProject =
-    environmentId === null
-      ? null
-      : findCachedScratchProject(
-          environmentAllProjects,
-          environmentId,
-          config?.scratchWorkspaceRoot,
-        );
+    environmentId === null ? null : findCachedScratchProject(environmentAllProjects, environmentId);
   const scratchOffered =
     (config?.scratchWorkspaceRoot ?? null) !== null || cachedScratchProject !== null;
   const scratchReady =
-    scratchOffered && (target?.connected === true || cachedScratchProject !== null);
+    target?.connected === true
+      ? (config?.scratchWorkspaceRoot ?? null) !== null
+      : cachedScratchProject !== null;
 
   const branchesResult = useAtomValue(
     environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
