@@ -903,9 +903,14 @@ it.layer(
       const { manager, ptyAdapter } = yield* createManager();
       const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
       const attach = (viewerId: string) =>
-        manager.attachStream(openInput(), () => Effect.void, undefined, viewerId);
-      const phone = (data: string) =>
-        manager.write({ ...target, data, replyUnlessAnswered: true }, "phone");
+        manager.attachStream(
+          { ...openInput(), repliesUnlessAnswered: viewerId === "phone" || viewerId === "tablet" },
+          () => Effect.void,
+          undefined,
+          viewerId,
+        );
+      const phone = (data: string, viewerId = "phone") =>
+        manager.write({ ...target, data, replyUnlessAnswered: true }, viewerId);
       const web = (viewerId: string, data: string) =>
         manager.write({ ...target, data, reply: true }, viewerId);
       const stopPhone = yield* attach("phone");
@@ -973,6 +978,18 @@ it.layer(
       yield* web("browser", "\x1b[5;3R");
       yield* phone("\x1b[5;2R");
       expect(process.writes.splice(2)).toEqual(["\x1b[5;3R"]);
+
+      // Only phones answer size queries. A resize report is not an answer.
+      const stopTablet = yield* attach("tablet");
+      const resized = "\x1b[48;25;81;400;648t";
+      yield* ask("\x1b[1");
+      yield* ask("8t\x1b[16t");
+      yield* phone(`${grid}\x1b[6;16;8t`);
+      yield* phone(`${resized}${grid}\x1b[6;17;9t`, "tablet");
+      stopTablet();
+      yield* ask("\x1b[18t");
+      yield* phone(grid);
+      expect(process.writes.splice(2)).toEqual([`${grid}\x1b[6;16;8t`, resized, grid]);
     }),
   );
 
@@ -3235,7 +3252,9 @@ it.layer(
       yield* web;
       // Overflow the web stream so it misses the query that follows.
       yield* publishPastOutputBudget(manager, process);
-      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      const mobile = yield* Stream.toPull(
+        manager.attachOutputStream({ ...input, repliesUnlessAnswered: true }, "mobile"),
+      );
       yield* mobile;
       process.emitData(query);
       yield* pullUntil(mobile, isOutput(query));

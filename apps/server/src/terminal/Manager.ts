@@ -366,8 +366,6 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
-  /** Recent queries that reached several viewers, to recognise a second answer. */
-  sharedQueries: SharedQuery[];
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -391,6 +389,7 @@ interface TerminalSessionState {
   startupError: string | null;
 }
 
+/** A query that reached a phone and another viewer, kept to recognise a second answer. */
 interface SharedQuery {
   readonly sequence: number;
   readonly key: string;
@@ -409,6 +408,8 @@ interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   answersQueries: boolean;
+  /** Sends `replyUnlessAnswered` writes. */
+  isPhone: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -696,6 +697,7 @@ const QUERY_REPLIES: ReadonlyArray<{ readonly query: RegExp; readonly reply: Reg
   { query: /^\x1b\[()\?u$/, reply: /^\x1b\[()\?\d+u$/ },
   { query: /^\x1b\[()>\d*q$/, reply: /^\x1bP()>\|/ },
   { query: /^\x1bP()\$q/, reply: /^\x1bP()[01]\$r/ },
+  { query: /^\x1b\[1([468])t$/, reply: /^\x1b\[([468]);\d+;\d+t$/ },
   { query: /^\x1b\](1[0-2]);\?/, reply: /^\x1b\](1[0-2]);rgb:/ },
   { query: /^\x1b\]4;(\d+);\?/, reply: /^\x1b\]4;(\d+);rgb:/ },
 ];
@@ -709,15 +711,15 @@ function queryKey(side: "query" | "reply", data: string): string | undefined {
 }
 
 function recordSharedQueries(
-  session: TerminalSessionState,
+  shared: SharedQuery[],
   sequence: number,
   queries: ReadonlyArray<string>,
 ) {
   for (const query of queries) {
     const key = queryKey("query", query);
-    if (key) session.sharedQueries.push({ sequence, key, answered: false, repliedBy: [] });
+    if (key) shared.push({ sequence, key, answered: false, repliedBy: [] });
   }
-  session.sharedQueries.splice(0, session.sharedQueries.length - MAX_SHARED_QUERIES);
+  shared.splice(0, shared.length - MAX_SHARED_QUERIES);
 }
 
 /**
@@ -726,19 +728,19 @@ function recordSharedQueries(
  * one passes. Replies the caller drops still count, or the viewer's next one would match too early.
  */
 function dropAnsweredReplies(
-  session: TerminalSessionState,
+  shared: ReadonlyArray<SharedQuery> | undefined,
   viewerId: string,
   delivered: DeliveredOutput | undefined,
   data: string,
   accepted: boolean,
 ): string {
-  if (session.sharedQueries.length === 0) return accepted ? data : "";
+  if (!shared?.length) return accepted ? data : "";
   // Android batches replies. ESC \ ends one; any other ESC starts the next.
   return data
     .split(/(?=\x1b(?!\\))/)
     .filter((reply) => {
       const key = queryKey("reply", reply);
-      const query = session.sharedQueries.find(
+      const query = shared.find(
         (asked) =>
           asked.key === key &&
           !asked.repliedBy.includes(viewerId) &&
@@ -827,11 +829,12 @@ function omittedQueriesFor(
 /** A viewer never answers the queries a resync skips, so they must not claim its later replies. */
 function skipUnsentQueries(
   session: TerminalSessionState,
+  shared: ReadonlyArray<SharedQuery>,
   viewerId: string,
   delivered: DeliveredOutput,
   through: number,
 ) {
-  for (const { sequence, repliedBy } of session.sharedQueries) {
+  for (const { sequence, repliedBy } of shared) {
     if (
       sequence > delivered.sequence &&
       sequence <= through &&
@@ -2980,9 +2983,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ): Effect.Effect<A, E, R> => threadLocks.withLock(threadId, effect);
 
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
+  const sharedQueries = new Map<string, SharedQuery[]>();
   let anonymousViewerCount = 0;
 
-  const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
+  const retainViewer = (
+    sessionKey: string,
+    viewerId: string,
+    grid: TerminalGrid | null,
+    isPhone: boolean,
+  ) => {
     let viewers = terminalViewers.get(sessionKey);
     if (!viewers) {
       viewers = new Map();
@@ -2994,7 +3003,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
+      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, isPhone, behindStreams: 0 });
     }
   };
 
@@ -3007,6 +3016,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (viewer.streams > 0) return false;
     viewers.delete(viewerId);
     if (viewers.size === 0) terminalViewers.delete(sessionKey);
+    // Later queries may go unrecorded, and their answers must not match these.
+    sharedQueries.delete(sessionKey);
     return true;
   };
 
@@ -3620,12 +3631,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
-            const viewers = terminalViewers.get(toSessionKey(session.threadId, session.terminalId));
-            // A lone viewer cannot answer twice, and its replies skip the check.
-            if (viewers && viewers.size > 1) {
-              recordSharedQueries(session, eventStamp.sequence, omitted);
-            } else {
-              session.sharedQueries = [];
+          }
+          const sessionKey = toSessionKey(session.threadId, session.terminalId);
+          const viewers = terminalViewers.get(sessionKey);
+          if (viewers && viewers.size > 1) {
+            let phones = 0;
+            for (const viewer of viewers.values()) if (viewer.isPhone) phones += 1;
+            // Only phones answer size queries, which history keeps.
+            const sizeQueries =
+              phones > 1
+                ? `${typeof held === "string" ? held : ""}${nextEvent.data}`.match(/\x1b\[1[468]t/g)
+                : null;
+            if (phones > 0 && (omitted.length > 0 || sizeQueries)) {
+              const shared = sharedQueries.get(sessionKey) ?? [];
+              sharedQueries.set(sessionKey, shared);
+              recordSharedQueries(shared, eventStamp.sequence, [
+                ...omitted,
+                ...(sizeQueries ?? []),
+              ]);
             }
           }
           // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
@@ -3665,7 +3688,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
         session.omittedQueries = [];
-        session.sharedQueries = [];
+        sharedQueries.delete(toSessionKey(session.threadId, session.terminalId));
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3763,7 +3786,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
       session.omittedQueries = [];
-      session.sharedQueries = [];
+      sharedQueries.delete(toSessionKey(session.threadId, session.terminalId));
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -4429,7 +4452,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
         omittedQueries: [],
-        sharedQueries: [],
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -4771,8 +4793,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         Option.isSome(session) && initialSnapshot !== null
           ? omittedQueriesFor(session.value, delivered, initialSnapshot)
           : "";
-      if (Option.isSome(session) && delivered && viewerId !== undefined) {
-        skipUnsentQueries(session.value, viewerId, delivered, initialSnapshot?.sequence ?? 0);
+      const shared = sharedQueries.get(toSessionKey(input.threadId, input.terminalId));
+      if (shared && Option.isSome(session) && delivered && viewerId !== undefined) {
+        skipUnsentQueries(
+          session.value,
+          shared,
+          viewerId,
+          delivered,
+          initialSnapshot?.sequence ?? 0,
+        );
       }
       if (missed.length > 0) {
         yield* listener({
@@ -4805,12 +4834,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   /** Retains `viewer` and returns its release, which runs at most once. */
   const retainViewerOnce = (
-    input: TerminalObserveInput,
+    input: TerminalAttachInput,
     viewer: string,
     grid: TerminalGrid | null,
   ) => {
     const sessionKey = toSessionKey(input.threadId, input.terminalId);
-    retainViewer(sessionKey, viewer, grid);
+    retainViewer(sessionKey, viewer, grid, input.repliesUnlessAnswered === true);
     let retained = true;
     return () => {
       if (!retained) return;
@@ -5104,7 +5133,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
     const data =
       isReply && viewerId !== undefined
-        ? dropAnsweredReplies(session, viewerId, delivered, input.data, accepted)
+        ? dropAnsweredReplies(
+            sharedQueries.get(sessionKey),
+            viewerId,
+            delivered,
+            input.data,
+            accepted,
+          )
         : input.data;
     if (!accepted || (isReply && !data)) return;
     // Every viewer's emulator answers the queries it was handed, and older mobile clients send

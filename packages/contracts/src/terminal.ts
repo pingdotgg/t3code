@@ -292,6 +292,9 @@ export const TerminalAttachInput = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
   restartIfNotRunning: Schema.optional(Schema.Boolean),
+  // This viewer sends `replyUnlessAnswered` writes, so the server tracks queries while it shares
+  // the terminal.
+  repliesUnlessAnswered: Schema.optional(Schema.Boolean),
   // Resubscriptions preserve stopped terminals; unknown IDs recover after a server restart.
   resume: Schema.optional(Schema.Boolean),
 });
