@@ -6,6 +6,9 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  isSelectedPullRequestRow,
+  pullRequestListKey,
+  pullRequestSelectionKey,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -84,5 +87,54 @@ describe("filterPullRequestList", () => {
     expect(filtered("review:approved")).toEqual([2]);
     expect(filtered("review:changes-requested")).toEqual([]);
     expect(filtered("review:none")).toEqual([1]);
+  });
+});
+
+describe("pullRequestListKey", () => {
+  const azure = (url: string, repository = "web") =>
+    pullRequestListKey({
+      provider: SourceControlProviderKind.make("azure-devops"),
+      host: new URL(url).host,
+      repository,
+      number: 7,
+      url,
+    });
+
+  it("gives one key whatever the capitalization of host and repository", () => {
+    const written = { ...entry(1, "", ""), host: "GitHub.com", repository: "T3/Code" };
+    expect(pullRequestListKey(written)).toBe(pullRequestListKey(entry(1, "", "")));
+  });
+
+  it("tells Azure DevOps organizations apart and reads every spelling of one repository alike", () => {
+    const row = azure("https://dev.azure.com/acme/platform/_git/web/pullrequest/7");
+    expect(azure("https://dev.azure.com/other/platform/_git/web/pullrequest/7")).not.toBe(row);
+    expect(azure("https://dev.azure.com/Acme/Platform/_git/Web/pullrequest/7", "Web")).toBe(row);
+    expect(azure("https://acme.visualstudio.com/Platform/_git/Web/pullrequest/7", "Web")).toBe(row);
+  });
+});
+
+describe("isSelectedPullRequestRow", () => {
+  const row = (projectId: string, provider = "azure-devops") => ({
+    ...entry(7, "", ""),
+    provider: SourceControlProviderKind.make(provider),
+    projectId: ProjectId.make(projectId),
+    environmentId: "desktop",
+  });
+  const selection = { environmentId: "desktop", repository: "T3/Code", number: 7 };
+
+  it("matches a row in any capitalization, with or without the route's host", () => {
+    expect(isSelectedPullRequestRow(pullRequestSelectionKey(selection), row("a"))).toBe(true);
+    const hosted = pullRequestSelectionKey({ ...selection, host: "GitHub.com" });
+    expect(isSelectedPullRequestRow(hosted, row("a"))).toBe(true);
+    const elsewhere = pullRequestSelectionKey({ ...selection, host: "example.com" });
+    expect(isSelectedPullRequestRow(elsewhere, row("a"))).toBe(false);
+    expect(isSelectedPullRequestRow(null, row("a"))).toBe(false);
+  });
+
+  it("selects one of two Azure DevOps rows that share a repository name and number", () => {
+    const selected = pullRequestSelectionKey({ ...selection, projectId: "a" });
+    expect(isSelectedPullRequestRow(selected, row("a"))).toBe(true);
+    expect(isSelectedPullRequestRow(selected, row("b"))).toBe(false);
+    expect(isSelectedPullRequestRow(selected, row("b", "github"))).toBe(true);
   });
 });

@@ -34,6 +34,7 @@ import {
   type PullRequestFilterMenu,
 } from "./PullRequestListFilters";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
+import { isSelectedPullRequestRow } from "@t3tools/client-runtime/pull-request-list";
 import { pullRequestViewMatches } from "./pullRequestSavedViews";
 import { usePullRequestList } from "./usePullRequestList";
 import { usePullRequestListControls } from "./usePullRequestListControls";
@@ -298,7 +299,7 @@ export function PullRequestsScreen(
       getActions={actions}
       onAction={select}
       busy={busyKey === pullRequestKey(item)}
-      selected={selectedKey === pullRequestKey(item)}
+      selected={isSelectedPullRequestRow(selectedKey, item)}
       sidebar={sidebar}
     />
   );

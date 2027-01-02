@@ -198,6 +198,53 @@ describe("ranking what a search found", () => {
     expect(entries.map((entry) => entry.number)).toEqual([1, 2, 3]);
   });
 
+  it("lists a pull request once when the search answer and the loaded row differ in spelling", () => {
+    const search = (known: PullRequestListEntry, baseline: PullRequestListEntry) =>
+      pullRequestGroups({
+        known: [known as EnvironmentPullRequestEntry],
+        baseline: [baseline as EnvironmentPullRequestEntry],
+        providers: [],
+        viewers: VIEWERS,
+        involvement: "all",
+        localFilters: {},
+        hasLocalFilters: false,
+        text: "pull",
+        answeredLocally: false,
+        baselineEmpty: false,
+        held: undefined,
+        authored: undefined,
+        reviewing: undefined,
+        partitionsWanted: false,
+      }).entries;
+    const azure = (url: string, repository: string) =>
+      row({
+        number: 7,
+        provider: SourceControlProviderKind.make("azure-devops"),
+        host: new URL(url).host,
+        repository,
+        url,
+      });
+
+    expect(
+      search(
+        row({ host: "GitHub.com", repository: "Pingdotgg/T3Code" }),
+        row({ host: "github.com", repository: "pingdotgg/t3code" }),
+      ),
+    ).toHaveLength(1);
+    expect(
+      search(
+        azure("https://dev.azure.com/acme/platform/_git/web/pullrequest/7", "web"),
+        azure("https://acme.visualstudio.com/Platform/_git/Web/pullrequest/7", "Web"),
+      ),
+    ).toHaveLength(1);
+    expect(
+      search(
+        azure("https://dev.azure.com/acme/platform/_git/web/pullrequest/7", "web"),
+        azure("https://dev.azure.com/other/platform/_git/web/pullrequest/7", "web"),
+      ),
+    ).toHaveLength(2);
+  });
+
   it("matches whitespace-separated terms anywhere in a pull request", () => {
     const pr = row({ number: 42, title: "Fix bitbucket pull request commit links" });
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);

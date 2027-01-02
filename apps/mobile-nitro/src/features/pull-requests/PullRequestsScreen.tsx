@@ -68,6 +68,10 @@ import {
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
+  isSelectedPullRequestRow,
+  pullRequestSelectionKey,
+} from "@t3tools/client-runtime/pull-request-list";
+import {
   pullRequestRowMenu,
   pullRequestRowsWritableAtom,
   openPullRequestReference,
@@ -191,7 +195,19 @@ export function PullRequestsScreen() {
     typeof selectedSplitDetail.params.environmentId === "string" &&
     typeof selectedSplitDetail.params.repository === "string" &&
     typeof selectedSplitDetail.params.number === "number"
-      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
+      ? pullRequestSelectionKey({
+          environmentId: selectedSplitDetail.params.environmentId,
+          projectId:
+            typeof selectedSplitDetail.params.projectId === "string"
+              ? selectedSplitDetail.params.projectId
+              : undefined,
+          host:
+            typeof selectedSplitDetail.params.host === "string"
+              ? selectedSplitDetail.params.host
+              : undefined,
+          repository: selectedSplitDetail.params.repository,
+          number: selectedSplitDetail.params.number,
+        })
       : null;
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
@@ -413,8 +429,7 @@ export function PullRequestsScreen() {
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
-              selected:
-                selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
+              selected: isSelectedPullRequestRow(selectedPrKey, entry),
             },
           }))),
       // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.

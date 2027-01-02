@@ -1,5 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
-import { pullRequestListKey } from "./pullRequestList";
+import { pullRequestSelectionKey } from "@t3tools/client-runtime/pull-request-list";
 
 export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "index">) {
   for (let index = state.index; index >= 0; index--) {
@@ -19,11 +19,16 @@ export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "
       typeof params.repository === "string" &&
       typeof params.number === "number"
     ) {
-      return `${params.environmentId}:${pullRequestListKey({
+      return pullRequestSelectionKey({
+        environmentId: params.environmentId,
+        projectId:
+          "projectId" in params && typeof params.projectId === "string"
+            ? params.projectId
+            : undefined,
         host: params.host,
         repository: params.repository,
         number: params.number,
-      })}`;
+      });
     }
     if (route.name === "PullRequest") return null;
   }

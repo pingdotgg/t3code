@@ -108,10 +108,68 @@ export function pullRequestProjectChoices<
   );
 }
 
-export function pullRequestListKey(
-  item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
+type PullRequestListKeyEntry = Pick<
+  PullRequestListEntry,
+  "provider" | "host" | "repository" | "number" | "url"
+>;
+
+// Lists ask for a row's key on every render and search keystroke; each row object is read once.
+const listKeys = new WeakMap<PullRequestListKeyEntry, string>();
+
+/** One key per listed pull request, however its host and repository are capitalized or spelled. */
+export function pullRequestListKey(entry: PullRequestListKeyEntry) {
+  let key = listKeys.get(entry);
+  if (key === undefined) {
+    key =
+      entry.provider === "azure-devops"
+        ? azurePullRequestListKey(entry)
+        : `${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}:${entry.number}`;
+    listKeys.set(entry, key);
+  }
+  return key;
+}
+
+/**
+ * An Azure row's repository is a bare name that repeats across organizations and projects, and its
+ * host has a legacy spelling, so the key is the repository its URL names.
+ */
+function azurePullRequestListKey(entry: PullRequestListKeyEntry) {
+  const link = sourceControlClients.parseChangeRequestUrl(entry.url)?.link;
+  if (link === undefined) return entry.url.toLowerCase();
+  const repository = `${link.authority ?? link.host}/${link.repository}`.toLowerCase();
+  return `${sourceControlClients.canonicalRepositoryKey(repository)}:${entry.number}`;
+}
+
+export interface PullRequestSelection {
+  readonly environmentId: string;
+  readonly projectId?: string | undefined;
+  readonly host?: string | undefined;
+  readonly repository: string;
+  readonly number: number;
+}
+
+/** The pull request a detail route shows, as one string for `isSelectedPullRequestRow`. */
+export function pullRequestSelectionKey(selection: PullRequestSelection) {
+  return [
+    `${selection.environmentId}:${selection.number}:${selection.repository.toLowerCase()}`,
+    selection.host?.toLowerCase() ?? "",
+    selection.projectId ?? "",
+  ].join("\n");
+}
+
+/** Whether a list row is the pull request `selectionKey` names; a route may omit host or project. */
+export function isSelectedPullRequestRow(
+  selectionKey: string | null | undefined,
+  row: PullRequestListEntry & { readonly environmentId: string },
 ) {
-  return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
+  if (!selectionKey) return false;
+  const [pullRequest, host, projectId] = selectionKey.split("\n");
+  return (
+    pullRequest === `${row.environmentId}:${row.number}:${row.repository.toLowerCase()}` &&
+    (!host || host === row.host.toLowerCase()) &&
+    // Azure organizations repeat a repository name and number on one host; their projects differ.
+    (row.provider !== "azure-devops" || !projectId || projectId === row.projectId)
+  );
 }
 
 const FILTER_CHOICE_LIMIT = 100;

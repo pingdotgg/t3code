@@ -25,6 +25,7 @@ import {
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
+import { pullRequestListKey } from "@t3tools/client-runtime/pull-request-list";
 import {
   compareUpdateTimestamps,
   sortPullRequestsByRecency,
@@ -372,7 +373,7 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
 
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
-  return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
+  return `${scope}${pullRequestListKey(entry)}`;
 }
 
 export interface PullRequestStatsTarget {
