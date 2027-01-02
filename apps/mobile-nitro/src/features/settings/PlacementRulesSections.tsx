@@ -18,7 +18,13 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { ActionRow, ControlRow, StepperField, ToggleRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ControlRow,
+  SETTINGS_SECTION_GAP,
+  StepperField,
+  ToggleRow,
+} from "./controls.tsx";
 import { usePlacementSettings } from "./usePlacementSettings.ts";
 
 const accountTitle = (account: PlacementRuleAccount) =>
@@ -46,7 +52,7 @@ export function PlacementRulesSections() {
   const choices = placementRuleChoices(accounts, m);
   const addDisabled = disabled || choices.length === 0;
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection
         title={m(msg("Rules"))}
         footer={
@@ -94,7 +100,7 @@ export function PlacementRulesSections() {
             onChange={(next) => change(account, next)}
           />
         ))}
-    </>
+    </View>
   );
 }
 
