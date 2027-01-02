@@ -86,8 +86,7 @@ export function availableCloudEnvironmentPresentation(
 export type CloudEnvironmentDiscoveryState = "rows" | "loading" | "error" | "offline" | "empty";
 
 /**
- * What the T3 Connect list shows when discovery settles. Offline discovery
- * carries no error, so without its own state it reads as an empty account.
+ * Offline discovery carries no error, so without its own state it reads as an empty account.
  * A real error outranks offline so its message and trace ID stay visible.
  */
 export function cloudEnvironmentDiscoveryState(input: {
