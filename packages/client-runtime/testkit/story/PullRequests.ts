@@ -524,6 +524,7 @@ const makeEmptyTrace = () => ({
   mutationInputs: [] as Array<unknown>,
   localIdentityInputs: [] as Array<unknown>,
   summaryAllowStale: [] as Array<boolean | undefined>,
+  detailReuseWatched: [] as Array<boolean | undefined>,
   identities: [] as Array<string>,
   mutations: [] as Array<{
     readonly environment: string;
@@ -698,7 +699,9 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       const payload = (request.payload ?? {}) as {
         readonly number?: number;
         readonly repository?: string;
+        readonly reuseWatched?: boolean;
       };
+      trace.detailReuseWatched.push(payload.reuseWatched);
       recordRead("detail", "detail");
       if (cfg.crossRepo !== null && payload.repository === cfg.crossRepo.repository) {
         sim.counts.crossDetail += 1;
@@ -1597,6 +1600,7 @@ export const PullRequests = {
     readonly localIdentityInputs?: ReadonlyArray<unknown>;
     readonly mutationInputs?: ReadonlyArray<unknown>;
     readonly summaryAllowStale?: ReadonlyArray<boolean | undefined>;
+    readonly detailReuseWatched?: ReadonlyArray<boolean | undefined>;
     readonly alternateContacted?: number;
     readonly probeCount?: number;
     readonly identityCountFor?: readonly [string, number];
@@ -1616,6 +1620,7 @@ export const PullRequests = {
         "localIdentityInputs",
         "mutationInputs",
         "summaryAllowStale",
+        "detailReuseWatched",
         "alternateContacted",
         "probeCount",
       ] as const) {

@@ -1605,7 +1605,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: detailLabel,
         persistence: detailPersistence,
         tag: WS_METHODS.pullRequestsDetail,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
+        // Only the poll: a refresh can come from a user about to act on the answer.
+        execute: (input: PullRequestRef, _emit, _previous, polled) =>
+          routedRequest(
+            WS_METHODS.pullRequestsDetail,
+            polled ? { ...input, reuseWatched: true } : input,
+          ),
         staleTimeMs: 60_000,
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail

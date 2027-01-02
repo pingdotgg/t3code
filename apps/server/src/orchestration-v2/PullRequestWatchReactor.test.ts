@@ -19,9 +19,12 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -2367,5 +2370,185 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.include(messages[0]?.text, "One more thing.");
       assert.notInclude(messages[0]?.text, "Already there.");
     }),
+  );
+
+  it.effect.each(["fingerprint", "no fingerprint"] as const)(
+    "an open view reuses what the watch verified: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`runtime-pull-request-watch-view-${mode}`);
+        const projectId = ProjectId.make(`pr-watch-view-${mode}`);
+        const workspaceRoot = `/workspace/watch-view-${mode}`;
+        const at = "1970-01-01T00:00:00.000Z";
+        const number = mode === "fingerprint" ? 31 : 32;
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number };
+        const project = { projectId, title: "View", workspaceRoot, defaultModelSelection: null };
+        yield* seedProject({ ...project, createdAt: at });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-create`),
+          threadId,
+          projectId,
+          title: "Watched view",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const setWatching = (watching: boolean) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-${watching}`),
+            threadId,
+            ...key,
+            watching,
+            link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+          });
+        yield* setWatching(true);
+
+        let reads = 0;
+        let state = { title: "Old title", headSha: "a".repeat(40) };
+        const pushedSha = "b".repeat(40);
+        let paused = false;
+        const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          changeRequestEvents: () => Stream.never,
+          getChangeRequestWatchFingerprint: () =>
+            paused
+              ? Effect.fail(
+                  new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "getChangeRequestWatchFingerprint",
+                    reason: "rate-limited",
+                    detail: "paused",
+                  }),
+                )
+              : Effect.succeed(
+                  mode === "no fingerprint" ? null : { status: state.headSha, remarks: "" },
+                ),
+          getChangeRequest: (input) =>
+            Effect.suspend(() => {
+              // Watches that other cases left running reach this host too.
+              if (input.number === number) reads += 1;
+              // A read takes long enough for the notified view to ask while it runs.
+              return Effect.succeed({
+                ...watchedPullRequestDetail({ projectId, number: key.number, at }),
+                ...state,
+                checks: [],
+                reviewRequestLogins: [],
+              } as never).pipe(Effect.delay("1 second"));
+            }),
+          getChangeRequestActivity: () =>
+            Effect.succeed({
+              comments: [],
+              commentCount: 0,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            }),
+        });
+        const { service } = yield* makePullRequestServiceHarness({
+          projects: [
+            {
+              ...project,
+              id: projectId,
+              createdAt: at,
+              updatedAt: at,
+              scripts: [],
+              repositoryIdentity: {
+                canonicalKey: `${key.host}/${key.repository}`,
+                displayName: key.repository,
+                provider: provider.kind,
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: `https://${key.host}/${key.repository}.git`,
+                },
+              },
+            },
+          ],
+          providers: [provider],
+        });
+        const reference = { projectId, ...key, allowStale: false };
+        const reactor = yield* PullRequestWatchReactor.makeWithSource(service).pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+        yield* reactor.start();
+
+        // Clients reread an open view's detail on this interval and when the server notifies them.
+        const answers: Array<{ title: string; headSha: string | undefined; reads: number }> = [];
+        const refreshes = yield* Queue.sliding<void>(1);
+        yield* service.subscribeRefreshEvents.pipe(
+          Stream.runForEach(() => Queue.offer(refreshes, undefined)),
+          Effect.forkScoped,
+        );
+        yield* service.detail(reference, { reuseWatched: true }).pipe(
+          // An open view keeps reading while background reads wait out a rate limit.
+          Effect.provideService(SourceControlRateLimit.Interactive, true),
+          Effect.tap(({ title, headSha }) =>
+            Effect.sync(() => {
+              answers.push({ title, headSha, reads });
+              // Pushing right after this read leaves a fresh copy, so only a sweep can find it.
+              if (title === "New title") state = { ...state, headSha: pushedSha };
+            }),
+          ),
+          Effect.ignore,
+          Effect.andThen(Effect.race(Effect.sleep("65 seconds"), Queue.take(refreshes))),
+          Effect.forever,
+          Effect.forkScoped,
+        );
+        const readsDuring = Effect.fnUntraced(function* (duration: Duration.Input) {
+          const before = reads;
+          yield* TestClock.adjust(duration);
+          return reads - before;
+        });
+        yield* TestClock.adjust("5 minutes");
+
+        const watchedHour = yield* readsDuring("1 hour");
+        if (mode === "no fingerprint") {
+          assert.isAtLeast(watchedHour, 50);
+          yield* setWatching(false);
+          return;
+        }
+        assert.isAtMost(watchedHour, 13);
+
+        // The fingerprint misses a new title, so the view shows it when the held detail ages out.
+        // It does not miss the push that follows: a sweep reads it once and the view gets that read.
+        state = { ...state, title: "New title" };
+        yield* TestClock.adjust("10 minutes");
+        const titleAnswer = answers.find(({ title }) => title === "New title");
+        const pushAnswer = answers.find(({ headSha }) => headSha === pushedSha);
+        assert.isDefined(titleAnswer);
+        assert.isDefined(pushAnswer);
+        assert.equal(pushAnswer.reads - titleAnswer.reads, 1);
+
+        // Agents pin merges to what they read, so their reads never get the held copy.
+        yield* TestClock.adjust("61 seconds");
+        state = { ...state, title: "Title an agent reads" };
+        const strict = yield* service.detail(reference).pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Fiber.join(strict)).title, state.title);
+
+        // An agent can edit the title with the host's CLI, so a finished turn drops the held copy.
+        state = { ...state, title: "Agent title" };
+        yield* service.refreshAfterTurn(projectId);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(answers.at(-1)?.title, "Agent title");
+
+        paused = true;
+        yield* TestClock.adjust("5 minutes");
+        const pausedHour = yield* readsDuring("1 hour");
+        assert.isAtLeast(pausedHour, 50);
+        paused = false;
+        yield* TestClock.adjust("5 minutes");
+
+        yield* setWatching(false);
+        yield* TestClock.adjust("5 minutes");
+        const unwatchedHour = yield* readsDuring("1 hour");
+        assert.isAtLeast(unwatchedHour, 50);
+      }),
   );
 });

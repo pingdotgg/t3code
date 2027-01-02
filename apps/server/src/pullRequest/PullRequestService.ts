@@ -160,6 +160,10 @@ const DIFF_STALE_WINDOW = Duration.minutes(10);
 const DIFF_SWEEP_INTERVAL = Duration.minutes(1);
 const VIEWER_CACHE_TTL = Duration.minutes(10);
 const STALE_DETAIL_WINDOW = Duration.minutes(10);
+// Outlasts the gap between two watch sweeps, so a missed sweep brings normal polling back.
+const WATCH_CONFIRMATION_TTL = Duration.minutes(3);
+// Watch fingerprints miss edits such as the title, description, labels and draft state.
+const WATCHED_DETAIL_MAX_AGE_MS = Duration.toMillis(Duration.minutes(5));
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
@@ -284,7 +288,13 @@ export class PullRequestService extends Context.Service<
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
+    readonly detail: (
+      input: PullRequestRef,
+      options?: {
+        /** Lets an open view's poll reuse a detail that a watch confirmed. Agents must not. */
+        readonly reuseWatched?: boolean;
+      },
+    ) => Effect.Effect<PullRequestDetail, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -293,6 +303,10 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
     /** A dedicated checks read can stand in for host events while CI runs. */
     readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
+    /**
+     * Only for a watch, which invalidates the pull request when the answer moved. An answer lets
+     * `detail` reuse what was read since the last invalidation.
+     */
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
@@ -4322,8 +4336,39 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  const detail: PullRequestService["Service"]["detail"] = (input) => {
+  // By repository, so it also covers a view of the pull request through another project.
+  const watchScope = (ref: PullRequestRef) => repoRefScope(ref) ?? refScope(ref);
+  const watchConfirmations = yield* Cache.make({
+    capacity: REF_EPOCH_CAPACITY,
+    timeToLive: WATCH_CONFIRMATION_TTL,
+    lookup: (_scope: string) => Effect.void,
+  });
+  let watchedDetailsAfter = -Infinity;
+  // Untraced, like `detail` below: the caller's span covers what is mostly a cache lookup.
+  const watchedDetail = Effect.fnUntraced(function* (input: PullRequestRef, key: string) {
+    // The key moves with every invalidation, so a held detail is never from before a known change.
+    const held = lastGoodDetail.peek(key);
+    if (
+      held?.observedAt === undefined ||
+      held.state !== "open" ||
+      // Hosts settle this moments after the first read.
+      held.mergeability === "unknown" ||
+      held.observedAt <= watchedDetailsAfter ||
+      (yield* Clock.currentTimeMillis) - held.observedAt >= WATCHED_DETAIL_MAX_AGE_MS
+    ) {
+      return undefined;
+    }
+    return (yield* Cache.has(watchConfirmations, watchScope(input))) ? held : undefined;
+  });
+  const detail = Effect.fnUntraced(function* (
+    input: PullRequestRef,
+    options?: { readonly reuseWatched?: boolean },
+  ) {
     const key = refCacheKey(input);
+    if (options?.reuseWatched === true) {
+      const watched = yield* watchedDetail(input, key);
+      if (watched !== undefined) return watched;
+    }
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
       Effect.tap((value) => {
@@ -4338,10 +4383,10 @@ const make = Effect.gen(function* () {
         );
       }),
     );
-    return input.allowStale === false
+    return yield* input.allowStale === false
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
       : lastGoodDetail.serveHeld(key, read);
-  };
+  });
 
   const makeActivityCache = (mode?: "conversation") =>
     Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
@@ -4920,6 +4965,7 @@ const make = Effect.gen(function* () {
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
+    watchedDetailsAfter = yield* Clock.currentTimeMillis;
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
@@ -5393,7 +5439,13 @@ const make = Effect.gen(function* () {
             api.getChangeRequestChecks !== undefined,
         ),
     watchFingerprint: credentialCached((input) =>
-      Cache.get(watchFingerprintCache, refCacheKey(input)),
+      Cache.get(watchFingerprintCache, refCacheKey(input)).pipe(
+        Effect.tap((fingerprint) =>
+          fingerprint === null
+            ? Effect.void
+            : Cache.set(watchConfirmations, watchScope(input), undefined),
+        ),
+      ),
     ),
     activity: credentialCached(activity),
     artifacts: credentialCached((input: PullRequestArtifactsInput) =>

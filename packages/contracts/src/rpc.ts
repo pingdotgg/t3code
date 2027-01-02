@@ -267,6 +267,7 @@ import {
   PullRequestCommentInput,
   PullRequestCommentUpdateInput,
   PullRequestDetail,
+  PullRequestDetailInput,
   PullRequestPreview,
   PullRequestChecks,
   PullRequestDiffFileContentsInput,
@@ -1478,7 +1479,7 @@ const WsPullRequestsLinkedThreadsRpc = Rpc.make(WS_METHODS.pullRequestsLinkedThr
 });
 
 const WsPullRequestsDetailRpc = Rpc.make(WS_METHODS.pullRequestsDetail, {
-  payload: PullRequestRef,
+  payload: PullRequestDetailInput,
   success: PullRequestDetail,
   error: PullRequestRpcError,
 });
