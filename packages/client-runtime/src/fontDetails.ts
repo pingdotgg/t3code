@@ -16,7 +16,7 @@ export interface FontDetails {
   readonly characters: readonly string[];
   readonly hasLetters: boolean;
   readonly hasLatin: boolean;
-  /** Set when the letters are blank and only spell icon names, as in Material Icons. */
+  /** Empty unless every letter is blank and the font draws icons, as in Material Icons. */
   readonly iconSample: string;
   readonly supported: (character: string) => boolean;
 }
@@ -38,18 +38,17 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
       .filter((character) => !/[\p{Cc}\p{Cf}\p{Cs}\p{Cn}\p{Z}]/u.test(character));
     const blank = (character: string) =>
       (font.glyphForCodePoint(character.codePointAt(0)!)?.path.bbox.width ?? 0) <= 0;
-    const icons = characters.filter((character) => /\p{Co}/u.test(character));
     const hasLetters = characters.some((character) => /\p{L}/u.test(character));
-    // Color fonts can have no outlines at all, so the icons must have some.
-    const spellsIcons =
-      hasLetters &&
-      !icons.every(blank) &&
-      characters.every((character) => !/\p{L}/u.test(character) || blank(character));
     const drawnIcons: string[] = [];
-    // Stops at 40 because measuring every icon can take seconds.
-    for (const icon of spellsIcons ? icons : []) {
-      if (drawnIcons.length === 40) break;
-      if (!blank(icon)) drawnIcons.push(icon);
+    if (
+      hasLetters &&
+      characters.every((character) => !/\p{L}/u.test(character) || blank(character))
+    ) {
+      // Stops at 40 because measuring every icon can take seconds.
+      for (const character of characters) {
+        if (drawnIcons.length === 40) break;
+        if (/\p{Co}/u.test(character) && !blank(character)) drawnIcons.push(character);
+      }
     }
     const advance = (letter: string) => font.glyphForCodePoint(letter.charCodeAt(0)).advanceWidth;
     return {
@@ -65,7 +64,8 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
       hasLetters,
       // Subsets for other scripts often keep a stray Latin letter, so ask for half of one case.
       hasLatin:
-        !spellsIcons &&
+        // Color fonts can have no outlines at all, so blank letters alone do not count.
+        drawnIcons.length === 0 &&
         [/[a-z]/, /[A-Z]/].some(
           (letters) => characters.filter((character) => letters.test(character)).length >= 13,
         ),
