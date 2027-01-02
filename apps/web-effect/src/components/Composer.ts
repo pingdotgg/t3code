@@ -7,6 +7,7 @@ import {
 import { textDirection } from "@t3tools/shared/textDirection";
 import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOptions.ts";
 import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
+import { TypeIntoPromptFromHint } from "./composer/hintKeys.ts";
 import {
   PendingQuestionDrafts,
   readQuestionFiles,
@@ -13741,6 +13742,7 @@ export const ComposerNoDeps = ComposerDef.make({
                                     "pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground",
                                   )
                                   .on("pointerdown", () => undefined, { preventDefault: "always" })
+                                  .onMount(TypeIntoPromptFromHint({}))
                                   // A mouse click here is usually aimed at the editor; inserting an
                                   // agent-facing reply stays a deliberate Tab or tap.
                                   .on("click", ({ pointerType }) =>
