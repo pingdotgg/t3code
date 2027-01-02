@@ -137,7 +137,10 @@ export function useSnapShotShortcutRecorder({
     const next = parseKeybindingShortcut(input);
     if (!next) return;
     const validationHint = validate?.(next);
-    if (validationHint) return setHint(validationHint);
+    if (validationHint) {
+      setHint(validationHint);
+      return;
+    }
     stopRecording();
     onRecord(next);
   };

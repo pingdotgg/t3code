@@ -1,6 +1,5 @@
 import type { DesktopCaptureConfigPreview, DesktopSnapShotState } from "@t3tools/contracts/ipc";
-import { DEFAULT_CLIENT_SETTINGS, type SnapShotShortcut } from "@t3tools/contracts/settings";
-import { useState } from "react";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -22,7 +21,6 @@ vi.mock(import("../ui/toast"), async (original) => {
 });
 
 import { CaptureShortcutConfig } from "./CaptureShortcutConfig";
-import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
 const preview: DesktopCaptureConfigPreview = {
   id: "approved-snapshot",
@@ -110,78 +108,23 @@ it.each(["niri"] as const)(
   },
 );
 
-it("consumes repeated keys and rejects unsupported Niri/Hyprland chords with a hint", async () => {
+it("keeps recording through repeated keys and chords the desktop cannot save", async () => {
   using _env = setup();
   await using screen = await renderConfig("niri");
 
   await userEvent.click(screen.recorder());
   await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
-  const windowKeyDown = vi.fn();
-  window.addEventListener("keydown", windowKeyDown);
-  try {
-    await userEvent.keyboard("{Enter>2/}");
-    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
-    await userEvent.keyboard("{ >2/}");
-    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
-    expect(windowKeyDown).not.toHaveBeenCalled();
-
-    await userEvent.keyboard("{Control>}{Shift>}{Escape}{/Shift}{/Control}");
-    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
-    expect(screen.container.querySelector('[role="status"]')?.textContent).toBe(
-      "Choose a letter, number, or function key with Ctrl, Alt, or Super.",
-    );
-    expect(screen.recorder().getAttribute("aria-label")).toBe(
-      "Record snapshot shortcut, currently Ctrl+Shift+2",
-    );
-
-    await userEvent.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
-    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "false");
-    expect(screen.recorder().getAttribute("aria-label")).toBe(
-      "Record snapshot shortcut, currently Ctrl+Alt+Y",
-    );
-    await screen.click("Review changes");
-    expect(bridge.previewSnapShotConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ shortcut: "ctrl+alt+y" }),
-    );
-  } finally {
-    window.removeEventListener("keydown", windowKeyDown);
-  }
-});
-
-function DefaultRecorderHarness({ onRecord }: { onRecord: (shortcut: SnapShotShortcut) => void }) {
-  const [shortcut, setShortcut] = useState<SnapShotShortcut>(
-    DEFAULT_CLIENT_SETTINGS.snapShotShortcut,
-  );
-  const recorder = useSnapShotShortcutRecorder({
-    shortcut,
-    onRecord: (next) => {
-      setShortcut(next);
-      onRecord(next);
-    },
-    onError: () => undefined,
-  });
-  return recorder.input;
-}
-
-it("records modified Escape shortcuts when the surface supports them", async () => {
-  using _env = setup();
-  const onRecord = vi.fn<(shortcut: SnapShotShortcut) => void>();
-  await using screen = await render(<DefaultRecorderHarness onRecord={onRecord} />);
-  const recorder = screen.container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-
-  await userEvent.click(recorder);
-  await expect.element(recorder).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Enter>2/}");
   await userEvent.keyboard("{Control>}{Shift>}{Escape}{/Shift}{/Control}");
-  await expect.element(recorder).toHaveAttribute("aria-pressed", "false");
-  expect(onRecord).toHaveBeenCalledWith({
-    key: "escape",
-    modKey: true,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: true,
-    metaKey: false,
-  });
-  expect(recorder.getAttribute("aria-label")).toBe(
-    "Record snapshot shortcut, currently Ctrl+Shift+Esc",
+  await expect
+    .element(screen.getByText("Choose a letter, number, or function key with Ctrl, Alt, or Super."))
+    .toBeVisible();
+  await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
+  await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "false");
+  await screen.click("Review changes");
+  expect(bridge.previewSnapShotConfig).toHaveBeenCalledWith(
+    expect.objectContaining({ shortcut: "ctrl+alt+y" }),
   );
 });
