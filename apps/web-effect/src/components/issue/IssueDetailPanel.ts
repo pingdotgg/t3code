@@ -894,7 +894,12 @@ export const IssueDetailPanel = Html.component({
       PressedCancelTitle: ($) =>
         $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton)),
       PressedEditBody: ($) =>
-        $.evolve({ editingBody: issueOf($.queries.issue)?.body ?? "", previewingBody: false }),
+        $.evolve({
+          editingBody: issueOf($.queries.issue)?.body ?? "",
+          previewingBody: false,
+          // A collapsed description opens, so the draft it edits shows.
+          collapsedSections: (ids) => ids.filter((id) => id !== "description"),
+        }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
       ChangedBodyMode: ($, { preview }) =>
         preview

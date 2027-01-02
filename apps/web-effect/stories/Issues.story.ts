@@ -507,3 +507,16 @@ it.effect(
       ),
     ),
 );
+
+it.effect("editing a collapsed description expands it, as apps/web (#71027)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(issue98);
+    const section = HtmlLocator.role("button", { name: "Description" });
+    yield* play.click(section);
+    yield* play.expect(section).toHaveAttribute("aria-expanded", "false");
+    yield* play.click(HtmlLocator.role("button", { name: "Edit description" }));
+    yield* play.expect(section).toHaveAttribute("aria-expanded", "true");
+    yield* play.expect(HtmlLocator.role("textbox", { name: "Description" })).toExist();
+  }).pipe(Effect.provide(issuesApp)),
+);
