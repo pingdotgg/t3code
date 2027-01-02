@@ -134,6 +134,7 @@ const setup = Effect.gen(function* () {
         args.includes(NodePath.resolve(root, name)) &&
         !args.includes("--no-checkout"),
     );
+  const indexRefreshes = () => spawned.filter((args) => args.includes("update-index")).length;
   return {
     root,
     repo,
@@ -143,6 +144,7 @@ const setup = Effect.gen(function* () {
     prepare: provide(driver.prepareWorktreeCheckout(repo, "main")),
     cloneHooks,
     checkedOutWithGit,
+    indexRefreshes,
     cacheDir: worktreeCheckoutCacheDir,
     build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
   };
@@ -216,12 +218,10 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.isTrue(fixture.checkedOutWithGit("fallback"));
       assert.equal(fixture.cloneHooks.count, 1);
       assert.deepStrictEqual(snapshot(fallback), snapshot(stock));
-      // Files Git need not re-read carry a whole second; the fallback must keep that speedup.
-      const settled = (root: string) =>
-        NodeFS.statSync(NodePath.join(root, "README.md"), { bigint: true }).mtimeNs %
-          1_000_000_000n ===
-        0n;
-      assert.equal(settled(fallback), settled(stock));
+      // Git re-reads every file here unless the checkout was settled, which only real Linux does.
+      if (HostProcess.Platform.defaultValue() === "linux") {
+        assert.equal(fixture.indexRefreshes(), 0);
+      }
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
