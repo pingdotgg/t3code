@@ -60,7 +60,7 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission, billing or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL =
-  /\b(?:40[13]|(?:http|status|code|error)\W{0,3}402|payment required|forbidden|unauthori[sz]ed|authentication required|requires authentication|quota|usage limit|balance exhausted|insufficient credits?)\b/iu;
+  /\b(?:40[13]|payment required|forbidden|unauthori[sz]ed|requires authentication|quota|usage limit)\b/iu;
 
 const isRetryableFailure = (error: unknown) =>
   !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));

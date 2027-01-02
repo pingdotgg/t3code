@@ -1,16 +1,12 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { getModelSelectionStringOptionValue, readCustomModelEntries } from "@t3tools/shared/model";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  boundedProviderText,
-  MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
-} from "@t3tools/provider-core/server/failure";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
@@ -21,21 +17,35 @@ import {
   makeAcpRegistryManagementRuntime,
   type AcpRegistryConfigurationProbeInput,
 } from "./probe.ts";
+import { ACP_QUOTA_EXCEEDED, requestErrorReason } from "./requestErrorReason.ts";
 
 const TIMEOUT = "3 minutes";
-const DEFAULT_ERROR_DETAIL = "The ACP text generation request failed.";
-const AUTH_REQUIRED_CODE = -32000;
 const isTextGenerationError = Schema.is(TextGenerationError);
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
-const hasMessage = Schema.is(Schema.Struct({ message: Schema.String }));
+const AUTH_REQUIRED_CODE = -32000;
+// A number counts only where it reads as a status, so "retry after 402 ms" does not match.
+const PAYMENT_REQUIRED =
+  /(?:^|\b(?:http(?:\/[\d.]+)?|status|code|error)\W{0,3})402\b|\b(?:payment required|balance exhausted|insufficient (?:balance|credits?|funds))\b/imu;
+const USAGE_LIMIT = /\b(?:quota|usage limit)\b/iu;
+const AUTH_REQUIRED =
+  /(?:^|\b(?:http(?:\/[\d.]+)?|status|code|error)\W{0,3})401\b|\b(?:unauthori[sz]ed|authentication required|requires authentication)\b/imu;
 
-function requestErrorDetail(error: EffectAcpErrors.AcpRequestError): string {
-  if (error.code === AUTH_REQUIRED_CODE) return "The ACP agent requires authentication.";
-  // JSON-RPC's stock "Internal error" says nothing; agents put the reason in `data`.
-  const reason = hasMessage(error.data) ? error.data.message.trim() : "";
-  const text = reason || error.errorMessage.trim();
-  if (text.length === 0 || /^internal error\.?$/iu.test(text)) return DEFAULT_ERROR_DETAIL;
-  return boundedProviderText(text.replace(/\s+/gu, " "), MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+// Agent text can hold credentials, so it only picks a fixed sentence and stays in the cause.
+// ThreadTitleRegenerationService reads these sentences to skip retries a refusal cannot survive.
+function failureDetail(error: { readonly _tag: string }): string {
+  if (!isAcpRequestError(error)) return "The ACP text generation request failed.";
+  const text = `${error.errorMessage.trim()}\n${requestErrorReason(error.data)}`;
+  if (PAYMENT_REQUIRED.test(text)) {
+    return "Payment required. Check the balance or billing of the ACP agent's account.";
+  }
+  if (error.code === ACP_QUOTA_EXCEEDED || USAGE_LIMIT.test(text)) {
+    return "The ACP agent's account reached its usage limit.";
+  }
+  if (error.code === AUTH_REQUIRED_CODE || AUTH_REQUIRED.test(text)) {
+    return "The ACP agent requires authentication.";
+  }
+  return "The ACP text generation request failed.";
 }
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
@@ -167,10 +177,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail:
-                  cause._tag === "AcpRequestError"
-                    ? requestErrorDetail(cause)
-                    : DEFAULT_ERROR_DETAIL,
+                detail: failureDetail(cause),
                 cause,
               }),
         ),

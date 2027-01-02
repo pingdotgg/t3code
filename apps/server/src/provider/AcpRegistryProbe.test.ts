@@ -693,7 +693,7 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
-  it.live("surfaces sanitized ACP request errors from text generation", () =>
+  it.live("names billing and auth refusals from text generation without the agent's text", () =>
     Effect.gen(function* () {
       const failWith = (promptError: { code: number; message: string; data?: unknown }) =>
         makeAcpRegistryTextGeneration({
@@ -716,29 +716,22 @@ describe("ACP Registry probe", () => {
           Effect.flip,
         );
 
-      const billing = yield* failWith({
-        code: -32603,
-        message: "Internal error",
-        data: {
-          message: "API error (status 402 Payment Required): Grok Build usage balance exhausted",
-          http_status: 402,
-        },
-      });
-      expect(billing.detail).toBe(
-        "API error (status 402 Payment Required): Grok Build usage balance exhausted",
-      );
+      const reason = 'Payment required: {"password":"demo\'example"}';
+      for (const data of [reason, { details: reason }, { message: reason }]) {
+        const billing = yield* failWith({ code: -32603, message: "Internal error", data });
+        expect(billing.detail).toBe(
+          "Payment required. Check the balance or billing of the ACP agent's account.",
+        );
+      }
 
       const auth = yield* failWith({ code: -32000, message: "login required" });
       expect(auth.detail).toBe("The ACP agent requires authentication.");
 
-      const redacted = yield* failWith({
+      const unrecognized = yield* failWith({
         code: -32603,
-        message: "Internal error",
-        data: {
-          message: "Bearer sk-secret-token refused\nby https://user:pass@api.test/v1?key=private",
-        },
+        message: "Upstream failed; retry after 402 ms with token demo-secret",
       });
-      expect(redacted.detail).toBe("Bearer [REDACTED] refused by https://api.test/v1");
+      expect(unrecognized.detail).toBe("The ACP text generation request failed.");
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 

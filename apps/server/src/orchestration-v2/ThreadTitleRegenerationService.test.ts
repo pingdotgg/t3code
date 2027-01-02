@@ -751,7 +751,7 @@ describe("ThreadTitleRegenerationService", () => {
   it.effect("does not retry an initial title after a billing or auth refusal", () =>
     Effect.gen(function* () {
       for (const [key, detail] of [
-        ["402", "API error (status 402 Payment Required): Grok Build usage balance exhausted"],
+        ["billing", "Payment required. Check the balance or billing of the ACP agent's account."],
         ["auth", "The ACP agent requires authentication."],
       ] as const) {
         const harness = makeHarness({

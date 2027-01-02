@@ -411,8 +411,7 @@ function redactProviderFailureText(value: string): string {
     .trim();
 }
 
-/** Provider-written text made safe to show: credentials redacted, length capped. */
-export function boundedProviderText(value: string, maxLength: number): string {
+function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
   if (redacted.length <= maxLength) return redacted;
   return `${graphemePrefix(redacted, maxLength - 1)}…`;
@@ -442,12 +441,10 @@ export function makeProviderFailure(input: {
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
     : (quoted ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
-  const message = boundedProviderText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+  const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? curated.code ?? null;
   const code =
-    rawCode === null
-      ? null
-      : boundedProviderText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
+    rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   // Callers name the stage that failed; a curated class names why it did.
   const failureClass = curated.class ?? input.class ?? "unknown";
   const resetAt = input.resetAt ?? curated.resetAt;
