@@ -28,6 +28,7 @@ export function useHandoffProject(
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
+  leaveDirtyTrackedRepositoriesBehind?: boolean,
 ) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -73,7 +74,13 @@ export function useHandoffProject(
                 subdirectory: source
                   ? projectSubdirectory(source.repositoryIdentity?.rootPath, source.workspaceRoot)
                   : "",
-                handoff: { ...threadRef, turnItemId },
+                handoff: {
+                  ...threadRef,
+                  turnItemId,
+                  ...(leaveDirtyTrackedRepositoriesBehind === true
+                    ? { leaveDirtyTrackedRepositoriesBehind: true }
+                    : {}),
+                },
               }),
             )
         : undefined,

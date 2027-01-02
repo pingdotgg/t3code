@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  dirtyTrackedRepositoriesKey,
+  dirtyTrackedRepositoriesNotice,
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
   handoffOptionUnanswered,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
+  LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL,
+  RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL,
 } from "@t3tools/client-runtime/handoff-request";
 import {
   linkRequestFailureMessage,
@@ -26,6 +30,7 @@ import { View, type ColorValue } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -89,6 +94,7 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [leaveDirtyBehindFor, setLeaveDirtyBehindFor] = useState<string | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +105,10 @@ function PendingHandoffRequest(props: {
     scopedThreadKey(props.environmentId, item.threadId),
   );
   const options = targets.data?.options ?? [];
+  const dirtyRepos = targets.data?.dirtyTrackedRepositories ?? [];
+  const dirtyKey = dirtyTrackedRepositoriesKey(dirtyRepos);
+  const leaveDirtyBehind = dirtyKey !== null && leaveDirtyBehindFor === dirtyKey;
+  const dirtyBlocked = dirtyKey !== null && !leaveDirtyBehind;
   // Machines this client is connected to that the thread's environment has no link to yet.
   // Linking is changed on this thread's machine too, which this session may not be allowed to.
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
@@ -126,9 +136,10 @@ function PendingHandoffRequest(props: {
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
-    busy !== null || !canMove,
+    busy !== null || !canMove || dirtyBlocked,
     chosen?.projectChoices,
     item.id,
+    leaveDirtyBehind,
   );
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({
@@ -138,6 +149,7 @@ function PendingHandoffRequest(props: {
         environmentId,
         turnItemId: item.id,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(leaveDirtyBehind ? { leaveDirtyTrackedRepositoriesBehind: true } : {}),
       },
     });
 
@@ -293,6 +305,32 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
+      {dirtyRepos.length > 0 ? (
+        <View className="gap-2.5 rounded-xl border border-warning/35 bg-warning/10 p-3">
+          <Text className="text-xs leading-normal text-foreground">
+            {dirtyTrackedRepositoriesNotice(dirtyRepos, m)}
+          </Text>
+          <View className="flex-row items-center justify-between gap-3">
+            <Text className="flex-1 text-xs font-t3-medium text-foreground">
+              {m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+            </Text>
+            <ThemedSwitch
+              accessibilityLabel={m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+              value={leaveDirtyBehind}
+              disabled={busy !== null || !canMove}
+              onValueChange={(checked) => setLeaveDirtyBehindFor(checked ? dirtyKey : null)}
+            />
+          </View>
+          <Button
+            label={m(RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+            tone="secondary"
+            size="compact"
+            loading={targets.isPending}
+            disabled={busy !== null || !canMove}
+            onPress={targets.refresh}
+          />
+        </View>
+      ) : null}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <Text className="font-sans text-xs text-foreground-muted">
           {chosen?.reason ?? gt`No project is available on this machine.`}
@@ -312,6 +350,7 @@ function PendingHandoffRequest(props: {
         disabled={
           busy !== null ||
           outboxWaiting ||
+          dirtyBlocked ||
           !canMove ||
           target === undefined ||
           (needsProject && !project.projectId && !project.clone)

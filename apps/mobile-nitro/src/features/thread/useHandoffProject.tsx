@@ -85,6 +85,7 @@ export function useHandoffProject(
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
+  leaveDirtyTrackedRepositoriesBehind?: boolean,
 ) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -131,6 +132,9 @@ export function useHandoffProject(
                 environmentId: threadRef.environmentId,
                 threadId: threadRef.threadId,
                 ...(turnItemId === undefined ? {} : { turnItemId }),
+                ...(leaveDirtyTrackedRepositoriesBehind === true
+                  ? { leaveDirtyTrackedRepositoriesBehind: true }
+                  : {}),
               },
             })
         : undefined,

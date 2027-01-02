@@ -1,12 +1,16 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  dirtyTrackedRepositoriesKey,
+  dirtyTrackedRepositoriesNotice,
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
   handoffOptionUnanswered,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
+  LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL,
+  RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL,
 } from "@t3tools/client-runtime/handoff-request";
 import {
   linkRequestFailureMessage,
@@ -43,6 +47,7 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { LINK_ACCESS_CHOICES } from "./LinkRequestCard.tsx";
 import { Card, RequestError, RequestNote, RequestOutcome } from "./RequestCards.tsx";
@@ -135,6 +140,7 @@ function PendingHandoffRequest(props: {
         m(msg("Could not load linked machines.")))
       : null;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [leaveDirtyBehindFor, setLeaveDirtyBehindFor] = useState<string | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +151,10 @@ function PendingHandoffRequest(props: {
     ),
   );
   const options = targetsData?.options ?? [];
+  const dirtyRepos = targetsData?.dirtyTrackedRepositories ?? [];
+  const dirtyKey = dirtyTrackedRepositoriesKey(dirtyRepos);
+  const leaveDirtyBehind = dirtyKey !== null && leaveDirtyBehindFor === dirtyKey;
+  const dirtyBlocked = dirtyKey !== null && !leaveDirtyBehind;
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
     (machine) =>
@@ -169,9 +179,10 @@ function PendingHandoffRequest(props: {
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
-    busy !== null || !canMove,
+    busy !== null || !canMove || dirtyBlocked,
     chosen?.projectChoices,
     item.id,
+    leaveDirtyBehind,
   );
 
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
@@ -185,6 +196,7 @@ function PendingHandoffRequest(props: {
           environmentId,
           turnItemId: item.id,
           ...(projectId === undefined ? {} : { projectId }),
+          ...(leaveDirtyBehind ? { leaveDirtyTrackedRepositoriesBehind: true } : {}),
         },
       },
       { reportFailure: false },
@@ -358,6 +370,42 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
+      {dirtyRepos.length > 0 ? (
+        <GroupedSection>
+          <View layout={{ padding: 14, gap: 10 }}>
+            <Text fontSize={13} lineHeight={18} color={theme.foreground}>
+              {dirtyTrackedRepositoriesNotice(dirtyRepos, m)}
+            </Text>
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <View layout={{ flex: 1 }}>
+                <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
+                  {m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+                </Text>
+              </View>
+              <Switch
+                accessibilityTitle={m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+                value={leaveDirtyBehind}
+                disabled={busy !== null || !canMove}
+                onChange={(checked) => setLeaveDirtyBehindFor(checked ? dirtyKey : null)}
+              />
+            </View>
+            <Button
+              label={m(RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+              tone="secondary"
+              compact
+              disabled={busy !== null || !canMove || targetsResult.waiting}
+              onPress={refreshTargets}
+            />
+          </View>
+        </GroupedSection>
+      ) : null}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <RequestNote>
           {chosen?.reason ?? m(msg("No project is available on this machine."))}
@@ -378,6 +426,7 @@ function PendingHandoffRequest(props: {
         disabled={
           busy !== null ||
           outboxWaiting ||
+          dirtyBlocked ||
           !canMove ||
           target === undefined ||
           (needsProject && !project.projectId && !project.clone)

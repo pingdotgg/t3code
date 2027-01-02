@@ -52,6 +52,7 @@ export type AddProjectRoutes = {
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly turnItemId?: TurnItemId;
+      readonly leaveDirtyTrackedRepositoriesBehind?: boolean;
     };
     /** Prompt from a prompt-prefill link, carried into the new chat once the clone starts. */
     readonly prompt?: string;

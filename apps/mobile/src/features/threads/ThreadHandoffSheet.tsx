@@ -1,5 +1,11 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  dirtyTrackedRepositoriesKey,
+  dirtyTrackedRepositoriesNotice,
+  LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL,
+  RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL,
+} from "@t3tools/client-runtime/handoff-request";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -11,6 +17,7 @@ import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "../../components/ui/Button";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useHandoffProject } from "./useHandoffProject";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -42,6 +49,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId>();
+  const [leaveDirtyBehindFor, setLeaveDirtyBehindFor] = useState<string | null>(null);
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A message in the outbox exists only on this device, and a moved thread refuses it.
@@ -54,7 +62,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(null);
     const result = await start({
       environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
+      input: {
+        threadId,
+        environmentId: target,
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(leaveDirtyBehind ? { leaveDirtyTrackedRepositoriesBehind: true } : {}),
+      },
     });
     setStarting(null);
     if (result._tag === "Success") {
@@ -68,14 +81,20 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   };
 
   const options = targets.data?.options ?? [];
+  const dirtyRepos = targets.data?.dirtyTrackedRepositories ?? [];
+  const dirtyKey = dirtyTrackedRepositoriesKey(dirtyRepos);
+  const leaveDirtyBehind = dirtyKey !== null && leaveDirtyBehindFor === dirtyKey;
+  const dirtyBlocked = dirtyKey !== null && !leaveDirtyBehind;
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
-    starting !== null || outboxWaiting,
+    starting !== null || outboxWaiting || dirtyBlocked,
     chosen?.projectChoices,
+    undefined,
+    leaveDirtyBehind,
   );
   const content = (
     <ScrollView
@@ -95,6 +114,32 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           <T>A message is still waiting to send from this device. Send or discard it first.</T>
         </Text>
       ) : null}
+      {dirtyRepos.length > 0 ? (
+        <View className="mt-2 gap-2.5 rounded-xl border border-warning/35 bg-warning/10 p-3">
+          <Text className="text-xs leading-normal text-foreground">
+            {dirtyTrackedRepositoriesNotice(dirtyRepos, m)}
+          </Text>
+          <View className="flex-row items-center justify-between gap-3">
+            <Text className="flex-1 text-xs font-t3-medium text-foreground">
+              {m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+            </Text>
+            <ThemedSwitch
+              accessibilityLabel={m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+              value={leaveDirtyBehind}
+              disabled={starting !== null || outboxWaiting}
+              onValueChange={(checked) => setLeaveDirtyBehindFor(checked ? dirtyKey : null)}
+            />
+          </View>
+          <Button
+            label={m(RECHECK_DIRTY_TRACKED_REPOSITORIES_LABEL)}
+            tone="secondary"
+            size="compact"
+            loading={targets.isPending}
+            disabled={starting !== null || outboxWaiting}
+            onPress={targets.refresh}
+          />
+        </View>
+      ) : null}
       {targets.data === null ? (
         <Text className="pt-4 text-sm text-foreground-muted">
           {targets.error ?? gt`Asking linked machines…`}
@@ -108,7 +153,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           const disabled =
             (option.reason !== null && !option.projectSelectionRequired) ||
             starting !== null ||
-            outboxWaiting;
+            outboxWaiting ||
+            dirtyBlocked;
           return (
             <Pressable
               key={option.environmentId}
@@ -138,7 +184,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         <Button
           label={project.clone ? gt`Add project and move` : gt`Move`}
           tone="primary"
-          disabled={starting !== null || outboxWaiting}
+          disabled={starting !== null || outboxWaiting || dirtyBlocked}
           onPress={() => {
             if (project.clone) project.clone();
             else void choose(picked, project.projectId);
