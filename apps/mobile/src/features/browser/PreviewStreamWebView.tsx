@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { renewFileChooser } from "@t3tools/client-runtime/state/previewTunnel";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -37,6 +38,7 @@ import { removePickerCacheFiles } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
+import { readPreviewTunnelUrl } from "../../state/previewTunnel";
 import { previewPromptText } from "./previewPromptText";
 
 import {
@@ -58,6 +60,7 @@ export interface PreviewPictureInPictureState {
 
 type NativeStreamBridge = {
   readonly ref?: Ref<PreviewStreamRef>;
+  readonly environmentId: EnvironmentId;
   readonly onUnauthorized: () => void;
   /** Asks for fresh access after a refusal, once `delayMs` has passed. */
   readonly onRefused: (delayMs: number) => void;
@@ -73,7 +76,11 @@ type NativeStreamBridge = {
   readonly pdfUri?: string | null;
 };
 
-async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
+async function sendFilesToPage(
+  environmentId: EnvironmentId,
+  chooser: PreviewStreamFileChooser,
+  pick: boolean,
+) {
   const body = new FormData();
   const stagedUris: string[] = [];
   if (pick) {
@@ -94,6 +101,8 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
       } as unknown as Blob);
     }
   }
+  // The picker can stay open for longer than a ticket lives.
+  chooser = renewFileChooser(chooser, await readPreviewTunnelUrl(environmentId, true));
   try {
     const response = await fetch(chooser.uploadUrl, {
       method: "POST",
@@ -134,7 +143,6 @@ const MAX_REFUSALS = 3;
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
     Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
-      readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
     },
 ) {
@@ -240,6 +248,7 @@ function AuthorizedPreviewStream({
 
 function PreviewStreamDocumentView({
   ref,
+  environmentId,
   configuration,
   interactive,
   background,
@@ -286,7 +295,7 @@ function PreviewStreamDocumentView({
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void sendFilesToPage(chooser, pick)
+    void sendFilesToPage(environmentId, chooser, pick)
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>

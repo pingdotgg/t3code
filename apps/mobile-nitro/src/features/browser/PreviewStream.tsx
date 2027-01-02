@@ -6,6 +6,7 @@ import {
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { renewFileChooser } from "@t3tools/client-runtime/state/previewTunnel";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import { msg } from "gt-i18n";
@@ -22,7 +23,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
-import { usePreviewStreamAccess } from "../../state/preview.ts";
+import { readPreviewTunnelUrl, usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -53,6 +54,7 @@ export interface PreviewPictureInPictureState {
 
 type StreamBridge = {
   readonly ref?: Ref<PreviewStreamRef>;
+  readonly environmentId: EnvironmentId;
   readonly onGone?: () => void;
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
@@ -66,7 +68,6 @@ type StreamBridge = {
 };
 
 type StreamProps = StreamBridge & {
-  readonly environmentId: EnvironmentId;
   readonly threadId: string;
   readonly tabId: string;
   readonly interactive: boolean;
@@ -77,20 +78,28 @@ type StreamProps = StreamBridge & {
 const MAX_REFUSALS = 3;
 
 // The page's file input. Picking files to upload is not ported yet, so the page hears a cancel.
-async function answerFileChooser(chooser: PreviewStreamFileChooser) {
+async function answerFileChooser(environmentId: EnvironmentId, chooser: PreviewStreamFileChooser) {
   await showAlert(
     chooser.multiple ? m(msg("The page asks for files.")) : m(msg("The page asks for a file.")),
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  const renewed = renewFileChooser(chooser, await readPreviewTunnelUrl(environmentId, true));
+  const response = await fetch(renewed.uploadUrl, {
     method: "POST",
     body: new FormData(),
     credentials: chooser.credentials ? "include" : "omit",
   }).catch(() => null);
-  if (response !== null && !response.ok) {
-    void showAlert(m(msg("Could not send the files to the page")), await response.text());
-  }
+  if (response?.ok) return;
+  const action = await showAlert(
+    m(msg("Could not send the files to the page")),
+    (await response?.text()) ?? "",
+    // 409: this prompt is closed or replaced, so only a new one can take the answer.
+    response?.status === 409
+      ? []
+      : [{ title: m(msg("Not now")), style: "cancel" }, { title: m(msg("Try again")) }],
+  );
+  if (action === 1) void answerFileChooser(environmentId, chooser);
 }
 
 async function offerDownload(download: PreviewStreamDownload) {
@@ -401,7 +410,8 @@ function PreviewStreamDocumentView(
         void offerDownload(message);
         return;
       case "fileChooser":
-        if (message.chooser !== null && !compact) void answerFileChooser(message.chooser);
+        if (message.chooser !== null && !compact)
+          void answerFileChooser(current.environmentId, message.chooser);
         return;
       case "selectMenu": {
         const menu = message.menu;
