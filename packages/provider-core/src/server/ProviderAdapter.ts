@@ -805,6 +805,7 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterRollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly readEarlierTurn?: ProviderAdapterForkThreadInput["readEarlierTurn"];
   /** Whether files are restored next, which background work left running could overwrite. */
   readonly restoreFiles?: boolean;
 }

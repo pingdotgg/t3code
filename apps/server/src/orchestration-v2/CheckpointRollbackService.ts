@@ -570,6 +570,22 @@ export const layer: Layer.Layer<
         );
       }
 
+      const readEarlierTurn = Effect.fn("orchestrationV2.checkpointRollback.readEarlierTurn")(
+        function* (turn: (typeof providerThreadTurns)[number]) {
+          const { attempts } = yield* projections.getThreadRecords(input.threadId, ["attempts"], {
+            attemptIds: turn.runAttemptId === null ? [] : [turn.runAttemptId],
+          });
+          const { messages } = yield* projections.getThreadRecords(input.threadId, ["messages"], {
+            messageRunIds: attempts.map(({ runId }) => runId),
+          });
+          return {
+            messages,
+            previous: providerThreadTurns.findLast(({ ordinal }) => ordinal < turn.ordinal),
+          };
+        },
+        Effect.orElseSucceed(() => ({ messages: [], previous: undefined })),
+      );
+
       const clearedNonTruncatingThread = () => {
         const { deliveredInstructions: _discarded, ...nativeMetadata } =
           providerThread.nativeMetadata ?? {};
@@ -596,6 +612,7 @@ export const layer: Layer.Layer<
                 providerThread,
                 target: rollbackTarget,
                 providerThreadTurns,
+                readEarlierTurn,
                 restoreFiles,
               });
       if (restoreFiles) {

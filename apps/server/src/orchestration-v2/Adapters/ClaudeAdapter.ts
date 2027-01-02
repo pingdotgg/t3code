@@ -3987,7 +3987,7 @@ const isEmptyClaudeWake = (
 };
 
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToMessageId")(
-  function* (input: ProviderAdapter.ProviderAdapterForkThreadInput) {
+  function* (input: Omit<ProviderAdapter.ProviderAdapterForkThreadInput, "targetThreadId">) {
     if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
       return undefined;
     }
@@ -4081,13 +4081,28 @@ const resolveClaudeRollbackResumeSessionAt = Effect.fn(
         return null;
       }
 
-      const compactionCursor = claudeCursorBeforeCompaction(
-        input.providerThreadTurns,
-        target.providerTurn,
-        target.message,
-      );
-      if (compactionCursor !== null) {
-        return compactionCursor;
+      // Claude gets the notice of a stopped workflow with the next prompt, so nothing is kept after
+      // the last reply. A side chat from this turn ends at the same message.
+      const { readEarlierTurn } = input;
+      const earlierCursor = yield* resolveClaudeForkUpToMessageId({
+        sourceProviderThread: input.providerThread,
+        sourceProviderTurns: input.providerThreadTurns,
+        providerTurnId: target.providerTurn.id,
+        ...(target.message === undefined ? {} : { message: target.message }),
+        ...(readEarlierTurn === undefined
+          ? {}
+          : {
+              readEarlierTurn,
+              // No messages means they could not be read.
+              sourceRunHasAssistantMessage: Effect.map(
+                readEarlierTurn(target.providerTurn),
+                ({ messages }) =>
+                  messages.length === 0 || messages.some(({ role }) => role === "assistant"),
+              ),
+            }),
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      if (earlierCursor !== undefined) {
+        return earlierCursor;
       }
 
       return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
