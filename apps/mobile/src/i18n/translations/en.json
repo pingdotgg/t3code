@@ -7778,7 +7778,7 @@
   "3914739e91f90ad4": "Can't sign out",
   "940ae462e03dfa36": ["This provider uses ", ["driver"], ", which this version of T3 Code doesn't include. Its settings are kept."],
   "7471dec1deaa688e": "Remove provider",
-  "7a011c17a2c1423b": "Fast mode",
+  "81e89c2eba640b1c": "Supports Fast mode",
   "5d6fbee1bb17357c": "No reasoning",
   "0b22b1c734847fe6": [["count", "plural", { "one": [["count"], " model"], "other": [["count"], " models"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "one": [["count"], " favorite"], "other": [["count"], " favorites"] }]],

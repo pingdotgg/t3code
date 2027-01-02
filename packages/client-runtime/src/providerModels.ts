@@ -53,7 +53,7 @@ export function describeModelCapabilities(
         descriptor.type === "select" &&
         descriptor.options.some((option) => option.id === "fast" || option.label === "Fast")),
   );
-  if (hasFastMode) labels.push(resolve(msg("Fast mode")));
+  if (hasFastMode) labels.push(resolve(msg("Supports Fast mode")));
   if (
     flagMissingReasoning &&
     !model.isCustom &&

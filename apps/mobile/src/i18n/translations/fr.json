@@ -8268,7 +8268,7 @@
   "3914739e91f90ad4": "Déconnexion impossible",
   "940ae462e03dfa36": ["Ce fournisseur utilise ", ["driver"], ", que cette version de T3 Code n’inclut pas. Ses paramètres sont conservés."],
   "7471dec1deaa688e": "Retirer le fournisseur",
-  "7a011c17a2c1423b": "Mode rapide",
+  "81e89c2eba640b1c": "Prend en charge le mode rapide",
   "5d6fbee1bb17357c": "Sans raisonnement",
   "0b22b1c734847fe6": [["count", "plural", { "one": [["count"], " modèle"], "other": [["count"], " modèles"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "one": [["count"], " favori"], "other": [["count"], " favoris"] }]],
