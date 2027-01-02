@@ -176,10 +176,11 @@ it("retries a failed image once its URI comes back through null", async () => {
   }
 });
 
-it("still renders an SVG whose stylesheet the CSS middleware cannot apply", async () => {
+it("still renders an SVG with a stylesheet or filter value react-native-svg cannot apply", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const css = '@namespace svg "http://www.w3.org/2000/svg"; svg|rect { stroke: red }';
-  const xml = `<svg width="100" height="50"><style>${css}</style><rect width="100"/></svg>`;
+  const xml = `<svg width="100" height="50"><style>${css}</style><filter><feBlend mode="overlay" in2="SourceGraphic"/><feBlend mode="screen"/></filter><rect width="100"/></svg>`;
+  let blends: XmlAST[] = [];
   vi.mocked(parse).mockImplementation((_source, middleware) => {
     const Tag = () => null;
     const svg: XmlAST = {
@@ -189,14 +190,22 @@ it("still renders an SVG whose stylesheet the CSS middleware cannot apply", asyn
       children: [],
       parent: null,
     };
-    const element = (tag: string, children: string[]): XmlAST => ({
+    const element = (
+      tag: string,
+      children: XmlAST["children"],
+      props: XmlAST["props"] = {},
+    ): XmlAST => ({
       tag,
       Tag,
-      props: {},
+      props,
       children,
       parent: svg,
     });
-    svg.children = [element("style", [css]), element("rect", [])];
+    blends = [
+      element("feBlend", [], { mode: "overlay", in2: "SourceGraphic" }),
+      element("feBlend", [], { mode: "screen" }),
+    ];
+    svg.children = [element("style", [css]), element("filter", blends), element("rect", [])];
     return (middleware ? middleware(svg) : svg) as unknown as JsxAST;
   });
   const container = document.createElement("div");
@@ -214,7 +223,12 @@ it("still renders an SVG whose stylesheet the CSS middleware cannot apply", asyn
         />,
       ),
     );
-    await vi.waitFor(() => expect(parse).toHaveBeenLastCalledWith(xml));
+    // The second parse is the retry without the stylesheet.
+    await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2));
+    expect(blends.map((blend) => blend.props)).toEqual([
+      { in2: "SourceGraphic" },
+      { mode: "screen" },
+    ]);
     expect(container.textContent).not.toContain("Image unavailable");
   } finally {
     await act(async () => root.unmount());
