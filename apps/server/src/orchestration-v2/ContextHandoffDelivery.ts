@@ -106,14 +106,22 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
-    const seen = new Set(input.alreadyDeliveredItemIds);
-    const stored = pending
-      .flatMap((handoff) => handoff.history?.messages ?? [])
-      .filter((message) => {
-        if (seen.has(message.itemId)) return false;
-        seen.add(message.itemId);
+    // A provider switch and a fork merge can share one delivery budget.
+    const strategyByItem = new Map<string, OrchestrationV2ContextHandoff["strategy"]>();
+    const stored = pending.flatMap((handoff) =>
+      (handoff.history?.messages ?? []).filter(({ itemId }) => {
+        if (input.alreadyDeliveredItemIds.has(itemId) || strategyByItem.has(itemId)) return false;
+        strategyByItem.set(itemId, handoff.strategy);
         return true;
-      });
+      }),
+    );
+    // A handoff lists an item both as a message and as omitted when only an error copy's room fit it.
+    const refillIds = new Set<string>(stored.map(({ itemId }) => itemId));
+    for (const { history } of pending) {
+      const omitted = new Set(history?.omittedItemIds);
+      for (const { itemId } of history?.messages ?? [])
+        if (!omitted.has(itemId)) refillIds.delete(itemId);
+    }
     // Quoting breaks the command match, so classify first. A record stored without the flag may
     // have lost its attachments, so it keeps its place as an instruction.
     const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
@@ -152,8 +160,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         ? { attached }
         : {}),
       coverage: fullCoverage,
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
-      omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+      deferErrorCopies: ({ itemId }) => {
+        const strategy = strategyByItem.get(itemId);
+        return strategy === "full_thread_summary" || strategy === "delta_since_target_last_seen";
+      },
+      refillIds,
+      omittedItems: pending.reduce(
+        (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+        -refillIds.size,
+      ),
+      omittedItemIds: pending
+        .flatMap((handoff) => handoff.history?.omittedItemIds ?? [])
+        .filter((itemId) => !refillIds.has(itemId)),
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {

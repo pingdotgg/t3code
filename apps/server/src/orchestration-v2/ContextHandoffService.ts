@@ -885,6 +885,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const coverage = handoffCoverage(input);
       const commented = new Map<string, OrchestrationV2TurnItem>();
       const selected = selectHistory({
+        deferErrorCopies: () => true,
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(

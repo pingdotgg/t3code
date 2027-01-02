@@ -16,6 +16,8 @@ import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 
+import { makeProviderFailure } from "./failure.ts";
+
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
 export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
@@ -349,6 +351,12 @@ const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
+  readonly deferErrorCopies?: (message: OrchestrationV2HistoricalMessage) => boolean;
+  /**
+   * For a second selection: what the first one added in the room of error copies, which again only
+   * gets such room. Without it the copies stay in the result and those additions count as omitted.
+   */
+  readonly refillIds?: ReadonlySet<string>;
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
@@ -360,6 +368,8 @@ export function selectHistory(input: {
 }) {
   const messages = input.messages;
   const selected = new Set<number>();
+  const refills = new Set(input.refillIds);
+  const pickable = messages.length - refills.size;
   const priorOmittedIds = input.omittedItemIds ?? [];
   // Budget reservations pass `wide` so plural wording, the longer form, bounds the final text.
   const noun = (count: number, wide: boolean, one: string, many: string) =>
@@ -388,7 +398,7 @@ export function selectHistory(input: {
   let remaining =
     input.budget -
     // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
-    historyCost([], contextFor(messages.length, maxOmitted, widestIds, true));
+    historyCost([], contextFor(pickable, maxOmitted, widestIds, true));
   // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
   const costOf = (message: OrchestrationV2HistoricalMessage) =>
     Math.max(
@@ -398,6 +408,7 @@ export function selectHistory(input: {
   const tryAdd = (index: number) => {
     const message = messages[index];
     if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    if (refills.has(message.itemId)) return;
     const cost = costOf(message);
     if (cost > remaining) return;
     selected.add(index);
@@ -438,29 +449,92 @@ export function selectHistory(input: {
     CONVERSATION_KINDS.has(message.kind);
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
-    message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
+    message.kind === "user_message" &&
+    !message.usageLimitResume &&
+    !isCompactionCommand(message) &&
+    !refills.has(message.itemId);
   const isUserInstruction = (message: OrchestrationV2HistoricalMessage) =>
     !message.automatedPrompt && isInstruction(message);
   tryAdd(messages.findLastIndex(isUserInstruction));
   tryAdd(messages.findIndex(isUserInstruction));
   // An automated prompt may be the thread's brief: it yields to typed instructions, not to a reply.
   tryAdd(messages.findLastIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  const findLatest = (wanted: (message: OrchestrationV2HistoricalMessage) => boolean) =>
+    messages.findLastIndex((message) => !refills.has(message.itemId) && wanted(message));
+  tryAdd(findLatest((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
-  tryAdd(
-    messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
-  );
-  tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  tryAdd(findLatest((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)));
+  tryAdd(findLatest((message) => message.kind === "file_change"));
   addAttached();
+  const runKey = (message: OrchestrationV2HistoricalMessage) =>
+    JSON.stringify([message.threadId, message.runId, message.providerThreadId]);
+  const failuresByRun = Map.groupBy(
+    messages.filter((message) => message.kind === "error"),
+    runKey,
+  );
+  // Claude also stores an API error as a reply with the full text; its failure keeps 500 characters.
+  const isFailure = (message: OrchestrationV2HistoricalMessage) => {
+    if (message.kind === "error") return true;
+    const failures =
+      message.kind === "assistant_message" ? failuresByRun.get(runKey(message)) : undefined;
+    if (failures === undefined) return false;
+    // Failures stored before T3 named the CLI in them have no prefix.
+    const texts = [undefined, "Claude Code"].map(
+      (quotedFrom) => makeProviderFailure({ message: message.text, quotedFrom }).message,
+    );
+    return failures.some((failure) =>
+      texts.some(
+        (text) =>
+          text === failure.text || (failure.text.length >= 490 && text.startsWith(failure.text)),
+      ),
+    );
+  };
+  // Only a failure that fit can stand in for earlier copies from the same provider thread.
+  const selectedErrors = new Set<string>();
+  const repeatedErrors = new Set<number>();
   for (let index = messages.length - 1; index >= 0; index--) {
-    if (isTurn(messages[index]!)) tryAdd(index);
+    const message = messages[index]!;
+    if (!isTurn(message)) continue;
+    tryAdd(index);
+    if (
+      message.providerThreadId === null ||
+      !input.deferErrorCopies?.(message) ||
+      !isFailure(message)
+    )
+      continue;
+    const key = JSON.stringify([
+      message.threadId,
+      message.providerThreadId,
+      message.kind,
+      message.text,
+    ]);
+    if (selectedErrors.has(key)) repeatedErrors.add(index);
+    else if (selected.has(index)) selectedErrors.add(key);
   }
   addAttached();
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+  const picked = new Set(selected);
+  // Freeing this room any earlier would let another item take it and push out one that fit.
+  for (const index of repeatedErrors) {
+    if (selected.delete(index)) remaining += costOf(messages[index]!);
+  }
+  refills.clear();
+  // The final count can gain a digit.
+  remaining -= String(messages.length).length - String(pickable).length;
+  const isUser = (message: OrchestrationV2HistoricalMessage) => message.kind === "user_message";
+  for (const wanted of [isUser, isTurn, () => true]) {
+    addAttached();
+    for (let index = messages.length - 1; index >= 0; index--) {
+      if (!repeatedErrors.has(index) && wanted(messages[index]!)) tryAdd(index);
+    }
+  }
+  for (const index of repeatedErrors) tryAdd(index);
+  const counted = input.refillIds === undefined ? picked : selected;
+  for (const index of counted) selected.add(index);
   const omittedItemIds = messages
-    .filter((_, index) => !selected.has(index))
+    .filter((_, index) => !counted.has(index))
     .map((message) => message.itemId);
-  const omittedItems = maxOmitted - selected.size;
+  const omittedItems = maxOmitted - counted.size;
   return {
     messages:
       expanded.size === 0
@@ -469,7 +543,7 @@ export function selectHistory(input: {
             .sort((a, b) => a - b)
             .map((index) => expanded.get(index) ?? messages[index]!),
     omittedItemIds,
-    context: contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
+    context: contextFor(counted.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
     omittedItems,
   };
 }
