@@ -7755,21 +7755,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           return withLocalVisibleTurnItems(projection);
         }
 
+        const localRows = activeLocalTurnItems(projection);
+        const localUserTurns = localRows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
         // Page unanchored local segments fully before inherited turns affect the boundary.
+        // A hidden queued prompt can't anchor the open thread. In a source thread,
+        // a prompt rolled back after the fork can still anchor inherited history.
         if (
           window?.userTurnLimit !== undefined &&
           localWindow !== undefined &&
           localWindow.rowLimit > 0 &&
           projection.turnItems.length >= localWindow.rowLimit &&
-          !projection.turnItems.some(isThreadHistoryUserTurn)
+          (localWindow.requiredRunId === undefined
+            ? localUserTurns === 0
+            : !projection.turnItems.some(isThreadHistoryUserTurn))
         ) {
-          return withLocalVisibleTurnItems(projection);
+          return { ...projection, visibleTurnItems: localRows };
         }
 
         // A spare visible row proves the initial page has older history. Its local
         // cursor carries the item ID and ordinal, so no ancestor offset is needed.
-        const localRows = activeLocalTurnItems(projection);
-        const localUserTurns = localRows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
         if (
           window?.userTurnLimit !== undefined &&
           window.historyAnchor === undefined &&

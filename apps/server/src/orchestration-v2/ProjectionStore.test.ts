@@ -4382,7 +4382,11 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
     const parentId = ThreadId.make("thread:fork-long-turn:parent");
     const forkId = ThreadId.make("thread:fork-long-turn:fork");
     const parentRunId = RunId.make("run:fork-long-turn:parent");
-    const created = (threadId: ThreadId, isFork: boolean) =>
+    const created = (
+      threadId: ThreadId,
+      from?: { threadId: ThreadId; runId: RunId },
+      rootThreadId = from?.threadId ?? threadId,
+    ) =>
       store.apply(
         threadCreatedEvent(
           `event:${threadId}:created`,
@@ -4390,18 +4394,23 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
             projectId: ProjectId.make("project:fork-long-turn"),
             title: threadId,
             modelSelection,
-            lineage: isFork
-              ? { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId }
+            lineage: from
+              ? {
+                  parentThreadId: from.threadId,
+                  relationshipToParent: "fork",
+                  rootThreadId,
+                }
               : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: isFork ? { type: "run", threadId: parentId, runId: parentRunId } : null,
+            forkedFrom: from ? { type: "run", ...from } : null,
           }),
         ),
       );
-    const completedTurn = Effect.fn(function* (
+    const appendTurn = Effect.fn(function* (
       threadId: ThreadId,
       runId: RunId,
       assistantRows: number,
       offset = 0,
+      status: "completed" | "running" | "queued" = "completed",
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4411,6 +4420,8 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
           "run.updated",
           makeRun(threadId, runId, at, {
             ordinal: offset + 1,
+            status,
+            queuePosition: status === "queued" ? 1 : null,
             modelSelection,
             userMessageId,
             rootNodeId: nodeId,
@@ -4440,10 +4451,11 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
           {
             ...item(0),
             type: "user_message",
+            status: status === "queued" ? "pending" : "completed",
             createdBy: "user",
             creationSource: "web",
             messageId: userMessageId,
-            inputIntent: "turn_start",
+            inputIntent: status === "queued" ? "queued_turn" : "turn_start",
             text: "Start",
             attachments: [],
           },
@@ -4467,10 +4479,10 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       }
     });
 
-    yield* created(parentId, false);
-    yield* completedTurn(parentId, parentRunId, THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40);
-    yield* created(forkId, true);
-    yield* completedTurn(forkId, RunId.make("run:fork-long-turn:fork"), 20);
+    yield* created(parentId);
+    yield* appendTurn(parentId, parentRunId, THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40);
+    yield* created(forkId, { threadId: parentId, runId: parentRunId });
+    yield* appendTurn(forkId, RunId.make("run:fork-long-turn:fork"), 20);
 
     const full = yield* store.getThreadSnapshot(forkId);
     const window = yield* store.getThreadSnapshotWindow(forkId, {
@@ -4493,7 +4505,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
     );
 
     // Two local turns fill the initial page even though neither is longer than a window.
-    yield* completedTurn(forkId, RunId.make("run:fork-long-turn:next"), 490, 21);
+    yield* appendTurn(forkId, RunId.make("run:fork-long-turn:next"), 490, 21);
     const filled = yield* store.getThreadSnapshotWindow(forkId, {
       rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
       userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
@@ -4506,6 +4518,48 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
     assert.equal(
       older.items.at(-1)?.item.ordinal,
       recent.projection.visibleTurnItems[0]!.item.ordinal - 1,
+    );
+
+    const source = ThreadId.make("thread:queued:source");
+    const queuedFork = ThreadId.make("thread:queued:fork");
+    const sourceRun = RunId.make("run:queued:source");
+    yield* created(source);
+    yield* appendTurn(source, sourceRun, 3);
+    yield* created(queuedFork, { threadId: source, runId: sourceRun });
+    // A queued prompt is hidden. It must not make the reader jump to the parent
+    // before the running turn's own prompt can be reached.
+    const running = RunId.make("run:fork-long-turn:running");
+    const steps = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40;
+    yield* appendTurn(queuedFork, running, steps, 0, "running");
+    yield* appendTurn(queuedFork, RunId.make("run:fork-long-turn:queued"), 0, 1 + steps, "queued");
+    const queued = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(queuedFork, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "turn",
+        detachPrompt: true,
+      }),
+    );
+    assert.isTrue(queued.hasMoreHistory);
+    const previous = yield* store.getThreadHistoryPage(queuedFork, queued.historyCursor!);
+    assert.isTrue(previous.items.some((row) => row.sourceItemId === `turn-item:${running}:0`));
+
+    // A child still inherits the earlier history after its parent undoes the fork point.
+    const middle = ThreadId.make("thread:undone:middle");
+    const child = ThreadId.make("thread:undone:child");
+    const undone = RunId.make("run:undone");
+    yield* created(middle, { threadId: source, runId: sourceRun });
+    yield* appendTurn(middle, undone, 100);
+    yield* created(child, { threadId: middle, runId: undone }, source);
+    const run = (yield* store.getThreadProjection(middle)).runs.find((row) => row.id === undone)!;
+    yield* store.apply(runEvent("event:undo", "run.updated", { ...run, status: "rolled_back" }));
+    const inherited = yield* store.getThreadSnapshotWindow(child, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    });
+    assert.equal(
+      inherited.projection.visibleTurnItems[0]?.sourceItemId,
+      `turn-item:${sourceRun}:0`,
     );
   }).pipe(Effect.provide(layerTest)),
 );
