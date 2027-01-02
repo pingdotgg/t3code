@@ -1,3 +1,8 @@
+import { ScheduledTaskSignatureScreen } from "./ScheduledTaskSignatureScreen.tsx";
+import {
+  ScheduledTaskDeliveriesScreen,
+  ScheduledTaskDeliveryScreen,
+} from "./ScheduledTaskDeliveryScreens.tsx";
 import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
 import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
@@ -132,9 +137,11 @@ const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerOverviewScreen = standardSettings(IssueTrackerOverviewScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
-const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
+const StandardDeliveriesScreen = standardSettings(ScheduledTaskDeliveriesScreen);
+const StandardSignatureScreen = standardSettings(ScheduledTaskSignatureScreen);
+const StandardDeliveryScreen = standardSettings(ScheduledTaskDeliveryScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
 const StandardAboutScreen = standardSettings(AboutScreen);
@@ -469,7 +476,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="ScheduledTasks"
-        component={StandardScheduledTasksScreen}
+        component={ScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
       />
@@ -512,6 +519,21 @@ export function SettingsTab() {
           title:
             route.params.taskId === null ? m(msg("New scheduled task")) : m(msg("Scheduled task")),
         })}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTaskSignature"
+        component={StandardSignatureScreen}
+        options={{ title: m(msg("Signature")) }}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTaskDeliveries"
+        component={StandardDeliveriesScreen}
+        options={{ title: m(msg("Deliveries")) }}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTaskDelivery"
+        component={StandardDeliveryScreen}
+        options={{ title: m(msg({ context: "one webhook request" })`Delivery`) }}
       />
       <SettingsStack.Screen
         name="ScheduledTaskBranch"

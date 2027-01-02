@@ -3,12 +3,11 @@ import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSch
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
-  changeDraftProject,
-  editDraft,
   DEFAULT_SCHEDULE,
   scheduleDraftForTask,
   scheduleFromDraft,
-} from "./scheduledTaskDraft";
+} from "@t3tools/client-runtime/scheduled-task-schedule";
+import { changeDraftProject, editDraft } from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
   it("keeps a webhook signature on save without sending a secret", () => {

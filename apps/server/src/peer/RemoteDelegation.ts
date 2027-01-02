@@ -444,7 +444,11 @@ const make = Effect.gen(function* () {
           scope.thread.threadId,
           IdAllocator.derive.delegatedTaskNode({ commandId }),
         ).pipe(Effect.mapError(() => unavailable()));
-        if (accepted !== undefined && accepted.prompt !== task) return yield* taskReplayConflict();
+        if (
+          accepted !== undefined &&
+          (accepted.prompt !== task || accepted.remoteChild?.environmentId !== target.environmentId)
+        )
+          return yield* taskReplayConflict();
       }
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {

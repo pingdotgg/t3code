@@ -1,3 +1,4 @@
+import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -170,6 +171,7 @@ export function ResetCredits(props: {
 }
 
 export function UsageAccountScreen() {
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
@@ -240,10 +242,7 @@ export function UsageAccountScreen() {
               <Text fontSize={14} color={theme.secondary}>
                 {m(
                   msg`Resets ${{
-                    time: new Date(window.resetsAt).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
+                    time: formatDateAndTime(window.resetsAt, timeFormat),
                   }}`,
                 )}
               </Text>

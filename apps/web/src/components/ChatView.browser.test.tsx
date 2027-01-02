@@ -1077,6 +1077,51 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   );
 });
 
+it("picks several suggestions in a thread pop-out while the main window draws no frames", async () => {
+  const thread = threadWithHistory("file-suggestions-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, () =>
+    Effect.succeed({
+      entries: ["a.ts", "b.ts"].map((path) => ({ path, kind: "file" })),
+      truncated: false,
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popout = threadPopoutWindow(threadRef)!.document;
+  const editor = await vi.waitFor(() => {
+    const element = popout.querySelector<HTMLElement>('[contenteditable="true"]');
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const pick = async (file: string) => {
+    await act(async () => {
+      editor.focus();
+      popout.getSelection()!.selectAllChildren(editor);
+      popout.getSelection()!.collapseToEnd();
+    });
+    await act(async () => {
+      popout.execCommand("insertText", false, " @");
+    });
+    const option = await vi.waitFor(() => {
+      const row = popout.querySelector<HTMLElement>(`[data-composer-item-id="path:file:${file}"]`);
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    await act(async () => option.click());
+  };
+
+  // A Wayland compositor sends no frames to a window on a hidden workspace.
+  using _frames = stubGlobal("requestAnimationFrame", () => 0);
+  await pick("a.ts");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[a.ts](a.ts)"));
+  await pick("b.ts");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[b.ts](b.ts)"));
+});
+
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {
   const baseThread = threadWithHistory("copy-popout", 1);
   const messageContext = buildMessageContext({

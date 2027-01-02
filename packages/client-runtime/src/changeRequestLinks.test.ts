@@ -73,6 +73,29 @@ describe("resolveChangeRequestLinkTarget", () => {
     ).toEqual({ project: sibling, host: "github.com", repository: "acme/app", number: 7 });
   });
 
+  // regression: a TanStack Source PR linked from a GitHub checkout opened in the browser
+  it("opens a link from the thread's project when its host needs no checkout", () => {
+    const open = (url: string, lendHostProject: boolean) =>
+      resolveChangeRequestLinkTarget({
+        url,
+        projects,
+        configLoaded: loaded,
+        environmentId: local,
+        projectId: sibling.id,
+        lendHostProject,
+      });
+    const source = "https://source.tanstack.com/@acme/app/pull/7";
+    expect(open(source, true)).toEqual({
+      project: sibling,
+      host: "source.tanstack.com",
+      repository: "acme/app",
+      number: 7,
+    });
+    expect(open(source, false)).toBeNull();
+    // The server reads GitLab only through a checkout on it.
+    expect(open("https://gitlab.com/acme/app/-/merge_requests/7", true)).toBeNull();
+  });
+
   it("finds the checked-out repository in any environment that reads change requests", () => {
     expect(
       resolveChangeRequestLinkTarget({

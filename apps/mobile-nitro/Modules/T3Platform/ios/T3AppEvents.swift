@@ -207,8 +207,8 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   ) {
     let deepLink = (notification.request.content.userInfo["body"] as? [String: Any])?["deepLink"]
     let suppressed = lock.withLock { suppressedDeepLink }
-    // The thread on screen already shows what the notification says.
-    if let deepLink = deepLink as? String, deepLink == suppressed {
+    // The thread on screen already shows what the notification says; "*" is In-app notifications off.
+    if let deepLink = deepLink as? String, suppressed == "*" || deepLink == suppressed {
       completionHandler([])
     } else {
       completionHandler([.banner, .list, .sound])
