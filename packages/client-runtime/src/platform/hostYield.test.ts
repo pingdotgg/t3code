@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
-import { runWhenFibersWait, scheduleFiberTask, yieldToHostTimer } from "./hostYield.ts";
+import {
+  makeFirstFiberScheduler,
+  runWhenFibersWait,
+  scheduleFiberTask,
+  yieldToHostTimer,
+} from "./hostYield.ts";
 
 const NORMAL_PRIORITY = 3;
 
@@ -93,5 +98,30 @@ describe("yields on React Native", () => {
     expect(task).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(50);
     expect(task).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds every fiber that goes first once their budget is spent, until the host's turn", async () => {
+    const host = stubReactNativeHost();
+    let now = 2_000_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { scheduler } = makeFirstFiberScheduler(10_000);
+    const settle = async () => {
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    };
+    const run = (name: string) =>
+      scheduler.makeDispatcher().scheduleTask(() => {
+        host.ran.push(name);
+        now += 120;
+      }, 0);
+    run("first");
+    run("second");
+    run("third");
+    await settle();
+    expect(host.ran).toEqual(["first"]);
+    await host.runTurn();
+    await host.runTurn();
+    run("fourth");
+    await settle();
+    expect(host.ran).toEqual(["first", "second", "third", "fourth"]);
   });
 });

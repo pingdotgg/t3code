@@ -56,7 +56,8 @@ import {
 } from "./fakeCursorRunner.ts";
 import type { CursorNativeGoal } from "./nativeGoal.ts";
 import { CURSOR_QUESTION_UNANSWERED, type CursorQuestionRequest } from "./questions.ts";
-import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
+import { loadCursorSdk, loadCursorSqlite, tagCursorSdkError } from "./sdk.ts";
+import { cursorUsageResponseToLimits } from "./usageLimits.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -269,6 +270,11 @@ describe("CursorAdapter", () => {
   );
 
   const noProgressMsg = "Agent turn stopped after repeated resume attempts made no progress";
+  const weeklyLimit = {
+    message: "Weekly usage limit reached. It resets in 5 days.",
+    code: "USAGE_PRICING_REQUIRED",
+  };
+  const weeklyReset = "1970-01-06T00:00:00.000Z";
   it.effect.each([
     {
       reason: "the spent allowance Cursor reports under a rate-limit code",
@@ -277,14 +283,16 @@ describe("CursorAdapter", () => {
     },
     {
       reason: "the weekly limit Cursor reports with its pricing code",
-      runError: {
-        message: "Weekly usage limit reached. It resets in 5 days.",
-        code: "USAGE_PRICING_REQUIRED",
-      },
-      failure: {
-        class: "usage_limit",
-        message: "Weekly usage limit reached. It resets in 5 days.",
-      },
+      runError: weeklyLimit,
+      // Weekly plans can report an unused third-party allowance beside the spent one.
+      planUsage: { totalPercentUsed: 100, autoPercentUsed: 100, apiPercentUsed: 0 },
+      failure: { class: "usage_limit", message: weeklyLimit.message, resetAt: weeklyReset },
+    },
+    {
+      reason: "no reset time when no allowance is spent",
+      runError: weeklyLimit,
+      planUsage: { totalPercentUsed: 40, autoPercentUsed: 40 },
+      failure: { class: "usage_limit", message: weeklyLimit.message },
     },
     {
       reason: "a model outside the plan, which shares the weekly limit's code",
@@ -292,6 +300,7 @@ describe("CursorAdapter", () => {
         message: "Claude Opus 5.5 is not included in your weekly usage",
         code: "USAGE_PRICING_REQUIRED",
       },
+      planUsage: { totalPercentUsed: 100 },
       failure: {
         class: "provider_error",
         message: "Claude Opus 5.5 is not included in your weekly usage",
@@ -408,6 +417,7 @@ describe("CursorAdapter", () => {
       rejectCause,
       resultText,
       failure,
+      planUsage,
       rateLimited,
       answers,
       usage,
@@ -433,6 +443,14 @@ describe("CursorAdapter", () => {
           model: "claude-fable-5",
           agentId: "native-cursor-failure",
           readContextUsage: Effect.succeed(contextFill),
+          ...(planUsage && {
+            readUsageLimits: Effect.succeed(
+              cursorUsageResponseToLimits(
+                { billingCycleEnd: Date.parse(weeklyReset), planUsage },
+                "1970-01-01T00:00:00.000Z",
+              ),
+            ),
+          }),
           onSend: Effect.fn("CursorOutcome.onSend")(function* ({ emitDelta, agentId }) {
             for (const update of updates) yield* emitDelta(update);
             return { agentId, runId: "native-cursor-run", wait, cancel: Effect.void };
@@ -442,6 +460,7 @@ describe("CursorAdapter", () => {
         assert.equal(terminal.status, failure === null ? "completed" : "failed");
         assert.equal(terminal.failure?.class, failure?.class);
         assert.equal(terminal.failure?.message, failure?.message);
+        assert.equal(terminal.failure?.resetAt, failure?.resetAt);
         assert.equal("rateLimited" in terminal ? terminal.rateLimited : undefined, rateLimited);
         if (answers !== undefined) {
           assert.deepEqual(
@@ -677,18 +696,36 @@ describe("CursorAdapter", () => {
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
-      const { harness, thread } = yield* openCursorHarness({
+      const openedModels: Array<string | undefined> = [];
+      const shell = { id: "1", pid: undefined, command: "pnpm dev" };
+      const runner = makeCursorRunner({
         agentId: "native-cursor-error",
         onSend: ({ input, agentId, runId, sendIndex }) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             summarizeRequests.push(input.summarize === true);
+            if (sendIndex === 4) {
+              yield* input.onBackgroundShell!({ ...shell, type: "started", stop: () => {} });
+            }
+            if (sendIndex >= 6) {
+              return yield* new CursorAgentSdk.CursorAgentSdkRunnerError({
+                method: "run.start",
+                cause:
+                  sendIndex === 6
+                    ? { name: "InlineMcpServersBlockedError", servers: [{ name: "t3-code" }] }
+                    : tagCursorSdkError(
+                        new Error("Cannot use this model: composer-2"),
+                        "ConfigurationError",
+                      ),
+              });
+            }
             return {
               agentId,
               runId,
               wait: Effect.succeed(
-                cursorRunResult("finished", {
+                cursorRunResult(sendIndex === 5 ? "error" : "finished", {
                   id: runId,
                   requestId: `native-request-${sendIndex}`,
+                  ...(sendIndex === 5 ? { error: { message: "HTTP 413" } } : {}),
                   result:
                     sendIndex === 1
                       ? "Error: RetriableError: WritableIterable is closed"
@@ -698,6 +735,20 @@ describe("CursorAdapter", () => {
               cancel: Effect.void,
             };
           }),
+      });
+      const { harness, thread, instanceId } = yield* openCursorHarness({
+        open: (openInput) => {
+          const model = openInput.options.model?.id;
+          openedModels.push(model);
+          return runner.open(openInput).pipe(
+            Effect.map((session) => ({
+              ...session,
+              close: Effect.sync(() => openedModels.push(`closed ${model}`)).pipe(
+                Effect.andThen(session.close),
+              ),
+            })),
+          );
+        },
       });
       const first = yield* thread.turn("continue");
       assert.equal(first.terminal.status, "failed");
@@ -709,6 +760,30 @@ describe("CursorAdapter", () => {
       assert.notInclude(
         JSON.stringify(harness.events().slice(beforeCompact)),
         "Summary of the conversation so far",
+      );
+
+      // summarize() runs on the agent's own model, so a switched model reopens the agent. The old one
+      // closes last: without an open agent the shared worker exits and takes detached servers along.
+      assert.deepEqual(openedModels, ["composer-2.5"]);
+      const modelSelection = { instanceId, model: "composer-2" };
+      yield* (yield* thread.compact("/compact", { modelSelection })).awaitTerminal();
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2", "closed composer-2.5"]);
+
+      // Reopening would stop a running shell, so the old model compacts and its failure says so.
+      yield* thread.turn("start a shell", { modelSelection });
+      const kept = yield* (yield* thread.compact("/compact")).awaitTerminal();
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2", "closed composer-2.5"]);
+      const keptModel =
+        'Compaction used "composer-2", not "composer-2.5", because a background shell was still running. Once the shell ends, send /compact again.';
+      const tooLarge = makeProviderFailure({ message: "HTTP 413" });
+      assert.equal(kept.failure?.message, `${keptModel} ${tooLarge.message}`);
+      assert.equal(kept.failure?.retryable, false);
+
+      // The retry without a blocked MCP server blames the model it ran on too.
+      const refused = yield* thread.compact("/compact").pipe(Effect.flip);
+      assert.include(
+        makeProviderFailure({ cause: refused }).message,
+        `${keptModel} Grok Build cannot run the model "composer-2".`,
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -787,6 +862,66 @@ describe("CursorAdapter", () => {
       });
       const error = yield* Effect.flip(thread.startTurn("teste"));
       assert.match(makeProviderFailure({ cause: error }).message, /sandbox/iu);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("gives a captain only T3's tools and other threads every tool", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("cursor-captain-thread");
+      const turns: Array<{
+        readonly tools: ReadonlyArray<string> | undefined;
+        readonly sources: ReadonlyArray<string>;
+        readonly servers: ReadonlyArray<string>;
+        readonly asks: boolean;
+        readonly instructions: string | undefined;
+      }> = [];
+      let opens = 0;
+      const fake = makeCursorRunner();
+      // The agent opens before the thread's role is known.
+      let { harness, thread } = yield* openCursorHarness({
+        threadId,
+        open: (openInput) =>
+          Effect.map(fake.open(openInput), (session) => {
+            opens += 1;
+            return {
+              ...session,
+              editsRequestContext: true,
+              send: (input) => {
+                turns.push({
+                  tools: openInput.options.tools,
+                  sources: openInput.options.local?.settingSources ?? [],
+                  servers: Object.keys(input.options?.mcpServers ?? {}),
+                  asks: input.onQuestion !== undefined,
+                  instructions: input.requestContext?.instructions,
+                });
+                return session.send(input);
+              },
+            };
+          }),
+      });
+      const limited = {
+        tools: ["mcp"],
+        sources: ["mdm"],
+        servers: ["t3-code"],
+        asks: false,
+        instructions: undefined,
+      };
+
+      yield* seedMcpSession(threadId, { capabilities: ["captain"] });
+      yield* thread.turn("Coordinate.");
+      yield* thread.turn("Keep going.");
+      ({ harness, thread } = yield* reopenCursorHarness(harness, thread.currentProviderThread()));
+      yield* thread.turn("Continue.");
+      assert.deepEqual(turns, [limited, limited, limited]);
+      assert.equal(opens, 3, "reopened once for the role, then resumed limited at once");
+
+      yield* seedMcpSession(threadId);
+      yield* thread.turn("Do it yourself.");
+      const normal = turns.at(-1)!;
+      assert.isUndefined(normal.tools);
+      assert.includeMembers([...normal.sources], ["project", "user", "plugins"]);
+      assert.isTrue(normal.asks);
+      assert.include(normal.instructions ?? "", "ask_user_question");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -2345,6 +2480,77 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("reports the shells a worker crash took in one lost-work event", () =>
+    Effect.gen(function* () {
+      const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      let report: (event: CursorAgentSdk.CursorBackgroundShellEvent) => Effect.Effect<void> = () =>
+        Effect.void;
+      const { threadId, harness, thread } = yield* openCursorHarness({
+        continuationRequests: {
+          offer: (request) => Effect.sync(() => wakes.push(request)),
+          take: Effect.never,
+        },
+        onSend: Effect.fn("CursorLostShells.onSend")(function* ({ input, agentId, runId }) {
+          report = input.onBackgroundShell!;
+          for (const id of ["1", "2", "3"]) {
+            yield* report({
+              type: "started",
+              id,
+              pid: undefined,
+              command: `sleep ${id}`,
+              stop: () => {},
+            });
+          }
+          return {
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { turn } = yield* thread.turn("hi");
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["2", "3"],
+        awaited: true,
+      });
+      // A shell the user was already stopping is not lost.
+      yield* harness.session.stopTask!({ providerThread, taskId: "3" });
+
+      yield* report({ type: "lost", ids: ["1", "2", "3"] });
+
+      const lost = yield* harness.awaitEventOf("background_work.lost");
+      assert.equal(lost.threadId, threadId);
+      assert.equal(lost.providerThreadId, providerThread.id);
+      assert.deepStrictEqual(lost.tasks, [
+        {
+          taskId: "1",
+          kind: "command",
+          command: "sleep 1",
+          description: "sleep 1",
+          runId: turn.runId,
+        },
+        {
+          taskId: "2",
+          kind: "command",
+          command: "sleep 2",
+          description: "sleep 2",
+          awaited: true,
+          runId: turn.runId,
+        },
+      ]);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.sessionScoped === true && event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      assert.lengthOf(wakes, 0);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("forks a thread into an independent copy that keeps its history on rewind", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2496,10 +2702,14 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.live.each(["full-access", "auto"] as const)(
-    "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
-    (runtimeMode) =>
+  it.live.each(["full-access", "auto", "captain"] as const)(
+    "loads Cursor rules and plugins in %s mode and excludes symlinks to unrelated files",
+    (mode) =>
       Effect.gen(function* () {
+        const captain = mode === "captain";
+        const runtimeMode = captain ? "full-access" : mode;
+        const threadId = ThreadId.make("cursor-ancestor-rules-thread");
+        if (captain) yield* seedMcpSession(threadId, { capabilities: ["captain"] });
         const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
         const workspace = path.join(home, "repo");
         const rules = path.join(home, ".cursor", "rules");
@@ -2523,6 +2733,32 @@ describe("CursorAdapter", () => {
           path.join(workspace, ".cursor", "hooks.json"),
           JSON.stringify({ version: 1, hooks: { beforeSubmitPrompt: [{ command: "exit 0" }] } }),
         );
+        // A pinned commit already in the plugin cache loads without git or network.
+        const commit = "a".repeat(40);
+        const plugins = path.join(home, ".cursor", "plugins");
+        for (const [dir, name] of [
+          [path.join(plugins, "local", "mine"), "user-plugin-skill"],
+          [path.join(plugins, "cache", "cursor-public", "repo", commit), "repo-plugin-skill"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(dir, "skills", name), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(dir, ".cache-complete"), "");
+          yield* fileSystem.writeFileString(
+            path.join(dir, "skills", name, "SKILL.md"),
+            `---\nname: ${name}\ndescription: About ${name}.\n---\nBody of ${name}.`,
+          );
+        }
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "settings.json"),
+          JSON.stringify({
+            plugins: {
+              "cursor-public/repo": {
+                enabled: true,
+                gitUrl: "https://plugins.invalid/o/repo.git",
+                gitRef: commit,
+              },
+            },
+          }),
+        );
         if (symlinksSupported) {
           const outside = path.join(home, "unrelated.mdc");
           yield* fileSystem.writeFileString(
@@ -2535,6 +2771,7 @@ describe("CursorAdapter", () => {
           Effect.provide(CursorSdk.layer),
         );
         const { thread } = yield* openCursorHarness({
+          threadId,
           model: "composer-2",
           cwd: workspace,
           environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
@@ -2542,23 +2779,31 @@ describe("CursorAdapter", () => {
           open: (openInput) => {
             // No sandbox choice: skips the prewarm store and needs no sandbox support.
             const { sandboxOptions: _, ...local } = openInput.options.local ?? {};
-            return runner.open({ ...openInput, options: { ...openInput.options, local } });
+            return runner.open({ ...openInput, options: { ...openInput.options, local } }).pipe(
+              Effect.map((session) => ({
+                ...session,
+                // The seeded MCP endpoint is not served.
+                send: ({ options: _options, ...input }) => session.send(input),
+              })),
+            );
           },
         });
         yield* thread.startTurn("What is 17 + 25?");
 
         const context = yield* Deferred.await(backend.requestContext);
-        assert.isTrue(context.includes("Project fixture."));
+        assert.equal(context.includes("Project fixture."), !captain);
         assert.isTrue(context.includes("Ancestor markdown fixture."));
         assert.isTrue(context.includes("Ancestor Cursor fixture."));
         assert.isFalse(context.includes("Unrelated fixture."));
         // The SDK's own discovery skips the .cursorignore check for regular .mdc files.
-        if (runtimeMode === "auto") assert.isFalse(context.includes("Ignored fixture."));
+        if (mode !== "full-access") assert.isFalse(context.includes("Ignored fixture."));
         // hooksConfig (28) names the project's configured hook steps.
         assert.equal(
           protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
-          runtimeMode === "full-access",
+          mode === "full-access",
         );
+        assert.equal(context.includes("user-plugin-skill"), !captain);
+        assert.equal(context.includes("repo-plugin-skill"), mode === "full-access");
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -3714,7 +3959,7 @@ describe("CursorAdapter", () => {
           `---\nname: ${name}\ndisable-model-invocation: true\n---\nInstructions for ${name}.`,
         );
       }
-      const userText = "$review this";
+      const userText = "**$review** this";
       const text = `Earlier conversation:\nUser: $deploy the release\n\nUser message:\n${userText}`;
       yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
       assert.include(sent[0], "Instructions for review.");
