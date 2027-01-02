@@ -61,11 +61,63 @@ const POPUP_VARIANTS: Record<TooltipVariant, string> = {
   code: "border bg-popover not-dark:bg-clip-padding shadow-md/5 max-w-120 wrap-anywhere text-left font-mono text-[11px] leading-relaxed",
 };
 
+/** Whether the wheel over `target` belongs to a scroll area inside the popup. */
+const scrollsInside = (popup: HTMLElement, target: EventTarget | null) => {
+  for (
+    let node = target instanceof Element ? target : null;
+    node !== null && popup.contains(node);
+    node = node.parentElement
+  ) {
+    if (
+      node.scrollHeight > node.clientHeight &&
+      /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * apps/web's shared tooltip: the popup is portaled, so a wheel over it cannot chain to the list
+ * under it. It lets the pointer through until the pointer next moves, so the next notch scrolls
+ * that list. A zoom, a selection in the popup or a scroll area of its own keeps the wheel.
+ */
+const PassWheelThrough = Mount.makeStream(
+  "PassTooltipWheelThrough",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<never>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const document = node.ownerDocument;
+          const restore = () => {
+            node.style.removeProperty("pointer-events");
+            document.removeEventListener("pointermove", restore, true);
+          };
+          const onWheel = (event: WheelEvent) => {
+            if (event.ctrlKey || scrollsInside(node, event.target)) return;
+            const selection = document.getSelection();
+            if (selection?.isCollapsed === false && node.contains(selection.anchorNode)) return;
+            node.style.pointerEvents = "none";
+            document.addEventListener("pointermove", restore, true);
+          };
+          node.addEventListener("wheel", onWheel, { passive: true });
+          return () => {
+            node.removeEventListener("wheel", onWheel);
+            restore();
+          };
+        }),
+        (stop) => Effect.sync(stop),
+      ),
+    ),
+);
+
 /** The tooltip popup's look, which `PreviewCard.TooltipContent` shares. */
 export const popupClass = (variant: TooltipVariant) =>
   mergeClasses(
     POPUP_TYPE_RESET,
-    "pointer-events-auto relative flex origin-(--transform-origin) rounded-md text-xs text-popover-foreground transition-[scale,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] starting:scale-98 starting:opacity-0 data-closed:scale-98 data-closed:opacity-0 data-instant:duration-0",
+    "pointer-events-auto data-closed:pointer-events-none relative flex origin-(--transform-origin) rounded-md text-xs text-popover-foreground transition-[scale,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] starting:scale-98 starting:opacity-0 data-closed:scale-98 data-closed:opacity-0 data-instant:duration-0",
     POPUP_VARIANTS[variant],
   );
 
@@ -117,7 +169,8 @@ export const Content = <M, C extends View.Children<M>>(
                 .attr("data-slot", "tooltip-popup")
                 .class(
                   mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""),
-                ),
+                )
+                .onMount(PassWheelThrough({})),
             )
             .children(
               h.div

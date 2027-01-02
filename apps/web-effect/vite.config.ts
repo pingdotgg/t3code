@@ -223,6 +223,10 @@ const browserTestProject = {
         movePointer: async ({ page }, x: number, y: number, steps: number) => {
           await page.mouse.move(x, y, { steps });
         },
+        // Turns the wheel where the pointer is; userEvent.wheel moves to its target first.
+        wheelPointer: async ({ page }, deltaY: number) => {
+          await page.mouse.wheel(0, deltaY);
+        },
         // A press and release where the pointer is, without moving it first as a click would.
         pressPointer: async ({ page }) => {
           await page.mouse.down();

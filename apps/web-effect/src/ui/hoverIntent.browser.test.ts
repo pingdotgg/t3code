@@ -143,3 +143,71 @@ it.live("keeps a group's tooltip open while the pointer crosses a lower row towa
     });
   }),
 );
+
+// A tooltip resting over the list its trigger scrolls in, and one with a scrolling list of its own.
+const ScrollingList = Html.component({
+  name: "ScrollingList",
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.div.class("p-2").children(
+      h.div
+        .attr("data-testid", "list")
+        .class("h-48 w-64 overflow-y-auto")
+        .children(
+          h.div.class("h-24"),
+          Tooltip.Trigger(h, {
+            key: "snooze",
+            side: "bottom",
+            label: "Snooze thread",
+            render: (trigger) => trigger(h.button.attr("type", "button")).children("Snooze"),
+          }),
+          h.div.class("h-96"),
+        ),
+      Tooltip.Trigger(h, {
+        key: "badge",
+        side: "bottom",
+        label: h.div
+          .attr("data-testid", "links")
+          .class("h-16 overflow-y-auto")
+          .children(h.div.class("h-96").children("Linked pull requests")),
+        render: (trigger) => trigger(h.button.attr("type", "button")).children("Badge"),
+      }),
+    ),
+});
+
+it.live(
+  "the wheel over a tooltip resting on a scrolling list scrolls the list, and one over the tooltip's own list scrolls that, as apps/web (#70032)",
+  () =>
+    Effect.gen(function* () {
+      yield* mount((container) => BrowserHost.mount(ScrollingList, {}, container));
+      yield* step(async () => {
+        const list = page.getByTestId("list").element();
+        await page.getByRole("button", { name: "Snooze" }).hover();
+        const label = page.getByText("Snooze thread");
+        await expect.element(label).toBeVisible();
+        const tip = label.element().getBoundingClientRect();
+        await commands.movePointer(tip.left + tip.width / 2, tip.top + tip.height / 2, 1);
+        await commands.wheelPointer(60);
+        await commands.wheelPointer(60);
+        await vi.waitFor(() => expect(list.scrollTop).toBeGreaterThan(0));
+
+        await commands.resetPointer();
+        await page.getByRole("button", { name: "Badge" }).hover();
+        const links = page.getByTestId("links");
+        await expect.element(links).toBeVisible();
+        const box = links.element().getBoundingClientRect();
+        await commands.movePointer(box.left + box.width / 2, box.top + box.height / 2, 1);
+        await commands.wheelPointer(60);
+        await vi.waitFor(() => expect(links.element().scrollTop).toBeGreaterThan(0));
+        await commands.wheelPointer(60);
+        expect(links.element().closest("[data-open]")).not.toBeNull();
+        expect(
+          getComputedStyle(links.element().closest("[data-slot=tooltip-popup]")!).pointerEvents,
+        ).toBe("auto");
+      });
+    }),
+);
