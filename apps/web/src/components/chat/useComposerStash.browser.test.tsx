@@ -17,7 +17,11 @@ import {
   usePromptStashStore,
   writePromptStashStorageForTest,
 } from "../../promptStashStore";
-import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import {
+  forgetVoiceRecording,
+  readVoiceRecording,
+  saveVoiceRecording,
+} from "../../lib/voiceRecordingStore";
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
@@ -586,4 +590,25 @@ it("keeps a recording another tab's saved draft names", async () => {
     expect(await readVoiceRecording({ name: stale.name, sizeBytes: 1 })).toBeNull(),
   );
   expect(await readVoiceRecording(saved)).not.toBeNull();
+});
+
+it("saves and reads voice recordings after the browser closes their database without an event", async () => {
+  const recording = (name: string) => new File([new Uint8Array([1, 2, 3, 4])], name);
+  const read = (file: File) => readVoiceRecording({ name: file.name, sizeBytes: file.size });
+  const before = recording("recording-before-close.wav");
+  const after = recording("recording-after-close.wav");
+  using _saved = {
+    [Symbol.dispose]: () => [before, after].forEach((file) => forgetVoiceRecording(file.name)),
+  };
+  using transaction = vi.spyOn(IDBDatabase.prototype, "transaction");
+  saveVoiceRecording(before);
+  await vi.waitFor(async () => expect(await read(before)).not.toBeNull());
+
+  // A page's own close fires no event either.
+  (transaction.mock.contexts.at(-1) as IDBDatabase).close();
+  expect(await read(before)).not.toBeNull();
+
+  (transaction.mock.contexts.at(-1) as IDBDatabase).close();
+  saveVoiceRecording(after);
+  await vi.waitFor(async () => expect(await read(after)).not.toBeNull());
 });

@@ -42,8 +42,21 @@ function openDatabase() {
 async function withStore<A>(
   mode: IDBTransactionMode,
   use: (store: IDBObjectStore) => IDBRequest<A> | void,
+  retry = true,
 ): Promise<A | undefined> {
-  const transaction = (await openDatabase()).transaction(STORE_NAME, mode);
+  const opened = openDatabase();
+  const db = await opened;
+  let transaction: IDBTransaction;
+  try {
+    transaction = db.transaction(STORE_NAME, mode);
+  } catch (error) {
+    // Browsers can close a connection without a close event.
+    if (retry && error instanceof DOMException && error.name === "InvalidStateError") {
+      if (database === opened) database = undefined;
+      return withStore(mode, use, false);
+    }
+    throw error;
+  }
   const request = use(transaction.objectStore(STORE_NAME));
   await new Promise<void>((resolve, reject) => {
     transaction.addEventListener("complete", () => resolve());
