@@ -944,6 +944,23 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "fails a resume that finds an empty session for a thread with history",
+    Effect.gen(function* () {
+      const providerThread = (yield* openPi()).thread.currentProviderThread();
+      const { fake, harness } = yield* openPiSession({ initialNativeThreadId: FAKE_SESSION_FILE });
+      const lost = { providerThread, hasDeliveredHistory: true };
+      assert.match(
+        String((yield* harness.session.resumeThread(lost).pipe(Effect.flip)).cause),
+        /no longer holds the conversation/,
+      );
+
+      fake.queueState({ messageCount: 1 });
+      yield* harness.session.resumeThread(lost);
+      yield* harness.session.resumeThread({ providerThread });
+    }),
+  );
+
+  piTest(
     "creates a distinct native session after a failed resume",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

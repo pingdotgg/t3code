@@ -1,5 +1,5 @@
 import { AppState, type AppStateStatus } from "react-native";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createAppUpdateDeferral,
@@ -9,10 +9,82 @@ import {
   type AppUpdateClient,
   type AppUpdateEnvironment,
 } from "./app-updates";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { createVoiceInputTarget } from "../voice-input/voiceInputSession";
 
+const voice = vi.hoisted(() => ({
+  attempt: Promise.withResolvers<PromiseWithResolvers<string>>(),
+}));
+
+vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: vi.fn() }));
+vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
+vi.mock("../../state/preferences", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  return {
+    mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+    saveMobilePreferences: {},
+  };
+});
+vi.mock("../voice-input/voiceDestination", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    cloudVoiceKeysAtom: vi.fn(),
+    disconnectedVoiceDestinationAtom: Atom.make(null),
+    voiceGrantAtom: Atom.make(null),
+    voiceSpeechStatusAtom: vi.fn(),
+    voiceRouteAtom: Atom.make({
+      transcriber: {
+        prepare: async () => ({
+          locale: "en-US",
+          transcribe: () => {
+            const transcription = Promise.withResolvers<string>();
+            voice.attempt.resolve(transcription);
+            return transcription.promise;
+          },
+        }),
+      },
+    }),
+  };
+});
+vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
+vi.mock("../../lib/audioSession", () => ({
+  acquireAudioSession: () => ({}),
+  activateAudioSession: async () => true,
+  releaseAudioSession: async () => {},
+}));
+vi.mock("expo-audio", () => ({
+  AudioModule: {
+    AudioRecorder: class {
+      uri = "file:///voice.m4a";
+      addListener = () => ({ remove: () => {} });
+      prepareToRecordAsync = async () => {};
+      record = () => {};
+      stop = async () => {};
+      release = () => {};
+      getStatus = () => ({ isRecording: false, durationMillis: 0 });
+      getAvailableInputs = () => [];
+    },
+  },
+  RecordingPresets: { HIGH_QUALITY: {} },
+  requestRecordingPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+}));
+vi.mock("expo-file-system", () => ({
+  File: class {
+    delete() {}
+  },
+}));
+vi.mock("expo-keep-awake", () => ({
+  activateKeepAwakeAsync: async () => {},
+  deactivateKeepAwake: async () => {},
+}));
+vi.mock("react-native-reanimated", () => ({
+  makeMutable: (value: unknown) => ({ value, set: () => {} }),
+}));
+vi.mock("../../state/use-composer-drafts", () => ({ flushComposerDrafts: async () => {} }));
 const flushOutbox = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../../state/thread-outbox", () => ({ flushThreadOutbox: flushOutbox }));
-vi.mock("../../state/use-composer-drafts", () => ({ flushComposerDrafts: async () => {} }));
 
 vi.mock("expo-updates", () => ({
   isEnabled: true,
@@ -26,6 +98,7 @@ vi.mock("react-native", () => ({
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: vi.fn() })),
   },
+  Platform: { OS: "ios" },
 }));
 
 function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateClient {
@@ -59,6 +132,7 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
     environment: {
       confirmInstallNow: vi.fn(async () => true),
       flushPendingWrites: vi.fn(async () => {}),
+      hasUnsavedDictation: vi.fn(async () => false),
       isSafeToRestartInBackground: vi.fn(async () => true),
       onNextBackground: vi.fn((apply: BackgroundInstall, _includeCurrent: boolean) => {
         backgroundCallbacks.push(apply);
@@ -82,69 +156,6 @@ function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): Ap
 }
 
 describe("runAppUpdateCheck", () => {
-  it.each(["before", "after"] as const)(
-    "defers a restart if unsafe %s the draft flush",
-    async (when) => {
-      const safe = vi.fn(async () => true);
-      if (when === "after") safe.mockResolvedValueOnce(true);
-      safe.mockResolvedValueOnce(false);
-      const client = makeAvailableUpdateClient();
-      const { environment, backgroundCallbacks } = makeUpdateEnvironment({
-        isSafeToRestartInBackground: safe,
-      });
-      await runAppUpdateCheck({ client, environment, deferral: createAppUpdateDeferral() });
-      await backgroundCallbacks[0]!(new AbortController().signal);
-      expect(client.reloadAsync).not.toHaveBeenCalled();
-      expect(environment.onNextBackground).toHaveBeenLastCalledWith(expect.any(Function), false);
-      const flushes = when === "before" ? 0 : 1;
-      expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes);
-      await backgroundCallbacks[1]!(new AbortController().signal);
-      expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes + 1);
-      expect(client.reloadAsync).toHaveBeenCalledOnce();
-    },
-  );
-
-  it("requires a fresh save if the user returns and leaves again during an outbox write", async () => {
-    const removed = Promise.withResolvers<void>();
-    const reloaded = Promise.withResolvers<void>();
-    const listeners = new Set<(state: AppStateStatus) => void>();
-    vi.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
-      const change = listener as (state: AppStateStatus) => void;
-      listeners.add(change);
-      return {
-        remove: () => {
-          listeners.delete(change);
-          removed.resolve();
-        },
-      };
-    });
-    onTestFinished(() => {
-      AppState.currentState = "active";
-      vi.mocked(AppState.addEventListener).mockReset();
-      flushOutbox.mockReset();
-    });
-    const moveTo = (state: AppStateStatus) => {
-      AppState.currentState = state;
-      for (const change of Array.from(listeners)) change(state);
-    };
-    flushOutbox.mockImplementationOnce(async () => {
-      moveTo("active");
-      moveTo("background");
-    });
-    const client = makeAvailableUpdateClient({
-      reloadAsync: vi.fn(async () => reloaded.resolve()),
-    });
-    moveTo("background");
-    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral() });
-    await removed.promise;
-    expect(client.reloadAsync).not.toHaveBeenCalled();
-    moveTo("active");
-    moveTo("background");
-    await reloaded.promise;
-    expect(flushOutbox).toHaveBeenCalledTimes(2);
-    expect(client.reloadAsync).toHaveBeenCalledOnce();
-  });
-
   it("flushes pending writes before restarting", async () => {
     const client = makeAvailableUpdateClient();
     const { environment } = makeUpdateEnvironment();
@@ -190,6 +201,31 @@ describe("runAppUpdateCheck", () => {
 
     expect(client.fetchUpdateAsync).toHaveBeenCalledOnce();
     expect(environment.confirmInstallNow).not.toHaveBeenCalled();
+    expect(client.reloadAsync).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { name: "dictation is saved", check: async () => true },
+    {
+      name: "the dictation check works again",
+      check: async () => {
+        throw new Error("unavailable");
+      },
+    },
+  ])("holds a rollback until $name", async ({ check }) => {
+    const rollback = { isAvailable: false, isNew: false, isRollBackToEmbedded: true };
+    const client = makeUpdateClient({
+      checkForUpdateAsync: vi.fn(async () => rollback),
+      fetchUpdateAsync: vi.fn(async () => rollback),
+    });
+    const { backgroundCallbacks, environment } = makeUpdateEnvironment({
+      hasUnsavedDictation: vi.fn(async () => false).mockImplementationOnce(check),
+    });
+
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
+    expect(client.reloadAsync).not.toHaveBeenCalled();
+
+    await backgroundCallbacks[0]!(new AbortController().signal);
     expect(client.reloadAsync).toHaveBeenCalledOnce();
   });
 
@@ -242,5 +278,88 @@ describe("installAppUpdateChecks", () => {
     dispose();
 
     expect(remove).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a downloaded update and dictation", () => {
+  afterEach(() => {
+    AppState.currentState = "active";
+    vi.mocked(AppState.addEventListener).mockReset();
+    flushOutbox.mockReset();
+  });
+
+  it.each([
+    { name: "while transcribing", failFirst: false, duringSave: false },
+    { name: "with a failed recording kept for Retry", failFirst: true, duringSave: false },
+    { name: "again before the last save ends", failFirst: false, duringSave: true },
+  ])("keeps the transcript when the app is left $name", async ({ failFirst, duringSave }) => {
+    voice.attempt = Promise.withResolvers();
+    const reloaded = Promise.withResolvers<void>();
+    let listenerAdded = Promise.withResolvers<void>();
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    vi.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
+      listeners.add(listener as (state: AppStateStatus) => void);
+      listenerAdded.resolve();
+      return { remove: () => listeners.delete(listener as (state: AppStateStatus) => void) };
+    });
+    const moveTo = (state: AppStateStatus) => {
+      AppState.currentState = state;
+      for (const listener of Array.from(listeners)) listener(state);
+    };
+    let draft = "Check";
+    const draftsAtReload: string[] = [];
+    const client = makeAvailableUpdateClient({
+      reloadAsync: vi.fn(async () => {
+        draftsAtReload.push(draft);
+        reloaded.resolve();
+      }),
+    });
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral() });
+    const save = Promise.withResolvers<void>();
+    if (duringSave) {
+      const saving = Promise.withResolvers<void>();
+      flushOutbox.mockImplementationOnce(() => {
+        saving.resolve();
+        return save.promise;
+      });
+      moveTo("background");
+      await saving.promise;
+      moveTo("active");
+    }
+
+    const { session } = appAtomRegistry.get(voiceInputAtom);
+    await session.start(
+      createVoiceInputTarget(
+        "thread",
+        () => draft,
+        (text) => (draft = text),
+        { start: 5, end: 5 },
+      ),
+    );
+    let stopped = session.controller.stop();
+    let transcription = await voice.attempt.promise;
+    if (failFirst) {
+      transcription.reject(new Error("offline"));
+      await stopped;
+    }
+
+    listenerAdded = Promise.withResolvers();
+    moveTo("background");
+    save.resolve();
+    // A postponed update listens for the next background.
+    await Promise.race([listenerAdded.promise, reloaded.promise]);
+    if (failFirst) {
+      moveTo("active");
+      voice.attempt = Promise.withResolvers();
+      stopped = session.retry();
+      transcription = await voice.attempt.promise;
+    }
+    transcription.resolve("the schedule");
+    await stopped;
+    moveTo("active");
+    moveTo("background");
+
+    await reloaded.promise;
+    expect(draftsAtReload).toEqual(["Check the schedule"]);
   });
 });

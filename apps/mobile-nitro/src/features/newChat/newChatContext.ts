@@ -169,7 +169,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const defaultWorkspaceMode = useAtomValue(
     project === null
       ? NO_PROJECT_WORKSPACE_MODE
-      : defaultWorkspaceModeAtom(project.environmentId)(project.id),
+      : defaultWorkspaceModeAtom({ environmentId: project.environmentId, projectId: project.id }),
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
   const knownIsGitRepo = isScratchDraft ? false : (branchList?.isRepo ?? null);

@@ -33,12 +33,15 @@ export interface AppUpdateClient {
   readonly reloadAsync: () => Promise<void>;
 }
 
+/** The signal aborts once the app leaves the background, even if it is back there by the time a save ends. */
 type BackgroundInstall = (signal: AbortSignal) => Promise<void>;
 
 export interface AppUpdateEnvironment {
   readonly confirmInstallNow: () => Promise<boolean>;
   readonly flushPendingWrites: () => Promise<void>;
-  /** Check for foreground handoffs and app state changes before and after flushing. */
+  /** Dictation that flushing cannot save: still being captured or transcribed, or kept for Retry. */
+  readonly hasUnsavedDictation: () => Promise<boolean>;
+  /** Re-check background state after flushing; exclude app-initiated handoffs such as image pickers. */
   readonly isSafeToRestartInBackground: () => Promise<boolean>;
   /** includeCurrent covers module-load backgrounding; omit after failure to prevent tight same-session retries. */
   readonly onNextBackground: (apply: BackgroundInstall, includeCurrent: boolean) => void;
@@ -252,7 +255,10 @@ async function performAppUpdateCheck(
     return;
   }
 
-  if (options.applyMode === "immediate" || fetched.value.isRollBackToEmbedded) {
+  if (
+    options.applyMode === "immediate" ||
+    (fetched.value.isRollBackToEmbedded && !(await mayLoseDictation(environment)))
+  ) {
     const outcome = await installAppUpdate(
       client,
       environment,
@@ -269,6 +275,12 @@ async function performAppUpdateCheck(
 
   setState("ready");
   armDeferredAppUpdateInstall(client, environment, deferral);
+}
+
+/** A failed check counts as unsaved dictation, so the restart waits. */
+async function mayLoseDictation(environment: AppUpdateEnvironment): Promise<boolean> {
+  const unsaved = await settlePromise(() => environment.hasUnsavedDictation());
+  return unsaved._tag !== "Success" || unsaved.value;
 }
 
 type AppUpdateInstallOutcome = "installed" | "flush-failed" | "restart-failed";
@@ -368,22 +380,23 @@ async function applyDeferredAppUpdateInstall(
   const m = await getMessages();
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   deferral.installInProgress = true;
-  const defer = () => {
+  // Check before flushing: a transcript that lands during the flush would miss it.
+  if (await mayLoseDictation(environment)) {
     deferral.installInProgress = false;
     scheduleDeferredAppUpdateInstall(client, environment, deferral, false);
-  };
-  const safeToRestart = async () => {
-    const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
-    return !signal.aborted && safe._tag === "Success" && safe.value;
-  };
-  // A transcript can land after the flush has read the draft but before it finishes.
-  if (!(await safeToRestart())) return defer();
-  const flushed = await settlePromise(() => environment.flushPendingWrites());
-  if (flushed._tag === "Failure") {
-    reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
-    return defer();
+    return;
   }
-  if (!(await safeToRestart())) return defer();
+  const flushed = await settlePromise(() => environment.flushPendingWrites());
+  const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
+  if (signal.aborted || flushed._tag === "Failure" || safe._tag !== "Success" || !safe.value) {
+    if (flushed._tag === "Failure") {
+      reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
+    }
+    deferral.installInProgress = false;
+    // Wait for a fresh background transition after failure to avoid same-session retry loops.
+    scheduleDeferredAppUpdateInstall(client, environment, deferral, false);
+    return;
+  }
   const reloaded = await settlePromise(() => client.reloadAsync());
   if (reloaded._tag === "Failure") {
     reportUpdateFailure(
@@ -428,6 +441,17 @@ async function defaultFlushPendingWrites(): Promise<void> {
   if (failed) throw failed.reason;
 }
 
+async function defaultHasUnsavedDictation(): Promise<boolean> {
+  const [{ voiceInputBlocksSubmission }, { appAtomRegistry }, { voiceInputAtom }] =
+    await Promise.all([
+      import("@t3tools/client-runtime/voice-input"),
+      import("../../state/atom-registry"),
+      import("../voice-input/VoiceInputProvider"),
+    ]);
+  const state = appAtomRegistry.get(voiceInputAtom).session.controller.currentState;
+  return voiceInputBlocksSubmission(state) || state.hasRetainedRetry === true;
+}
+
 async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
   const { isForegroundHandoffActive } = await import("../../lib/foreground-handoff");
   if (isForegroundHandoffActive()) return false;
@@ -438,7 +462,6 @@ function defaultOnNextBackground(apply: BackgroundInstall, includeCurrent: boole
   let attempt: AbortController | undefined;
   const onChange = (state: AppStateStatus) => {
     if (state !== "background") {
-      // A second app switch can hide a return to the draft while the first save is in flight.
       attempt?.abort();
       return;
     }
@@ -476,6 +499,7 @@ function defaultOnForegroundStay(apply: () => void): void {
 const defaultAppUpdateEnvironment: AppUpdateEnvironment = {
   confirmInstallNow: defaultConfirmInstallNow,
   flushPendingWrites: defaultFlushPendingWrites,
+  hasUnsavedDictation: defaultHasUnsavedDictation,
   isSafeToRestartInBackground: defaultIsSafeToRestartInBackground,
   onNextBackground: defaultOnNextBackground,
   onForegroundStay: defaultOnForegroundStay,
