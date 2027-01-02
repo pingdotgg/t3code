@@ -1649,6 +1649,39 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it("the header of a thread a side chat started leads back to the side chat, then to its parent", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-launch", 1);
+  const sideChat = { ...threadWithHistory("side-launch", 1), sideChatOf: parent.id };
+  const launched = {
+    ...threadWithHistory("launched", 1),
+    launchedFrom: { threadId: sideChat.id },
+  };
+  using _environment = installFakeEnvironment([parent, sideChat, launched]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${launched.id}`);
+  // Already beside the thread, where opening it there again would change nothing.
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, launched.id), sideChat.id),
+  );
+  await expect
+    .element(page.getByTestId("side-thread-pane").getByText(`Answer 0 for ${sideChat.id}.`))
+    .toBeVisible();
+
+  const header = page.getByRole("navigation", { name: "Thread breadcrumb" });
+  await userEvent.click(header.getByRole("button", { name: `Started by ${sideChat.title}` }));
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${sideChat.id}`),
+  );
+  await userEvent.click(
+    header.getByRole("button", { name: `Open parent thread: ${parent.title}` }),
+  );
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${parent.id}`),
+  );
+});
+
 it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-quoted", 1);

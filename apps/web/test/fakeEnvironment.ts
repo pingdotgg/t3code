@@ -260,6 +260,8 @@ export interface FakeThread {
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
+  /** Makes this a thread that thread's agent launched, which only its detail says. */
+  readonly launchedFrom?: OrchestrationV2ThreadProjection["thread"]["launchedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   /** An item of another thread shows as inherited, as in a fork of that thread. */
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
@@ -373,6 +375,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       forkedFrom: null,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
+      ...(thread.launchedFrom === undefined ? {} : { launchedFrom: thread.launchedFrom }),
       createdBy: shell.createdBy,
       creationSource: shell.creationSource,
       createdAt: AT,

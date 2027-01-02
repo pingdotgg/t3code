@@ -44,6 +44,7 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -517,14 +518,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       generation !== openRelatedThreadGenerationRef.current ||
       currentRouteThreadKeyRef.current !== routeThreadKey ||
       router.latestLocation !== location;
+    const detail =
+      threadDetailRef === null
+        ? null
+        : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
     if (intent === undefined) {
       const open = await readLinkedThreadOpen(environmentId, threadEnvironmentId);
       if (superseded()) return;
       // Work from there took a link from there to here, which never promised one back.
-      const detail =
-        threadDetailRef === null
-          ? null
-          : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
       const cameFromThere = [
         activeThread?.delegatedFrom,
         detail?.thread.launchedFrom,
@@ -570,16 +571,21 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       });
       return;
     }
-    // A subagent or side chat opens beside this thread or in its place; its own parent, like any
-    // other thread, only in its place.
+    // A subagent or side chat opens beside this thread or in its place; its own parent or the thread
+    // that launched it, like any other thread, only in its place.
     if (
       (intent !== undefined || sideThreadKindOf(shell) !== null) &&
       activeThread?.lineage?.parentThreadId !== threadId
     ) {
+      const launchedFrom = detail?.thread.launchedFrom;
+      const isLauncher =
+        launchedFrom != null &&
+        scopedThreadKey(threadReferenceRef(launchedFrom, environmentId)) ===
+          scopedThreadKey(threadRef);
       openSideThread({
         threadRef,
         panelRef: activeThreadRef,
-        intent: intent ?? "primary",
+        intent: intent ?? (isLauncher ? "main" : "primary"),
         navigate: (ref) =>
           void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
       });
