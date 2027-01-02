@@ -7,6 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -71,26 +72,43 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   const entries = yield* SubscriptionRef.make<PendingThreadRequestResponses>([]);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = yield* Semaphore.make(1);
+  // Settled, but storage could not delete them. Every later write tries again.
+  const undeleted = new Set<CommandId>();
   const update = (
     change: (stored: PendingThreadRequestResponses) => PendingThreadRequestResponses,
   ) =>
-    store.update(change).pipe(
-      Effect.tap((stored) =>
-        SubscriptionRef.update(entries, (current) =>
-          sameEntries(current, stored) ? current : stored,
+    store
+      .update((stored) =>
+        change(
+          stored.some((entry) => undeleted.has(entry.commandId))
+            ? stored.filter((entry) => !undeleted.has(entry.commandId))
+            : stored,
         ),
-      ),
-      order.withPermit,
-    );
+      )
+      .pipe(
+        Effect.tap((stored) =>
+          SubscriptionRef.update(entries, (current) =>
+            sameEntries(current, stored) ? current : stored,
+          ),
+        ),
+        order.withPermit,
+      );
   const forget = (commandId: CommandId) =>
-    update((stored) => stored.filter((entry) => entry.commandId !== commandId));
+    update((stored) => stored.filter((entry) => entry.commandId !== commandId)).pipe(
+      Effect.catch(() => {
+        undeleted.add(commandId);
+        return SubscriptionRef.update(entries, (current) =>
+          current.filter((entry) => entry.commandId !== commandId),
+        );
+      }),
+    );
   /** Stores a claimed entry that was not sent; a tab that started meanwhile dropped it as sent. */
   const release = (entry: PendingThreadRequestResponse) =>
     update((stored) => {
       const others = stored.filter((other) => other.commandId !== entry.commandId);
       // Dropped, the request could be answered again, and that answer stands.
       return others.some(isFor(entry, entry.requestId)) ? others : [...others, entry];
-    });
+    }).pipe(Effect.catch(() => forget(entry.commandId)));
   /** False when it was cancelled or another tab took it. */
   const claim = Effect.fnUntraced(function* (commandId: CommandId) {
     let claimed = false;
@@ -114,11 +132,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
         if (!(yield* claim(entry.commandId))) return true;
         const sent = yield* input.send(entry).pipe(
           Effect.onExit((exit) =>
-            Effect.ignore(
-              Exit.isFailure(exit) && isUnsent(exit.cause)
-                ? release(entry)
-                : forget(entry.commandId),
-            ),
+            Exit.isFailure(exit) && isUnsent(exit.cause) ? release(entry) : forget(entry.commandId),
           ),
           Effect.exit,
         );
@@ -152,7 +166,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   const load = update((stored) =>
     stored.some((entry) => entry.attempted) ? stored.filter((entry) => !entry.attempted) : stored,
   );
-  yield* load.pipe(Effect.ignore, Effect.forkScoped);
+  const loading = yield* load.pipe(Effect.ignore, Effect.forkScoped);
   yield* Stream.runForEach(store.changes, () => Effect.ignore(update((stored) => stored))).pipe(
     Effect.forkScoped,
   );
@@ -168,6 +182,8 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     send: (commandId: CommandId) => Effect.Effect<A, E, R>,
   ) {
     const isTarget = isFor(thread, requestId);
+    // Only right after launch: an older response to this request may still be read from storage.
+    yield* Fiber.join(loading);
     // The stored response stands until it is cancelled.
     if (action !== null && (yield* SubscriptionRef.get(entries)).some(isTarget)) {
       return QUEUED_OFFLINE;
