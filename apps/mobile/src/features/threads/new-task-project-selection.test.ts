@@ -95,6 +95,7 @@ describe("filteredNewThreadProject", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");
     const enabled = EnvironmentId.make("enabled");
+    const other = EnvironmentId.make("other");
     const open = makeProject("open", "enabled");
     const [scope] = buildHomeProjectScopes({
       projects: [open],
@@ -107,6 +108,7 @@ describe("filteredNewThreadProject", () => {
         environments: [
           { environmentId: disabled, isEnabled: false, connectionState: "available" },
           { environmentId: enabled, isEnabled: true, connectionState: "connected" },
+          { environmentId: other, isEnabled: true, connectionState: "connected" },
         ],
         filters: { environmentId, projectKey: scope!.key },
         projectGroupingMode: "separate",
@@ -117,6 +119,7 @@ describe("filteredNewThreadProject", () => {
     expect(filtered(disabled)).toEqual(ref);
     expect(filtered(EnvironmentId.make("removed"))).toEqual(ref);
     expect(filtered(enabled)).toEqual(ref);
+    expect(filtered(other)).toBeNull();
   });
 });
 
