@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { themeColorToHex } from "./themeColors.ts";
 import { getThemeColorsForMode, parseThemeFile, THEME_FILE_VERSION } from "./themeFile.ts";
@@ -383,5 +383,35 @@ describe("VS Code theme import", () => {
       ["light-vscode", "Light"],
       ["dark-vscode", "Dark"],
     ]);
+  });
+
+  it("truncates and numbers long names without Intl.Segmenter while keeping grapheme clusters whole", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl, "Segmenter");
+    vi.resetModules();
+    Reflect.deleteProperty(Intl, "Segmenter");
+    try {
+      const fresh = await import("./vscodeThemeImport.ts");
+      const longName = "1234567890123456789012345678901234567890123456789";
+      const imported = fresh.parseVsCodeThemeFile({
+        name: longName,
+        colors: { "editor.background": "#101820" },
+      });
+      expect(imported.label).toBe(longName.slice(0, 48));
+      expect(fresh.truncateThemeName(`${"a".repeat(47)}e\u0301`)).toBe("a".repeat(47));
+      expect(fresh.truncateThemeName(`${"a".repeat(45)}👩‍🚀`)).toBe("a".repeat(45));
+      expect(fresh.truncateThemeName(`${"a".repeat(46)}🇺🇸`)).toBe("a".repeat(46));
+      expect(fresh.truncateThemeName(`${"a".repeat(45)}\u0D9A\u0DCA\u200D\u0DBB`)).toBe(
+        "a".repeat(45),
+      );
+
+      expect(fresh.numberedThemeName(longName.slice(0, 48), " (1)")).toBe(
+        `${longName.slice(0, 44)} (1)`,
+      );
+      expect(fresh.numberedThemeName(`${"a".repeat(44)}a\u0301a\u0301`, " (1)")).toBe(
+        `${"a".repeat(44)} (1)`,
+      );
+    } finally {
+      if (descriptor) Object.defineProperty(Intl, "Segmenter", descriptor);
+    }
   });
 });
