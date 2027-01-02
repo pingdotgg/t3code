@@ -51,6 +51,7 @@ export function ReactionBar({
   const pickerButtonRef = useRef<HTMLButtonElement>(null);
   const pickerPopupRef = useRef<HTMLDivElement>(null);
   const pressedByTouchRef = useRef(false);
+  const tabbedAwayRef = useRef(false);
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(reactions, pending);
   if (values.size !== pending.size) setPending(values);
@@ -106,7 +107,13 @@ export function ReactionBar({
             PILL_CLASS,
             "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
           )}
+          onKeyDown={(event) => {
+            if (event.key !== "Tab" || !event.shiftKey || !pickerOpen) return;
+            tabbedAwayRef.current = true;
+            setPickerOpen(false);
+          }}
           onClick={(event) => {
+            tabbedAwayRef.current = false;
             pressedByTouchRef.current =
               "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch";
             // Mounted closed first, because Base UI skips the opening animation of one mounted open.
@@ -141,7 +148,7 @@ export function ReactionBar({
             side="top"
             padding="compact"
             initialFocus={() => (pressedByTouchRef.current ? pickerPopupRef.current : true)}
-            finalFocus={pickerButtonRef}
+            finalFocus={() => (tabbedAwayRef.current ? false : pickerButtonRef.current)}
           >
             <div
               className="flex items-center gap-0.5"
@@ -150,6 +157,7 @@ export function ReactionBar({
                 if (event.target !== event.currentTarget.lastElementChild) return;
                 // The popup is portaled, so Tab continues the page from the button, not from here.
                 pickerButtonRef.current?.focus({ preventScroll: true });
+                tabbedAwayRef.current = true;
                 setPickerOpen(false);
               }}
             >
