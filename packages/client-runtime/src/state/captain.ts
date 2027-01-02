@@ -273,6 +273,7 @@ export async function moveThreadsWithOneUndo(
     action: moves ? "MovedToCaptain" : "RemovedFromCaptain",
     sequence,
     claim: {
+      sequence,
       isCurrent: () => live.some(({ claim }) => claim.isCurrent()),
       finish: () => {
         // The notice finishes its claim before it undoes.

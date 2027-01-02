@@ -2043,9 +2043,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !effectiveSnoozed(thread, { now })
         );
       });
+      if (nextRef) {
+        void navigateToThread(nextRef);
+        return;
+      }
       closeSheetAfterThreadAction();
-      if (nextRef) navigateToThread(nextRef);
-      else if (shell) {
+      if (shell) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
         );
