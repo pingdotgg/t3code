@@ -212,18 +212,16 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
   );
 });
 
-const countHttpQuotaReadsAfterProfileSwitch = (
-  from: "performance" | "battery-saver",
-  to: "performance" | "battery-saver",
-) => {
-  let requests = 0;
+const countingQuotaClient = (kind: "http" | "cliproxy" = "http") => {
+  const reads = { count: 0 };
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
-      requests += 1;
+      reads.count += 1;
       return HttpClientResponse.fromWeb(
         request,
         Response.json({
           version: 1,
+          files: [],
           accounts: [
             {
               id: "account",
@@ -235,23 +233,101 @@ const countHttpQuotaReadsAfterProfileSwitch = (
       );
     }),
   );
+  const layer = layerUsageTestEnv(
+    {
+      usageLimitSources: {
+        [UsageLimitSourceId.make("quota")]: {
+          kind,
+          url: "https://quota.test/v1",
+          managementKey: "test-token",
+          enabled: true,
+        },
+      },
+    },
+    client,
+  );
+  return { reads, layer };
+};
+
+const reportForegroundClient = Effect.gen(function* () {
+  const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  yield* backgroundPolicy.reportClientActivity(
+    AuthSessionId.make("session-1"),
+    RpcClientId.make(1),
+    {
+      clientId: "test-client",
+      clientKind: "web",
+      visible: true,
+      focused: true,
+      recentlyInteracted: true,
+      scopes: [{ type: "provider-status" }],
+      ttlMs: 120_000,
+      observedAt: yield* DateTime.now,
+    },
+  );
+});
+
+it.effect("a hub catch-up keeps the minimum age and the next read an interval away", () => {
+  const { reads, layer } = countingQuotaClient("cliproxy");
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    const readings = yield* Queue.unbounded<void>();
+    yield* sources.streamChanges.pipe(
+      Stream.filter((rows) => rows.length > 0),
+      Stream.runForEach(() => Queue.offer(readings, undefined)),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(readings);
+    yield* TestClock.adjust("4 minutes");
+    yield* sources.refresh;
+    yield* Queue.take(readings);
+    expect(reads.count).toBe(2);
+
+    // Skipped at minute 5; the reading from minute 4 may be replaced from minute 9.
+    yield* TestClock.adjust("275 seconds");
+    yield* reportForegroundClient;
+    yield* TestClock.adjust("24 seconds");
+    expect(reads.count).toBe(2);
+    yield* TestClock.adjust("1 second");
+    expect(reads.count).toBe(3);
+    yield* Queue.take(readings);
+
+    // The original tick at minute 10 would reuse that reading and leave it until minute 15.
+    yield* TestClock.adjust("4 minutes");
+    yield* reportForegroundClient;
+    yield* TestClock.adjust("59 seconds");
+    expect(reads.count).toBe(3);
+    yield* TestClock.adjust("1 second");
+    expect(reads.count).toBe(4);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("reads a source skipped without foreground demand soon after a client returns", () => {
+  const { reads, layer } = countingQuotaClient();
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.streamChanges.pipe(
+      Stream.filter((rows) => rows.length > 0),
+      Stream.runHead,
+    );
+    yield* TestClock.adjust("12 minutes");
+    expect(reads.count).toBe(1);
+    yield* reportForegroundClient;
+    yield* TestClock.adjust("15 seconds");
+    expect(reads.count).toBe(2);
+    yield* TestClock.adjust("60 seconds");
+    expect(reads.count).toBe(2);
+  }).pipe(Effect.provide(layer));
+});
+
+const countHttpQuotaReadsAfterProfileSwitch = (
+  from: "performance" | "battery-saver",
+  to: "performance" | "battery-saver",
+) => {
+  const { reads, layer } = countingQuotaClient();
   return Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
-    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-    yield* backgroundPolicy.reportClientActivity(
-      AuthSessionId.make("session-1"),
-      RpcClientId.make(1),
-      {
-        clientId: "test-client",
-        clientKind: "web",
-        visible: true,
-        focused: true,
-        recentlyInteracted: true,
-        scopes: [{ type: "provider-status" }],
-        ttlMs: 120_000,
-        observedAt: yield* DateTime.now,
-      },
-    );
+    yield* reportForegroundClient;
     const updates = yield* Queue.unbounded<ServerSettingsValue>();
     const seen = yield* Queue.unbounded<void>();
     const select = (profile: "performance" | "battery-saver") =>
@@ -276,24 +352,8 @@ const countHttpQuotaReadsAfterProfileSwitch = (
     yield* Queue.offer(updates, yield* select(to));
     yield* Queue.take(seen);
     yield* TestClock.adjust("65 seconds");
-    return requests;
-  }).pipe(
-    Effect.provide(
-      layerUsageTestEnv(
-        {
-          usageLimitSources: {
-            [UsageLimitSourceId.make("quota")]: {
-              kind: "http",
-              url: "https://quota.test/v1",
-              managementKey: "test-token",
-              enabled: true,
-            },
-          },
-        },
-        client,
-      ),
-    ),
-  );
+    return reads.count;
+  }).pipe(Effect.provide(layer));
 };
 
 it.effect.each([

@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -94,7 +95,8 @@ const refreshedSnapshotSecond: ServerProvider = {
 };
 
 function layerProviderHost(input: {
-  readonly runBackgroundWork: boolean;
+  readonly runBackgroundWork: Effect.Effect<boolean>;
+  readonly awaitForegroundClient?: Effect.Effect<void>;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
@@ -115,7 +117,8 @@ function layerProviderHost(input: {
         changes: Stream.empty,
         subscribe: Effect.succeed(Stream.empty),
       },
-      shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+      shouldRunBackgroundWork: () => input.runBackgroundWork,
+      awaitForegroundClient: input.awaitForegroundClient ?? Effect.never,
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
       resolveAttachmentPath: () => null,
       credentials: () => Effect.die("unused"),
@@ -123,7 +126,7 @@ function layerProviderHost(input: {
   );
 }
 
-const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: true });
+const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: Effect.succeed(true) });
 
 const enrichedSnapshotSecond: ServerProvider = {
   ...refreshedSnapshotSecond,
@@ -216,7 +219,7 @@ describe("makeManagedServerProvider", () => {
         Effect.provide(
           Layer.mergeAll(
             layerProviderHost({
-              runBackgroundWork: false,
+              runBackgroundWork: Effect.succeed(false),
               awaitServerReady: Deferred.await(serverReady),
             }),
             TestClock.layer(),
@@ -226,40 +229,87 @@ describe("makeManagedServerProvider", () => {
     }),
   );
 
-  it.effect("skips periodic provider refreshes without foreground provider-status demand", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
+  it.effect("runs a refresh skipped without foreground demand soon after demand returns", () =>
+    Effect.gen(function* () {
+      const demand = yield* Ref.make(false);
+      const foregroundReports = yield* Queue.unbounded<void>();
+      const clientLeaves = Ref.set(demand, false);
+      const clientReturns = Ref.set(demand, true).pipe(
+        Effect.andThen(Queue.offer(foregroundReports, undefined)),
+      );
+      yield* Effect.gen(function* () {
+        // Counts real probes: like Claude's, a check within five minutes of one reuses its usage.
         const checkCalls = yield* Ref.make(0);
+        const cachedAt = yield* Ref.make<number | null>(null);
         const initialCheckDone = yield* Deferred.make<void>();
-        yield* makeManagedServerProvider<TestSettings>({
+        const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
           haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
           refreshOnInterval: () => true,
           initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 1
-                ? Deferred.succeed(initialCheckDone, undefined).pipe(Effect.ignore)
-                : Effect.void,
-            ),
-            Effect.as(refreshedSnapshot),
-          ),
-          refreshInterval: "1 second",
+          checkProvider: Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const cached = yield* Ref.get(cachedAt);
+            if (cached === null || now - cached >= 300_000) {
+              yield* Ref.set(cachedAt, now);
+              yield* Ref.update(checkCalls, (count) => count + 1);
+            }
+            yield* Deferred.succeed(initialCheckDone, undefined);
+            return refreshedSnapshot;
+          }),
+          invalidateUsageCache: Ref.set(cachedAt, null),
+          checkUsageLimits: Effect.succeed({
+            source: "codexAppServer",
+            checkedAt: "2026-04-10T00:00:05.000Z",
+            windows: [],
+          }),
+          refreshInterval: "5 minutes",
         });
 
         yield* Deferred.await(initialCheckDone);
-        yield* TestClock.adjust("1 second");
-        yield* Effect.yieldNow;
-
+        yield* TestClock.adjust("12 minutes");
         assert.strictEqual(yield* Ref.get(checkCalls), 1);
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(layerProviderHost({ runBackgroundWork: false }), TestClock.layer()),
-      ),
-    ),
+
+        yield* clientReturns;
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        // The next real probe is one interval after the catch-up, not hidden behind its cache.
+        yield* TestClock.adjust("299 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
+
+        // A manual refresh while nobody was in the foreground leaves nothing overdue.
+        yield* clientLeaves;
+        yield* TestClock.adjust("6 minutes");
+        yield* provider.refresh;
+        yield* clientReturns;
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 4);
+
+        // A usage-only refresh does not stand in for the full check that is overdue, and a cached
+        // reading does not answer the catch-up.
+        yield* clientLeaves;
+        yield* TestClock.adjust("255 seconds");
+        yield* provider.refreshUsage!();
+        yield* clientReturns;
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 5);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            layerProviderHost({
+              runBackgroundWork: Ref.get(demand),
+              awaitForegroundClient: Queue.take(foregroundReports),
+            }),
+            TestClock.layer(),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>
