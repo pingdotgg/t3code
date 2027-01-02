@@ -88,7 +88,7 @@ export interface TerminalSurfaceHandle {
 }
 
 interface TerminalEvents {
-  readonly onInput: (data: string) => void;
+  readonly onInput: (data: string, reply: boolean) => void;
   readonly onPaste: (text: string) => void;
   readonly onResize: (size: { readonly cols: number; readonly rows: number }) => void;
   readonly onCapture: (text: string) => void;
@@ -128,7 +128,7 @@ export function TerminalSurface(
   const [attach] = useState(() => (native: T3TerminalView | null) => {
     if (native === null) return;
     setView(native);
-    native.setOnInput((data) => events.current.onInput(data));
+    native.setOnInput((data, reply) => events.current.onInput(data, reply));
     native.setOnPaste((text) => events.current.onPaste(text));
     native.setOnResize((cols, rows) => events.current.onResize({ cols, rows }));
     native.setOnCapture((text) => events.current.onCapture(text));

@@ -294,6 +294,9 @@ export const TerminalAttachInput = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
   restartIfNotRunning: Schema.optional(Schema.Boolean),
+  // This viewer sends `replyUnlessAnswered` writes, so the server tracks queries while it shares
+  // the terminal.
+  repliesUnlessAnswered: Schema.optional(Schema.Boolean),
   // Resubscriptions preserve stopped terminals; unknown IDs recover after a server restart.
   resume: Schema.optional(Schema.Boolean),
 });
@@ -316,6 +319,10 @@ export const TerminalWriteInput = Schema.Struct({
   // A renderer's answer to a terminal query (DA, DSR, DECRQM). Every attached renderer
   // answers, so the server passes on one viewer's replies; older servers ignore it.
   reply: Schema.optionalKey(Schema.Boolean),
+  // A mobile renderer's answer. A phone can be suspended while attached, so it never becomes the
+  // viewer whose replies win; the server only drops answers to queries another viewer answered.
+  // Not `reply` as well: older servers would let the phone win. They type this as input.
+  replyUnlessAnswered: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 }).check(

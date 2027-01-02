@@ -216,7 +216,7 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
   private var backgroundColorValue = UIColor(terminalHex: "#24292e")
   private var foregroundColorHex = "#d1d5da"
 
-  public var onInput: ((String) -> Void)?
+  public var onInput: ((String, Bool) -> Void)?
   public var onResize: ((Int, Int) -> Void)?
   public var onCapture: ((String) -> Void)?
   public var onPaste: ((String) -> Void)?
@@ -737,7 +737,7 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     // Ghostty's scroll-to-bottom = keystroke. A viewport left in scrollback stays pinned, so a
     // later clear (ED 3) would leave it below the top of the screen.
     if fromUser { terminalViewport.scrollToBottom() }
-    onInput?(data)
+    onInput?(data, !fromUser)
   }
 
   private func emitPaste() {

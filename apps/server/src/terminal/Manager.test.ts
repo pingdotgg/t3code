@@ -897,6 +897,102 @@ it.layer(
     }),
   );
 
+  // A phone answers too, but it can be suspended at any time while it stays attached.
+  it.effect("passes on one answer per query when a phone shares the PTY", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const attach = (viewerId: string) =>
+        manager.attachStream(
+          { ...openInput(), repliesUnlessAnswered: viewerId === "phone" || viewerId === "tablet" },
+          () => Effect.void,
+          undefined,
+          viewerId,
+        );
+      const phone = (data: string, viewerId = "phone") =>
+        manager.write({ ...target, data, replyUnlessAnswered: true }, viewerId);
+      const web = (viewerId: string, data: string) =>
+        manager.write({ ...target, data, reply: true }, viewerId);
+      const stopPhone = yield* attach("phone");
+      const process = ptyAdapter.processes[0]!;
+      const ask = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const cursorQuery = "\x1b[6n";
+      const grid = "\x1b[8;25;81t";
+
+      yield* ask(cursorQuery);
+      yield* phone("\x1b[1;1R");
+      const stopDesktop = yield* attach("desktop");
+      const stopBrowser = yield* attach("browser");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => (stopPhone(), stopDesktop(), stopBrowser())),
+      );
+
+      // The phone is suspended, then wakes up and answers late.
+      yield* ask(cursorQuery);
+      yield* web("desktop", "\x1b[2;1R");
+      yield* web("browser", "\x1b[2;2R");
+      yield* phone("\x1b[2;3R");
+      expect(process.writes).toEqual(["\x1b[1;1R", "\x1b[2;1R"]);
+
+      // The phone is first; its batch keeps the size report only it can send.
+      yield* ask("\x1b[?12$p\x1bP$qr\x1b\\");
+      yield* phone("\x1b[?12;2$y\x1bP1$r0m\x1b\\");
+      yield* web("desktop", "\x1b[?12;2$y");
+      yield* web("desktop", "\x1bP1$r0m\x1b\\");
+      yield* ask(`${cursorQuery}\x1b[18t`);
+      yield* web("desktop", "\x1b[2;4R");
+      yield* web("browser", "\x1b[2;4R");
+      yield* phone(`\x1b[2;4R${grid}`);
+      expect(process.writes.splice(2)).toEqual(["\x1b[?12;2$y\x1bP1$r0m\x1b\\", "\x1b[2;4R", grid]);
+
+      // The phone's late answer to one query must not stand in for the next.
+      yield* ask("\x1b[6n\x1b[?12$p");
+      yield* web("desktop", "\x1b[3;1R");
+      yield* web("desktop", "\x1b[?12;1$y");
+      yield* ask("\x1b[6n\x1b[?25$p");
+      yield* phone("\x1b[3;2R\x1b[?12;2$y");
+      yield* web("desktop", "\x1b[4;1R");
+      yield* web("desktop", "\x1b[?25;1$y");
+      yield* phone("\x1b[4;2R\x1b[?25;2$y");
+      expect(process.writes.splice(2)).toEqual([
+        "\x1b[3;1R",
+        "\x1b[?12;1$y",
+        "\x1b[4;1R",
+        "\x1b[?25;1$y",
+      ]);
+
+      // The browser replied to only some queries, and takes over once the desktop leaves.
+      yield* web("browser", "\x1b[3;3R");
+      yield* web("browser", "\x1b[4;3R");
+      stopDesktop();
+      yield* ask(cursorQuery);
+      yield* web("browser", "\x1b[5;3R");
+      yield* phone("\x1b[5;2R");
+      expect(process.writes.splice(2)).toEqual(["\x1b[5;3R"]);
+
+      // Only phones answer size queries. A resize report is not an answer.
+      const stopTablet = yield* attach("tablet");
+      const resized = "\x1b[48;25;81;400;648t";
+      yield* ask("\x1b[1");
+      yield* ask("8t\x1b[16t");
+      yield* phone(`${grid}\x1b[6;16;8t`);
+      yield* phone(`${resized}${grid}\x1b[6;17;9t`, "tablet");
+      stopTablet();
+      yield* ask("\x1b[18t");
+      yield* phone(grid);
+      expect(process.writes.splice(2)).toEqual([`${grid}\x1b[6;16;8t`, resized, grid]);
+    }),
+  );
+
   // Unanswered, PowerShell reads the commands typed later as the answer.
   it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
     Effect.gen(function* () {
@@ -3070,7 +3166,7 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  // Native mobile terminals answer queries with ordinary writes, not marked replies.
+  // Older mobile terminals answer queries with ordinary writes, not marked replies.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -3156,7 +3252,9 @@ it.layer(
       yield* web;
       // Overflow the web stream so it misses the query that follows.
       yield* publishPastOutputBudget(manager, process);
-      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      const mobile = yield* Stream.toPull(
+        manager.attachOutputStream({ ...input, repliesUnlessAnswered: true }, "mobile"),
+      );
       yield* mobile;
       process.emitData(query);
       yield* pullUntil(mobile, isOutput(query));
@@ -3172,6 +3270,18 @@ it.layer(
       process.emitData("done");
       recovered.push(...(yield* pullUntil(web, isOutput("done"))));
       expect(recovered.some(isOutput(query))).toBe(resent);
+      if (!resent) return;
+
+      // Web answers the resent query first, so the phone's answer is a duplicate.
+      const before = process.writes.length;
+      const { threadId, terminalId } = write;
+      const reply = "\u001b]11;rgb:0000/0000/0000\u001b\\";
+      yield* manager.write({ threadId, terminalId, data: reply, reply: true }, "web");
+      yield* manager.write(
+        { threadId, terminalId, data: reply, replyUnlessAnswered: true },
+        "mobile",
+      );
+      expect(process.writes.slice(before)).toEqual([reply]);
     }),
   );
 

@@ -23,6 +23,7 @@ import {
   resolveNativeTerminalSurfaceView,
   supportsNativeTerminalOutput,
   type NativeTerminalSurfaceHandle,
+  type TerminalInputEvent,
 } from "./nativeTerminalModule";
 import {
   buildGhosttyThemeConfig,
@@ -31,10 +32,6 @@ import {
 } from "./terminalTheme";
 import { useTerminalSurfaceBuffer } from "./useTerminalSurfaceBuffer";
 import { createTerminalOutputWriter } from "./terminalOutputWriter";
-
-interface TerminalInputEvent {
-  readonly data: string;
-}
 
 interface TerminalResizeEvent {
   readonly cols: number;
@@ -62,7 +59,7 @@ interface TerminalSurfaceProps extends ViewProps {
   readonly captureRequest?: number;
   readonly onCapture?: (text: string) => void;
   readonly theme?: TerminalTheme;
-  readonly onInput: (data: string) => void;
+  readonly onInput: (data: string, reply?: boolean) => void;
   readonly onPaste?: (text: string) => void;
   readonly onResize: (size: { readonly cols: number; readonly rows: number }) => void;
 }
@@ -269,7 +266,7 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     if (!props.isRunning || props.readOnly) {
       return;
     }
-    onInput(event.nativeEvent.data);
+    onInput(event.nativeEvent.data, event.nativeEvent.reply);
   };
   const handleNativeResize = (event: NativeSyntheticEvent<TerminalResizeEvent>) => {
     // The first grid event comes from the mounted native surface, after registration.

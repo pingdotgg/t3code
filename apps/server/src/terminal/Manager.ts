@@ -248,6 +248,7 @@ export class TerminalManager extends Context.Service<
     /**
      * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
      * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
+     * Mobile replies never claim it. Any reply to a query another viewer answered is dropped.
      */
     readonly write: (
       input: TerminalWriteInput,
@@ -388,6 +389,15 @@ interface TerminalSessionState {
   startupError: string | null;
 }
 
+/** A query that reached a phone and another viewer, kept to recognise a second answer. */
+interface SharedQuery {
+  readonly sequence: number;
+  readonly key: string;
+  answered: boolean;
+  /** Viewers whose reply arrived, passed on or not. */
+  readonly repliedBy: string[];
+}
+
 interface TerminalGrid {
   readonly cols: number;
   readonly rows: number;
@@ -398,6 +408,8 @@ interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   answersQueries: boolean;
+  /** Sends `replyUnlessAnswered` writes. */
+  isPhone: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -674,6 +686,76 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   session.omittedQueries = queries;
 }
 
+// Each pair's group names the same subject, such as the mode, so a reply finds its own query.
+const QUERY_REPLIES: ReadonlyArray<{ readonly query: RegExp; readonly reply: RegExp }> = [
+  { query: /^\x1b\[(\??)6n$/, reply: /^\x1b\[(\??)[\d;]+R$/ },
+  { query: /^\x1b\[()5n$/, reply: /^\x1b\[()[03]n$/ },
+  { query: /^\x1b(?:\[()[\d;]*c|Z)$/, reply: /^\x1b\[()\?[\d;]*c$/ },
+  { query: /^\x1b\[(>)[\d;]*c$/, reply: /^\x1b\[(>)[\d;]*c$/ },
+  { query: /^\x1b\[()=[\d;]*c$/, reply: /^\x1bP()!\|/ },
+  { query: /^\x1b\[(\??\d+)\$p$/, reply: /^\x1b\[(\??\d+);\d+\$y$/ },
+  { query: /^\x1b\[()\?u$/, reply: /^\x1b\[()\?\d+u$/ },
+  { query: /^\x1b\[()>\d*q$/, reply: /^\x1bP()>\|/ },
+  { query: /^\x1bP()\$q/, reply: /^\x1bP()[01]\$r/ },
+  { query: /^\x1b\[1([468])t$/, reply: /^\x1b\[([468]);\d+;\d+t$/ },
+  { query: /^\x1b\](1[0-2]);\?/, reply: /^\x1b\](1[0-2]);rgb:/ },
+  { query: /^\x1b\]4;(\d+);\?/, reply: /^\x1b\]4;(\d+);rgb:/ },
+];
+
+function queryKey(side: "query" | "reply", data: string): string | undefined {
+  for (const [index, pair] of QUERY_REPLIES.entries()) {
+    const match = pair[side].exec(data);
+    if (match) return `${index}:${match[1] ?? ""}`;
+  }
+  return undefined;
+}
+
+function recordSharedQueries(
+  shared: SharedQuery[],
+  sequence: number,
+  queries: ReadonlyArray<string>,
+) {
+  for (const query of queries) {
+    const key = queryKey("query", query);
+    if (key) shared.push({ sequence, key, answered: false, repliedBy: [] });
+  }
+  shared.splice(0, shared.length - MAX_SHARED_QUERIES);
+}
+
+/**
+ * Removes the replies in `data` whose query was already answered. A viewer replies in order, so a
+ * reply belongs to the oldest matching query it was handed and has not replied to. A reply without
+ * one passes. Replies the caller drops still count, or the viewer's next one would match too early.
+ */
+function dropAnsweredReplies(
+  shared: ReadonlyArray<SharedQuery> | undefined,
+  viewerId: string,
+  delivered: DeliveredOutput | undefined,
+  data: string,
+  accepted: boolean,
+): string {
+  if (!shared?.length) return accepted ? data : "";
+  // Android batches replies. ESC \ ends one; any other ESC starts the next.
+  return data
+    .split(/(?=\x1b(?!\\))/)
+    .filter((reply) => {
+      const key = queryKey("reply", reply);
+      const query = shared.find(
+        (asked) =>
+          asked.key === key &&
+          !asked.repliedBy.includes(viewerId) &&
+          (delivered === undefined ||
+            (asked.sequence > delivered.since && asked.sequence <= delivered.sequence)),
+      );
+      if (!query) return accepted;
+      query.repliedBy.push(viewerId);
+      if (!accepted || query.answered) return false;
+      query.answered = true;
+      return true;
+    })
+    .join("");
+}
+
 /**
  * Where the end of the history leaves the cursor, counted from its last absolute move, or from the
  * bottom row when that is too far back. Relative moves are not followed and lines from before a
@@ -720,6 +802,8 @@ function cursorPositionReport(session: TerminalSessionState): string | null {
 interface DeliveredOutput {
   readonly sequence: number;
   readonly generation: string | null;
+  /** The snapshot it attached with, which carries no queries, so it answers only later ones. */
+  readonly since: number;
 }
 
 function omittedQueriesFor(
@@ -740,6 +824,26 @@ function omittedQueriesFor(
     .filter((query) => query.sequence > delivered.sequence && query.sequence <= through)
     .map((query) => query.data)
     .join("");
+}
+
+/** A viewer never answers the queries a resync skips, so they must not claim its later replies. */
+function skipUnsentQueries(
+  session: TerminalSessionState,
+  shared: ReadonlyArray<SharedQuery>,
+  viewerId: string,
+  delivered: DeliveredOutput,
+  through: number,
+) {
+  for (const { sequence, repliedBy } of shared) {
+    if (
+      sequence > delivered.sequence &&
+      sequence <= through &&
+      !repliedBy.includes(viewerId) &&
+      !session.omittedQueries.some((query) => query.sequence === sequence)
+    ) {
+      repliedBy.push(viewerId);
+    }
+  }
 }
 
 function terminalActivityMark(session: TerminalSessionState): number {
@@ -1766,6 +1870,8 @@ const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))
 const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
+// A program that reads the whole palette asks 256 times at once.
+const MAX_SHARED_QUERIES = 1024;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const CURSOR_QUERY = "\u001b[6n";
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
@@ -2877,9 +2983,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ): Effect.Effect<A, E, R> => threadLocks.withLock(threadId, effect);
 
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
+  const sharedQueries = new Map<string, SharedQuery[]>();
   let anonymousViewerCount = 0;
 
-  const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
+  const retainViewer = (
+    sessionKey: string,
+    viewerId: string,
+    grid: TerminalGrid | null,
+    isPhone: boolean,
+  ) => {
     let viewers = terminalViewers.get(sessionKey);
     if (!viewers) {
       viewers = new Map();
@@ -2891,7 +3003,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
+      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, isPhone, behindStreams: 0 });
     }
   };
 
@@ -2904,6 +3016,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (viewer.streams > 0) return false;
     viewers.delete(viewerId);
     if (viewers.size === 0) terminalViewers.delete(sessionKey);
+    // Later queries may go unrecorded, and their answers must not match these.
+    sharedQueries.delete(sessionKey);
     return true;
   };
 
@@ -3518,6 +3632,25 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
           }
+          const sessionKey = toSessionKey(session.threadId, session.terminalId);
+          const viewers = terminalViewers.get(sessionKey);
+          if (viewers && viewers.size > 1) {
+            let phones = 0;
+            for (const viewer of viewers.values()) if (viewer.isPhone) phones += 1;
+            // Only phones answer size queries, which history keeps.
+            const sizeQueries =
+              phones > 1
+                ? `${typeof held === "string" ? held : ""}${nextEvent.data}`.match(/\x1b\[1[468]t/g)
+                : null;
+            if (phones > 0 && (omitted.length > 0 || sizeQueries)) {
+              const shared = sharedQueries.get(sessionKey) ?? [];
+              sharedQueries.set(sessionKey, shared);
+              recordSharedQueries(shared, eventStamp.sequence, [
+                ...omitted,
+                ...(sizeQueries ?? []),
+              ]);
+            }
+          }
           // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
           // that attaches later never gets the query, so without one the server answers it.
           const asksCursor =
@@ -3555,6 +3688,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
         session.omittedQueries = [];
+        sharedQueries.delete(toSessionKey(session.threadId, session.terminalId));
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3652,6 +3786,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
       session.omittedQueries = [];
+      sharedQueries.delete(toSessionKey(session.threadId, session.terminalId));
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -4575,6 +4710,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     rawListener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
     delivered?: DeliveredOutput,
+    viewerId?: string,
   ) => {
     const { maxHistoryBytes, supportsSnapshotSequenceState } = input;
     const listener =
@@ -4657,6 +4793,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         Option.isSome(session) && initialSnapshot !== null
           ? omittedQueriesFor(session.value, delivered, initialSnapshot)
           : "";
+      const shared = sharedQueries.get(toSessionKey(input.threadId, input.terminalId));
+      if (shared && Option.isSome(session) && delivered && viewerId !== undefined) {
+        skipUnsentQueries(
+          session.value,
+          shared,
+          viewerId,
+          delivered,
+          initialSnapshot?.sequence ?? 0,
+        );
+      }
       if (missed.length > 0) {
         yield* listener({
           type: "output",
@@ -4688,12 +4834,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   /** Retains `viewer` and returns its release, which runs at most once. */
   const retainViewerOnce = (
-    input: TerminalObserveInput,
+    input: TerminalAttachInput,
     viewer: string,
     grid: TerminalGrid | null,
   ) => {
     const sessionKey = toSessionKey(input.threadId, input.terminalId);
-    retainViewer(sessionKey, viewer, grid);
+    retainViewer(sessionKey, viewer, grid, input.repliesUnlessAnswered === true);
     let retained = true;
     return () => {
       if (!retained) return;
@@ -4760,6 +4906,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
     delivered?: DeliveredOutput,
+    viewerId?: string,
   ) =>
     streamSession(
       input,
@@ -4773,6 +4920,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       listener,
       registerCleanup,
       delivered,
+      viewerId,
     );
 
   const resyncStream: TerminalManager["Service"]["resyncStream"] = (
@@ -4820,16 +4968,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const { sequence, sessionGeneration } = event.snapshot;
         const next =
           sequence !== undefined && sessionGeneration !== undefined
-            ? { sequence, generation: sessionGeneration }
+            ? { sequence, generation: sessionGeneration, since: sequence }
             : undefined;
         const resends =
           next !== undefined &&
           delivered !== undefined &&
           (delivered.generation === null || delivered.generation === next.generation);
-        if (resends) snapshotted = next;
+        if (resends) snapshotted = { ...next, since: delivered!.since };
         else delivered = next;
       } else if (event.type === "cleared" && event.sequence !== undefined) {
-        delivered = { sequence: event.sequence, generation: null };
+        delivered = {
+          sequence: event.sequence,
+          generation: null,
+          since: delivered?.since ?? event.sequence,
+        };
       } else if (event.type === "cleared" || event.type === "closed") {
         delivered = undefined;
       } else if (delivered && "sequence" in event && event.sequence !== undefined) {
@@ -4855,7 +5007,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             (listener, registerCleanup) =>
               Effect.suspend(() => {
                 setBehind(false);
-                return resyncSession(input, listener, stopsBehind(registerCleanup), delivered);
+                return resyncSession(
+                  input,
+                  listener,
+                  stopsBehind(registerCleanup),
+                  delivered,
+                  viewerId,
+                );
               }),
             { snapshotParts: input.supportsSnapshotParts },
           ).pipe(
@@ -4968,13 +5126,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
-    // Every viewer's emulator answers the queries it was handed, and native mobile replies are
-    // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
+    const accepted = !input.reply || acceptsQueryReply(sessionKey, viewerId);
+    const isReply = input.reply === true || input.replyUnlessAnswered === true;
     const delivered =
       viewerId === undefined
         ? undefined
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+    const data =
+      isReply && viewerId !== undefined
+        ? dropAnsweredReplies(
+            sharedQueries.get(sessionKey),
+            viewerId,
+            delivered,
+            input.data,
+            accepted,
+          )
+        : input.data;
+    if (!accepted || (isReply && !data)) return;
+    // Every viewer's emulator answers the queries it was handed, and older mobile clients send
+    // replies as unmarked writes, so any write retires them; a viewer that missed them must not
+    // answer again.
     if (
       delivered !== undefined &&
       session.omittedQueries.length > 0 &&
@@ -5003,7 +5174,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     if (
       phase &&
-      (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
+      (viewerId === undefined || input.binary || isReply || (bracketed && input.plainWrite))
     ) {
       return yield* writeError("Invalid split terminal write");
     }
@@ -5041,7 +5212,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           cancelled?: boolean;
         }
       | undefined;
-    if (!input.reply && canonicalLineBytes !== undefined) {
+    if (!isReply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
@@ -5120,7 +5291,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return yield* writeError("Input cancelled before the shell was ready");
     }
     if (phase !== "start" || viewerId === undefined) {
-      yield* writeData(input.data, input.binary);
+      yield* writeData(data, input.binary);
       return true;
     }
     if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {

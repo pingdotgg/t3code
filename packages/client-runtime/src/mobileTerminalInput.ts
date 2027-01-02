@@ -78,7 +78,11 @@ export function hostPlatformFromOs(os: ExecutionEnvironmentPlatformOs | null): H
   return null;
 }
 
-type WriteChunk = (data: string, phase?: TerminalWriteInput["plainWrite"]) => Promise<boolean>;
+type WriteChunk = (
+  data: string,
+  phase?: TerminalWriteInput["plainWrite"],
+  reply?: boolean,
+) => Promise<boolean>;
 
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
@@ -88,7 +92,7 @@ interface TerminalPasteInput {
 
 interface TerminalPasteSession {
   readonly reset: (active: boolean) => void;
-  readonly write: (data: string, send: WriteChunk) => Promise<void>;
+  readonly write: (data: string, send: WriteChunk, reply?: boolean) => Promise<void>;
   readonly paste: (input: TerminalPasteInput) => Promise<void>;
 }
 
@@ -142,10 +146,16 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       liveTarget = active ? {} : null;
     },
 
-    async write(data, send) {
+    async write(data, send, reply) {
       // Input can arrive before the first attach snapshot sets liveness; the caller gates on running.
       const target = liveTarget;
-      await writeChunks(data, send, () => liveTarget === target, false);
+      await writeChunks(
+        data,
+        // A split write is typed as one piece, so the server cannot drop replies inside it.
+        (chunk, phase) => send(chunk, phase, reply && phase === undefined),
+        () => liveTarget === target,
+        false,
+      );
     },
 
     async paste({ readText, write, onReadError }) {
