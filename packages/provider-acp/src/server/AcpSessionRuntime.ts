@@ -114,6 +114,8 @@ export interface AcpSessionRuntimeOptions {
     | ((initializeResult: EffectAcpSchema.InitializeResponse) => string | undefined);
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
+  /** For a sign-in flow, which waits for the user and has its own time limit. */
+  readonly callerLimitsSignIn?: boolean;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
@@ -1072,6 +1074,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     };
   };
 
+  const authenticateOnStart = (payload: EffectAcpSchema.AuthenticateRequest) => {
+    const request = acp.agent.authenticate(payload);
+    return runLoggedRequest(
+      "authenticate",
+      payload,
+      options.callerLimitsSignIn === true ? request : withStartupTimeout("authenticate", request),
+    );
+  };
+
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
     const configuredAuthMethodId = (
@@ -1117,11 +1128,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const authenticatePayload = {
           methodId: authMethodId,
         } satisfies EffectAcpSchema.AuthenticateRequest;
-        yield* runLoggedRequest(
-          "authenticate",
-          authenticatePayload,
-          acp.agent.authenticate(authenticatePayload),
-        );
+        yield* authenticateOnStart(authenticatePayload);
       },
     );
 
@@ -1188,11 +1195,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const authenticatePayload = {
         methodId: configuredAuthMethodId ?? "",
       } satisfies EffectAcpSchema.AuthenticateRequest;
-      yield* runLoggedRequest(
-        "authenticate",
-        authenticatePayload,
-        acp.agent.authenticate(authenticatePayload),
-      );
+      yield* authenticateOnStart(authenticatePayload);
     }
     const { sessionId, sessionSetupResult } = yield* setupSession.pipe(
       Effect.catchIf(

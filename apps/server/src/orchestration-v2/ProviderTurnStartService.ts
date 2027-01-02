@@ -421,6 +421,13 @@ const ACP_CONNECTION_LOST_TAGS = [
   "AcpInputStreamEndedError",
 ] as const;
 
+const isAcpTransportError = Schema.is(EffectAcpErrors.AcpTransportError);
+
+// Nothing was asked of the native session yet, so it still holds the conversation.
+const signInUnanswered = (error: unknown): boolean =>
+  (isAcpTransportError(error) && error.method === "authenticate") ||
+  (Predicate.hasProperty(error, "cause") && signInUnanswered(error.cause));
+
 const nativeSessionLoadFailed = (error: unknown): boolean =>
   (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
@@ -3781,12 +3788,13 @@ export const layer: Layer.Layer<
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
         // Another client is still writing to the native thread, the provider may have resumed it
-        // without answering, or it is an import with nothing to carry over. A fresh session would
-        // split the conversation.
+        // without answering, sign-in never got to it, or it is an import with nothing to carry over.
+        // A fresh session would split the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             requireExistingSession ||
+            signInUnanswered(resumed.failure) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -4575,6 +4583,7 @@ export const layer: Layer.Layer<
             resumeFellBack ||
             requireExistingSession ||
             !nativeSessionLoadFailed(error) ||
+            signInUnanswered(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))

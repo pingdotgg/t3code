@@ -10798,6 +10798,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             return activatedSession;
           }).pipe(
+            // This process may never answer, so the next attempt needs another one.
+            Effect.tapError((error) =>
+              error._tag === "AcpTransportError" && error.method === "authenticate"
+                ? requireRuntimeRestart
+                : Effect.void,
+            ),
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
           );

@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,6 +18,8 @@ import type { AcpAgentProcess } from "./AcpSessionRuntime.ts";
 const SESSION_CLOSE_TIMEOUT = "5 seconds";
 // A closing thread first asks for its session's end itself, and gives that 10 seconds.
 const SESSION_RELEASE_TIMEOUT = "20 seconds";
+// Clients wait longer than this for an answer, but nobody new should join them.
+const HANDSHAKE_STALLED_MS = 20_000;
 // The limit clients set themselves. A longer line goes to them unfinished, and they end over it.
 const MAX_LINE_LENGTH = 16 * 1024 * 1024;
 const INVALID_PARAMS = -32602;
@@ -35,6 +38,7 @@ interface Connection {
 /** One `initialize` or `authenticate`, which act on the whole process, so the agent sees it once. */
 interface Handshake {
   readonly method: string;
+  readonly sentAt: number;
   result?: { readonly value: unknown };
   waiting: Array<{ readonly connection: Connection; readonly id: JsonRpcId }>;
 }
@@ -204,6 +208,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     id: JsonRpcId,
     method: string,
     message: Record<string, unknown>,
+    now: number,
   ) => {
     const key = handshakeKey(method, message.params);
     const known = handshakes.get(key);
@@ -212,12 +217,13 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     } else if (known !== undefined) {
       known.waiting.push({ connection, id });
     } else {
-      const handshake: Handshake = { method, waiting: [{ connection, id }] };
+      const handshake: Handshake = { method, sentAt: now, waiting: [{ connection, id }] };
       handshakes.set(key, handshake);
       sendRequest(message, { _tag: "Handshake", key, handshake });
     }
   };
   const fromConnection = Effect.fnUntraced(function* (connection: Connection, line: string) {
+    const now = yield* Clock.currentTimeMillis;
     if (!connections.has(connection)) return;
     const message = parseMessage(line);
     const id = message?.id;
@@ -230,7 +236,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       return write(line);
     }
     if (method === "initialize" || method === "authenticate") {
-      return handshakeFromConnection(connection, id, method, message);
+      return handshakeFromConnection(connection, id, method, message, now);
     }
     const sessionId = sessionIdOf(message.params);
     let claimed = false;
@@ -450,7 +456,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   }, Effect.uninterruptible);
 
   return {
-    /** Undefined once the process has ended or is about to. */
+    /** Undefined once the process has ended or is about to, or while it leaves a handshake open. */
     connect: Effect.fnUntraced(function* (onSession: Connection["onSession"]) {
       const connection: Connection = {
         stdout: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
@@ -458,7 +464,12 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         ended: yield* Deferred.make<void>(),
         onSession,
       };
-      if (closed) return undefined;
+      const now = yield* Clock.currentTimeMillis;
+      const stalled = [...pending.values()].some(
+        (request) =>
+          request._tag === "Handshake" && now - request.handshake.sentAt >= HANDSHAKE_STALLED_MS,
+      );
+      if (closed || stalled) return undefined;
       connections.add(connection);
       if (!reading) yield* startReading;
       const splitInput = makeLineSplitter();

@@ -854,4 +854,32 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("[#71729] an unanswered sign-in keeps the native conversation", () => {
+    const thread = Thread.ref("sign-in-unanswered");
+    return Story.make({ name: "sign-in-unanswered" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.fail(
+        Provider.startTurn,
+        Provider.startError(
+          new EffectAcpErrors.AcpTransportError({
+            operation: "call-rpc",
+            method: "authenticate",
+            cause: undefined,
+          }),
+        ),
+      ),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+        assert.deepEqual(
+          providerThreads.map((item) => item.nativeThreadRef?.nativeId),
+          [`native:codex:${thread}`],
+        );
+        assert.isEmpty(contextHandoffs);
+      }),
+    );
+  });
 });
