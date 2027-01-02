@@ -213,7 +213,7 @@ function matchingComposerDraftSelection(
 }
 
 /** Read the post-chip-insertion selection or the editor restores the pre-insert caret before the chip. */
-function readComposerDraftSelection(
+export function readComposerDraftSelection(
   draftKey: string,
   text: string,
 ): { start: number; end: number } | null {
@@ -2201,18 +2201,22 @@ export async function mergeComposerDraftContent(
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
   const next = mergeComposerDraftContentState(current, draftKey, content);
-  const currentAttachmentIds = new Set(
-    normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
-  );
-  const nextAttachmentIds = new Set(
-    normalizeDraft(next[draftKey]).attachments.map((attachment) => attachment.id),
-  );
+  const currentDraft = normalizeDraft(current[draftKey]);
+  const nextDraft = normalizeDraft(next[draftKey]);
+  const currentAttachmentIds = new Set(currentDraft.attachments.map((attachment) => attachment.id));
+  const nextAttachmentIds = new Set(nextDraft.attachments.map((attachment) => attachment.id));
   const skippedAttachmentCount = content.attachments.filter(
     (attachment) =>
       !currentAttachmentIds.has(attachment.id) && !nextAttachmentIds.has(attachment.id),
   ).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
+    if (nextDraft.text !== currentDraft.text) {
+      rememberComposerDraftSelection(draftKey, nextDraft.text, {
+        start: nextDraft.text.length,
+        end: nextDraft.text.length,
+      });
+    }
     appAtomRegistry.set(composerDraftsAtom, next);
   }
   await persistenceQueue.run(() =>
