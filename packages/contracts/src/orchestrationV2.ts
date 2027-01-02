@@ -4133,7 +4133,7 @@ export const OrchestrationV2Command = Schema.Union([
     checksPending: Schema.optional(Schema.Boolean),
     /**
      * The caller could not tell the agent the checks status at the start, so a pass or failure is
-     * news.
+     * news. Without this or `checksPending`, the link's last sync decides.
      */
     checksUnknown: Schema.optional(Schema.Boolean),
     /**
