@@ -4205,6 +4205,24 @@ const make = Effect.gen(function* () {
             (!isTaskRun(stopped, run) && !parentMessageIds.has(run.userMessageId))
           )
             continue;
+          // A queued job with a task of its own ends with this cancel, which wakes nobody.
+          if (run.delegatedTaskId !== undefined && run.delegatedTaskId !== input.taskId) {
+            const [queuedTask] = yield* loadTasks(scope.thread.threadId, [run.delegatedTaskId]);
+            if (queuedTask !== undefined && queuedTask.completionDelivery?.state !== "disposed") {
+              yield* threadManagement
+                .dispatch({
+                  type: "delegated_task.completion-delivery.dispose",
+                  commandId: stableCommandId({
+                    scope,
+                    requestKey: key,
+                    operation: `cancel-task-queued-delivery:${run.id}`,
+                  }),
+                  parentThreadId: scope.thread.threadId,
+                  taskId: queuedTask.id,
+                })
+                .pipe(Effect.mapError(threadManagementFailure));
+            }
+          }
           // Stop preserves the queue for Resume. Cancelling a task must also
           // remove its queued turns, including the parent's follow-ups and held ones.
           yield* threadManagement

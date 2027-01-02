@@ -6485,4 +6485,170 @@ describe("OrchestratorMcpService thread stop", () => {
         }).pipe(Effect.provide(layerTest));
       }),
   );
+
+  it.effect("task_cancel wakes nobody for a queued job that got its own task after a Stop", () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "gpt-5.4" };
+      const cwd = yield* checkpointWorkspace("task-cancel-bound-job");
+      const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+      let onInterrupt: Effect.Effect<void> = Effect.void;
+      const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+        instanceId,
+        driver,
+        model: modelSelection.model,
+        cwd,
+        capabilities: CodexProviderCapabilities,
+        turns,
+        onInterrupt: () => Effect.suspend(() => onInterrupt),
+      });
+      const layerTest = OrchestratorMcpService.layer.pipe(
+        Layer.provideMerge(
+          McpToolkitSupport.makeMcpTestBaseLayer({
+            prefix: "t3-task-cancel-bound-job-",
+            name: "task-cancel-bound-job",
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+            environmentDescriptor: defaultEnvDescriptor,
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const parentThreadId = ThreadId.make("thread:task-cancel-bound-job-parent");
+        const turnRunning = () =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-parent"),
+          threadId: parentThreadId,
+          projectId: ProjectId.make("project:task-cancel-bound-job"),
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const parentRunning = yield* turnRunning();
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-parent"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("message:start-parent"),
+          text: "Delegate two jobs",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(parentRunning);
+        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        const childRunning = yield* turnRunning();
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("delegate"),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "First job",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(childRunning);
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+        const childThreadId = task.childThreadId!;
+        const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+        const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
+          .providerTurns[0]!;
+        const owner: McpInvocationScope = {
+          environmentId: defaultEnvDescriptor.environmentId,
+          requestNamespace: `provider-session:${parentThreadId}`,
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: `provider-session:${parentThreadId}`,
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const sent = yield* service.sendToThread(owner, {
+          threadId: childThreadId,
+          message: "Second job",
+          mode: "queue",
+          clientRequestId: "queue-second-job",
+        });
+        yield* worker.drain();
+        assert.equal(sent.status, "queued");
+
+        const now = yield* DateTime.now;
+        onInterrupt = Effect.forEach(
+          [
+            {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: { ...childTurn, status: "interrupted", completedAt: now },
+            },
+            {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: childTurn.providerThreadId,
+              providerTurnId: childTurn.id,
+              runOrdinal: child.turn.runOrdinal,
+              status: "interrupted",
+              failure: null,
+              threadDisposition: "reusable",
+            },
+          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+          (event) => Queue.offer(child.events, event),
+          { discard: true },
+        );
+        // The user's Stop ends the first task and holds the queue, so the queued job gets a task.
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("user-stop"),
+          threadId: childThreadId,
+        });
+        yield* worker.drain();
+        const queuedTaskId = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+          (run) => run.id === sent.runId,
+        )?.delegatedTaskId;
+        assert.isDefined(queuedTaskId);
+        assert.notEqual(queuedTaskId, task.id);
+
+        yield* service.cancelTask(owner, { taskId: task.id, clientRequestId: "cancel-task" });
+        yield* worker.drain();
+        const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
+        const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
+        const queuedTask = parentAfter.subagents.find((entry) => entry.id === queuedTaskId);
+        assert.equal(queuedTask?.completionDelivery?.state, "disposed");
+        assert.isFalse(
+          parentAfter.runs.some((run) =>
+            run.delegatedCompletion?.delivery?.taskIds.includes(queuedTaskId!),
+          ),
+        );
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
 });

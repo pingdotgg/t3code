@@ -21119,17 +21119,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const resultRunIds = [childRun.id, ...reportRuns.map((run) => run.id)];
+      // The original task's earlier runs, latest first, however they ended: a job the parent
+      // queued behind one of them leaves that one's answer out of the latest run's result.
+      const earlierRuns =
+        options.task.id === firstTaskId
+          ? Arr.takeWhile(
+              childControls.runs
+                .filter(
+                  (run) =>
+                    run.id !== childRun.id &&
+                    run.startedAt !== null &&
+                    run.status !== "rolled_back" &&
+                    runRanAfter(childRun, run),
+                )
+                .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1)),
+              (run) => run.delegatedTaskId === undefined,
+            )
+          : [];
+      const answerRunIds = [...new Set([...resultRunIds, ...earlierRuns.map((run) => run.id)])];
       const childResult = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["messages", "turnItems", "providerTurns", "attempts"],
         {
-          // The prompts too, when earlier runs could each have answered a job of the parent's.
-          messageRoles:
-            options.task.id === firstTaskId && reportRuns.length > 0
-              ? ["assistant", "user"]
-              : ["assistant"],
-          messageRunIds: resultRunIds,
-          turnItemRunIds: resultRunIds,
+          // The prompts too, which tell a job of the parent's from a wake.
+          messageRoles: earlierRuns.length > 0 ? ["assistant", "user"] : ["assistant"],
+          messageRunIds: answerRunIds,
+          turnItemRunIds: answerRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
           providerTurnAttemptIds: [childRun, ...reportRuns].flatMap(
             (run) => run.activeAttemptId ?? [],
@@ -21239,20 +21254,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
       // A job the parent queued behind an earlier one starts a new answer; the task reports each.
-      const answered = [childRun, ...reportRuns];
+      const prompts = new Map(childResult.messages.map((message) => [message.id, message]));
+      const answered = [childRun, ...earlierRuns];
       const earlierAnswers = answered
         .flatMap((run, index) => {
           const earlier = answered[index + 1];
-          if (
-            earlier === undefined ||
-            !childResult.messages.some(
-              (message) => message.id === run.userMessageId && isParentJob(message, parentThreadId),
-            )
-          )
+          const prompt = prompts.get(run.userMessageId);
+          if (earlier === undefined || prompt === undefined || !isParentJob(prompt, parentThreadId))
             return [];
           const answer = subagentResultForRun({ ...childProjection, runs: [] }, earlier);
-          return (answer.messageId === null && answer.turnItemId === null) ||
-            answer.text === result.text
+          // A completed run that said nothing answered nothing, and the result may already be
+          // this run's own message, found by the look-back of a silent latest run.
+          const silent = answer.messageId === null && answer.turnItemId === null;
+          return (silent && earlier.status === "completed") ||
+            (!silent &&
+              answer.messageId === result.messageId &&
+              answer.turnItemId === result.turnItemId)
             ? []
             : [answer.text];
         })
@@ -21611,13 +21628,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (task.id === firstTaskId && settled === true) originalSettled = true;
     }
     const original = parent.subagents.find((task) => task.id === firstTaskId);
+    // The controls hold the prompt of every held run, so finding such a job reads nothing.
     const unboundQueuedRunIds =
       original !== undefined &&
       original.cancelledRunId === undefined &&
       original.completionDelivery?.state !== "disposed" &&
       (original.result !== null || originalSettled)
         ? childControls.runs.flatMap((run) =>
-            run.status === "queued" && run.delegatedTaskId === undefined ? [run.id] : [],
+            run.status === "queued" &&
+            run.queueHeld === true &&
+            run.delegatedTaskId === undefined &&
+            childControls.messages.some(
+              (message) => message.id === run.userMessageId && isParentJob(message, parentThreadId),
+            )
+              ? [run.id]
+              : [],
           )
         : [];
     if (original !== undefined && unboundQueuedRunIds.length > 0) {

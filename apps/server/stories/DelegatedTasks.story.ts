@@ -564,6 +564,65 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
+  const queuedSecondJob = (
+    name: string,
+    second: (child: ReturnType<typeof Thread.ref>) => ReadonlyArray<ReturnType<typeof Story.emit>>,
+    check: (result: string) => void,
+  ) => {
+    const parent = Thread.ref(`${name}-parent`);
+    const child = Thread.ref(`${name}-child`);
+    return story(
+      Story.runningTurn(parent, "delegate two jobs"),
+      Story.when(Thread.delegate(parent, "first job", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /first job/),
+      Story.when(
+        Thread.queue(child, "second job", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parent,
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "PASS")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(child, /second job/),
+      ...second(child),
+      Story.turnStarts(parent),
+      Story.projection(parent, (p) => check(p.subagents[0]?.result ?? "")),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  };
+
+  it.effect("[#71819] two queued jobs that answer the same words are both reported", () =>
+    queuedSecondJob(
+      "queued-same-answer",
+      (child) => [
+        Story.emit(Provider.assistantMessage(child, "PASS")),
+        Story.emit(Provider.turnCompleted(child)),
+      ],
+      (result) => assert.equal(result, "PASS\n\nPASS"),
+    ),
+  );
+
+  it.effect("[#71819] a queued job that says nothing repeats no answer", () =>
+    queuedSecondJob(
+      "queued-silent",
+      (child) => [Story.emit(Provider.turnCompleted(child))],
+      (result) => assert.equal(result, "PASS"),
+    ),
+  );
+
+  it.effect("[#71819] a parent hears the first answer when the queued job fails", () =>
+    queuedSecondJob(
+      "queued-fails",
+      (child) => [Story.emit(Provider.turnFailed(child, { message: "transient 502" }))],
+      (result) => {
+        assert.include(result, "PASS");
+        assert.include(result, "transient 502");
+      },
+    ),
+  );
+
   it.effect("[#71819] a parent hears a queued job that runs after the first one's retry", () => {
     const parent = Thread.ref("queued-retry-parent");
     const child = Thread.ref("queued-retry-child");
