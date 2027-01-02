@@ -251,10 +251,10 @@ export function pasteIntoOpeningCodeFence(
   if (!codeBlock || !/[\r\n]/.test(plainText)) return null;
   const target = openingCodeFenceAtRange(state.doc, range);
   if (!target) return null;
-  const body = plainText.replace(/\r\n?/g, "\n");
+  const body = plainText.replace(/\r\n?/g, "\n").replace(/^\n/, "").replace(/\n$/, "");
   const node = codeBlock.create(
     { fence: target.fence, language: target.language, close: `\n${target.closeFence}` },
-    state.schema.text(body),
+    body ? state.schema.text(body) : null,
   );
   const transaction = state.tr.replaceWith(
     target.blockStart,

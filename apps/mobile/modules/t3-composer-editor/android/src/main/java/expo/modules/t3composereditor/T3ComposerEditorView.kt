@@ -1120,8 +1120,14 @@ internal class SelectionAwareEditText(
         )
       }
     if (padded != null) {
-      content.replace(start, end, padded.first)
-      setSelection(start + padded.second)
+      val exceedsInputLimit =
+        length().toLong() - (end - start) + padded.first.length > maxInputChars
+      if (exceedsInputLimit) {
+        pasteTextListener?.invoke(pasted, start, end)
+      } else {
+        content.replace(start, end, padded.first)
+        setSelection(start + padded.second)
+      }
     }
     return padded != null
   }

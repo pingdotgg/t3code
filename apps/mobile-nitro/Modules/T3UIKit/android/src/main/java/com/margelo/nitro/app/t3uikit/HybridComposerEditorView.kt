@@ -748,8 +748,14 @@ class ComposerEditText(context: Context) : EditText(context) {
         )
       }
     if (padded != null) {
-      content.replace(start, end, padded.first)
-      setSelection(start + padded.second)
+      val exceedsInputLimit =
+        hasTextPasteHandler && shouldInterceptLargeTextPaste(padded.first)
+      if (exceedsInputLimit) {
+        onLargeTextPaste?.invoke(pasted)
+      } else {
+        content.replace(start, end, padded.first)
+        setSelection(start + padded.second)
+      }
     }
     return padded != null
   }

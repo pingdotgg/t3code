@@ -1535,6 +1535,12 @@ it.each([
     expected: "```\nfirst line\nsecond line|\n```",
   },
   {
+    richText: true,
+    marked: "```|",
+    pasted: "\nfirst line\nsecond line\n",
+    expected: "```\nfirst line\nsecond line|\n```",
+  },
+  {
     richText: false,
     marked: "```|",
     pasted: "First paragraph with prose.\n\n12:53 PM\n### 1. Follow-up heading",

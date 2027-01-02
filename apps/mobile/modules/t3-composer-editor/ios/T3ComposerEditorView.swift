@@ -355,7 +355,7 @@ private final class ComposerTextView: UITextView {
   }
 
   private static func hasLineBreak(_ text: String) -> Bool {
-    text.contains("\n") || text.contains("\r")
+    text.unicodeScalars.contains("\n") || text.unicodeScalars.contains("\r")
   }
 
   private static func leadingFencePadding(_ pasted: String) -> String {
@@ -363,7 +363,8 @@ private final class ComposerTextView: UITextView {
   }
 
   private static func trailingFencePadding(_ pasted: String, closesAfter: Bool) -> String {
-    let endsWithBreak = pasted.hasSuffix("\n") || pasted.hasSuffix("\r")
+    let endsWithBreak =
+      pasted.hasSuffix("\n") || pasted.hasSuffix("\r") || pasted.hasSuffix("\r\n")
     return closesAfter && !endsWithBreak ? "\n" : ""
   }
 
@@ -421,6 +422,10 @@ private final class ComposerTextView: UITextView {
       let endPos = position(from: beginningOfDocument, offset: end),
       let replaceRange = textRange(from: startPos, to: endPos) else {
       return false
+    }
+    if !bypassTextPasteInterception && shouldInterceptTextPaste(padded.padded) {
+      onPasteText?(pasted, selectedRange)
+      return true
     }
     replace(replaceRange, withText: padded.padded)
     selectedRange = NSRange(location: start + padded.cursorOffset, length: 0)

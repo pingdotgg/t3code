@@ -54,6 +54,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import { padMultilinePasteInText } from "@t3tools/shared/composerCodeFence";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   inheritComposerImageThumbnail,
@@ -776,10 +777,18 @@ export function useComposerAttachmentIntake(input: {
         !activePendingIsResponding);
     const hasAttachmentSlot = countReservedAttachments() < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
     const selection = selectionOverride ?? composerEditorRef.current?.readSelectionRange();
+    const effectiveSelection = selection ?? { start: 0, end: 0 };
+    const effectiveText =
+      padMultilinePasteInText({
+        value: promptRef.current,
+        start: effectiveSelection.start,
+        end: effectiveSelection.end,
+        text: plainText,
+      })?.text ?? plainText;
     const wouldExceedInputLimit = wouldTextPasteExceedLimit({
       valueLength: promptRef.current.length,
-      selection: selection ?? { start: 0, end: 0 },
-      textLength: plainText.length,
+      selection: effectiveSelection,
+      textLength: effectiveText.length,
       maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
     });
     const shouldFold =

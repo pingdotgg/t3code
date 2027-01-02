@@ -283,13 +283,14 @@ function caretAfterInsertion(
   previousText: string,
   range: { start: number; end: number },
   inserted: number,
+  cursorOffset = inserted,
 ): { start: number; end: number } {
   const caret = readComposerDraftSelection(draftKey, previousText);
   if (caret && caret.start > range.end) {
     const delta = range.start + inserted - range.end;
     return { start: caret.start + delta, end: caret.end + delta };
   }
-  return { start: range.start + inserted, end: range.start + inserted };
+  return { start: range.start + cursorOffset, end: range.start + cursorOffset };
 }
 
 function contextInsertionRange(
@@ -524,7 +525,7 @@ function draftWithInsertedContext(
   rememberComposerDraftSelection(
     draftKey,
     text,
-    caretAfterInsertion(draftKey, draft.text, { start, end }, cursorLength),
+    caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length, cursorLength),
   );
   return withReferencedContextFiles(draft, text, context);
 }
@@ -1685,11 +1686,13 @@ export function insertComposerDraftText(
   const draft = getComposerDraftSnapshot(draftKey);
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const padded = padMultilinePasteInText({ value: draft.text, start, end, text: value });
-  const text = draft.text.slice(0, start) + (padded?.text ?? value) + draft.text.slice(end);
+  const insertedText = padded?.text ?? value;
+  const text = draft.text.slice(0, start) + insertedText + draft.text.slice(end);
   const caret = caretAfterInsertion(
     draftKey,
     draft.text,
     { start, end },
+    insertedText.length,
     padded?.cursorOffset ?? value.length,
   );
   setComposerDraftText(draftKey, text);

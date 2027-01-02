@@ -1270,12 +1270,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onPasteText={(paste) => {
                     if (composerLocked || !ownsActiveDraft()) return;
+                    const insertion = replaceTextSelection({
+                      value: paste.value,
+                      selection: paste.selection,
+                      text: paste.text,
+                    });
                     const insertPaste = () => {
-                      const insertion = replaceTextSelection({
-                        value: paste.value,
-                        selection: paste.selection,
-                        text: paste.text,
-                      });
                       const selection = { start: insertion.cursor, end: insertion.cursor };
                       props.onChangeDraftMessage(insertion.value);
                       composerMenu.onSelectionChange(selection);
@@ -1287,10 +1287,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         ? null
                         : clampFileAttachmentUploadBytes(advertisedMax);
                     const wouldExceedInputLimit =
-                      paste.value.length -
-                        Math.max(0, paste.selection.end - paste.selection.start) +
-                        paste.text.length >
-                      PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+                      insertion.value.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
                     const retained = getComposerDraftAfterSelection(composerDraftKey, {
                       text: paste.value,
                       ...paste.selection,

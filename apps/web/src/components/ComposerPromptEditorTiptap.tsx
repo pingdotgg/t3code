@@ -1678,7 +1678,7 @@ function ComposerPromptEditorTiptapInner(
       );
       return true;
     }
-    if (!onNewLine) {
+    if (!onNewLine && !literalText) {
       const fencePaste = pasteIntoOpeningCodeFence(view.state, pastedText);
       if (fencePaste) {
         view.dispatch(markAsClipboardEdit(fencePaste, "paste").scrollIntoView());
@@ -1735,9 +1735,10 @@ function ComposerPromptEditorTiptapInner(
       onNewLine || !$from.sameParent($to)
         ? ""
         : $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\uFFFC");
-    const fencePadding = onNewLine
-      ? null
-      : padMultilinePasteAtOpeningFence({ lineBefore, lineAfter, text });
+    const fencePadding =
+      onNewLine || literalText
+        ? null
+        : padMultilinePasteAtOpeningFence({ lineBefore, lineAfter, text });
     if (fencePadding) {
       text = fencePadding.paddedText;
     }
@@ -1817,7 +1818,12 @@ function ComposerPromptEditorTiptapInner(
               tr.replaceSelection(
                 new Slice(Fragment.from(nodes), open(nodes[0]!), open(nodes.at(-1)!)),
               );
-              if (fencePadding?.suffix && tr.selection.empty && tr.selection.from >= 3) {
+              if (
+                fencePadding?.suffix &&
+                tr.selection.empty &&
+                tr.selection.from >= 3 &&
+                tr.doc.resolve(tr.selection.from - 2).parent.isTextblock
+              ) {
                 tr.setSelection(TextSelection.create(tr.doc, tr.selection.from - 2));
               }
               return true;

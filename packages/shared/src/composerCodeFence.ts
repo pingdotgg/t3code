@@ -61,8 +61,16 @@ export function padMultilinePasteInText(input: {
   const lineStart = input.value.lastIndexOf("\n", boundedStart - 1) + 1;
   const nextNewline = input.value.indexOf("\n", boundedEnd);
   const lineEnd = nextNewline === -1 ? input.value.length : nextNewline;
+  const lineBefore = input.value.slice(lineStart, boundedStart);
+  if (lineStart > 0) {
+    let openFence: string | undefined;
+    for (const line of input.value.slice(0, lineStart - 1).split("\n")) {
+      openFence = nextCodeFence(line, openFence);
+    }
+    if (openFence !== undefined && !isClosingFence(lineBefore, openFence)) return null;
+  }
   const padded = padMultilinePasteAtOpeningFence({
-    lineBefore: input.value.slice(lineStart, boundedStart),
+    lineBefore,
     lineAfter: input.value.slice(boundedEnd, lineEnd),
     text: input.text,
   });
