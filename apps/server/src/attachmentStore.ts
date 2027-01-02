@@ -155,7 +155,7 @@ export const canReadThreadAttachment = (
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
-  items: Iterable<{ readonly toolName: string | null | undefined; readonly output?: unknown }>,
+  items: Iterable<{ toolName: string | null | undefined; output?: unknown; viewed?: unknown }>,
 ) {
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
@@ -163,7 +163,11 @@ export function threadHtmlRenderAttachmentIds(
     const attachmentId =
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
-      previewRecordingIdFromToolItem(item);
+      previewRecordingIdFromToolItem(item) ??
+      // A folder of a viewed image's copy is its id.
+      `${item.viewed}`
+        .split(/[\\/]/)
+        .find((id) => parseThreadSegmentFromAttachmentId(id) === segment);
     return attachmentId !== undefined &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]
@@ -207,7 +211,7 @@ export const removeAttachmentFiles = Effect.fn("AttachmentStore.removeAttachment
 ) {
   return Effect.forEach(
     attachmentStoragePaths(path),
-    (stored) => fileSystem.remove(stored, { force: true }),
+    (stored) => fileSystem.remove(stored, { recursive: true, force: true }),
     { discard: true },
   );
 });

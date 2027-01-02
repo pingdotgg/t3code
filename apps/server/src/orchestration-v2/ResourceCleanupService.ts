@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import {
   parseAttachmentFileExtension,
+  parseAttachmentUuid,
   removeAttachmentFiles,
   resolveAttachmentPathById,
 } from "../attachmentStore.ts";
@@ -117,10 +118,11 @@ export const layer = Layer.effect(
                 attachmentsDir: config.attachmentsDir,
                 attachmentId,
               }) ??
-              (extension
+              // Without an extension it is a kept picture's folder.
+              (parseAttachmentUuid(attachmentId)
                 ? resolveAttachmentRelativePath({
                     attachmentsDir: config.attachmentsDir,
-                    relativePath: `${attachmentId}.${extension}`,
+                    relativePath: extension ? `${attachmentId}.${extension}` : attachmentId,
                   })
                 : null);
             return path === null

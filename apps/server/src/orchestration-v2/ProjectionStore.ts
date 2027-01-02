@@ -11305,6 +11305,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHEN item.inline_work_output = 1 THEN item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
           OR item.payload_json LIKE '%preview_recording_stop%'
+          OR item.payload_json LIKE '%"viewedImagePath"%'
         WHEN octet_length(item.payload_json) <= 65536
           THEN item.payload_json LIKE '%preview_recording_stop%'
         ELSE 0 END`;
@@ -11354,10 +11355,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           yield* visitPayloadPages(keys, (_key, payload) =>
             Effect.sync(() => {
               if (payload === undefined) return;
-              const { toolName, output } = parseEncodedPayload(payload);
+              const { toolName, output, viewedImagePath: viewed } = parseEncodedPayload(payload);
               renders.push(
                 ...threadHtmlRenderAttachmentIds(threadId, [
-                  { toolName: typeof toolName === "string" ? toolName : null, output },
+                  { toolName: typeof toolName === "string" ? toolName : null, output, viewed },
                 ]),
               );
             }),

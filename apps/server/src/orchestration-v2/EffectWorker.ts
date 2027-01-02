@@ -742,7 +742,10 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            // Until it was disconnected, the agent could add files the deletion did not list.
+            return projectionStore.getThreadAttachmentIds(effect.threadId).pipe(
+              Effect.flatMap(resourceCleanup.cleanupAttachments),
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

@@ -1276,7 +1276,15 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       });
       yield* deleteThread(forkThreadId);
       yield* deleteThread(sourceThreadId);
+      // Its agent reads one more image before the effects that disconnect it have run.
+      const late = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "late",
+        ordinal: 3,
+        viewedImage: true,
+      });
       assert.deepEqual(yield* pagesOnDisk, [true, true, false]);
+      assert.isFalse(yield* fileSystem.exists(late.pagePath));
 
       // `first` still shows the deleted source's inherited response, but nothing shows its later one.
       yield* fork(sourceThreadId, inherited.runId, ThreadId.make("html-fork-of-inherited"));
@@ -3238,16 +3246,19 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   readonly threadId: ThreadId;
   readonly key: string;
   readonly ordinal: number;
+  readonly viewedImage?: boolean;
 }) {
   const eventSink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
   const runId = RunId.make(`html-fork-run:${input.key}`);
   const messageId = MessageId.make(`html-fork-message:${input.key}`);
-  const attachmentId = createAttachmentId(input.threadId, "html")!;
+  const attachmentId = createAttachmentId(input.threadId, input.viewedImage ? undefined : "html")!;
   const fileSystem = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  const pagePath = (yield* Path.Path).join(attachmentsDir, `${attachmentId}.html`);
-  yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+  const path = yield* Path.Path;
+  const name = input.viewedImage ? "/shot.png" : ".html";
+  const pagePath = path.join(attachmentsDir, `${attachmentId}${name}`);
+  yield* fileSystem.makeDirectory(path.dirname(pagePath), { recursive: true });
   yield* fileSystem.writeFileString(pagePath, "<p>Page</p>");
   yield* eventSink.write({
     events: [
@@ -3320,7 +3331,8 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
           updatedAt: now,
           toolName: "mcp__t3-code__html_render",
           input: {},
-          output: [
+          ...(input.viewedImage ? { viewedImagePath: pagePath } : {}),
+          output: !input.viewedImage && [
             {
               type: "text",
               text: JSON.stringify({ htmlRender: { attachmentId, title: "Page", height: 300 } }),

@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { readViewedImageSize } from "./MessageMediaSizes.ts";
+import * as ServerConfig from "../config.ts";
+import { keepViewedImage, readViewedImageSize } from "./MessageMediaSizes.ts";
 
 const PNG_3X2 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==",
@@ -43,5 +45,31 @@ it.layer(NodeServices.layer)("readViewedImageSize", (it) => {
       }
       assert.lengthOf(opened, 1);
     }),
+  );
+
+  it.effect("[#41918] keeps what each read saw after its file is rewritten or deleted", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { secretsDir } = yield* ServerConfig.ServerConfig;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped();
+      const read = (viewedImagePath: string, received: string, started = "2100-01-01") => {
+        const output = [{ type: "image", mimeType: "image/jpeg", data: btoa(received) }];
+        const startedAt = DateTime.makeUnsafe(started);
+        const item = { id: "a", threadId: "b", viewedImagePath, output, startedAt };
+        return keepViewedImage(item as never, cwd);
+      };
+      yield* fileSystem.writeFileString(`${cwd}/shot.png`, "first");
+      const first = yield* read("shot.png", "first, shrunk for the model");
+      assert.equal(yield* read("shot.png", "first, shrunk for the model"), first);
+      // The next command rewrote the file before the server saw the second read finish.
+      yield* fileSystem.writeFileString(`${cwd}/shot.png`, "third");
+      const second = yield* read("shot.png", "second", "2000-01-01");
+      yield* fileSystem.remove(`${cwd}/shot.png`);
+      assert.equal(yield* fileSystem.readFileString(first!), "first");
+      assert.equal(yield* fileSystem.readFileString(second!), "second");
+      assert.isNull(yield* read(`${secretsDir}/key.png`, "private"));
+    }).pipe(
+      Effect.provide(ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-kept-" })),
+    ),
   );
 });
