@@ -3520,11 +3520,18 @@ it.effect.each([
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) =>
-            liveProcess.run({
-              ...input,
-              // Git for Windows looks through a junction here. Git elsewhere refuses to.
-              ...(input.args.includes("check-ignore") ? { stdin: "./not-ignored\0" } : {}),
-            }),
+            liveProcess
+              .run({
+                ...input,
+                // Git for Windows looks through a junction here. Git elsewhere refuses to.
+                ...(input.args.includes("check-ignore") ? { stdin: "./not-ignored\0" } : {}),
+              })
+              .pipe(
+                // So the newer link is made after Git read the folder, before the capture ends.
+                Effect.tap(() =>
+                  input.args.includes("add") ? TestClock.setTime(4_102_444_800_000) : Effect.void,
+                ),
+              ),
         }),
       );
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-link-" });
