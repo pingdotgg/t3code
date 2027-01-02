@@ -81,6 +81,15 @@ function read(fd: number, offset: number, length: number) {
   return buffer.toString("utf8");
 }
 
+// The writer ends each snapshot with its header, including a fresh random baseId.
+function matchesSnapshot(fd: number, header: object, identity?: string) {
+  const size = NodeFS.fstatSync(fd).size;
+  if (identity && identity.split("/")[2] !== String(size)) return false;
+  const tail = "}," + JSON.stringify(header).slice(1);
+  const bytes = Buffer.byteLength(tail);
+  return size >= bytes && read(fd, size - bytes, bytes) === tail;
+}
+
 function keyHash(key: string, files: number) {
   // Spend spare integer bits on a second discriminator to avoid loading a large unrelated file.
   const extra = Math.floor(2 ** 21 / files);
@@ -95,13 +104,7 @@ export async function buildIndex(
   current?: ScanCache,
 ): Promise<ScanIndex | undefined> {
   const { header, ranges } = layout;
-  if (!header || !ranges.size) return;
-  const stat = NodeFS.fstatSync(fd, { bigint: true });
-  // The writer ends with the header, including a random baseId. Another server could
-  // already have replaced this file between our rename and open.
-  const tail = "}," + JSON.stringify(header).slice(1);
-  const bytes = Buffer.byteLength(tail);
-  if (read(fd, Number(stat.size) - bytes, bytes) !== tail) return;
+  if (!header || !ranges.size || !matchesSnapshot(fd, header)) return;
   const decode = makeScanFileDecoder(header, formats);
   if (!decode || ranges.size * 2 ** 32 > Number.MAX_SAFE_INTEGER) return;
   const rows: Row[] = [];
@@ -210,7 +213,14 @@ export function snapshotReader(
     if (!range || !decode) throw new Error("Missing indexed usage entry");
     const fd = NodeFS.openSync(file, "r");
     try {
-      if (snapshotIdentity(fd) !== identity) throw new Error("Usage snapshot changed");
+      const current = snapshotIdentity(fd);
+      if (current !== identity) {
+        // Timestamps and permissions can change without moving any records.
+        if (!layout.header || !matchesSnapshot(fd, layout.header, identity)) {
+          throw new Error("Usage snapshot changed");
+        }
+        identity = current;
+      }
       const entry = decode(JSON.parse(read(fd, ...range)));
       if (!entry) throw new Error("Invalid usage snapshot");
       return entry;

@@ -3541,6 +3541,35 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("keeps indexed history through a timestamp change and a full save", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const next = `${transcript}-next.jsonl`;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const service = yield* UsageService.make;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 7)));
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(transcript);
+          await NodeFSP.utimes(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), 1, 1);
+        });
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(HOURLY)), 7);
+        yield* Effect.promise(() => NodeFSP.writeFile(next, claudeLine(2, 5)));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(next));
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(HOURLY)), 12);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-touched-snapshot", home, settings })),
+      );
+    }),
+  );
+
   it.effect("loads a saved scan larger than the maximum string length", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
