@@ -1244,20 +1244,22 @@ const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
-const italicPattern = /(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g;
+// Stands in for the third asterisk of a `***` that lost only two, so it can still pair as italic and
+// is hidden when it does not. A Unicode noncharacter, so thoughts do not contain it.
+const leftoverStar = "\uFFFF";
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
 function stripBoldMarkers(text: string): string {
-  if (!text.includes("**")) return text.replace(/`+|~~/g, "").replace(italicPattern, "$1$2");
+  if (!text.includes("**")) return text;
   const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
   let codeSpan = 0;
   const removed = new Set<number>();
-  const leftoverTriples = new Set<number>();
+  const leftoverStars = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
   let openers: Array<{
@@ -1273,7 +1275,7 @@ function stripBoldMarkers(text: string): string {
     for (const opener of openers) {
       if (!opener.unclosed) continue;
       removed.add(opener.index);
-      if (opener.end - opener.index === 3) leftoverTriples.add(opener.index);
+      if (opener.end - opener.index === 3) leftoverStars.add(opener.index);
     }
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
       for (const index of pathPairs) removed.add(index);
@@ -1307,7 +1309,7 @@ function stripBoldMarkers(text: string): string {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
         else removed.add(opener.index).add(index);
         if (opener.end - opener.index === 3 && end - index === 2) {
-          leftoverTriples.add(opener.index);
+          leftoverStars.add(opener.index);
         }
         openers.pop();
         continue;
@@ -1324,24 +1326,14 @@ function stripBoldMarkers(text: string): string {
     });
   }
   endParagraph();
-  let mark = leftoverTriples.size ? "\uE000" : "";
-  for (let c = 0xe000; mark && text.includes(mark);)
-    mark = c < 0xf8ff ? String.fromCharCode(++c) : "";
   let stripped = "";
   let from = 0;
   for (const index of [...removed].sort((a, b) => a - b)) {
-    const triple = Boolean(mark) && leftoverTriples.has(index);
-    stripped += text.slice(from, index) + (triple ? mark : "");
-    from = index + (triple ? 3 : 2);
+    const leftover = leftoverStars.has(index);
+    stripped += text.slice(from, index) + (leftover ? leftoverStar : "");
+    from = index + (leftover ? 3 : 2);
   }
-  const cleaned = (stripped + text.slice(from)).replace(/`+|~~/g, "");
-  if (!mark) return cleaned.replace(italicPattern, "$1$2");
-  const star = `*${mark}`;
-  const pattern = new RegExp(
-    `(^|[^\\w${star}])[${star}](?!\\s)([^${star}\\n]+)(?<!\\s)[${star}](?![\\w${star}])`,
-    "g",
-  );
-  return cleaned.replace(pattern, "$1$2").replaceAll(mark, "");
+  return stripped + text.slice(from);
 }
 
 // Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
@@ -1356,6 +1348,12 @@ const unlinkedText = (markdown: string) =>
 
 const plainText = (unlinked: string) =>
   stripBoldMarkers(unlinked)
+    .replace(/`+|~~/g, "")
+    .replace(
+      /(^|[^\w*\uFFFF])[*\uFFFF](?!\s)([^*\uFFFF\n]+)(?<!\s)[*\uFFFF](?![\w*\uFFFF])/g,
+      "$1$2",
+    )
+    .replaceAll(leftoverStar, "")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 
