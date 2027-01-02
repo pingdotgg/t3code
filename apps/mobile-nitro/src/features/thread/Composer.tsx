@@ -801,6 +801,7 @@ export const Composer = memo(function Composer(props: {
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
+  const [hardwareSend, setHardwareSend] = useState(false);
   const sendInFlightRef = useRef(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
@@ -1347,6 +1348,7 @@ export const Composer = memo(function Composer(props: {
     text: string,
     records: ReturnType<typeof composerDraftContext>,
     sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
+    keepFocus?: boolean,
   ) => {
     setError(null);
     clearQueuedEditExitNotice(props.threadRef);
@@ -1524,7 +1526,8 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
-    editor.current?.blur();
+    // A side chat opens over this thread, so this composer must not keep taking the typing.
+    if (!keepFocus || sideChat) editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
@@ -1633,7 +1636,7 @@ export const Composer = memo(function Composer(props: {
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };
-  const send = async (followUp?: ActiveTurnComposerAction) => {
+  const send = async (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     let typed = draftRef.current;
@@ -1653,6 +1656,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     sendInFlightRef.current = true;
+    setHardwareSend(keepFocus === true);
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
@@ -1674,8 +1678,15 @@ export const Composer = memo(function Composer(props: {
         }
       }
       handOffSucceeded =
-        (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
-        true;
+        (await performSend(
+          followUp,
+          sending,
+          typed,
+          text,
+          records,
+          sendingReviewCommentIds,
+          keepFocus,
+        )) === true;
     } finally {
       if (!handOffSucceeded) {
         sendInFlightRef.current = false;
@@ -1687,11 +1698,18 @@ export const Composer = memo(function Composer(props: {
   const queuedFollowUp = useRef<{
     readonly draftKey: string;
     readonly followUp: ActiveTurnComposerAction | undefined;
+    readonly keepFocus: boolean | undefined;
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
   } | null>(null);
-  const sendDictation = (followUp?: ActiveTurnComposerAction) => {
+  const sendDictation = (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = { draftKey, followUp, approvals: props.run?.approvals ?? [] };
+      setHardwareSend(keepFocus === true);
+      queuedFollowUp.current = {
+        draftKey,
+        followUp,
+        keepFocus,
+        approvals: props.run?.approvals ?? [],
+      };
     }
   };
   // Cancel only the queued send so the transcript can still reach the editable draft.
@@ -1709,7 +1727,7 @@ export const Composer = memo(function Composer(props: {
     if (queued !== null && queued.draftKey !== draftKey) return;
     if (queuedEdit === null && hasNewApproval(queued?.approvals ?? [], props.run?.approvals ?? []))
       return;
-    void send(queued?.followUp);
+    void send(queued?.followUp, queued?.keepFocus);
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {
@@ -2257,7 +2275,13 @@ export const Composer = memo(function Composer(props: {
                 font={uiFonts.regular}
                 lineHeight={LINE_HEIGHT}
                 contentInsetVertical={Platform.OS === "android" && !expanded ? 0 : TEXT_INSET}
-                editable={editable}
+                editMode={
+                  editable
+                    ? "editable"
+                    : hardwareSend && (sendInFlight || dictation.sendQueued) && !savingPaste
+                      ? "held"
+                      : "disabled"
+                }
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
                 submitTitle={presentation.label}
@@ -2309,11 +2333,12 @@ export const Composer = memo(function Composer(props: {
                 onSelectionChange={(state) =>
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })
                 }
-                onSubmit={(alternate) =>
+                onSubmit={(alternate, hardware) =>
                   void (dictating ? sendDictation : send)(
                     alternate && presentation.alternate !== null
                       ? presentation.alternate
                       : undefined,
+                    hardware,
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {

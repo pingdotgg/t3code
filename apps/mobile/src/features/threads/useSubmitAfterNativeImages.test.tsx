@@ -20,8 +20,8 @@ function setup() {
       blocked,
       approvals,
       onPasteImages,
-      onSubmit: (action) => {
-        if (!blocked) onSubmit(action);
+      onSubmit: (action, keepFocus) => {
+        if (!blocked) onSubmit(action, keepFocus);
       },
     });
     useLayoutEffect(() => {
@@ -106,7 +106,7 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   act(release);
   expect(state.onSubmit).not.toHaveBeenCalled();
   act(() => finishContext(true));
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", undefined);
   state.onSubmit.mockClear();
   const stale = state.queue.afterDictation();
   const finishStale = state.queue.beginContextPaste();
@@ -131,7 +131,7 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   await Promise.all([first, second]);
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.setBlocked(false);
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", undefined);
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
@@ -139,11 +139,11 @@ it("sends once when dictation and pastes finish on the original draft", async ()
 
 it("keeps a dictated draft unsent when another approval arrived after Send", () => {
   using state = setup();
-  const release = state.queue.afterDictation("steer", state.setApprovals(["a"]));
+  const release = state.queue.afterDictation("steer", state.setApprovals(["a"]), true);
   state.setApprovals(["b"]);
   act(release);
   expect(state.onSubmit).not.toHaveBeenCalled();
 
-  act(state.queue.afterDictation("steer", state.setApprovals(["b"])));
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  act(state.queue.afterDictation("steer", state.setApprovals(["b"]), true));
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", true);
 });

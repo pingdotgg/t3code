@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Layout
@@ -136,11 +137,16 @@ private constructor(
       editor.gravity = (if (value > 0) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
     }
 
-  override var editable: Boolean = true
+  private val editable: Boolean get() = editMode == "editable"
+
+  override var editMode: String = "editable"
     set(value) {
       if (field == value) return
       field = value
-      editor.isEnabled = value
+      // Disabling a focused view clears its focus, which a hardware keyboard send keeps while it waits.
+      editor.readOnly = value == "held" && editor.hasFocus()
+      editor.isEnabled = editable || editor.readOnly
+      editor.isCursorVisible = !editor.readOnly
     }
 
   override var scrollEnabled: Boolean = false
@@ -180,7 +186,7 @@ private constructor(
   private var onChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
-  private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
+  private var onSubmit: Callback<(alternate: Boolean, hardware: Boolean) -> Unit>? = null
   private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
@@ -206,8 +212,13 @@ private constructor(
       onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
+      if (!focused && editor.readOnly) {
+        editor.readOnly = false
+        editor.isEnabled = false
+        editor.isCursorVisible = true
+      }
       onFocusChange?.callAndForget(focused)
-      if (focused) {
+      if (focused && editable) {
         editor.post {
           val input = editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
           input?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
@@ -225,13 +236,14 @@ private constructor(
     editor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportContentSize() }
     editor.setOnKeyListener { _, keyCode, event ->
       if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
+        if (editor.readOnly) return@setOnKeyListener true
         val submitOnEnter = enterBehavior == "send" || enterBehavior == "submit"
         if (event.isCtrlPressed || event.isMetaPressed) {
-          onSubmit?.callAndForget(event.isShiftPressed)
+          submit(event.isShiftPressed, isFromPhysicalKeyboard(event))
           return@setOnKeyListener true
         }
         if (submitOnEnter && !event.isShiftPressed) {
-          onSubmit?.callAndForget(false)
+          submit(false, isFromPhysicalKeyboard(event))
           return@setOnKeyListener true
         }
       }
@@ -247,13 +259,21 @@ private constructor(
             event.action == KeyEvent.ACTION_DOWN &&
             !event.isShiftPressed)
       ) {
-        onSubmit?.callAndForget(false)
+        submit(false, false)
         true
       } else {
         false
       }
     }
   }
+
+  private fun submit(alternate: Boolean, hardware: Boolean) {
+    onSubmit?.callAndForget(alternate, hardware)
+  }
+
+  // IMEs can send Return without FLAG_SOFT_KEYBOARD, but only a physical key has a scan code.
+  private fun isFromPhysicalKeyboard(event: KeyEvent): Boolean =
+    (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == 0 && event.scanCode != 0
 
   private var documentId = 0.0
 
@@ -337,7 +357,7 @@ private constructor(
     onFocusChange = listener
   }
 
-  override fun setOnSubmit(listener: Callback<(alternate: Boolean) -> Unit>?) {
+  override fun setOnSubmit(listener: Callback<(alternate: Boolean, hardware: Boolean) -> Unit>?) {
     onSubmit = listener
   }
 
@@ -472,6 +492,7 @@ internal class ComposerChipSpan(
 
 class ComposerEditText(context: Context) : EditText(context) {
   var applying = false
+  var readOnly = false
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
   var hasImagePasteHandler = false
@@ -498,8 +519,14 @@ class ComposerEditText(context: Context) : EditText(context) {
         InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     setSingleLine(false)
     setHorizontallyScrolling(false)
+    filters = arrayOf(
+      InputFilter { _, _, _, dest, start, end ->
+        if (readOnly && !applying) dest.subSequence(start, end) else null
+      },
+    )
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
+      if (readOnly) return@setOnReceiveContentListener null
       val clip = payload.clip
       if (pasteImages(clip)) return@setOnReceiveContentListener null
       if (hasTextPasteHandler) {
@@ -553,7 +580,7 @@ class ComposerEditText(context: Context) : EditText(context) {
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
 
         override fun afterTextChanged(s: Editable?) {
-          if (applying) return
+          if (applying || readOnly) return
           val deleteRange = pendingAtomicDelete
           pendingAtomicDelete = null
           if (deleteRange != null && s != null) {
@@ -660,6 +687,7 @@ class ComposerEditText(context: Context) : EditText(context) {
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+      if (readOnly) return true
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {

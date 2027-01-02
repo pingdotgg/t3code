@@ -22,7 +22,7 @@ interface NativeProps extends SharedViewProps {
   fontAsset?: string;
   lineHeight?: number;
   contentInsetVertical?: number;
-  editable?: boolean;
+  editMode?: "editable" | "held" | "disabled";
   scrollEnabled?: boolean;
   enterBehavior?: string;
   submitTitle?: string;
@@ -63,8 +63,8 @@ const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEd
   contentInsetVertical: (view, value) => {
     view.contentInsetVertical = value ?? 0;
   },
-  editable: (view, value) => {
-    view.editable = value ?? true;
+  editMode: (view, value) => {
+    view.editMode = value ?? "editable";
   },
   scrollEnabled: (view, value) => {
     view.scrollEnabled = value ?? false;
@@ -118,7 +118,7 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly font?: FontAsset | undefined;
   readonly lineHeight: number;
   readonly contentInsetVertical: number;
-  readonly editable: boolean;
+  readonly editMode: "editable" | "held" | "disabled";
   readonly scrollEnabled: boolean;
   /** `send`: Return submits and Shift-Return breaks the line; `newline`: Cmd-Return submits. */
   readonly enterBehavior: "send" | "newline";
@@ -130,7 +130,7 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onChange: (state: ComposerEditorState) => void;
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
-  readonly onSubmit?: (alternate: boolean) => void;
+  readonly onSubmit?: (alternate: boolean, hardware: boolean) => void;
   readonly onPasteImages?: (
     urls: ReadonlyArray<string>,
     loading: boolean,
@@ -165,7 +165,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       if (state.documentId === documentId) handlers.current.onSelectionChange(state);
     });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
-    view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
+    view.setOnSubmit((alternate, hardware) => handlers.current.onSubmit?.(alternate, hardware));
     view.setOnPasteImages((urls, loading, providerFailed) =>
       handlers.current.onPasteImages?.(urls, loading, providerFailed),
     );
@@ -213,7 +213,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       {...(props.font === undefined ? {} : { fontAsset: props.font })}
       lineHeight={props.lineHeight}
       contentInsetVertical={props.contentInsetVertical}
-      editable={props.editable}
+      editMode={props.editMode}
       scrollEnabled={props.scrollEnabled}
       enterBehavior={props.enterBehavior}
       submitTitle={props.submitTitle}

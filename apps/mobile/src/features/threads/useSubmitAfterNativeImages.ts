@@ -9,6 +9,7 @@ import {
 type Approvals = ReadonlyArray<Pick<ThreadPendingApproval, "requestId">>;
 type HeldSend = {
   readonly followUp?: ActiveTurnComposerAction;
+  readonly keepFocus?: boolean;
   /** The approvals shown when Send was tapped during dictation. */
   readonly approvals?: Approvals | undefined;
 };
@@ -70,12 +71,16 @@ function createPasteQueue() {
         finish(1, success);
       };
     },
-    afterDictation: (followUp?: ActiveTurnComposerAction, approvals: Approvals = NO_APPROVALS) => {
+    afterDictation: (
+      followUp?: ActiveTurnComposerAction,
+      approvals: Approvals = NO_APPROVALS,
+      keepFocus?: boolean,
+    ) => {
       // An accepted paste can start and fail entirely between the tap and transcription.
       const previousFailures = failures;
       return () => {
         if (failures !== previousFailures) return;
-        held = { followUp, approvals };
+        held = { followUp, approvals, keepFocus };
         update();
       };
     },
@@ -87,9 +92,9 @@ function createPasteQueue() {
         missingImages += delta;
       } else if (delta < 0) finish(-delta, true);
     },
-    deferSend: (followUp?: ActiveTurnComposerAction) => {
+    deferSend: (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
       if (!pending) return false;
-      held = { followUp };
+      held = { followUp, keepFocus };
       return true;
     },
     take: (send: HeldSend) => {
@@ -116,7 +121,7 @@ export function useSubmitAfterNativeImages(props: {
   /** Approvals a send would decline now. */
   readonly approvals?: Approvals | undefined;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
+  readonly onSubmit: (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => void;
 }) {
   const { draftKey } = props;
   const generation = props.readResetGeneration();
@@ -131,7 +136,7 @@ export function useSubmitAfterNativeImages(props: {
   const sendReleased = useEffectEvent((send: HeldSend) => {
     if (generation !== props.readResetGeneration() || !queue.take(send)) return;
     if (send.approvals && hasNewApproval(send.approvals, props.approvals ?? NO_APPROVALS)) return;
-    props.onSubmit(send.followUp);
+    props.onSubmit(send.followUp, send.keepFocus);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submit from the render containing both the transcript and imported paste
   useEffect(() => {
