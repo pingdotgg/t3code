@@ -2392,6 +2392,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("counts the context before and after a compaction", () =>
+    Effect.gen(function* () {
+      const compact = (type: "ended" | "failed") => [
+        ev("session.compaction.started", { sessionID: SESSION, reason: "auto" }),
+        ev(`session.compaction.${type}`, {
+          sessionID: SESSION,
+          reason: "auto",
+          ...(type === "ended"
+            ? { text: "Summary.", recent: "" }
+            : { error: { type: "unknown", message: "boom" } }),
+        }),
+      ];
+      const step = (input: number) =>
+        stepEnded({ input, output: 10, reasoning: 0, cache: { read: 0, write: 0 } });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        step(180_000),
+        ...compact("failed"),
+        step(190_000),
+        ...compact("ended"),
+        step(22_000),
+        step(30_000),
+        execOk(),
+      ]);
+
+      yield* thread.turn("hi");
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "compaction"
+              ? [[item.status, item.beforeTokenCount, item.afterTokenCount]]
+              : [],
+          ),
+        [
+          ["failed", 180_010, undefined],
+          ["completed", 190_010, 22_010],
+        ],
+      );
+    }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];

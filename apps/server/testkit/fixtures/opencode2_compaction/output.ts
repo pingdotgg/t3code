@@ -40,6 +40,12 @@ export function assertOpenCode2CompactionOutput(
   assert.equal(compaction?.runId, compactRun?.id);
   assert.equal(compaction?.status, "completed");
   assert.equal(compaction?.title, "Context compacted");
+  const contextBefore = projection.providerTurns[0]?.tokenUsage?.usedTokens;
+  assert.isDefined(contextBefore);
+  assert.equal(
+    compaction?.type === "compaction" ? compaction.beforeTokenCount : undefined,
+    contextBefore,
+  );
   assert.include(compaction?.type === "compaction" ? compaction.summary : "", "PAPAYA");
   assert.include(compaction?.type === "compaction" ? compaction.summary : "", "## Objective");
   assert.isUndefined(
