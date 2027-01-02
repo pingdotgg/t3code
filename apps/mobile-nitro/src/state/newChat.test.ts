@@ -224,6 +224,40 @@ it("moves a removed checkout's unsent chat, files included, to one on another ma
   expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(moved);
 });
 
+it("keeps both unsent messages when a checkout moves onto another machine's draft", async () => {
+  outboxReady.resolve(true);
+  await drafts.waitForComposerDraftsLoaded();
+  const from = { environmentId: EnvironmentId.make("env"), projectId: ProjectId.make("old") };
+  const to = { environmentId: EnvironmentId.make("other"), projectId: ProjectId.make("kept") };
+  const chat = {
+    ...appAtomRegistry.get(newChatDraftAtom)!,
+    ...from,
+    threadId: ThreadId.make("both"),
+  };
+  appAtomRegistry.set(newChatDraftAtom, chat);
+  drafts.setComposerDraftText("env:both", "Check the build");
+  drafts.setNewChatTarget(chat, { attachments: [photo] });
+  updateNewChat(to);
+  const active = { ...appAtomRegistry.get(newChatDraftAtom)!, ...to };
+  drafts.setComposerDraftText("other:both", "Write tests");
+  drafts.setNewChatTarget(active, { attachments: [] });
+
+  await moveUnsentNewChats(from, to);
+
+  expect(drafts.readComposerDraft("other:both").text).toBe("Write tests");
+  expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(active);
+  const moved = appAtomRegistry
+    .get(pendingTasksAtom("other:both"))
+    .find(
+      (task) =>
+        task.title === "Check the build" &&
+        "draft" in task &&
+        task.draft.projectId === to.projectId,
+    );
+  if (!moved || !("draftKey" in moved)) throw new Error("Missing moved draft");
+  expect(moveDraftAttachments).toHaveBeenCalledWith("env:both", moved.draftKey, "other");
+});
+
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {
   updateNewChat({ workspaceMode: "local" });
   await send();
