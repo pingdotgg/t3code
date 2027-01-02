@@ -54,6 +54,21 @@ describe("mobile themes", () => {
     expect(themeDraftProblem(draft, [themeFromDraft(draft)])).not.toBeNull();
   });
 
+  it("keeps both palettes when inspecting advanced colors without changing them", () => {
+    const draft = { ...themeDraft(null), name: "Mine" };
+    const saved = themeFromDraft(setThemeDraftColor(draft, "light", "accent", "#2563eb"));
+    const [installed] = readSavedMobileThemes(JSON.parse(JSON.stringify([saved])));
+    for (const initial of [draft, themeDraft(installed!)]) {
+      const advanced = setThemeDraftAdvanced(initial, true);
+      const back = setThemeDraftAdvanced(advanced, false);
+      expect(themeFromDraft(back)).toEqual(themeFromDraft(initial));
+      const edited = setThemeDraftColor(advanced, "dark", "canvas", "#262626");
+      const guided = setThemeDraftAdvanced(edited, false);
+      expect(guided.colors.dark).not.toEqual(edited.colors.dark);
+      expect(guided.colors.dark).not.toEqual(initial.colors.dark);
+    }
+  });
+
   it("opens an imported theme with every color, so saving keeps them", () => {
     const { theme } = readMobileThemeImport(file, []);
     const draft = themeDraft(theme);

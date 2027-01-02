@@ -341,6 +341,7 @@ export interface ThemeDraft {
   readonly appearances: ReadonlyArray<ThemeAppearance>;
   /** Off, every color follows the background and the accent. */
   readonly advanced: boolean;
+  readonly regenerateGuidedColors: boolean;
   readonly colors: Readonly<Record<ThemeAppearance, ThemeColors>>;
   /** What was typed into a color's field, by {@linkcode themeDraftTextKey}. */
   readonly texts: Readonly<Record<string, string>>;
@@ -352,12 +353,14 @@ const themeDraftTextKey = (appearance: ThemeAppearance, role: ThemeColorRole) =>
 export function themeDraft(theme: ThemeDefinition | null): ThemeDraft {
   const colorsOf = (appearance: ThemeAppearance) =>
     (theme && getThemeColorsForAppearance(theme, appearance)) ?? getStandardThemeColors(appearance);
+  const advanced = theme !== null && theme.managed !== true;
   return {
     editing: theme,
     name: theme?.label ?? "",
     appearances: theme === null ? ["light", "dark"] : getThemeModes(theme),
     // Imported and hand-tuned colors would be lost to the two-color form.
-    advanced: theme !== null && theme.managed !== true,
+    advanced,
+    regenerateGuidedColors: advanced,
     colors: { light: colorsOf("light"), dark: colorsOf("dark") },
     texts: {},
   };
@@ -422,6 +425,7 @@ export function setThemeDraftColor(
   return {
     ...draft,
     texts,
+    regenerateGuidedColors: draft.advanced,
     colors: {
       ...draft.colors,
       [appearance]: draft.advanced
@@ -431,15 +435,15 @@ export function setThemeDraftColor(
   };
 }
 
-/** Turning it off derives every color from the background and accent again, as web does. */
+/** Only imported or hand-edited palettes need conversion when returning to guided colors. */
 export function setThemeDraftAdvanced(draft: ThemeDraft, advanced: boolean): ThemeDraft {
   if (advanced === draft.advanced) return draft;
-  if (advanced) return { ...draft, advanced, texts: {} };
+  if (advanced || !draft.regenerateGuidedColors) return { ...draft, advanced, texts: {} };
   const colors = { ...draft.colors };
   for (const appearance of draft.appearances) {
     colors[appearance] = getManagedEditorColors(appearance, draft.colors[appearance]);
   }
-  return { ...draft, advanced, texts: {}, colors };
+  return { ...draft, advanced, regenerateGuidedColors: false, texts: {}, colors };
 }
 
 /** What keeps the draft from being saved, with the appearance to show when a color is the cause. */
