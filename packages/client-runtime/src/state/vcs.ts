@@ -178,7 +178,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       expectedRevision > registry.get(revisionAtom);
     const refs = yield* request(
       WS_METHODS.vcsListRefs,
-      bypassServerSnapshot ? { ...input, refresh: true } : input,
+      bypassServerSnapshot ? { ...input, refresh: true, listedNamesOnly: true } : input,
     ).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
     const persist = cache.saveVcsRefs(environmentId, input.cwd, refs).pipe(
       Effect.catch((error) =>
@@ -564,6 +564,8 @@ export async function readRefExists<E>(
           includeMatchingRemoteRefs: true,
           // Only a refresh confirms a ref created outside T3 Code since the last listing.
           refresh: cursor === undefined,
+          // A case-insensitive machine resolves another spelling of a branch it does not have.
+          listedNamesOnly: true,
           ...(cursor === undefined ? {} : { cursor }),
         },
       },

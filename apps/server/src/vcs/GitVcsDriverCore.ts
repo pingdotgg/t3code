@@ -2525,6 +2525,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       },
     ).pipe(Effect.map((result) => result.exitCode === 0));
 
+  // A case-insensitive filesystem lets show-ref resolve a loose ref under any spelling; this
+  // matches only the spelling Git lists.
+  const branchIsListed = (cwd: string, refName: string): Effect.Effect<boolean, GitCommandError> =>
+    runGitStdoutWithOptions(
+      "GitVcsDriver.branchIsListed",
+      cwd,
+      ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${refName}`],
+      { timeoutMs: 5_000 },
+    ).pipe(Effect.map((stdout) => trimAsciiWhitespace(stdout) === `refs/heads/${refName}`));
+
   const resolveAvailableBranchName = Effect.fn("resolveAvailableBranchName")(function* (
     cwd: string,
     requestedBranch: string,
@@ -11159,7 +11169,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         queriedName !== undefined &&
         queriedName !== currentBranch &&
         !views.localNames.has(queriedName) &&
-        (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
+        (yield* (input.listedNamesOnly === true ? branchIsListed : branchExists)(
+          input.cwd,
+          queriedName,
+        ).pipe(Effect.orElseSucceed(() => false)))
           ? [
               {
                 name: queriedName,
