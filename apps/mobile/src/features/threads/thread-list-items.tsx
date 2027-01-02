@@ -174,7 +174,7 @@ import {
   resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
   THREAD_LIST_SETTLED_PAGE_COUNT,
-  threadHasUnseenCompletion,
+  showsDoneStatus,
   threadListMinute,
   type ThreadListStatus,
   type ThreadSwipePreferences,
@@ -1674,7 +1674,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
   const captainLine = captainRowLine(thread, captainNeeds, m);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isUnread = status === "ready" && showsDoneStatus(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
     ids.has(thread.environmentId),

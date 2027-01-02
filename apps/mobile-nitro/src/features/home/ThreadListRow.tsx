@@ -31,7 +31,7 @@ import {
   resolveThreadSwipeButtons,
   hasDefaultThreadSwipes,
   type ThreadSwipePreferences,
-  threadHasUnseenCompletion,
+  showsDoneStatus,
   threadListMinute,
   threadListRowsAreEqual,
   type ThreadListMenuAction,
@@ -630,7 +630,7 @@ function threadCardStatus(
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isUnread = status === "ready" && showsDoneStatus(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
   // A captain's line is there to be read while its threads work.
