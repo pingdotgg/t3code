@@ -11,7 +11,8 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, use, useState } from "react";
+import { HiddenThreadContext } from "./backgroundThread";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -43,6 +44,8 @@ const DevicePanel = lazyPanel(async () => ({
   default: (await import("../device/DevicePanel")).DevicePanel,
 }));
 const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
+const DeveloperToolPanel = lazyPanel(() => import("../developer-tools/ToolboxBody"));
+const TextDiffTool = lazyPanel(() => import("../developer-tools/TextDiffTool"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 
 type RightPanelTerminalProps = Omit<
@@ -237,6 +240,7 @@ function FilePanel(
 function SelectedSurface(props: RightPanelSurfaceContentProps) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
+  const hidden = use(HiddenThreadContext);
   if (surface === null) return null;
   switch (surface.kind) {
     case "preview":
@@ -428,6 +432,20 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
+    case "tool": {
+      const toolVisible = visible && !hidden;
+      const toolKey = `${scopedThreadKey(threadRef)}:${surface.id}`;
+      if (surface.tool === "password" && !toolVisible) return null;
+      return (
+        <Suspense fallback={null}>
+          {surface.tool === "diff" ? (
+            <TextDiffTool key={toolKey} />
+          ) : (
+            <DeveloperToolPanel key={toolKey} tool={surface.tool} visible={toolVisible} />
+          )}
+        </Suspense>
+      );
+    }
     case "files":
     case "file":
       return null;

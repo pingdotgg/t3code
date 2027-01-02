@@ -66,6 +66,18 @@ describe("closedViewStore", () => {
       threadRef: refA,
       surface: { kind: "linked-thread", id: "linked-thread:x", viaEnvironmentId: "env-1" },
     },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "tool", id: "tool:unknown", tool: "unknown" },
+    },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "tool", id: "tool:json", tool: "base64" },
+    },
   ])("discards incomplete saved views %j while retaining valid history", async (entry) => {
     const id = useClosedViewStore.getState().remember(diff(refA));
     const { storage, name } = useClosedViewStore.persist.getOptions();
@@ -141,5 +153,22 @@ describe("closedViewStore", () => {
     const saved = JSON.stringify(await storage!.getItem(name!));
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
+  });
+
+  it("retains valid closed developer tool tabs across rehydration", async () => {
+    const id = useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "tool:subnet", kind: "tool", tool: "subnet" },
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toEqual([
+      {
+        id,
+        kind: "panel-tab",
+        threadRef: refA,
+        surface: { id: "tool:subnet", kind: "tool", tool: "subnet" },
+      },
+    ]);
   });
 });

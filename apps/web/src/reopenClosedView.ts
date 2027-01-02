@@ -174,6 +174,9 @@ function reopenPanelTab(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "tool":
+      panels.openTool(ref, surface.tool);
+      break;
     default:
       panels.open(ref, surface.kind);
   }

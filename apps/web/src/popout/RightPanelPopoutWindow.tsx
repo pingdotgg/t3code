@@ -12,7 +12,9 @@ import { useRouter } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
+import { isElectron } from "~/env";
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
+import type { DeveloperTool } from "~/components/developer-tools/toolboxStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import { openDeviceSetupDialog } from "~/components/chat/ChatOverlayHosts";
@@ -378,6 +380,11 @@ export function ThreadRightPanelPopout(props: {
           }
           useRightPanelStore.getState().open(threadRef, "device");
         }}
+        onAddTool={
+          isElectron
+            ? (tool: DeveloperTool) => useRightPanelStore.getState().openTool(threadRef, tool)
+            : undefined
+        }
         browserAvailable={canOperatePreview && browserAvailable}
         terminalAvailable={project !== null && canOperateTerminal}
         diffAvailable={diffAvailable}

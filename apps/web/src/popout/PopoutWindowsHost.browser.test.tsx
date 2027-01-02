@@ -30,7 +30,8 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
     closeDevTools: mocks.closeDevTools,
   } as never,
 }));
-vi.mock("./SharedListRightPanelPopout", () => ({
+vi.mock(import("./SharedListRightPanelPopout"), async (original) => ({
+  ...(await original()),
   SharedListRightPanelPopout: () => {
     throw new Error("Panel render failed");
   },
@@ -365,6 +366,63 @@ describe("Desktop pop-out child windows", () => {
           },
         },
       },
+    });
+  });
+
+  it("carries open developer tools into the popped-out right panel, adds new tools there, and preserves them on dock-back", async () => {
+    using _env = setup();
+    useRightPanelStore.setState({ byThreadKey: {} });
+    using rightHost = createChildWindowHost("right-panel-root");
+    using _open = vi.spyOn(window, "open").mockReturnValue(rightHost.childWin);
+
+    useRightPanelStore.getState().openTool(THREAD_A, "datastore");
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <PopoutWindowsHost />
+      </AppAtomRegistryProvider>,
+    );
+
+    await act(async () => {
+      expect(openPopoutWindow("right-panel", THREAD_A)).toBe(true);
+    });
+
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.body.textContent).toContain("Data storage");
+      expect(rightHost.childDoc.body.textContent).toContain("Binary (1024)");
+    });
+
+    const addButton = rightHost.childDoc.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Add panel surface"]',
+    )!;
+    await act(async () => addButton.click());
+    await vi.waitFor(() => {
+      const items = Array.from(rightHost.childDoc.querySelectorAll('[role="menuitem"]'));
+      expect(items.some((item) => item.textContent?.includes("Subnet calculator"))).toBe(true);
+    });
+    const subnetItem = Array.from(
+      rightHost.childDoc.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((item) => item.textContent?.includes("Subnet calculator"))!;
+    await act(async () => subnetItem.click());
+
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.body.textContent).toContain("IPv4 / CIDR calculator");
+    });
+
+    const dockButton =
+      rightHost.childDoc.querySelector<HTMLButtonElement>("[data-popout-dock-back]")!;
+    await act(async () => {
+      dockButton.click();
+      await Promise.resolve();
+    });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_A),
+    ).toEqual({
+      isOpen: true,
+      activeSurfaceId: "tool:subnet",
+      surfaces: [
+        { id: "tool:datastore", kind: "tool", tool: "datastore" },
+        { id: "tool:subnet", kind: "tool", tool: "subnet" },
+      ],
     });
   });
 });

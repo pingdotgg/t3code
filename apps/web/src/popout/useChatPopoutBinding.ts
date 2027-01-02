@@ -10,7 +10,6 @@ import { openPopoutWindow, registerMainThreadPopoutHandler } from "./popoutWindo
 
 export function useChatPopoutBinding(input: {
   readonly activeThreadRef: ScopedThreadRef | null;
-  readonly activeProjectExists: boolean;
   readonly embedded: boolean;
   readonly backgroundThread: boolean;
   readonly addTerminalContext: (selection: TerminalContextSelection) => void;
@@ -24,7 +23,6 @@ export function useChatPopoutBinding(input: {
 }) {
   const {
     activeThreadRef,
-    activeProjectExists,
     embedded,
     backgroundThread,
     addTerminalContext,
@@ -70,7 +68,7 @@ export function useChatPopoutBinding(input: {
   }, [eligible, onToggleRightPanelPopout, onToggleTerminalPopout]);
 
   const onPopOutRightPanel =
-    eligible && activeThreadRef && activeProjectExists
+    eligible && activeThreadRef
       ? () => {
           openPopoutWindow("right-panel", activeThreadRef);
         }

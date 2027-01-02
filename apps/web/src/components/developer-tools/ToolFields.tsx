@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 
@@ -41,10 +42,12 @@ export function ToolCopyButton({
   value,
   disabled,
   label,
+  ariaLabel,
 }: {
   value: string;
   disabled?: boolean;
   label?: string;
+  ariaLabel?: string;
 }) {
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -55,11 +58,67 @@ export function ToolCopyButton({
       type="button"
       size="sm"
       variant="ghost"
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => copyToClipboard(value)}
     >
       {isCopied ? gt("Copied") : (label ?? gt("Copy"))}
     </Button>
+  );
+}
+
+export function CopyableInputRow({
+  label,
+  value,
+  copyValue,
+  copyAriaLabel,
+  invalid,
+  inputMode,
+  monoLabel,
+  labelColumnClass = "grid-cols-[minmax(6.5rem,auto)_minmax(0,1fr)_auto]",
+  onChange,
+}: {
+  label: string;
+  value: string;
+  copyValue: string;
+  copyAriaLabel: string;
+  invalid?: boolean;
+  inputMode?: "decimal" | "numeric";
+  monoLabel?: boolean;
+  labelColumnClass?: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <div className={`grid ${labelColumnClass} items-center gap-2`}>
+      <label className="contents">
+        <span
+          className={
+            monoLabel
+              ? "truncate font-mono text-xs text-muted-foreground"
+              : "truncate text-xs text-muted-foreground"
+          }
+        >
+          {label}
+        </span>
+        <Input
+          size="sm"
+          font="mono"
+          inputMode={inputMode}
+          spellCheck={false}
+          autoComplete="off"
+          aria-label={label}
+          aria-invalid={invalid}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      <ToolCopyButton
+        key={copyValue}
+        value={copyValue}
+        disabled={copyValue === ""}
+        ariaLabel={copyAriaLabel}
+      />
+    </div>
   );
 }
 

@@ -247,6 +247,25 @@ describe("reopenClosedView", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
     ).toEqual([]);
   });
+
+  it("reopens a closed developer tool tab even when no workspace is available", async () => {
+    const reopened = await reopenClosedView(
+      {
+        kind: "panel-tab",
+        threadRef,
+        surface: { id: "tool:datastore", kind: "tool", tool: "datastore" },
+      },
+      { openPreview: vi.fn(), workspaceAvailable: false },
+    );
+    expect(reopened).toBe(true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toEqual({
+      isOpen: true,
+      activeSurfaceId: "tool:datastore",
+      surfaces: [{ id: "tool:datastore", kind: "tool", tool: "datastore" }],
+    });
+  });
 });
 
 describe("planNextReopen", () => {

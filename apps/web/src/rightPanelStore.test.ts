@@ -1648,4 +1648,56 @@ describe("rightPanelStore", () => {
     expect(surfaceIds()).toEqual(["terminal:term-1", "diff", "browser:tab-a", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
   });
+
+  it("opens, activates, persists, migrates, and records closed developer tool surfaces", async () => {
+    const store = useRightPanelStore.getState();
+    store.openTool(refA, "datastore");
+    store.openTool(refA, "subnet");
+    store.openTool(refA, "datastore");
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "tool:datastore",
+      surfaces: [
+        { id: "tool:datastore", kind: "tool", tool: "datastore" },
+        { id: "tool:subnet", kind: "tool", tool: "subnet" },
+      ],
+    });
+
+    await reloadRightPanelStore();
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "tool:datastore",
+      surfaces: [
+        { id: "tool:datastore", kind: "tool", tool: "datastore" },
+        { id: "tool:subnet", kind: "tool", tool: "subnet" },
+      ],
+    });
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [scopedThreadKey(refA)]: {
+          isOpen: true,
+          activeSurfaceId: "tool:password",
+          surfaces: [
+            { id: "tool:wrong-id", kind: "tool", tool: "password" },
+            { id: "tool:nonexistent", kind: "tool", tool: "nonexistent" },
+          ],
+        },
+      },
+    });
+    expect(migrated.byThreadKey[scopedThreadKey(refA)]).toEqual({
+      isOpen: true,
+      activeSurfaceId: "tool:password",
+      surfaces: [{ id: "tool:password", kind: "tool", tool: "password" }],
+    });
+
+    useRightPanelStore.getState().closeSurface(refA, "tool:datastore");
+    expect(useClosedViewStore.getState().entries).toMatchObject([
+      {
+        kind: "panel-tab",
+        threadRef: refA,
+        surface: { id: "tool:datastore", kind: "tool", tool: "datastore" },
+      },
+    ]);
+  });
 });
