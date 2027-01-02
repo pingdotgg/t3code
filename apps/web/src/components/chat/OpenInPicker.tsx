@@ -121,7 +121,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       // the URL (an older desktop build can refuse the editor scheme).
       const opened = url !== undefined && (await openRemoteEditorUrl(url));
       if (!opened) {
-        const label = editorLabelForPlatform(editor, navigator.platform, messages);
+        const label = editorLabelForPlatform(editor, navigator.platform, messages, shiftHeld);
         toastManager.add({
           type: "error",
           title: gt`Could not open in ${{ editor: label }}`,
