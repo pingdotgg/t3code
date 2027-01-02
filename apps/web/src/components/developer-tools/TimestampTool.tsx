@@ -4,7 +4,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useToolResult } from "./ToolFields";
-import { useToolbox, useToolInput } from "./toolboxStore";
+import { initTimestampDraft, useToolbox, useToolInput } from "./toolboxStore";
 import { localTimestamp, timestampDate, type TimestampUnit } from "./tools.logic";
 
 const partLabels = {
@@ -23,16 +23,21 @@ function currentSeconds() {
   return Math.floor(Date.now() / 1000);
 }
 
-function TimestampClock() {
+function TimestampClock({ visible }: { visible: boolean }) {
   const gt = useGT();
   const [value, setValue] = useState(currentSeconds);
   const [running, setRunning] = useState(true);
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (wasVisible !== visible) {
+    setWasVisible(visible);
+    if (visible && running) setValue(currentSeconds());
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sample the system clock only while the visible clock is running.
   useEffect(() => {
-    if (!running) return;
+    if (!running || !visible) return;
     const timer = window.setInterval(() => setValue(currentSeconds()), 1000);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [running, visible]);
   const refresh = () => setValue(currentSeconds());
   return (
     <section className="grid gap-2 border-b pb-3">
@@ -197,10 +202,14 @@ function TimestampConversion({ mode }: { mode: Conversion }) {
   );
 }
 
-export function TimestampTool() {
+export function TimestampTool({ visible = true }: { visible?: boolean }) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Seed default timestamp and year drafts in the window store when first opened.
+  useEffect(() => {
+    initTimestampDraft();
+  }, []);
   return (
     <>
-      <TimestampClock />
+      <TimestampClock visible={visible} />
       <TimestampConversion mode="timestamp" />
       <TimestampConversion mode="localDate" />
       <TimestampConversion mode="parts" />

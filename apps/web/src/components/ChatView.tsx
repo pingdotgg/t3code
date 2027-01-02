@@ -432,7 +432,6 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
-import { ToolboxPanel } from "./developer-tools/ToolboxPanel";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -2500,6 +2499,7 @@ export default function ChatView(props: ChatViewProps) {
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
+    addToolSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -3246,7 +3246,6 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const { isTerminalPoppedOut, onPopOutRightPanel } = useChatPopoutBinding({
     activeThreadRef,
-    activeProjectExists: activeProject !== null,
     embedded,
     backgroundThread,
     addTerminalContext: addTerminalContextToDraftStable,
@@ -3550,7 +3549,7 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelPresentation,
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
-    rightPanelAvailable: activeProject !== null,
+    rightPanelAvailable: activeProject !== null || isElectron,
     rightPanelOpen: rightPanelOpen || isRightPanelPoppedOut,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
@@ -4347,6 +4346,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddTool={isElectron ? addToolSurfaceStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}
@@ -4360,7 +4360,6 @@ export default function ChatView(props: ChatViewProps) {
           {rightPanelContent}
         </ChatRightPanel>
       ) : null}
-      {isElectron && !embedded && <ToolboxPanel overlay={rightPanelOpen} />}
       <RevertConfirmHost
         threadKey={routeThreadKey}
         environmentId={environmentId}

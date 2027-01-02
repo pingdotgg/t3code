@@ -3,7 +3,26 @@ import { create } from "zustand";
 
 export const defaultCron = "* * * * * ?";
 
-export const toolLabels = {
+export const DEVELOPER_TOOLS = [
+  "base64",
+  "json",
+  "url",
+  "timestamp",
+  "uuid",
+  "cron",
+  "diff",
+  "password",
+  "datastore",
+  "subnet",
+] as const;
+
+export type DeveloperTool = (typeof DEVELOPER_TOOLS)[number];
+
+export function isDeveloperTool(value: unknown): value is DeveloperTool {
+  return (DEVELOPER_TOOLS as readonly unknown[]).includes(value);
+}
+
+export const toolLabels: Record<DeveloperTool, string> = {
   base64: msg("Base64"),
   json: msg("JSON"),
   url: msg("URL parameters"),
@@ -12,11 +31,12 @@ export const toolLabels = {
   cron: msg("Cron expression"),
   diff: msg("Text diff"),
   password: msg("Password generator"),
+  datastore: msg("Data storage"),
+  subnet: msg("Subnet calculator"),
 };
-type Tool = keyof typeof toolLabels;
-export type PanelTool = Exclude<Tool, "diff">;
+
 type InputKey =
-  | Exclude<Tool, "password">
+  | Exclude<DeveloperTool, "password" | "datastore" | "subnet">
   | "revised"
   | "cronApplied"
   | "zone"
@@ -29,24 +49,29 @@ type InputKey =
   | "day"
   | "hour"
   | "minute"
-  | "second";
+  | "second"
+  | "datastoreBase"
+  | "datastoreUnit"
+  | "datastoreValue"
+  | "subnetIp"
+  | "subnetPrefix"
+  | "subnetMask"
+  | "subnetSizingPrefix"
+  | "subnetSplitMode"
+  | "subnetSplitValue"
+  | "subnetConvertDotted";
 
 export const useToolbox = create<{
-  open: boolean;
-  tool: PanelTool;
   drafts: Partial<Record<InputKey, string>>;
 }>(() => ({
-  open: false,
-  tool: "base64",
   drafts: { uuid: "1", cron: defaultCron, cronApplied: defaultCron },
 }));
 
-export function selectTool(tool: PanelTool) {
+export function initTimestampDraft() {
   useToolbox.setState((state) => {
-    if (tool !== "timestamp" || state.drafts.timestamp !== undefined) return { tool };
+    if (state.drafts.timestamp !== undefined) return state;
     const now = new Date();
     return {
-      tool,
       drafts: {
         ...state.drafts,
         timestamp: String(Math.floor(now.getTime() / 1000)),

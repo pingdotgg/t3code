@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { isDeveloperTool } from "./components/developer-tools/toolboxStore";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
@@ -111,6 +112,8 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         (surface.host === undefined || typeof surface.host === "string") &&
         (surface.url === undefined || typeof surface.url === "string")
       );
+    case "tool":
+      return isDeveloperTool(surface.tool) && surface.id === `tool:${surface.tool}`;
     default:
       return false;
   }
@@ -156,7 +159,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;

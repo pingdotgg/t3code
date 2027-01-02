@@ -22,7 +22,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isElectron } from "../../env";
 import { useDiffPanelStore } from "../../diffPanelStore";
+import type { DeveloperTool } from "../developer-tools/toolboxStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
@@ -187,6 +189,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
+  const addToolSurface = (tool: DeveloperTool) => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().openTool(activeThreadRef, tool);
+  };
+  const addToolSurfaceStable = useStableCallback(addToolSurface);
   const openFileSurface = (relativePath: string) => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
@@ -270,7 +277,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleRightPanelPopout = () => {
-    if (!activeThreadRef || !activeProject) return false;
+    if (!activeThreadRef || (!activeProject && !isElectron)) return false;
     togglePopoutWindow("right-panel", activeThreadRef);
   };
   const toggleRightPanelPopoutStable = useStableCallback(toggleRightPanelPopout);
@@ -368,6 +375,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
+    addToolSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,

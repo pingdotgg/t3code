@@ -56,7 +56,7 @@ AgentVela is an open-source control plane for coding agents. It gives the coding
 
 ### Workspace tools & media
 
-- [Developer tools on Desktop](./developer-tools.md) — Offline text conversion, Cron previews, text comparison, UUID v7, and password generation.
+- [Developer tools on Desktop](./developer-tools.md) — Right Panel offline utilities for text conversion, Cron previews, text diff, UUID v7, passwords, data storage, and IPv4 subnets.
 - [Built-in browser](./browser.md) — Preview tabs, profiles, viewports, element picker, annotations, recordings, and agent browser access.
 - [Import browser sessions](./browser-import.md) — Copying cookies from Chrome, Safari, Firefox, Zen, or Helium into the desktop preview browser.
 - [Use AgentVela as your default browser](./default-browser.md) — Opening links and HTML files in AgentVela on macOS.

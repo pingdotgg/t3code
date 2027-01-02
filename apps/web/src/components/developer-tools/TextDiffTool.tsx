@@ -1,23 +1,39 @@
 import { parseDiffFromFile } from "@pierre/diffs";
 import { useGT } from "gt-react";
-import { useState } from "react";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useEffect, useRef, useState } from "react";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
+import { observeResize } from "~/lib/observeResize";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { Button } from "../ui/button";
 import { TextField } from "./ToolFields";
 import { useToolInput } from "./toolboxStore";
+
+const WIDE_CONTAINER_PX = 576;
 
 export default function TextDiffTool() {
   const gt = useGT();
   const [before, setBefore] = useToolInput("diff");
   const [after, setAfter] = useToolInput("revised");
   const [diff, setDiff] = useState<ReturnType<typeof compareText> | null>(null);
+  const [wide, setWide] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measures panel width via ResizeObserver so split vs unified diff matches the container width instead of the main window.
+  useEffect(() => {
+    const element = rootRef.current;
+    if (!element) return;
+    const sync = () => setWide(element.clientWidth >= WIDE_CONTAINER_PX);
+    sync();
+    return observeResize(element, sync);
+  }, []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4 sm:px-6 sm:pb-6">
-      <div className="grid min-h-36 flex-1 grid-rows-2 gap-3 sm:min-h-24 sm:grid-cols-2 sm:grid-rows-1">
+    <div
+      ref={rootRef}
+      className="@container flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
+    >
+      <div className="grid min-h-36 flex-1 grid-rows-2 gap-3 @min-[36rem]:min-h-24 @min-[36rem]:grid-cols-2 @min-[36rem]:grid-rows-1">
         <TextField
           fill
           label={gt("Original text")}
@@ -42,7 +58,7 @@ export default function TextDiffTool() {
           {gt("Compare")}
         </Button>
       </div>
-      <DiffResult diff={diff} />
+      <DiffResult diff={diff} wide={wide} />
     </div>
   );
 }
@@ -62,10 +78,16 @@ function compareText(before: string, after: string) {
     return "invalid";
   }
 }
-function DiffResult({ diff }: { diff: ReturnType<typeof compareText> | null }) {
+
+function DiffResult({
+  diff,
+  wide,
+}: {
+  diff: ReturnType<typeof compareText> | null;
+  wide: boolean;
+}) {
   const gt = useGT();
   const appearance = useRenderedAppearance();
-  const wide = useMediaQuery("md");
   return (
     <>
       {diff === "invalid" && <p role="alert">{gt("Check the input and try again.")}</p>}

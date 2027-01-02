@@ -1,5 +1,3 @@
-import { isElectron } from "~/env";
-import { ToolboxButton } from "../developer-tools/ToolboxButton";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -457,7 +455,6 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isElectron && <ToolboxButton />}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

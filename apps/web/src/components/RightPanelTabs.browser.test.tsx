@@ -424,6 +424,30 @@ describe("add surface launcher", () => {
     expect(await pressModT()).toBe(false);
     expect(page.getByRole("menu").query()).toBeNull();
   });
+
+  it("keeps developer tools hidden on web even when onAddTool is provided", async () => {
+    const onAddTool = vi.fn();
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE, []).props as RightPanelTabsProps)}
+        activeSurfaceId={null}
+        onAddSideChat={() => {}}
+        sideChatAvailable
+        onAddTool={onAddTool}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+    await expect.element(screen.getByRole("button", { name: /^Side chat/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Base64" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Data storage" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Subnet calculator" }).query()).toBeNull();
+
+    await screen.getByRole("button", { name: "Add panel surface" }).click();
+    await expect.element(page.getByRole("menuitem", { name: /^Side chat/ })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Base64" }).query()).toBeNull();
+    expect(page.getByRole("menuitem", { name: "Subnet calculator" }).query()).toBeNull();
+  });
 });
 
 describe("side chat tab", () => {

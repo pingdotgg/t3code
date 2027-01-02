@@ -122,6 +122,12 @@ import {
 import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
+import { DEVELOPER_TOOLS, toolLabels, type DeveloperTool } from "./developer-tools/toolboxStore";
+import {
+  developerToolIcons,
+  DeveloperToolLauncherItems,
+  DeveloperToolMenuItems,
+} from "./developer-tools/toolIcons";
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
@@ -195,6 +201,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Desktop-only developer tools; omitted on web and specialized list panels. */
+  onAddTool?: ((tool: DeveloperTool) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -347,6 +355,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddTool?: ((tool: DeveloperTool) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -363,6 +372,7 @@ function RightPanelEmptyState(props: {
   const ownerDoc = portalContainer?.ownerDocument ?? document;
   const ownerWin = ownerDoc.defaultView ?? window;
   const [highlight, setHighlight] = useState(-1);
+  const launcherRef = useRef<HTMLDivElement>(null);
 
   const actions = [
     {
@@ -441,10 +451,11 @@ function RightPanelEmptyState(props: {
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
+  const toolCount = isElectron && props.onAddTool ? DEVELOPER_TOOLS.length : 0;
 
   const availableActions = actions.filter((action) => action.available);
-  const highlightIndex =
-    availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
+  const totalNavigable = availableActions.length + toolCount;
+  const highlightIndex = totalNavigable === 0 ? -1 : Math.min(highlight, totalNavigable - 1);
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = surfaceShortcutActionForKey(availableActions, event);
@@ -465,29 +476,41 @@ function RightPanelEmptyState(props: {
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (availableActions.length === 0) return;
+    if (totalNavigable === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowRight") {
       event.preventDefault();
-      setHighlight((highlightIndex + 1) % availableActions.length);
+      setHighlight((highlightIndex + 1) % totalNavigable);
       return;
     }
     if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
       event.preventDefault();
       setHighlight(
         highlightIndex === -1
-          ? availableActions.length - 1
-          : (highlightIndex - 1 + availableActions.length) % availableActions.length,
+          ? totalNavigable - 1
+          : (highlightIndex - 1 + totalNavigable) % totalNavigable,
       );
       return;
     }
     if (event.key === "Enter") {
       if (event.target !== event.currentTarget) return;
-      const action = availableActions[highlightIndex];
-      if (!action) return;
+      if (highlightIndex < 0) return;
       event.preventDefault();
-      action.onClick();
+      if (highlightIndex < availableActions.length) {
+        availableActions[highlightIndex]?.onClick();
+      } else {
+        const tool = DEVELOPER_TOOLS[highlightIndex - availableActions.length];
+        if (tool) props.onAddTool?.(tool);
+      }
     }
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls keyboard-highlighted launcher rows into view inside the overflow container
+  useEffect(() => {
+    if (highlightIndex < 0) return;
+    launcherRef.current
+      ?.querySelector<HTMLElement>("[data-launcher-highlighted='true']")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [highlightIndex]);
 
   const isHighlighted = (action: SurfaceAction) =>
     highlightIndex !== -1 && availableActions[highlightIndex] === action;
@@ -503,6 +526,7 @@ function RightPanelEmptyState(props: {
 
   return (
     <div
+      ref={launcherRef}
       data-workspace-focus-default
       tabIndex={0}
       onKeyDown={handleKeyDown}
@@ -510,11 +534,11 @@ function RightPanelEmptyState(props: {
       aria-label={gt("Open a surface")}
       data-surface-launcher-keys={availableActions.map((action) => action.shortcut).join("")}
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-start justify-center overflow-y-auto px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >
-      <div className="w-full max-w-xs py-6">
+      <div className="my-auto w-full max-w-xs py-6">
         <h3 className="mb-3 text-center font-medium text-foreground text-sm">
           <T>Open a surface</T>
         </h3>
@@ -533,6 +557,7 @@ function RightPanelEmptyState(props: {
               >
                 <button
                   type="button"
+                  data-launcher-highlighted={isHighlighted(action) || undefined}
                   onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
@@ -601,6 +626,14 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
+          {toolCount > 0 ? (
+            <DeveloperToolLauncherItems
+              offset={availableActions.length}
+              highlightIndex={highlightIndex}
+              onHighlight={setHighlight}
+              onSelect={(tool) => props.onAddTool?.(tool)}
+            />
+          ) : null}
         </div>
       </div>
     </div>
@@ -644,6 +677,8 @@ function surfaceTitle(
         surface,
         resolve(msg("Thread on {label}", { label: surface.label })),
       );
+    case "tool":
+      return resolve(toolLabels[surface.tool]);
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
@@ -734,6 +769,10 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
+    case "tool": {
+      const Icon = developerToolIcons[surface.tool];
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1367,7 +1406,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
-  const canAddSurface = addSurfaceActions.some((action) => action.available);
+  const developerToolsAvailable = isElectron && props.onAddTool !== undefined;
+  const canAddSurface =
+    developerToolsAvailable || addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1807,6 +1848,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       </SurfaceMenuItem>
                     );
                   })}
+                  {developerToolsAvailable ? (
+                    <DeveloperToolMenuItems onSelect={(tool) => props.onAddTool?.(tool)} />
+                  ) : null}
                 </MenuPopup>
               </Menu>
             ) : null}
@@ -1894,6 +1938,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddTool={props.onAddTool}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
