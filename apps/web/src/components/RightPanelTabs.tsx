@@ -136,7 +136,7 @@ export interface RightPanelTabsProps {
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: () => ShortcutMatchContext;
   widthStorageKey?: string;
-  defaultWidth?: number;
+  defaultWidthFraction?: number;
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
@@ -1751,7 +1751,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ? { restoreFocusOnUnmount: props.restoreFocusOnUnmount }
         : {})}
       {...(props.widthStorageKey !== undefined ? { widthStorageKey: props.widthStorageKey } : {})}
-      {...(props.defaultWidth !== undefined ? { defaultWidth: props.defaultWidth } : {})}
+      {...(props.defaultWidthFraction !== undefined
+        ? { defaultWidthFraction: props.defaultWidthFraction }
+        : {})}
       {...(props.inlineSize ? { inlineSize: props.inlineSize } : {})}
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) =>
