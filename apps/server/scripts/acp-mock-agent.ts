@@ -41,6 +41,18 @@ const newSessionErrorData =
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
+const promptError =
+  process.env.T3_ACP_PROMPT_ERROR === undefined
+    ? undefined
+    : Schema.decodeSync(
+        Schema.fromJsonString(
+          Schema.Struct({
+            code: Schema.Number,
+            message: Schema.String,
+            data: Schema.optional(Schema.Unknown),
+          }),
+        ),
+      )(process.env.T3_ACP_PROMPT_ERROR);
 const initializeDelayMs = Number(process.env.T3_ACP_INITIALIZE_DELAY_MS ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
@@ -622,6 +634,14 @@ const program = Effect.gen(function* () {
 
       if (hangPromptForever) {
         return yield* Effect.never;
+      }
+
+      if (promptError !== undefined) {
+        return yield* new AcpError.AcpRequestError({
+          code: promptError.code,
+          errorMessage: promptError.message,
+          ...(promptError.data === undefined ? {} : { data: promptError.data }),
+        });
       }
 
       if (emitForeignSessionUpdates) {
