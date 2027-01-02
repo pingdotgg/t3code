@@ -504,6 +504,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return undefined;
       }
       const version = current.version ?? undefined;
+      // The subscription's limits do not apply to a custom endpoint.
+      if (current.auth.type === "customEndpoint") return undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       const probed = yield* probeClaudeCapabilities(
         effectiveConfig,
