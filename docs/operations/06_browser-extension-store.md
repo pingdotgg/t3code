@@ -41,6 +41,58 @@ Submitting is by hand for now. The store's API cannot create the listing, so aut
 
 The [privacy policy](https://t3.codes/privacy-policy) must cover the extension, with the store's Limited Use statement.
 
+## Store listing
+
+Category: **Developer Tools**. Language: English. Website: `https://t3.codes`. Support: `https://github.com/pingdotgg/t3code/issues`.
+
+The short description comes from the manifest. The long one:
+
+> Let the coding agents you run in T3 Code use your browser, in tabs of their own.
+>
+> T3 Code is an open source app for running coding agents such as Codex and Claude Code. With this extension, an agent can open your site in your browser, click through it, fill in forms, take screenshots and check its own work, with the sign-ins you already have.
+>
+> YOU STAY IN CONTROL
+> • Agents work only in tabs they opened and tabs you hand to them.
+> • A badge in the page shows what the agent is doing. Take back the tab at any time.
+> • At a sign-in, a CAPTCHA or a payment, an agent can hand you the tab and wait.
+> • On supervised threads, an agent asks before it opens a new site.
+> • Each paired T3 Code has a switch for your computer's local network.
+>
+> WHAT AGENTS SEE
+> In their tabs, agents see what you would, including personal and account information. It goes to the T3 Code you pair, and from there to the AI provider you use with it. The extension sends nothing to T3 Tools. It does nothing until you agree to this.
+>
+> YOU NEED
+> T3 Code on this or another computer, from https://t3.codes. In T3 Code, turn on Settings → Labs → Your own browsers.
+
+While an agent acts in a tab, Chrome shows that the extension is debugging this browser. That is expected.
+
+## Instructions for reviewers
+
+Reviewers need a T3 Code whose agent can run, and an agent needs an account with an AI provider. Set one up for them on a throwaway server with an HTTPS address, a provider signed in with a spending limit, **Your own browsers** turned on and a project named "Demo". Whoever has a link controls that server, so keep nothing else on it.
+
+A pairing link works once, so give several, each valid through the review:
+
+```sh
+t3 auth pairing create --ttl 30d --label "Chrome review" --base-url https://<address>
+```
+
+Go through the steps once before each submission:
+
+> The extension connects to T3 Code, a separate app that runs coding agents. We run one for you, so there is nothing to install.
+>
+> 1. Install the extension. A page opens that says what agents can see. Choose "Agree and continue". Before that, the extension does nothing.
+> 2. Open [LINK 1]. It signs you in to T3 Code. Each link works once; if you need another, use [LINK 2] or [LINK 3].
+> 3. Click the extension's icon in the toolbar, then "Pair" next to that address. The popup shows "Connected".
+> 4. In T3 Code, open the project "Demo" and start a thread with: "Use my browser. Open https://example.com and tell me what the page says."
+> 5. A new tab opens with a badge in its corner that says what the agent is doing. Chrome shows its debugging bar, because the extension uses chrome.debugger in that tab.
+> 6. Choose "Take back" on the badge. The agent can no longer use the tab.
+>
+> Why debugger: it is the only API that can send trusted input and capture a tab that is not in front. It attaches only to tabs an agent opened or you handed over.
+>
+> Remote code: an agent can ask for a script to run in its tab, as in the DevTools console. It runs only through chrome.debugger. Everything else is in the package, which is not minified.
+>
+> A video of these steps: [VIDEO]
+
 ## Privacy practices answers
 
 Keep these true to the code. An answer that no longer matches is grounds for removal.
