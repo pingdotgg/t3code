@@ -55,6 +55,7 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
+import { requestTunnelKey } from "./utils.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -545,6 +546,8 @@ export class EnvironmentAuth extends Context.Service<
       requestMetadata: AuthClientMetadata,
       input?: {
         readonly proofKeyThumbprint?: string;
+        /** The key the device proved when it opened its tunnel, which the session then requires. */
+        readonly tunnelKey?: string;
         readonly consumeProof?: Effect.Effect<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -566,6 +569,7 @@ export class EnvironmentAuth extends Context.Service<
       accessToken: string,
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
+      tunnelKey?: string,
     ) => Effect.Effect<
       AuthAccessTokenResult,
       ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -580,6 +584,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly purpose?: "startup";
       readonly mcpApproval?: AuthMcpClientAccess;
       readonly requiresConnectApproval?: boolean;
+      readonly tunnelKey?: string;
     }) => Effect.Effect<
       IssuedPairingLink,
       | ServerAuthInvalidCredentialError
@@ -862,6 +867,19 @@ type RequestCredentialSource = NonNullable<ReturnType<typeof selectRequestCreden
 export const isBrowserCookieCredential = (source: RequestCredentialSource | "dev-cookie") =>
   source === "cookie" || source === "legacy-cookie" || source === "dev-cookie";
 
+/** A session bound to a device's tunnel key works only inside a tunnel that device opened. */
+const requireTunnelKey = (
+  request: HttpServerRequest.HttpServerRequest,
+  session: Pick<SessionStore.VerifiedSession, "tunnelKey">,
+) =>
+  session.tunnelKey === undefined || session.tunnelKey === requestTunnelKey(request)
+    ? Effect.void
+    : Effect.fail(
+        new ServerAuthInvalidCredentialError({
+          diagnostic: "The credential belongs to a device that did not open this connection.",
+        }),
+      );
+
 function firstHeaderValue(value: string | undefined): string | undefined {
   const first = value?.split(",")[0]?.trim().toLowerCase();
   return first && first.length > 0 ? first : undefined;
@@ -903,6 +921,7 @@ export const make = Effect.gen(function* () {
   const devAuth = resolveReusableDevAuth(config);
 
   const authenticateToken = (
+    request: HttpServerRequest.HttpServerRequest,
     token: string,
   ): Effect.Effect<
     AuthenticatedSession,
@@ -920,6 +939,7 @@ export const make = Effect.gen(function* () {
       ),
       mapSessionVerificationErrors,
       Effect.flatMap(rejectMcpClientAudience),
+      Effect.tap((session) => requireTunnelKey(request, session)),
       Effect.map((session) => ({
         sessionId: session.sessionId,
         subject: session.subject,
@@ -971,7 +991,7 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    return authenticateToken(credential.token).pipe(
+    return authenticateToken(request, credential.token).pipe(
       Effect.flatMap((session) => {
         if (session.proofKeyThumbprint) {
           if (!dpopToken || dpopToken !== credential.token) {
@@ -1123,6 +1143,7 @@ export const make = Effect.gen(function* () {
     credential: string,
     input?: {
       readonly proofKeyThumbprint?: string;
+      readonly tunnelKey?: string;
       readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly allowedSubject?: string;
@@ -1145,6 +1166,7 @@ export const make = Effect.gen(function* () {
             bootstrapCredentials
               .recordConnectRequest(pending.pairingLinkId, {
                 ...(input?.requestMetadata ? { client: input.requestMetadata } : {}),
+                ...(input?.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
                 ...(input?.approvalCommit ? { approvalCommit: input.approvalCommit } : {}),
                 ...(input?.approvalReveal ? { approvalReveal: input.approvalReveal } : {}),
               })
@@ -1216,10 +1238,11 @@ export const make = Effect.gen(function* () {
 
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
-  )(function* (accessToken, proofKeyThumbprint, consumeProof) {
+  )(function* (accessToken, proofKeyThumbprint, consumeProof, tunnelKey) {
     const session = yield* sessions
       .renew(accessToken, {
         proofKeyThumbprint,
+        ...(tunnelKey ? { tunnelKey } : {}),
         ttl: RENEWABLE_ACCESS_TOKEN_TTL,
         renewalWindow: RENEWABLE_SESSION_WINDOW,
         consumeProof,
@@ -1247,7 +1270,7 @@ export const make = Effect.gen(function* () {
           Effect.tap((grant) =>
             grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint
               ? bootstrapCredentials
-                  .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
+                  .trustConnectDevice(input.proofKeyThumbprint, requestMetadata, input.tunnelKey)
                   .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })))
               : Effect.void,
           ),
@@ -1286,6 +1309,7 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
+                  ...(input?.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
                   ...(grant.subject === CLOUD_CONNECT_SUBJECT && input?.connectApproval
                     ? { connectApproval: input.connectApproval }
                     : {}),
@@ -1339,6 +1363,7 @@ export const make = Effect.gen(function* () {
         ...(input?.purpose ? { purpose: input.purpose } : {}),
         ...(input?.mcpApproval ? { mcpApproval: input.mcpApproval } : {}),
         ...(input?.requiresConnectApproval ? { requiresConnectApproval: true } : {}),
+        ...(input?.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
       });
       return {
         id: issued.id,
@@ -1419,11 +1444,12 @@ export const make = Effect.gen(function* () {
     readonly proofKeyThumbprint: string;
     readonly requireApproval: boolean;
   }) {
-    const mustWait =
-      requireApproval &&
-      !(yield* bootstrapCredentials
-        .isConnectDeviceTrusted(proofKeyThumbprint)
-        .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause }))));
+    const device = yield* bootstrapCredentials
+      .findConnectDevice(proofKeyThumbprint)
+      .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
+    const mustWait = requireApproval && Option.isNone(device);
+    // Without approval any device of the account gets in, so a changed tunnel key proves nothing.
+    const tunnelKey = requireApproval && Option.isSome(device) ? device.value.tunnelKey : null;
     if (mustWait) {
       const pending = yield* bootstrapCredentials
         .findPendingConnect(proofKeyThumbprint)
@@ -1435,11 +1461,11 @@ export const make = Effect.gen(function* () {
     const issued = yield* createPairingLinkLocked({
       scopes: AuthStandardClientScopes,
       subject: CLOUD_CONNECT_SUBJECT,
-      // Long enough for someone to notice the request and approve it.
-      ttl: mustWait ? Duration.minutes(10) : Duration.minutes(2),
+      ttl: mustWait ? PairingGrantStore.CONNECT_APPROVAL_TTL : Duration.minutes(2),
       label: "T3 Connect",
       proofKeyThumbprint,
       ...(mustWait ? { requiresConnectApproval: true } : {}),
+      ...(tunnelKey === null ? {} : { tunnelKey }),
     });
     return { credential: issued.credential, expiresAt: issued.expiresAt };
   });
@@ -1721,6 +1747,7 @@ export const make = Effect.gen(function* () {
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
             });
           }
+          yield* requireTunnelKey(request, session);
           if (session.proofKeyThumbprint) {
             // WebSocket clients cannot set headers, so the proof travels in the query.
             // The proof hashes the ticket; consuming its jti prevents replay after first use.

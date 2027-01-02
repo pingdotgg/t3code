@@ -8,7 +8,11 @@ import { type makeForwarder, makeForwarders, verifyTunnel } from "@t3tools/share
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
+
+import * as DesktopDeviceKey from "./DesktopDeviceKey.ts";
 
 export class DesktopE2eeTunnel extends Context.Service<
   DesktopE2eeTunnel,
@@ -30,7 +34,15 @@ export class DesktopE2eeTunnel extends Context.Service<
 export const layer = Layer.effect(
   DesktopE2eeTunnel,
   Effect.gen(function* () {
-    const forwarderFor = yield* makeForwarders();
+    // After the app is ready, which encrypted storage needs; the first tunnel opens later still.
+    const forwarders = yield* Effect.cached(
+      DesktopDeviceKey.load.pipe(
+        Effect.flatMap((device) => makeForwarders(undefined, Option.getOrUndefined(device))),
+        Effect.provideContext(
+          yield* Effect.context<Effect.Services<typeof DesktopDeviceKey.load> | Scope.Scope>(),
+        ),
+      ),
+    );
     return DesktopE2eeTunnel.of({
       open: Effect.fn("DesktopE2eeTunnel.open")(function* (input) {
         const verified = yield* verifyTunnel(input).pipe(Effect.result);
@@ -40,7 +52,7 @@ export const layer = Layer.effect(
             ? ({ _tag: "KeyMismatch" } as const)
             : ({ _tag: "Unreachable", detail: verified.failure.message } as const);
         }
-        const { httpBaseUrl } = yield* forwarderFor(input);
+        const { httpBaseUrl } = yield* (yield* forwarders)(input);
         return { _tag: "Forwarding", httpBaseUrl } as const;
       }),
     });

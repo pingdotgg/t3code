@@ -554,6 +554,7 @@ const migrationEntries = [
   [194, "ProgressWrites", () => import("./Migrations/194_ProgressWrites.ts")],
   [195, "PeerLinkTunnelPin", () => import("./Migrations/195_PeerLinkTunnelPin.ts")],
   [196, "ConnectApprovalNonces", () => import("./Migrations/196_ConnectApprovalNonces.ts")],
+  [197, "TunnelDeviceKeys", () => import("./Migrations/197_TunnelDeviceKeys.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

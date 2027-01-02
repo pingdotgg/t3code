@@ -6,7 +6,7 @@
  */
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { GUEST_PAGE_PATH, GUEST_ROUTE_PREFIX } from "@t3tools/contracts/guestShare";
-import { E2EE_TUNNEL_PATH } from "@t3tools/shared/e2eeTunnel";
+import { E2EE_TUNNEL_PATH, spkiPin } from "@t3tools/shared/e2eeTunnel";
 import { E2EE_TLS_OPTIONS, socketDuplex } from "@t3tools/shared/e2eeTunnelNode";
 import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
@@ -95,21 +95,31 @@ const handler = Effect.gen(function* () {
       isServer: true,
       key: identity.keyPem,
       cert: identity.certPem,
+      // Optional, so devices without a key still connect. TLS checks that a device holds the key
+      // it presents; who may use that key is decided per session, never by the certificate.
+      requestCert: true,
+      rejectUnauthorized: false,
     });
     // The client addressed this connection as http://127.0.0.1:<port> and signs DPoP proofs for
     // that URL; marked encrypted, the request URL would read https and every proof would fail.
     connection.encrypted = false as true;
-    markTunnelConnection(connection, {
+    const origin = {
       clientIpAddress: resolveClientIpAddress(request),
       localPort: outer.localPort,
       direct: isDirectRouteRequest(request),
       tailscalePeer: isTailscalePeerRequest(request),
-    });
+    };
+    markTunnelConnection(connection, origin);
     let handshaking = true;
     connection
       .once("secure", () => {
         handshaking = false;
         releaseHandshake();
+        const spki = connection
+          .getPeerX509Certificate()
+          ?.publicKey.export({ type: "spki", format: "der" });
+        if (spki === undefined) return;
+        markTunnelConnection(connection, { ...origin, tunnelKey: spkiPin(spki) });
       })
       .once("close", releaseHandshake);
     yield* Effect.sleep(HANDSHAKE_DEADLINE).pipe(

@@ -2,6 +2,8 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
   Connectivity,
+  makeTunnelDeviceSeed,
+  TUNNEL_DEVICE_SEED_STORAGE_KEY,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
@@ -128,14 +130,31 @@ const layerWakeups = Wakeups.layer({
   ),
 });
 
+const storageError = (cause: unknown) =>
+  new ClientCapabilities.E2eeTunnelForwardError({ reason: "unreachable", detail: String(cause) });
+
+const deviceSeed = makeTunnelDeviceSeed({
+  read: Effect.try({
+    try: () => t3Platform().getSecureItem(TUNNEL_DEVICE_SEED_STORAGE_KEY),
+    catch: storageError,
+  }),
+  write: (seed) =>
+    Effect.try({
+      try: () => t3Platform().setSecureItem(TUNNEL_DEVICE_SEED_STORAGE_KEY, seed),
+      catch: storageError,
+    }),
+  randomBytes: (length) => new Uint8Array(t3Platform().randomBytes(length)),
+});
+
 const openForwarder = Effect.fn("ClientCapabilities.E2eeTunnel.forward")(function* (input: {
   readonly httpBaseUrl: string;
   readonly pin: string;
 }) {
+  const seed = yield* deviceSeed;
   // The native listener can die in the background; each connect reopens it, and proves the pin
   // with one handshake first.
   const opened = yield* Effect.tryPromise({
-    try: () => t3Platform().openE2eeForwarder(e2eeTunnelUrl(input.httpBaseUrl), input.pin),
+    try: () => t3Platform().openE2eeForwarder(e2eeTunnelUrl(input.httpBaseUrl), input.pin, seed),
     catch: (cause) =>
       new ClientCapabilities.E2eeTunnelForwardError({
         reason: "unreachable",

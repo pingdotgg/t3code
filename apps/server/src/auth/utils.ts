@@ -181,6 +181,11 @@ const isLoopbackIpAddress = (address: string): boolean =>
 const requestTunnelOrigin = (request: HttpServerRequest.HttpServerRequest) =>
   tunnelOrigin((request.source as { readonly socket?: object } | undefined)?.socket);
 
+/** The key the requesting device proved when it opened its encrypted tunnel, if any. */
+export const requestTunnelKey = (
+  request: HttpServerRequest.HttpServerRequest,
+): string | undefined => requestTunnelOrigin(request)?.tunnelKey;
+
 // A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
 export function resolveClientIpAddress(
   request: HttpServerRequest.HttpServerRequest,

@@ -42,6 +42,8 @@ export const AuthSessionRecord = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   proofKeyThumbprint: Schema.NullOr(Schema.String),
+  /** The tunnel key requests must also come with; see `requestTunnelKey`. */
+  tunnelKey: Schema.NullOr(Schema.String),
 });
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
@@ -54,6 +56,7 @@ export const CreateAuthSessionInput = Schema.Struct({
   issuedAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
   proofKeyThumbprint: Schema.optionalKey(Schema.String),
+  tunnelKey: Schema.optionalKey(Schema.String),
 });
 export type CreateAuthSessionInput = typeof CreateAuthSessionInput.Type;
 
@@ -88,6 +91,8 @@ export const ExtendAuthSessionInput = Schema.Struct({
   now: Schema.DateTimeUtcFromString,
   /** When set, only a row whose expiry is at or before this is moved. */
   onlyIfExpiresBy: Schema.optional(Schema.DateTimeUtcFromString),
+  /** Binds the session to this tunnel key too; false if it is bound to another. */
+  tunnelKey: Schema.optional(Schema.String),
 });
 export type ExtendAuthSessionInput = typeof ExtendAuthSessionInput.Type;
 
@@ -165,6 +170,7 @@ const AuthSessionDbRow = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   proofKeyThumbprint: Schema.NullOr(Schema.String),
+  tunnelKey: Schema.NullOr(Schema.String),
 });
 
 const AuthSessionRawDbRow = Schema.Struct({
@@ -183,6 +189,7 @@ const AuthSessionRawDbRow = Schema.Struct({
   lastConnectedAt: Schema.Unknown,
   revokedAt: Schema.Unknown,
   proofKeyThumbprint: Schema.Unknown,
+  tunnelKey: Schema.Unknown,
 });
 
 const decodeAuthSessionDbRow = Schema.decodeUnknownEffect(AuthSessionDbRow);
@@ -206,6 +213,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
     lastConnectedAt: row.lastConnectedAt,
     revokedAt: row.revokedAt,
     proofKeyThumbprint: row.proofKeyThumbprint,
+    tunnelKey: row.tunnelKey,
   };
 }
 
@@ -247,7 +255,8 @@ export const make = Effect.gen(function* () {
           issued_at,
           expires_at,
           revoked_at,
-          proof_key_thumbprint
+          proof_key_thumbprint,
+          tunnel_key
         )
         VALUES (
           ${input.sessionId},
@@ -263,7 +272,8 @@ export const make = Effect.gen(function* () {
           ${input.issuedAt},
           ${input.expiresAt},
           NULL,
-          ${input.proofKeyThumbprint ?? null}
+          ${input.proofKeyThumbprint ?? null},
+          ${input.tunnelKey ?? null}
         )
         ${ignoreExisting ? sql`ON CONFLICT(session_id) DO NOTHING` : sql``}
       `,
@@ -291,7 +301,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          proof_key_thumbprint AS "proofKeyThumbprint"
+          proof_key_thumbprint AS "proofKeyThumbprint",
+          tunnel_key AS "tunnelKey"
         FROM auth_sessions
         WHERE session_id = ${sessionId}
       `,
@@ -336,7 +347,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          proof_key_thumbprint AS "proofKeyThumbprint"
+          proof_key_thumbprint AS "proofKeyThumbprint",
+          tunnel_key AS "tunnelKey"
         FROM auth_sessions
         WHERE revoked_at IS NULL
           AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})
@@ -371,13 +383,14 @@ export const make = Effect.gen(function* () {
   const extendSessionRows = SqlSchema.findAll({
     Request: ExtendAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ sessionId, expiresAt, now, onlyIfExpiresBy }) =>
+    execute: ({ sessionId, expiresAt, now, onlyIfExpiresBy, tunnelKey = null }) =>
       sql`
         UPDATE auth_sessions
-        SET expires_at = ${expiresAt}
+        SET expires_at = ${expiresAt}, tunnel_key = COALESCE(tunnel_key, ${tunnelKey})
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
           AND expires_at > ${now}
+          AND (tunnel_key IS NULL OR ${tunnelKey} IS NULL OR tunnel_key = ${tunnelKey})
           AND (${onlyIfExpiresBy ?? null} IS NULL OR expires_at <= ${onlyIfExpiresBy ?? null})
         RETURNING session_id AS "sessionId"
       `,

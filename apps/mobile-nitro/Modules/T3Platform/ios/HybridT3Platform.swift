@@ -48,10 +48,11 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     DeviceSignals.shared.networkPathListener = listener
   }
 
-  func openE2eeForwarder(tunnelUrl: String, pin: String) throws -> any Promise<E2eeForwarderOpened>
-  {
+  func openE2eeForwarder(
+    tunnelUrl: String, pin: String, deviceSeed: String
+  ) throws -> any Promise<E2eeForwarderOpened> {
     return .async {
-      switch await T3E2ee.open(tunnelUrl: tunnelUrl, pin: pin) {
+      switch await T3E2ee.open(tunnelUrl: tunnelUrl, pin: pin, deviceSeed: deviceSeed) {
       case .listening(let port):
         return E2eeForwarderOpened(port: Double(port), errorCode: "", errorDetail: "")
       case .failed(let code, let detail):

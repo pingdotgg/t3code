@@ -194,9 +194,14 @@ export declare class T3Platform extends HybridObject {
   /**
    * Starts, or reuses, a listener on 127.0.0.1 whose connections reach `tunnelUrl` through TLS that
    * only the host key named by `pin` (base64url SHA-256 of its SPKI) can end, after proving that
-   * key with one handshake.
+   * key with one handshake. Its connections prove this device's key, made from `deviceSeed`
+   * (base64url, 32 bytes).
    */
-  openE2eeForwarder(tunnelUrl: string, pin: string): Promise<E2eeForwarderOpened>;
+  openE2eeForwarder(
+    tunnelUrl: string,
+    pin: string,
+    deviceSeed: string,
+  ): Promise<E2eeForwarderOpened>;
 
   /** The port the pair's forwarder is listening on right now. No network round trip. */
   e2eeForwarderPort(tunnelUrl: string, pin: string): number | undefined;

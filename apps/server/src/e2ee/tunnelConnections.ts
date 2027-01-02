@@ -11,6 +11,8 @@ export interface TunnelOrigin {
   readonly direct: boolean;
   /** Whether the outer upgrade came straight from a Tailscale peer. */
   readonly tailscalePeer: boolean;
+  /** `spkiPin` of the key the device proved in the tunnel's handshake, if it has one. */
+  readonly tunnelKey?: string;
 }
 
 const origins = new WeakMap<object, TunnelOrigin>();

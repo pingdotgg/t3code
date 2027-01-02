@@ -7,9 +7,9 @@ public enum T3E2ee {
     case failed(code: String, detail: String)
   }
 
-  public static func open(tunnelUrl: String, pin: String) async -> Opened {
+  public static func open(tunnelUrl: String, pin: String, deviceSeed: String) async -> Opened {
     await withCheckedContinuation { continuation in
-      T3E2eeForwarders.shared.open(tunnelUrl: tunnelUrl, pin: pin) { result in
+      T3E2eeForwarders.shared.open(tunnelUrl: tunnelUrl, pin: pin, deviceSeed: deviceSeed) { result in
         switch result {
         case .success(let port): continuation.resume(returning: .listening(port: port))
         case .failure(let error):

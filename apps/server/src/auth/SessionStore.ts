@@ -62,6 +62,8 @@ export interface VerifiedSession {
   readonly subject: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
+  /** The tunnel key requests must also come with; see `requestTunnelKey`. */
+  readonly tunnelKey?: string;
   readonly runtimeModeCeiling?: RuntimeMode;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
@@ -417,6 +419,7 @@ export class SessionStore extends Context.Service<
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
+      readonly tunnelKey?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
       readonly replaceActiveForSubjectAndMethod?: boolean;
@@ -429,12 +432,15 @@ export class SessionStore extends Context.Service<
     readonly readConnectApproval: (
       token: string,
       proofKeyThumbprint: string,
+      tunnelKey: string | undefined,
     ) => Effect.Effect<ConnectApproval, SessionCredentialError>;
     /** Trades a renewable token, even an expired one, for a fresh token on the same session. */
     readonly renew: (
       token: string,
       input: {
         readonly proofKeyThumbprint: string;
+        /** Must be the session's, or becomes it if the session has none yet. */
+        readonly tunnelKey?: string;
         readonly ttl: Duration.Duration;
         readonly renewalWindow: Duration.Duration;
         readonly consumeProof: Effect.Effect<
@@ -796,6 +802,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt: sessionExpiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(input?.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -952,6 +959,7 @@ const make = Effect.gen(function* () {
         subject: claims.sub,
         scopes: row.value.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(row.value.tunnelKey ? { tunnelKey: row.value.tunnelKey } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
       } satisfies VerifiedSession;
@@ -1017,7 +1025,7 @@ const make = Effect.gen(function* () {
 
   const readConnectApproval: SessionStore["Service"]["readConnectApproval"] = Effect.fn(
     "SessionStore.readConnectApproval",
-  )(function* (token, proofKeyThumbprint) {
+  )(function* (token, proofKeyThumbprint, tunnelKey) {
     const [encodedPayload, signature, extra] = token.split(".");
     if (!encodedPayload || !signature || extra !== undefined) {
       return yield* new MalformedSessionTokenError({});
@@ -1039,6 +1047,9 @@ const make = Effect.gen(function* () {
         ),
       );
     if (Option.isNone(row)) return yield* new UnknownSessionTokenError({ sessionId: sid });
+    if (row.value.tunnelKey !== null && row.value.tunnelKey !== tunnelKey) {
+      return yield* new SessionTokenNotRenewableError({ sessionId: sid });
+    }
     const { revokedAt } = row.value;
     if (revokedAt !== null)
       return yield* new SessionTokenRevokedError({ sessionId: sid, revokedAt });
@@ -1085,6 +1096,9 @@ const make = Effect.gen(function* () {
           observedAt: now,
         });
       }
+      if (row.value.tunnelKey !== null && row.value.tunnelKey !== input.tunnelKey) {
+        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+      }
       yield* input.consumeProof;
       const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
       const extended = yield* authSessions
@@ -1092,6 +1106,7 @@ const make = Effect.gen(function* () {
           sessionId: claims.sid,
           expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(input.renewalWindow) }),
           now,
+          ...(input.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
         })
         .pipe(
           Effect.mapError(
@@ -1232,6 +1247,7 @@ const make = Effect.gen(function* () {
       scopes: row.value.scopes,
       ...(claims.aud ? { audience: claims.aud } : {}),
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+      ...(row.value.tunnelKey ? { tunnelKey: row.value.tunnelKey } : {}),
     } satisfies VerifiedWebSocketTicket;
   });
 

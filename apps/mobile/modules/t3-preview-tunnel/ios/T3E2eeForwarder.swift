@@ -18,6 +18,8 @@ func makeLoopbackListener(port: UInt16?) -> NWListener? {
 enum T3E2eeForwarderError: Error, CustomStringConvertible {
   case invalidTunnelUrl
   case invalidPin
+  case invalidDeviceSeed
+  case deviceKeyFailed
   case listenFailed
   case keyMismatch
   case unreachable(String)
@@ -34,6 +36,8 @@ enum T3E2eeForwarderError: Error, CustomStringConvertible {
     switch self {
     case .invalidTunnelUrl: return "The tunnel URL must be a ws:// or wss:// URL."
     case .invalidPin: return "The pin must be base64url SHA-256 (43 characters, no padding)."
+    case .invalidDeviceSeed: return "The device seed must be 32 bytes as base64url (43 characters, no padding)."
+    case .deviceKeyFailed: return "Could not create this device's TLS key."
     case .listenFailed: return "Could not listen on 127.0.0.1."
     case .keyMismatch: return "The host's TLS key does not match the pin."
     case .unreachable(let reason): return "Could not reach the host over the tunnel: \(reason)"
@@ -47,22 +51,34 @@ final class T3E2eeForwarders: @unchecked Sendable {
 
   private let lock = NSLock()
   private var forwarders: [String: T3E2eeForwarder] = [:]
+  /// The last seed's key. A device has one seed, so this builds it once.
+  private var identity: T3DeviceIdentity?
 
   /// Proves the host holds the pinned key, then reuses the running forwarder for the pair,
   /// restarting it if iOS tore its listener down. One that lost its port is replaced.
+  /// Connections accepted from then on present `deviceSeed`'s key; the check itself doesn't.
   func open(
-    tunnelUrl: String, pin: String,
+    tunnelUrl: String, pin: String, deviceSeed: String,
     completion: @escaping (Result<Int, T3E2eeForwarderError>) -> Void
   ) {
     guard let url = URL(string: tunnelUrl), ["ws", "wss"].contains(url.scheme?.lowercased())
     else { return completion(.failure(.invalidTunnelUrl)) }
-    guard Self.isPin(pin) else { return completion(.failure(.invalidPin)) }
+    guard Self.bytes32(pin) != nil else { return completion(.failure(.invalidPin)) }
+    guard let seed = Self.bytes32(deviceSeed) else {
+      return completion(.failure(.invalidDeviceSeed))
+    }
+    guard let identity = identity(seed: seed) else {
+      return completion(.failure(.deviceKeyFailed))
+    }
     T3E2eeHostCheck.run(tunnelUrl: url, pin: pin) { [self] verified in
       if case .failure(let error) = verified { return completion(.failure(error)) }
       let forwarder: T3E2eeForwarder = lock.withLock {
         let key = "\(tunnelUrl)\n\(pin)"
-        if let existing = forwarders[key], !existing.isStopped { return existing }
-        let forwarder = T3E2eeForwarder(tunnelUrl: url, pin: pin)
+        if let existing = forwarders[key], !existing.isStopped {
+          existing.use(identity)
+          return existing
+        }
+        let forwarder = T3E2eeForwarder(tunnelUrl: url, pin: pin, identity: identity)
         forwarders[key] = forwarder
         return forwarder
       }
@@ -87,8 +103,19 @@ final class T3E2eeForwarders: @unchecked Sendable {
     for forwarder in closing { forwarder.stop() }
   }
 
-  private static func isPin(_ pin: String) -> Bool {
-    pin.count == 43 && pin.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+  private func identity(seed: Data) -> T3DeviceIdentity? {
+    lock.withLock {
+      if identity?.seed != seed { identity = try? T3DeviceIdentity(seed: seed) }
+      return identity
+    }
+  }
+
+  /// Decodes 32 bytes of unpadded base64url, the form of both a pin and a device seed.
+  private static func bytes32(_ text: String) -> Data? {
+    guard text.count == 43, !text.contains(where: { "+/=".contains($0) }) else { return nil }
+    let base64 = text.replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/")
+    return Data(base64Encoded: base64 + "=")
   }
 }
 
@@ -122,7 +149,7 @@ private final class T3E2eeHostCheck {
   }
 
   private func start() {
-    guard let pump = try? T3TlsPump(pin: pin) else {
+    guard let pump = try? T3TlsPump(pin: pin, identity: nil) else {
       return settle(.failure(.unreachable("TLS setup failed")))
     }
     self.pump = pump
@@ -185,15 +212,22 @@ final class T3E2eeForwarder {
   private let queue = DispatchQueue(label: "com.t3tools.e2ee-forwarder")
   private let pumps = T3PumpThread(name: "com.t3tools.e2ee-forwarder.tls")
   private var listener: NWListener?
-  /// Touched only on `queue`.
+  /// This and `connections` are touched only on `queue`.
+  private var identity: T3DeviceIdentity
   private var connections: [ObjectIdentifier: T3E2eeConnection] = [:]
   private var waiting: [(UInt16?) -> Void] = []
   private var stopped = false
   private var currentPort: UInt16?
 
-  init(tunnelUrl: URL, pin: String) {
+  init(tunnelUrl: URL, pin: String, identity: T3DeviceIdentity) {
     self.tunnelUrl = tunnelUrl
     self.pin = pin
+    self.identity = identity
+  }
+
+  /// The key connections accepted from now on present.
+  func use(_ identity: T3DeviceIdentity) {
+    queue.async { [self] in self.identity = identity }
   }
 
   /// The port it was last listening on, kept across restarts.
@@ -264,7 +298,8 @@ final class T3E2eeForwarder {
         return connection.cancel()
       }
       let forwarded = T3E2eeConnection(
-        connection: connection, tunnelUrl: tunnelUrl, pin: pin, queue: queue, pumps: pumps,
+        connection: connection, tunnelUrl: tunnelUrl, pin: pin, identity: identity,
+        queue: queue, pumps: pumps,
         onClose: { [weak self] forwarded in
           self?.queue.async { self?.connections.removeValue(forKey: ObjectIdentifier(forwarded)) }
         }
@@ -298,6 +333,7 @@ private final class T3E2eeConnection {
   private let connection: NWConnection
   private let tunnelUrl: URL
   private let pin: String
+  private let identity: T3DeviceIdentity
   private let queue: DispatchQueue
   private let pumps: T3PumpThread
   private let onClose: (T3E2eeConnection) -> Void
@@ -310,6 +346,7 @@ private final class T3E2eeConnection {
     connection: NWConnection,
     tunnelUrl: URL,
     pin: String,
+    identity: T3DeviceIdentity,
     queue: DispatchQueue,
     pumps: T3PumpThread,
     onClose: @escaping (T3E2eeConnection) -> Void
@@ -317,6 +354,7 @@ private final class T3E2eeConnection {
     self.connection = connection
     self.tunnelUrl = tunnelUrl
     self.pin = pin
+    self.identity = identity
     self.queue = queue
     self.pumps = pumps
     self.onClose = onClose
@@ -330,7 +368,7 @@ private final class T3E2eeConnection {
       }
     }
     connection.start(queue: queue)
-    guard let pump = try? T3TlsPump(pin: pin) else { return close() }
+    guard let pump = try? T3TlsPump(pin: pin, identity: identity) else { return close() }
     self.pump = pump
     let tunnel = URLSession.shared.webSocketTask(
       with: URLRequest(url: tunnelUrl, timeoutInterval: 15))

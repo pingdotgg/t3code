@@ -4,10 +4,15 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.security.KeyFactory
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.Provider
+import java.security.Signature
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -17,6 +22,7 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
 import javax.net.ssl.SSLEngineResult.HandshakeStatus
 import javax.net.ssl.SSLException
+import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509ExtendedTrustManager
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -24,6 +30,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import org.conscrypt.Conscrypt
 
@@ -88,13 +96,81 @@ internal class PinnedTrustManager(private val pin: String) : X509ExtendedTrustMa
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }
 
-internal fun pinnedClientEngine(pin: String): SSLEngine = pinnedClientEngine(
-  PinnedTrustManager(pin)
-)
+// DER around the key and signature; every client builds the same certificate (CN "T3 Code device").
+private val PKCS8_PREFIX = "3034020100300b060960864801650304031204228020".decodeHex()
+private val SPKI_PREFIX = "308207b2300b0609608648016503040312038207a100".decodeHex()
+private val CERT_HEAD = "30821526".decodeHex()
+private val TBS_PREFIX = (
+  "30820823a003020102020101300b060960864801650304031230193117301506035504030c0e" +
+    "543320436f6465206465766963653020170d3235303130313030303030305a180f3939393931" +
+    "3233313233353935395a30193117301506035504030c0e543320436f646520646576696365"
+  ).decodeHex()
+private val SIG_PREFIX = "300b060960864801650304031203820cee00".decodeHex()
 
-internal fun pinnedClientEngine(trust: PinnedTrustManager): SSLEngine =
+/** This device's ML-DSA-65 key, made from [seed], and the self-signed certificate that carries it. */
+internal class DeviceIdentity(val seed: ByteString) : X509ExtendedKeyManager() {
+  private val key: PrivateKey
+  private val certificate: X509Certificate
+
+  init {
+    key = KeyFactory.getInstance("ML-DSA-65", conscrypt)
+      .generatePrivate(PKCS8EncodedKeySpec(PKCS8_PREFIX.toByteArray() + seed.toByteArray()))
+    // Conscrypt uses this for its own key generator but has no public call for it. Its consumer
+    // rules keep the class and method under R8.
+    val publicKey = Class.forName("org.conscrypt.NativeCrypto")
+      .getDeclaredMethod("MLDSA65_public_key_from_seed", ByteArray::class.java)
+      .apply { isAccessible = true }
+      .invoke(null, seed.toByteArray()) as ByteArray
+    val tbs = TBS_PREFIX.toByteArray() + SPKI_PREFIX.toByteArray() + publicKey
+    val signature = Signature.getInstance("ML-DSA-65", conscrypt).run {
+      initSign(key)
+      update(tbs)
+      sign()
+    }
+    val der = CERT_HEAD.toByteArray() + tbs + SIG_PREFIX.toByteArray() + signature
+    certificate = CertificateFactory.getInstance("X.509", conscrypt)
+      .generateCertificate(der.inputStream()) as X509Certificate
+  }
+
+  // Whatever key types Conscrypt names, this is the only key.
+  override fun chooseEngineClientAlias(
+    keyTypes: Array<out String>?,
+    issuers: Array<out Principal>?,
+    engine: SSLEngine?
+  ) = ALIAS
+
+  override fun chooseClientAlias(
+    keyTypes: Array<out String>?,
+    issuers: Array<out Principal>?,
+    socket: Socket?
+  ) = ALIAS
+
+  override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf(ALIAS)
+
+  override fun getCertificateChain(alias: String?) = arrayOf(certificate)
+
+  override fun getPrivateKey(alias: String?) = key
+
+  override fun chooseServerAlias(
+    keyType: String?,
+    issuers: Array<out Principal>?,
+    socket: Socket?
+  ): String? = null
+
+  override fun getServerAliases(
+    keyType: String?,
+    issuers: Array<out Principal>?
+  ): Array<String>? = null
+
+  private companion object {
+    const val ALIAS = "device"
+  }
+}
+
+/** Presents [device]'s certificate if the server asks for one, and none when it is null. */
+internal fun pinnedClientEngine(trust: PinnedTrustManager, device: DeviceIdentity?): SSLEngine =
   SSLContext.getInstance("TLSv1.3", conscrypt)
-    .apply { init(null, arrayOf(trust), null) }
+    .apply { init(device?.let { arrayOf(it) }, arrayOf(trust), null) }
     .createSSLEngine()
     .apply {
       useClientMode = true
@@ -124,14 +200,15 @@ internal fun awaitKeyCheck(pump: TlsPump, trust: PinnedTrustManager) {
 
 /**
  * Proves the host behind [tunnelUrl] holds the key named by [pin]: one WebSocket, one TLS
- * handshake, then close_notify without any application data.
+ * handshake, then close_notify without any application data. Does not show this device's key.
  */
 internal fun checkE2eeKey(tunnelUrl: String, pin: String) {
   val url = tunnelUrl.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull()
     ?: throw IllegalArgumentException("Invalid tunnel URL")
   val trust = PinnedTrustManager(pin)
   val opened = AtomicReference<WebSocket>()
-  val pump = TlsPump(pinnedClientEngine(trust)) { opened.get().send(it.toByteString()) }
+  val pump =
+    TlsPump(pinnedClientEngine(trust, device = null)) { opened.get().send(it.toByteString()) }
   val webSocket = tunnelClient.newWebSocket(
     Request.Builder().url(url).build(),
     object : WebSocketListener() {
@@ -306,11 +383,13 @@ internal class TlsPump(
 /**
  * A plain listener on 127.0.0.1 whose connections each become one WebSocket to [tunnelUrl],
  * carrying TLS that only the server holding the key named by [pin] can terminate. The relay in
- * between sees ciphertext only, and the bytes inside pass through unchanged.
+ * between sees ciphertext only, and the bytes inside pass through unchanged. New connections prove
+ * [device]'s key to the server.
  */
 internal class E2eeForwarder(
   private val tunnelUrl: String,
   private val pin: String,
+  @Volatile var device: DeviceIdentity,
   port: Int = 0
 ) {
   private val server = LoopbackServer(port, "t3-e2ee-forwarder", ::serve)
@@ -324,7 +403,10 @@ internal class E2eeForwarder(
     val input = socket.getInputStream()
     val output = socket.getOutputStream()
     val opened = AtomicReference<WebSocket>()
-    val pump = TlsPump(pinnedClientEngine(pin)) { opened.get().send(it.toByteString()) }
+    val pump =
+      TlsPump(pinnedClientEngine(PinnedTrustManager(pin), device)) {
+        opened.get().send(it.toByteString())
+      }
     val closed = CompletableFuture<Unit>()
 
     fun end(webSocket: WebSocket, cause: Throwable?) {
@@ -418,17 +500,19 @@ internal object E2eeForwarders {
    * Checks the host key, then reports the listener's port to [done]. The check runs on its own
    * thread so the caller's queue is not held for its timeout.
    */
-  fun open(tunnelUrl: String, pin: String, done: (Result<Int>) -> Unit) {
+  fun open(tunnelUrl: String, pin: String, deviceSeed: String, done: (Result<Int>) -> Unit) {
     require(tunnelUrl.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull() != null) {
       "Invalid tunnel URL"
     }
     require(pin.isNotBlank()) { "Missing certificate pin" }
+    val seed = deviceSeed.decodeBase64()
+    require(seed?.size == 32) { "The device seed must be 32 bytes" }
     LoopbackProxyBypass.install()
     val check = Thread({
       done(
         runCatching {
           checkE2eeKey(tunnelUrl, pin)
-          listen(tunnelUrl, pin)
+          listen(tunnelUrl, pin, seed!!)
         }
       )
     }, "t3-e2ee-key-check")
@@ -437,13 +521,18 @@ internal object E2eeForwarders {
   }
 
   @Synchronized
-  private fun listen(tunnelUrl: String, pin: String): Int {
+  private fun listen(tunnelUrl: String, pin: String, seed: ByteString): Int {
     val key = tunnelUrl to pin
     val previous = running[key]
-    if (previous != null && !previous.isClosed) return previous.port
-    val forwarder =
-      previous?.let { runCatching { E2eeForwarder(tunnelUrl, pin, it.port) }.getOrNull() }
-        ?: E2eeForwarder(tunnelUrl, pin)
+    val device =
+      running.values.firstOrNull { it.device.seed == seed }?.device ?: DeviceIdentity(seed)
+    if (previous != null && !previous.isClosed) {
+      previous.device = device
+      return previous.port
+    }
+    val forwarder = previous
+      ?.let { runCatching { E2eeForwarder(tunnelUrl, pin, device, it.port) }.getOrNull() }
+      ?: E2eeForwarder(tunnelUrl, pin, device)
     running[key] = forwarder
     return forwarder.port
   }

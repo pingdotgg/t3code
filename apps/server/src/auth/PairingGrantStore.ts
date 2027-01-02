@@ -272,6 +272,8 @@ export class PairingGrantStore extends Context.Service<
       readonly mcpApproval?: AuthMcpClientAccess;
       /** Spendable only after someone trusts `proofKeyThumbprint` as a T3 Connect device. */
       readonly requiresConnectApproval?: boolean;
+      /** Approval counts only with this tunnel key; a device with another is asked about again. */
+      readonly tunnelKey?: string;
     }) => Effect.Effect<IssuedBootstrapCredential, BootstrapCredentialInternalError>;
     /** A device's open or denied request, reused so retries keep one request and one code. */
     readonly findPendingConnect: (
@@ -285,6 +287,7 @@ export class PairingGrantStore extends Context.Service<
       pairingLinkId: string,
       input: {
         readonly client?: AuthClientMetadata;
+        readonly tunnelKey?: string;
         readonly approvalCommit?: string;
         readonly approvalReveal?: string;
       },
@@ -296,12 +299,16 @@ export class PairingGrantStore extends Context.Service<
     readonly approveConnectRequest: (
       pairingLinkId: string,
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
-    readonly isConnectDeviceTrusted: (
+    readonly findConnectDevice: (
       proofKeyThumbprint: string,
-    ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    ) => Effect.Effect<
+      Option.Option<{ readonly tunnelKey: string | null }>,
+      BootstrapCredentialInternalError
+    >;
     readonly trustConnectDevice: (
       proofKeyThumbprint: string,
       client: AuthClientMetadata,
+      tunnelKey: string | undefined,
     ) => Effect.Effect<void, BootstrapCredentialInternalError>;
     readonly listConnectDevices: () => Effect.Effect<
       ReadonlyArray<AuthConnectDevice>,
@@ -323,6 +330,7 @@ export class PairingGrantStore extends Context.Service<
       credential: string,
       input?: {
         readonly proofKeyThumbprint?: string;
+        readonly tunnelKey?: string;
         readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
         /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
         readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -378,6 +386,8 @@ const toPairingLink = (
       }
     : {}),
 });
+/** Long enough for someone to notice the request and approve it. */
+export const CONNECT_APPROVAL_TTL = Duration.minutes(10);
 const DESKTOP_BOOTSTRAP_TTL_HOURS = Duration.hours(24);
 const DEV_STARTUP_TTL_HOURS = Duration.hours(24);
 const PAIRING_TOKEN_REJECTION_LIMIT =
@@ -549,6 +559,7 @@ const make = Effect.gen(function* () {
         label: input?.label ?? null,
         proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
         ...(input?.requiresConnectApproval ? { requiresConnectApproval: true } : {}),
+        ...(input?.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
         createdAt: now,
         expiresAt: expiresAt,
       })
@@ -580,6 +591,10 @@ const make = Effect.gen(function* () {
     }
     return issued;
   });
+
+  const emitConnectDevicesChanged = PubSub.publish(changesPubSub, {
+    type: "connectDevicesChanged",
+  }).pipe(Effect.asVoid);
 
   const consume: PairingGrantStore["Service"]["consume"] = Effect.fn("PairingGrantStore.consume")(
     function* (credential, input) {
@@ -699,6 +714,7 @@ const make = Effect.gen(function* () {
         .consumeAvailable({
           credential: pairingCredential,
           proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
+          tunnelKey: input?.tunnelKey ?? null,
           ...(input?.requestedScopes !== undefined
             ? { requestedScopes: input.requestedScopes }
             : {}),
@@ -760,6 +776,29 @@ const make = Effect.gen(function* () {
         return yield* new BootstrapCredentialScopeNotGrantedError({});
       }
 
+      const tunnelKey = input?.tunnelKey ?? null;
+      if (matching.value.tunnelKey !== null && matching.value.tunnelKey !== tunnelKey) {
+        const { id, proofKeyThumbprint, requiresConnectApproval } = matching.value;
+        // Whoever decides on a request sees one device, so another can't take its place.
+        if (requiresConnectApproval === 1 || proofKeyThumbprint === null) {
+          return yield* new BootstrapCredentialProofKeyMismatchError({});
+        }
+        // An approved device without the tunnel key it was approved with: an app that went back to
+        // an older version or lost its key, or someone else with its DPoP key. Ask again.
+        yield* connectDevices.remove(proofKeyThumbprint).pipe(
+          Effect.andThen(
+            pairingLinks.requireConnectApproval({
+              id,
+              tunnelKey,
+              expiresAt: DateTime.addDuration(now, CONNECT_APPROVAL_TTL),
+            }),
+          ),
+          Effect.mapError((cause) => new BootstrapCredentialConsumeError({ cause })),
+        );
+        yield* emitConnectDevicesChanged;
+        return yield* new BootstrapCredentialConnectApprovalPendingError({ pairingLinkId: id });
+      }
+
       if (matching.value.requiresConnectApproval === 1 && matching.value.connectApproved === 0) {
         return yield* new BootstrapCredentialConnectApprovalPendingError({
           pairingLinkId: matching.value.id,
@@ -769,10 +808,6 @@ const make = Effect.gen(function* () {
       return yield* new UnavailableBootstrapCredentialError({});
     },
   );
-
-  const emitConnectDevicesChanged = PubSub.publish(changesPubSub, {
-    type: "connectDevicesChanged",
-  }).pipe(Effect.asVoid);
 
   const findPendingConnect: PairingGrantStore["Service"]["findPendingConnect"] = Effect.fn(
     "PairingGrantStore.findPendingConnect",
@@ -793,7 +828,7 @@ const make = Effect.gen(function* () {
 
   const recordConnectRequest: PairingGrantStore["Service"]["recordConnectRequest"] = Effect.fn(
     "PairingGrantStore.recordConnectRequest",
-  )(function* (pairingLinkId, { client, approvalCommit, approvalReveal }) {
+  )(function* (pairingLinkId, { client, tunnelKey, approvalCommit, approvalReveal }) {
     const load = Effect.gen(function* () {
       const now = yield* DateTime.now;
       return yield* pairingLinks
@@ -809,7 +844,11 @@ const make = Effect.gen(function* () {
     let changed =
       client !== undefined &&
       (yield* recordConnectDevice(
-        pairingLinks.recordConnectRequestClient({ id: pairingLinkId, client }),
+        pairingLinks.recordConnectRequestClient({
+          id: pairingLinkId,
+          client,
+          tunnelKey: tunnelKey ?? null,
+        }),
       ));
     // Without a tunnel key there is nothing the nonces could bind, so the device-only code stays.
     if (hostKeyPin !== undefined && approvalCommit !== undefined) {
@@ -869,10 +908,10 @@ const make = Effect.gen(function* () {
 
   const trustConnectDevice: PairingGrantStore["Service"]["trustConnectDevice"] = Effect.fn(
     "PairingGrantStore.trustConnectDevice",
-  )(function* (proofKeyThumbprint, client) {
+  )(function* (proofKeyThumbprint, client, tunnelKey) {
     const approvedAt = yield* DateTime.now;
     yield* connectDevices
-      .trust({ proofKeyThumbprint, client, approvedAt })
+      .trust({ proofKeyThumbprint, client, tunnelKey: tunnelKey ?? null, approvedAt })
       .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
     yield* emitConnectDevicesChanged;
   });
@@ -892,11 +931,11 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  const isConnectDeviceTrusted: PairingGrantStore["Service"]["isConnectDeviceTrusted"] = (
+  const findConnectDevice: PairingGrantStore["Service"]["findConnectDevice"] = (
     proofKeyThumbprint,
   ) =>
     connectDevices
-      .isTrusted(proofKeyThumbprint)
+      .find(proofKeyThumbprint)
       .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
 
   const listConnectDevices: PairingGrantStore["Service"]["listConnectDevices"] = () =>
@@ -959,7 +998,7 @@ const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequest,
     approveConnectRequest,
-    isConnectDeviceTrusted,
+    findConnectDevice,
     trustConnectDevice,
     listConnectDevices,
     revokeConnectDevice,

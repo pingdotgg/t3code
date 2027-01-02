@@ -17,8 +17,13 @@ class T3PreviewTunnelModule : Module() {
       TunnelAccess.resolve(requestId, url)
     }
 
-    AsyncFunction("openE2eeForwarder") { tunnelUrl: String, pin: String, promise: Promise ->
-      E2eeForwarders.open(tunnelUrl, pin) { result ->
+    AsyncFunction("openE2eeForwarder") {
+        tunnelUrl: String,
+        pin: String,
+        deviceSeed: String,
+        promise: Promise
+      ->
+      E2eeForwarders.open(tunnelUrl, pin, deviceSeed) { result ->
         result.fold({ promise.resolve(it) }) { error ->
           val failed = error as? E2eeCheckFailed
             ?: E2eeCheckFailed(
