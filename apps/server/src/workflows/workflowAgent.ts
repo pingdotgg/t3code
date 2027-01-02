@@ -12,6 +12,7 @@ import * as DurableDeferred from "effect/workflow/DurableDeferred";
 import { checkOptions, durationOf } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
 import {
+  awaitWake,
   claim,
   type InRun,
   journaled,
@@ -369,7 +370,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         }),
       );
       if (opened.ending !== "watching") return opened;
-      const woke = yield* DurableDeferred.await(wake);
+      const woke = yield* awaitWake(run, wake, token);
       const end = yield* Effect.orDie(decodeTurnEnd(woke.value));
       yield* Activity.make({ name: `${at}/close`, execute: run.store.waitClosed(run.runId, at) });
       if ("result" in end) return end.result;

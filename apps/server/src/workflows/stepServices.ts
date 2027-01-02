@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -163,6 +164,8 @@ export class EngineLink extends Context.Service<
       | undefined;
     /** The steps of each run that are running in this process right now. */
     readonly inFlight: InFlight;
+    /** Opened once the wake of a wait that a live run listens for is stored, by the wait's token. */
+    readonly listening: Map<string, Latch.Latch>;
   }
 >()("t3/workflows/stepServices/EngineLink") {}
 export interface InFlight {
@@ -208,6 +211,7 @@ const makeInFlight = (): InFlight => {
 export const layerEngineLink = Layer.sync(EngineLink, () => ({
   current: undefined,
   inFlight: makeInFlight(),
+  listening: new Map(),
 }));
 
 const engineOf = (link: EngineLink["Service"]) =>

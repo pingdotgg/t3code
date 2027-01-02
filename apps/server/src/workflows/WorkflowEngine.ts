@@ -228,7 +228,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         token: wait.token as DurableDeferred.Token,
         value,
       }),
-    );
+    ).pipe(Effect.andThen(Effect.sync(() => link.listening.get(wait.token)?.openUnsafe())));
   // Runs being resumed now: ref-counted so overlapping resumes and pool handoffs
   // keep the sweep from taking a resuming run for paused.
   const resuming = new Map<string, number>();
