@@ -709,19 +709,10 @@ const make = Effect.gen(function* () {
       input.useProjectsFolder === true,
       input.parentDirectory,
     );
-    // A retargeted link or a swap can put another folder at this path before cleanup.
-    const identity = fileSystem
-      .lstat(workspaceRoot)
-      .pipe(Effect.map(({ dev, ino }) => `${dev}:${Option.getOrNull(ino)}`));
-    const claimed = yield* identity.pipe(
-      Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
-    );
-    const removeFolder = identity.pipe(
-      Effect.flatMap((current) =>
-        current === claimed ? fileSystem.remove(workspaceRoot, { recursive: true }) : Effect.void,
-      ),
-      Effect.ignoreCause,
-    );
+    const removeFolder = fileSystem
+      // A link in a picked path can lead to someone else's folder by now, so there only an empty one goes.
+      .remove(workspaceRoot, { recursive: input.parentDirectory === undefined })
+      .pipe(Effect.ignoreCause);
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
         Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),

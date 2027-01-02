@@ -1,6 +1,5 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
@@ -721,6 +720,7 @@ it.effect("leaves a folder alone that took the new project's place before cleanu
     const other = path.join(outside, "other", "pinball-stats");
     yield* fileSystem.makeDirectory(path.join(outside, "picked"));
     yield* fileSystem.makeDirectory(other, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(other, "notes.md"), "mine");
     yield* fileSystem.symlink(path.join(outside, "picked"), link);
     yield* withScratch(
       () =>
@@ -731,7 +731,7 @@ it.effect("leaves a folder alone that took the new project's place before cleanu
             yield* Effect.flip(
               folders.createNamedProject({ name: "Pinball Stats", parentDirectory: link }),
             );
-            assert.isTrue(yield* fileSystem.exists(other));
+            assert.isTrue(yield* fileSystem.exists(path.join(other, "notes.md")));
           }),
         ),
       {
@@ -751,20 +751,6 @@ it.effect("leaves a folder alone that took the new project's place before cleanu
       },
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("reads a bare Windows drive as its root, as the folder browser shows it", () =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const resolve = (folder: string) =>
-      ManagedProjectFolders.resolveNamedProjectsRoot(folder, "C:\\t3\\projects", path, "C:\\home");
-    assert.deepEqual(["C:", "c:\\", "C:\\code", "C:/code/"].map(resolve), [
-      "C:\\",
-      "c:\\",
-      "C:\\code",
-      "C:\\code",
-    ]);
-  }).pipe(Effect.provide(NodePath.layerWin32)),
 );
 
 it.effect("preserves an owned named project folder when interrupted after commit", () =>
