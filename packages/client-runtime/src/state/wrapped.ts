@@ -228,14 +228,14 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             usage: null,
             hasUnreadAgents: false,
           });
-          // The story keeps the report it starts with, so a year with only UTC days waits for the
+          // The story keeps the report it starts with, so an outdated year waits for the
           // read that replaces it.
           const isReplacing =
             session !== null &&
             session._tag !== "Failure" &&
             result.waiting &&
-            history.spend !== undefined &&
-            history.spend.byQuarterHour === undefined;
+            (history.marksServerReplies !== 1 ||
+              (history.spend !== undefined && history.spend.byQuarterHour === undefined));
           return isReplacing ? "loading" : "ready";
         }
         if (session === null) {

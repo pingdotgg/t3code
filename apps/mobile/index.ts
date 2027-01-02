@@ -11,7 +11,7 @@ import "./src/i18n/initializeI18n";
 // and only a bare import loads here (see `metro.base.js`).
 import "expo-observe";
 import "./src/features/observability/observe";
-import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
+import { runWhenFibersWait } from "./src/lib/fiberScheduling";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
 import { registerRootComponent } from "expo";

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentProject } from "./state/models.ts";
+import type { EnvironmentConnectionPhase } from "./connection/index.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback";
+import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback.ts";
 
 const project = (environmentId: string, id: string, canonicalKey: string) =>
   ({

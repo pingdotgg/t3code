@@ -149,7 +149,7 @@ export class FakeWebSocket {
     this.emit("close", { code, reason, type: "close" });
   }
 
-  serverMessage(data: string) {
+  serverMessage(data: string | Uint8Array) {
     if (this.readyState !== FakeWebSocket.OPEN) return;
     this.emit("message", { data, type: "message" });
   }
