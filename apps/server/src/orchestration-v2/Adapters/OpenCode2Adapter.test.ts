@@ -5992,6 +5992,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
           ),
           ...toolOk(
+            "call-execute-captain",
+            "execute",
+            { code: "<script>" },
+            [
+              { type: "text", text: JSON.stringify({ sentMessage: "Done", note: "build 42" }) },
+              { type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
+            ],
+            { toolCalls: [tc(`${server}.message_user`, { message: "Done" })], truncated: false },
+            true,
+          ),
+          ...toolOk(
             "call-execute-send",
             "execute",
             { code: "<script>" },
@@ -6110,6 +6121,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }),
           msgs,
         );
+        // T3 Code recorded that message itself; the rest of what the script returned stays.
+        const execCaptain = dyn.findLast((i) =>
+          i.nativeItemRef?.nativeId?.endsWith(":call-execute-captain"),
+        );
+        assert.deepEqual(toolOutputImages(execCaptain?.output), [
+          { mimeType: "image/png", data: "iVBORw0KGgo=" },
+        ]);
+        assert.include(JSON.stringify(execCaptain?.output), "build 42");
         const execSend = dyn.findLast((i) => i.toolName === "execute");
         assert.deepEqual(toolOutputImages(execSend?.output), [
           { mimeType: "image/png", data: "iVBORw0KGgo=" },

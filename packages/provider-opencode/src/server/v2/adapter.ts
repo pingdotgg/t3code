@@ -132,6 +132,7 @@ import {
 } from "../appNotes.ts";
 import {
   openCodeCodeModeHtmlRenders,
+  openCodeCodeModeCaptainMessages,
   openCodeCodeModeSentMessages,
   openCodeCommandFailed,
   openCodeToolTurnItem,
@@ -1964,6 +1965,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }> = [];
       const seenSentMessages = new Set<string>();
       if (mcpServerName !== undefined) {
+        for (const message of openCodeCodeModeCaptainMessages(result?.metadata, mcpServerName)) {
+          seenSentMessages.add(message);
+        }
         for (const { index, input } of openCodeCodeModeSentMessages(
           result?.metadata,
           mcpServerName,

@@ -12,6 +12,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
   SEND_TO_USER_TOOL_NAME,
+  MESSAGE_USER_TOOL_NAME,
   sentMessageFromToolItem,
   type ToolOutputImage,
 } from "@t3tools/shared/toolOutput";
@@ -249,6 +250,18 @@ export function openCodeCodeModeSentMessages(
   mcpServerName: string,
 ): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
   return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, SEND_TO_USER_TOOL_NAME);
+}
+
+/** What a captain's script sent with `message_user`, which T3 Code already shows from its own record. */
+export function openCodeCodeModeCaptainMessages(
+  completedMetadata: unknown,
+  mcpServerName: string,
+): ReadonlyArray<string> {
+  return openCodeCodeModeToolCalls(
+    completedMetadata,
+    mcpServerName,
+    MESSAGE_USER_TOOL_NAME,
+  ).flatMap(({ input }) => (typeof input.message === "string" ? [input.message] : []));
 }
 
 const MAX_JSON_STRING_UNWRAP_DEPTH = 4;

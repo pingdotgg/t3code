@@ -258,18 +258,6 @@ describe("ProviderEventIngestor progress writes", () => {
       const eventSink = yield* EventSink.EventSinkV2;
       const driver = ProviderDriverKind.make("acp");
       const now = DateTime.makeUnsafe("2026-03-01T10:00:00Z");
-      const thread = yield* projections.getThread(threadId);
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make("event:ingest-captain"),
-            type: "thread.metadata-updated",
-            threadId,
-            occurredAt: now,
-            payload: { ...thread, captain: { promotedAt: DateTime.formatIso(now) } },
-          },
-        ],
-      });
       const report = (
         toolName: string,
         status: "running" | "completed" | "failed",
@@ -314,15 +302,27 @@ describe("ProviderEventIngestor progress writes", () => {
               ),
             ),
           );
-      const result = { sentMessage: "Done.", threadId: "thread:worker" };
+      const result = { sentMessage: "Done." };
+      // An ordinary thread's extension can have a tool of the same name, which records nothing.
+      assert.deepEqual(yield* report("message_user", "running"), [undefined]);
+      assert.deepEqual(yield* report("message_user", "completed", result), [result]);
+
+      const thread = yield* projections.getThread(threadId);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:ingest-captain"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, captain: { promotedAt: DateTime.formatIso(now) } },
+          },
+        ],
+      });
       assert.deepEqual(yield* report("mcp__t3-code__message_user", "running"), []);
       assert.deepEqual(yield* report("mcp__t3-code__message_user", "completed", result), []);
       assert.deepEqual(yield* report("t3-code.message_user", "failed", { isError: true }), [
         { isError: true },
-      ]);
-      // An OpenCode script that returns the result of its message_user call.
-      assert.deepEqual(yield* report("execute", "completed", JSON.stringify(result)), [
-        { threadId: "thread:worker" },
       ]);
     }).pipe(Effect.provide(layer)),
   );

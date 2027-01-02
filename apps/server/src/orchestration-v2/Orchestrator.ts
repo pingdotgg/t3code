@@ -15561,7 +15561,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerTurnId: providerTurnForRun({ providerTurns, attempts: [] }, run)?.id ?? null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: yield* nextTurnItemOrdinal({ thread }),
+          // EventSink allocates the real position.
+          ordinal: 0,
           status: "completed",
           title: null,
           startedAt: now,
