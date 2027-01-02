@@ -6,6 +6,8 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
+import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -381,6 +383,26 @@ it.effect(
       reload([]);
       yield* play.expect(closing).toExist();
     }).pipe(Effect.provide(app())),
+);
+
+it.effect(
+  "a keybindings warning closes once it has been seen for 15 seconds, not while the page is hidden, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(ignoredTitle).toExist();
+      yield* TestClock.adjust("5 seconds");
+      yield* TestHost.setVisible(false);
+      yield* TestClock.adjust("1 minute");
+      yield* play.expect(closing).toBeAbsent();
+      yield* TestHost.setVisible(true);
+      yield* TestClock.adjust("9900 millis");
+      yield* play.expect(closing).toBeAbsent();
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(closing).toExist();
+    }).pipe(
+      Effect.provide(app({ primary: { serverConfig: { issues: [ignoredEntry(0, "chat.one")] } } })),
+    ),
 );
 
 it.effect("a keybindings file that is not a list says it couldn't be read, as apps/web", () =>

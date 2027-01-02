@@ -147,7 +147,7 @@ const DEFAULT_TIMEOUT = 5000;
 
 const ScopedMessage = UiSchema.TaggedEnum({
   RequestedScopedAdd: {
-    scope: Schema.String,
+    scope: Schema.NullOr(Schema.String),
     toast: ToastData,
     dismissAfterVisibleMs: Schema.optional(Schema.Number),
   },
@@ -177,7 +177,8 @@ const ScopedKey = Component.sharedKey({
  * seen before it closes, null for none; `visibleSince`: when that time last started counting.
  */
 const ScopedEntry = Schema.Struct({
-  scope: Schema.String,
+  /** Null for every scope: a toast that shows everywhere but still times its visible time. */
+  scope: Schema.NullOr(Schema.String),
   toast: ToastData,
   left: Schema.NullOr(Schema.Number),
   since: Schema.NullOr(Schema.Number),
@@ -267,12 +268,15 @@ const settleTimers = (model: Timing, at: number) => {
   return { fields: { shown, waiting }, commands };
 };
 
+/** Whether a toast posted for `scope` shows while `open` is the open scope. */
+const inScope = (scope: string | null, open: string | null) => scope === null || scope === open;
+
 /** Shows or hides a scoped toast without the kit's transition, as apps/web's filter does. */
 const reveal = (toast: ToastData) => ({ _tag: "RequestedAdd", toast, instant: true }) as const;
 const conceal = (id: string) => ({ _tag: "RequestedClose", id, instant: true }) as const;
 
-/** Shows `toast` only while `scope` (e.g. a thread key) is the open one. */
-export const addScoped = (scope: string, toast: ToastInput) =>
+/** Shows `toast` only while `scope` (e.g. a thread key) is the open one; null shows it everywhere. */
+export const addScoped = (scope: string | null, toast: ToastInput) =>
   ({
     _tag: "RequestedScopedAdd",
     scope,
@@ -330,7 +334,7 @@ export const ScopedOwner = Html.component({
       };
       // apps/web's manager starts the timer when the toast is posted, shown or not.
       return (
-        scope === $.props.scope
+        inScope(scope, $.props.scope)
           ? $.evolve({
               shown: [...others($.model.shown), entry],
               waiting: others($.model.waiting),
@@ -392,7 +396,7 @@ export const ScopedOwner = Html.component({
     // Leaving a scope hides its toasts until it opens again; opening one shows its toasts.
     ChangedScope: ($, { scope, at }) => {
       const live = $.props.toasts;
-      const leaving = $.model.shown.filter((entry) => entry.scope !== scope);
+      const leaving = $.model.shown.filter((entry) => !inScope(entry.scope, scope));
       // One the kit no longer holds was closed by the user or its timer.
       const kept = leaving.filter((entry) => live === undefined || live.includes(entry.toast.id));
       const coming = $.model.waiting
@@ -408,7 +412,7 @@ export const ScopedOwner = Html.component({
       const { fields, commands } = settleTimers(
         {
           ...$.model,
-          shown: [...$.model.shown.filter((entry) => entry.scope === scope), ...coming],
+          shown: [...$.model.shown.filter((entry) => inScope(entry.scope, scope)), ...coming],
           waiting: [
             ...$.model.waiting.filter(
               (entry) => entry.scope !== scope && reshown(entry, at) !== null,
