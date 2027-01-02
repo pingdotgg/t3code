@@ -161,17 +161,58 @@ function quotative(words: ReadonlyArray<string>, i: number): boolean {
   );
 }
 
-/** "I mean" as subject and verb right after an unpunctuated subordinator ("what I mean is"). */
-function subordinateIMean(words: ReadonlyArray<string>, actions: ReadonlyArray<Action>, i: number) {
+const CLAUSE_SUBJECTS = ["i", "it", "we", "you", "he", "she", "they", "this", "that", "there"];
+const isClauseSubject = (word: string) =>
+  CLAUSE_SUBJECTS.includes(apostrophe(word).split("'", 1)[0]!);
+
+const isNameLike = (word: string) => startsUppercaseLetter(word) || surfaceLocked(word);
+
+/**
+ * Whether the words from `next` line up with the phrase ending at `last`: the same word before
+ * both ("the header, I mean the footer"), the same word after both ("dark mode, I mean light
+ * mode"), two names or two numbers. "It works, I mean mostly" only qualifies what was said.
+ */
+function replacesPhrase(words: ReadonlyArray<string>, last: number, next: number): boolean {
+  if (last < 1 || next >= words.length || isClauseSubject(words[next]!)) return false;
+  const before = words[last - 1]!;
+  const old = words[last]!;
+  const replacement = words[next]!;
   return (
-    i > 0 &&
-    i + 1 < words.length &&
-    actions[i] === "filler" &&
-    actions[i + 1] === "filler" &&
-    norm(words[i]!) === "i" &&
-    norm(words[i + 1]!) === "mean" &&
-    endsWord(words[i - 1]!) &&
-    ["when", "whenever", "what", "whatever", "if"].includes(norm(words[i - 1]!))
+    sameWord(before, replacement) ||
+    (!isClauseSubject(before) &&
+      words.slice(next + 1, next + 3).some((word) => sameWord(word, old))) ||
+    (!endsTerminal(before) && isNameLike(old) && isNameLike(replacement)) ||
+    (number([old]) !== undefined && number([replacement]) !== undefined)
+  );
+}
+
+/**
+ * "I mean" that carries meaning: subject and verb right after an unpunctuated subordinator ("what
+ * I mean is"), or the only sign that the kept phrase ending at `last` is wrong ("use Postgres, I
+ * mean MySQL").
+ */
+function meaningfulIMean(
+  words: ReadonlyArray<string>,
+  actions: ReadonlyArray<Action>,
+  last: number,
+  i: number,
+) {
+  if (
+    i === 0 ||
+    i + 1 >= words.length ||
+    actions[i] !== "filler" ||
+    actions[i + 1] !== "filler" ||
+    norm(words[i]!) !== "i" ||
+    norm(words[i + 1]!) !== "mean"
+  )
+    return false;
+  return (
+    (endsWord(words[i - 1]!) &&
+      ["when", "whenever", "what", "whatever", "if"].includes(norm(words[i - 1]!))) ||
+    (last >= 0 &&
+      words[last]!.endsWith(",") &&
+      endsWord(words[i + 1]!) &&
+      replacesPhrase(words, last, i + 2))
   );
 }
 
@@ -648,8 +689,9 @@ export function enforce(
       actions.fill("keep", start, end);
       restored += end - start;
     } else {
+      const last = kind === "filler" && prevKept === start - 1 ? prevKept : -1;
       for (let i = start; i < end; i += 1) {
-        if (subordinateIMean(words, actions, i)) {
+        if (meaningfulIMean(words, actions, last, i)) {
           actions.fill("keep", i, i + 2);
           restored += 2;
         }
