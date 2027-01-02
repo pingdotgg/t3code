@@ -190,6 +190,7 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
+import * as RuntimePolicy from "./orchestration-v2/RuntimePolicy.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -284,6 +285,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
+import { batchRpcFrames } from "./rpcFrameSocket.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -436,11 +438,14 @@ const withLateConfigDiscovery = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
-  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  directEndpoints: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    readonly newProjectDestination?: (settings: ContractServerSettings) => string;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -491,7 +496,7 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((targets) => ({ type: "remoteOpenTargetsResolved" as const, targets })),
   );
 
-  const lateDirectEndpoints = Stream.fromEffect(directEndpoints.resolve()).pipe(
+  const lateDirectEndpoints = directEndpoints.pipe(
     Stream.catchCause(() => Stream.empty),
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
@@ -602,10 +607,17 @@ const withLateConfigDiscovery = <E, R>(
               settings,
               observability: { ...current.observability, ...telemetryStatus },
             };
-            if (event.label === current.environment.label) return [updated, [event.event]];
-            // Clients read the environment's label from snapshots, so a rename resends one.
+            const newProjectDestination =
+              options?.newProjectDestination?.(settings) ?? current.newProjectDestination;
+            if (
+              event.label === current.environment.label &&
+              newProjectDestination === current.newProjectDestination
+            )
+              return [updated, [event.event]];
+            // Clients read the label and the projects folder from snapshots, so a change resends one.
             const next = {
               ...updated,
+              ...(newProjectDestination === undefined ? {} : { newProjectDestination }),
               environment: { ...current.environment, label: event.label },
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
@@ -892,7 +904,7 @@ const withCompactServerConfigStream = (options: {
               ? {}
               : { modelCapabilityProfiles: compactedProviders.modelCapabilityProfiles }),
           };
-          return [nextSettings, [{ version: 1, type: "compactSnapshot", config: compactConfig }]];
+          return [nextSettings, [{ ...event, type: "compactSnapshot", config: compactConfig }]];
         }
         case "keybindingsUpdated": {
           if (!options.keybindingsOverridesOnly) return [lastSentSettings, [event]];
@@ -1842,6 +1854,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
     readonly omitOlderSettled?: boolean;
+    readonly omitOlderDelegatedTasks?: boolean;
     readonly compactShell?: boolean;
     readonly compactIds?: boolean;
     readonly acceptShellDeltas?: boolean;
@@ -1886,6 +1899,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
+          omitOlderDelegatedTasks: input.omitOlderDelegatedTasks === true,
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
@@ -2333,6 +2347,16 @@ export const layerServerConfigWsRpc = (options: {
       const secretResolver = yield* SecretResolver.SecretResolver;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const path = yield* Path.Path;
+      const home = yield* HostProcess.HomeDirectory;
+      // An unusable setting is shown as typed; creating a project then explains what is wrong.
+      const newProjectDestination = ({ addProjectBaseDirectory }: ContractServerSettings) =>
+        ManagedProjectFolders.resolveNamedProjectsRoot(
+          addProjectBaseDirectory,
+          managedFolders.namedProjectsRoot,
+          path,
+          home,
+        ) ?? addProjectBaseDirectory;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const refusedUpdatesRef = yield* ServerSelfUpdate.RefusedUpdates;
@@ -2505,6 +2529,7 @@ export const layerServerConfigWsRpc = (options: {
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
+          newProjectDestination: newProjectDestination(currentSettings),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
@@ -2894,21 +2919,32 @@ export const layerServerConfigWsRpc = (options: {
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
-                { resolve: () => directDiscovery.settled },
+                directDiscovery.updates,
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
                 // Only a server that stages updates in the background can refuse one.
                 serverConfig.environment.capabilities.serverUpdateStaging === true
                   ? SubscriptionRef.changes(refusedUpdatesRef)
                   : Stream.empty,
-                { discoveryDeltas: input.discoveryDeltas === true },
+                { discoveryDeltas: input.discoveryDeltas === true, newProjectDestination },
               );
+              // A client that missed, or has other settings defaults, gets this server's digest
+              // to send next time. Other first connects skip the hash.
+              const configDigest =
+                input.knownConfigDigest !== undefined ||
+                (input.sparseSettings === true && !sparseSettings)
+                  ? serverConfigSnapshotDigest(initialConfig)
+                  : undefined;
               const knownConfigMatched =
-                input.knownConfigDigest !== undefined &&
-                input.knownConfigDigest === serverConfigSnapshotDigest(initialConfig);
+                configDigest !== undefined && input.knownConfigDigest === configDigest;
               const initialEvent: ServerConfigStreamEvent = knownConfigMatched
                 ? serverConfigSnapshotUnchangedEvent(initialConfig)
-                : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
+                : {
+                    version: 1 as const,
+                    type: "snapshot" as const,
+                    config: initialConfig,
+                    ...(configDigest === undefined ? {} : { configDigest }),
+                  };
               const events = Stream.concat(
                 rpcInitialItems([initialEvent]),
                 input.providerStatusDeltas === true || input.checkStampDeltas === true
@@ -2943,18 +2979,11 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
-      const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
+      const random = yield* SecureRandom.SecureRandom;
+      // RPC client ids are only unique within one socket; leases are shared across sockets.
+      const rpcClientId = RpcClientId.make(yield* random.intBetween(0, Number.MAX_SAFE_INTEGER));
       yield* Effect.addFinalizer(() =>
-        Ref.get(rpcClientIds).pipe(
-          Effect.flatMap((clientIds) =>
-            Effect.forEach(
-              clientIds,
-              (clientId) => backgroundPolicy.removeRpcClient(currentSessionId, clientId),
-              { discard: true },
-            ),
-          ),
-          Effect.ignore,
-        ),
+        backgroundPolicy.removeRpcClient(currentSessionId, rpcClientId),
       );
       return ServerLifecycleAndTelemetryWsRpcGroup.of({
         [WS_METHODS.serverReportClientError]: (input) => analytics.recordError(input),
@@ -2963,20 +2992,8 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
-        [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-          Ref.update(rpcClientIds, (clientIds) => {
-            const next = new Set(clientIds);
-            next.add(RpcClientId.make(metadata.client.id));
-            return next;
-          }).pipe(
-            Effect.andThen(
-              backgroundPolicy.reportClientActivity(
-                currentSessionId,
-                RpcClientId.make(metadata.client.id),
-                input,
-              ),
-            ),
-          ),
+        [WS_METHODS.serverReportClientActivity]: (input) =>
+          backgroundPolicy.reportClientActivity(currentSessionId, rpcClientId, input),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -3480,6 +3497,7 @@ const layerWsRpc = (
         const threadSearch = yield* ThreadSearch.ThreadSearch;
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
         const mcpSignIn = yield* McpSignIn.McpSignIn;
         const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
@@ -3908,6 +3926,7 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.captain === true ? { captain: true } : {}),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -4045,28 +4064,26 @@ const layerWsRpc = (
           [WS_METHODS.workflowsAbout]: (input) =>
             workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsAnswer]: (input) =>
-            serverAuth.listClientSessions(currentSessionId).pipe(
-              Effect.map((sessions) =>
-                EnvironmentAuth.clientSessionLabel(
-                  sessions.find((session) => session.current)?.client,
+            workflows
+              .answer(
+                input.runId,
+                input.name,
+                {
+                  choice: input.choice,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                },
+                serverAuth.listClientSessions(currentSessionId).pipe(
+                  Effect.map((sessions) =>
+                    EnvironmentAuth.clientSessionLabel(
+                      sessions.find((session) => session.current)?.client,
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+                  // The label names it to others; the session tells its own client the answer is its own.
+                  Effect.map((label) => ({ label, sessionId: currentSessionId })),
                 ),
-              ),
-              Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
-              // The label names it to others; the session tells its own client the answer is its own.
-              Effect.map((label) => ({ label, sessionId: currentSessionId })),
-              Effect.flatMap((answeredBy) =>
-                workflows.answer(
-                  input.runId,
-                  input.name,
-                  {
-                    choice: input.choice,
-                    ...(input.reason === undefined ? {} : { reason: input.reason }),
-                  },
-                  answeredBy,
-                ),
-              ),
-              Effect.mapError(toWorkflowRequestError),
-            ),
+              )
+              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>
@@ -4108,6 +4125,17 @@ const layerWsRpc = (
           [WS_METHODS.guestShareCreate]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(guestShares.create(input)),
+            ),
+          [WS_METHODS.guestShareList]: () =>
+            orchestrationEngine.listGuestShares().pipe(
+              Effect.map((shares) => ({ shares })),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetShellSnapshotError({
+                    message: "Failed to load shared threads",
+                    cause,
+                  }),
+              ),
             ),
           [WS_METHODS.secretsAnswerRequest]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -4289,17 +4317,29 @@ const layerWsRpc = (
                     cause: "No provider session has run in this thread yet.",
                   });
                 }
-                const runtime = Option.getOrNull(yield* providerSessionsV2.get(providerSessionId));
-                if (runtime === null) {
+                // The thread may have switched accounts since its last turn.
+                const modelSelection = {
+                  ...projection.thread.modelSelection,
+                  instanceId: providerThread.providerInstanceId,
+                };
+                // Idle release and restarts end the process; Codex can upload without a new turn.
+                const runtime =
+                  providerThread.driver === ProviderDriverKind.make("codex")
+                    ? yield* providerSessionsV2.getOrReopen({
+                        threadId: input.threadId,
+                        providerSessionId,
+                        modelSelection,
+                        runtimePolicy: runtimePolicy.resolve({
+                          thread: projection.thread,
+                          modelSelection,
+                        }),
+                        expectedDriver: providerThread.driver,
+                      })
+                    : null;
+                if (runtime?.uploadFeedback === undefined) {
                   return yield* new ProviderUploadFeedbackError({
                     threadId: input.threadId,
-                    cause: "The provider session is no longer running. Send a message first.",
-                  });
-                }
-                if (runtime.uploadFeedback === undefined) {
-                  return yield* new ProviderUploadFeedbackError({
-                    threadId: input.threadId,
-                    cause: `Provider '${runtime.driver}' does not support feedback uploads.`,
+                    cause: `Provider '${providerThread.driver}' does not support feedback uploads.`,
                   });
                 }
                 return yield* runtime.uploadFeedback({
@@ -4309,6 +4349,7 @@ const layerWsRpc = (
               },
               (effect, input) =>
                 effect.pipe(
+                  Effect.scoped,
                   Effect.mapError((cause) =>
                     isProviderUploadFeedbackError(cause)
                       ? cause
@@ -5272,9 +5313,11 @@ export const makeWsRoute = <E, R>(
           // wrapped through the request it reads.
           Object.create(request, {
             upgrade: {
-              value: Effect.map(request.upgrade, (socket) =>
-                withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
-              ),
+              value: Effect.map(request.upgrade, (socket) => {
+                // Not before: a refused upgrade leaves the connection to requests for other routes.
+                batchRpcFrames(NodeHttpServerRequest.toIncomingMessage(request).socket);
+                return withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket);
+              }),
             },
           }),
         ),

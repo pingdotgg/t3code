@@ -21,6 +21,8 @@ import {
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
@@ -215,16 +217,26 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (session?._tag === "Success" && !canReadWrapped(session)) return "denied";
         // A saved year answers at once, also for a machine that is offline now.
         const result = get(options.server.wrappedHistory({ environmentId, input: {} }));
-        if (result._tag === "Success") {
+        // Reading it again can fail, and the saved year is still good then.
+        const history = Option.getOrNull(AsyncResult.value(result));
+        if (history !== null) {
           sources.push({
             environmentId,
             label,
             kind: resolveEnvironmentMachineKind(serverConfig),
-            history: result.value,
+            history,
             usage: null,
             hasUnreadAgents: false,
           });
-          return "ready";
+          // The story keeps the report it starts with, so a year with only UTC days waits for the
+          // read that replaces it.
+          const isReplacing =
+            session !== null &&
+            session._tag !== "Failure" &&
+            result.waiting &&
+            history.spend !== undefined &&
+            history.spend.byQuarterHour === undefined;
+          return isReplacing ? "loading" : "ready";
         }
         if (session === null) {
           // A manual retry starts at "connecting". Background backoff can last indefinitely.
@@ -234,7 +246,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         }
         if (session._tag === "Initial") return "loading";
         if (session._tag !== "Success") return "failed";
-        if (result._tag === "Initial" || result.waiting) return "loading";
+        if (result._tag !== "Failure" || result.waiting) return "loading";
         return isUnknownRequestTag(result.cause) ? "outdated" : "failed";
       };
       const environments = Array.from(

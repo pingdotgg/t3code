@@ -8,6 +8,7 @@ import {
   NodeId,
   ProjectId,
   ProviderSessionId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -48,12 +49,20 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import { isUsedInBackground } from "../connection/backgroundUse.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import { EnvironmentThreads } from "../state/environmentThreads.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "../state/threadState.ts";
+import {
+  v2MessageRow,
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+} from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
   confirmSideChatTurn,
@@ -149,6 +158,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.void,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
@@ -480,9 +490,12 @@ describe("V2 environment commands", () => {
         Effect.forkChild,
       );
       yield* Deferred.await(firstAttemptLost);
+      yield* Effect.yieldNow;
+      expect(isUsedInBackground(supervisor.target.environmentId)).toBe(true);
       yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
       const exit = yield* Fiber.await(sendFiber);
 
+      expect(isUsedInBackground(supervisor.target.environmentId)).toBe(false);
       expect(commands.map((command) => [command.type, command.commandId])).toEqual([
         ["message.dispatch", "command-lost-ack"],
         ["message.dispatch", "command-lost-ack"],
@@ -544,6 +557,66 @@ describe("V2 environment commands", () => {
       // Callers keep the command id to resend it later rather than issuing a new command.
       expect(isLostTransportCause(exit.cause)).toBe(true);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect.each(["pending", "completed"] as const)(
+    "a %s native steer settles before its dispatch reply arrives",
+    (status) =>
+      Effect.gen(function* () {
+        const supervisor = yield* makeSupervisor({ commands: [], projects: [] });
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const sent = yield* Deferred.make<void>();
+        const client = {
+          ...session.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+
+        const { item } = v2MessageRow("first", 2);
+        assert(item.type === "user_message");
+        const steer = {
+          ...item,
+          inputIntent: "steer" as const,
+          runId: RunId.make("active"),
+          providerTurnId: ProviderTurnId.make("turn"),
+        };
+        const update = (sequence: number, change: Partial<typeof item>) => ({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          sequence,
+          status: "live" as const,
+          data: Option.some({ ...v2Projection, turnItems: [{ ...steer, ...change }] }),
+        });
+        const updates = Stream.make(
+          update(1, { status: "cancelled" }),
+          update(2, { messageId: MessageId.make("unrelated") }),
+          update(3, { providerTurnId: null }),
+          update(4, { status, completedAt: status === "pending" ? null : v2Now }),
+        );
+        const send = yield* startThreadTurn({
+          threadId: v2ThreadId,
+          message: { messageId: item.messageId, role: "user", text: item.text, attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "steer",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            EnvironmentThreads,
+            EnvironmentThreads.of({
+              changes: () => updates,
+              loadEarlier: () => Effect.die("unused"),
+              saveLatestPage: () => Effect.void,
+              forget: () => Effect.void,
+              reconcilePendingWork: () => Effect.void,
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(sent);
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(send)).toEqual({ sequence: 4 });
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("fails a message dispatch the host never answers on a live socket", () =>

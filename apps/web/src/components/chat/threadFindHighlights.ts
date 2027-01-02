@@ -8,6 +8,8 @@ const THREAD_FIND_HIGHLIGHT_NAME = "t3-thread-find";
 const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
 
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
+/** A message body with its own height limit, which find scrolls to reach a match. */
+export const THREAD_FIND_SCROLL_SELECTOR = "[data-thread-find-scroll]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
 
 interface ThreadFindRange {
@@ -206,7 +208,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
 
 const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
 
-const rangeElement = (node: Node): Element | null =>
+export const rangeElement = (node: Node): Element | null =>
   node.nodeType === 1 ? (node as Element) : node.parentElement;
 
 function foldsHiding(range: Range, container: HTMLElement): Element[] {
@@ -223,6 +225,23 @@ function foldsHiding(range: Range, container: HTMLElement): Element[] {
       folds.push(fold);
   }
   return folds;
+}
+
+/**
+ * Where a match is in its row, for choosing the first one in view. A match without a box, or in a
+ * `[hidden]` fold, is where the nearest rendered element around it is. The fold comes first:
+ * Chromium gives text in `hidden="until-found"` the box it would have if the fold were open.
+ */
+export function findMatchRect(range: Range, row: Element): DOMRect {
+  const start = rangeElement(range.startContainer);
+  let fold: Element | null = null;
+  for (let element = start; element && element !== row; element = element.parentElement) {
+    if (element.hasAttribute("hidden")) fold = element;
+  }
+  if (!fold && range.getClientRects().length > 0) return range.getBoundingClientRect();
+  let box = fold ? fold.parentElement : start;
+  while (box && box !== row && box.getClientRects().length === 0) box = box.parentElement;
+  return (box ?? row).getBoundingClientRect();
 }
 
 /** Asks the folds hiding a match to open; true when the match was hidden. */
@@ -310,7 +329,9 @@ export function useThreadFindHighlights(input: {
     const onScroll = (event: Event) => {
       if (scrollTimer !== null) return;
       // Code blocks and command output scroll inside their row, which stays where it is.
-      if ((event.target as Element).closest("[data-timeline-row-id]")) return;
+      const target = event.target as Element;
+      if (target.closest("[data-timeline-row-id]") && !target.matches(THREAD_FIND_SCROLL_SELECTOR))
+        return;
       scrollTimer = view.setTimeout(() => {
         scrollTimer = null;
         schedule();
@@ -501,7 +522,7 @@ function matchesInZone(
 const mathByRange = new WeakMap<Range, readonly HTMLElement[]>();
 
 // Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs.
-function splitMathRange(range: Range) {
+export function splitMathRange(range: Range) {
   const math = mathByRange.get(range);
   if (!math) return { text: [range], math: [] as readonly HTMLElement[] };
   if (range.startContainer === range.endContainer && range.endOffset - range.startOffset === 1) {

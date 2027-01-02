@@ -7,6 +7,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mSource } from "gt-react";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
@@ -247,6 +248,15 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+    // Opening the thread clears a failure, but a usage limit still holds, as its sidebar row says.
+    const opened = { ...failed, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
+    expect(resolveThreadStatusPill({ thread: opened })).toBeNull();
+    const limited = {
+      ...opened,
+      runtime: { ...failed.runtime, lastErrorClass: "usage_limit" as const },
+    };
+    expect(resolveThreadListStatus(limited)).toBe("limited");
+    expect(mSource(resolveThreadStatusPill({ thread: limited })?.label)).toBe("Limited");
   });
 });
 
@@ -600,6 +610,41 @@ describe("Working shelf (beta)", () => {
         activeOrder: ["a1", "a2", "p1"],
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
+    });
+
+    it("moves only the dragged row beside captains, which list first whatever their keys", () => {
+      const captain = (key: string) => ({ ...row(key, "active"), captain: true as const });
+      const list = [
+        marker("pinned-divider"),
+        captain("one"),
+        captain("two"),
+        row("offline", "active"),
+        row("a", "active"),
+        marker("settled-header"),
+      ];
+      const keysById = new Map([
+        ["one", "t"],
+        ["two", "v"],
+        ["offline", "h"],
+        ["a", "m"],
+      ]);
+      const drop = (drag: string, over: string) => {
+        const plan = planSidebarThreadDrop({
+          activeKey: drag,
+          activeSection: "active",
+          target: resolveSidebarDropTarget(list, drag, over)!,
+          pinnedOrder: [],
+          activeOrder: [...keysById.keys()],
+          pinnedKeysById: new Map(),
+          activeKeysById: keysById,
+          reorderableKeys: new Set(["one", "two", "a"]),
+        });
+        return plan.kind === "move-active" ? plan.assignments : [];
+      };
+      expect(drop("one", "two")).toEqual([{ id: "one", orderKey: expect.any(String) }]);
+      expect(drop("one", "two")[0]!.orderKey > "v").toBe(true);
+      expect(drop("a", "offline")).toEqual([{ id: "a", orderKey: expect.any(String) }]);
+      expect(drop("a", "offline")[0]!.orderKey < "h").toBe(true);
     });
 
     describe("thread groups", () => {

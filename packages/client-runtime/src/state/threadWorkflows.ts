@@ -228,11 +228,36 @@ export function threadSupportsProviderHandoff(
   );
 }
 
+/** The provider lock is temporary here: it lifts once the worktree is ready and the agent starts. */
+export function threadProviderSwitchAwaitsWorktree(
+  projection: Pick<Projection, "runs"> | null | undefined,
+): boolean {
+  const activeRun = projection ? resolveActiveThreadRun(projection) : null;
+  return activeRun?.status === "preparing" && activeRun.workspacePreparation?.type === "worktree";
+}
+
 export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
+  projection: Pick<Projection, "thread" | "runs" | "messages">,
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
+  // Like the captain's conversation, its queue shows only messages the user wrote.
+  // Wait for attribution before offering a queued run for editing.
+  if (projection.thread.captain != null) {
+    const userMessageIds = new Set(
+      projection.messages
+        .filter(
+          (message) =>
+            message.createdBy === "user" &&
+            message.notification === undefined &&
+            message.delegatedCompletion === undefined,
+        )
+        .map((message) => message.id),
+    );
+    return projection.runs.filter(
+      (run) => run.status === "queued" && userMessageIds.has(run.userMessageId),
+    );
+  }
   const automaticCompletionMessageIds = new Set(
     projection.messages
       .filter(
@@ -347,7 +372,7 @@ export function canForkProjectedAssistantItem(input: {
   return canForkNatively || capabilities.context.supportsFullThreadHandoff;
 }
 
-export function canDetachThreadProviderSession(projection: Projection): boolean {
+export function canDetachThreadProviderSession(projection: ProviderSessionSource): boolean {
   const session = resolveThreadProviderSession(projection);
   return session !== null && session.status !== "stopped" && session.status !== "error";
 }
