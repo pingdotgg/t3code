@@ -1,3 +1,4 @@
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -614,6 +615,32 @@ export const make = Effect.gen(function* () {
         restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
           Effect.mapError(readFailed),
         );
+      const scheduledResendLimited = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        // Recovery omits ended runs. Match the queue's execution order without counting this unsent start.
+        const [previous] = yield* sql<{ run_id: RunId; status: string }>`
+          SELECT run_id, status FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${run.threadId} AND provider_instance_id = ${run.providerInstanceId}
+            AND run_id <> ${run.id} AND status <> 'queued'
+            AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+          ORDER BY (completed_at IS NULL) DESC, completed_at DESC, ordinal DESC, run_id DESC
+          LIMIT 1
+        `.pipe(Effect.mapError(readFailed));
+        if (previous?.status !== "failed") return false;
+        const { runs, turnItems } = yield* projections
+          .getThreadRecords(run.threadId, ["runs", "turnItems"], {
+            runIds: [previous.run_id],
+            turnItemRunId: previous.run_id,
+            turnItemTypes: ["error"],
+            turnItemStatuses: ["failed"],
+          })
+          .pipe(Effect.mapError(readFailed));
+        const failure = latestRootProviderFailure(runs[0] ?? null, turnItems);
+        return (
+          failure?.class === "usage_limit" &&
+          failure.resetAt != null &&
+          Date.parse(failure.resetAt) > DateTime.toEpochMillis(now)
+        );
+      });
       const resendCandidates = continueAfterRestart
         ? [...unstartedRuns, ...preparingRuns].filter((run) => {
             if (run.status === "preparing") return systemMessageIds.has(run.userMessageId);
@@ -682,6 +709,15 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (systemMessageIds.has(run.userMessageId) && !(yield* belongsToStep(run))) continue;
+        if (
+          queuedMessages.some(
+            (message) => message.id === run.userMessageId && message.scheduledTaskId !== undefined,
+          ) &&
+          (yield* scheduledResendLimited(run))
+        ) {
+          retryableMessageIds.add(run.userMessageId);
+          continue;
+        }
         resentRuns.push(run);
         // While a step's setup runs again, this start does nothing and only counts the restart.
         if (run.status === "preparing" && trigger === "shutdown") continue;
