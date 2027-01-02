@@ -88,6 +88,8 @@ export interface ConnectionRemovalOptions {
   readonly connectOnly?: boolean;
   /** Also drop addresses paired with a code issued by the previous account. */
   readonly includeConnectPairings?: boolean;
+  /** For connectOnly, recheck the saved routes at write time in case another window replaced them. */
+  readonly onlyIfRouteMatches?: (target: PersistedConnectionTarget) => boolean;
 }
 
 export class ConnectionRegistrationStore extends Context.Service<

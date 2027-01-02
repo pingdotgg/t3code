@@ -277,9 +277,13 @@ describe("ConnectionCatalogDocument", () => {
       pairedOver: "t3-connect",
     });
     const independent = { connectionId: BEARER_TARGET.connectionId, credential: BEARER_CREDENTIAL };
+    const previous = new RelayConnectionTarget({
+      ...RELAY_TARGET,
+      relayUrl: "https://old.example.test/",
+    });
     const document = {
       ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
-      targets: [RELAY_TARGET, target, BEARER_TARGET],
+      targets: [previous, target, BEARER_TARGET],
       profiles: [profile, BEARER_PROFILE],
       credentials: [
         {
@@ -292,10 +296,18 @@ describe("ConnectionCatalogDocument", () => {
     };
     const unlisted = removeConnectionFromCatalog(document, ENVIRONMENT_ID, { connectOnly: true });
     expect(unlisted.credentials).toEqual(document.credentials);
-    const migrated = removeConnectionFromCatalog(document, ENVIRONMENT_ID, {
-      connectOnly: true,
-      includeConnectPairings: true,
-    });
+    const migrate = (stored: ConnectionCatalogDocument) =>
+      removeConnectionFromCatalog(stored, ENVIRONMENT_ID, {
+        connectOnly: true,
+        includeConnectPairings: true,
+        onlyIfRouteMatches: (route) =>
+          route._tag === "RelayConnectionTarget" && route.relayUrl === previous.relayUrl,
+      });
+    // Another window saved a pairing on the current relay before the write.
+    const replaced = { ...document, targets: [RELAY_TARGET, target, BEARER_TARGET] };
+    expect(migrate(replaced)).toEqual(replaced);
+
+    const migrated = migrate(document);
     expect(migrated.targets).toEqual([BEARER_TARGET]);
     expect(migrated.profiles).toEqual([BEARER_PROFILE]);
     expect(migrated.credentials).toEqual([independent]);

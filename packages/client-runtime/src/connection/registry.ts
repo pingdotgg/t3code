@@ -208,6 +208,7 @@ export class EnvironmentRegistry extends Context.Service<
       | Persistence.ConnectionPersistenceError
       | ConnectionBlockedError
     >;
+    /** A new pin retries pending relay cleanup so the next startup cannot erase it. */
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,
@@ -300,8 +301,9 @@ export const make = Effect.gen(function* () {
     target._tag === "RelayConnectionTarget" &&
     target.relayUrl !== undefined &&
     normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
-  const dropMigratedRelay = Effect.fn("EnvironmentRegistry.dropMigratedRelay")(function* (
+  const dropAccountRoutes = Effect.fn("EnvironmentRegistry.dropAccountRoutes")(function* (
     environmentId: EnvironmentId,
+    reason: "relay-change" | "sign-out",
     platform?: ConnectionCatalogEntry,
   ) {
     // The local backend can claim this id while cleanup is deferred. Its pin
@@ -313,13 +315,14 @@ export const make = Effect.gen(function* () {
       connectOnly: true,
       includeConnectPairings: true,
       preservePin: platform !== undefined,
+      ...(reason === "relay-change" ? { onlyIfRouteMatches: fromOtherRelay } : {}),
     });
   });
   const otherRelay = persistedTargets.filter(fromOtherRelay);
   const deferredDrops = new Set<EnvironmentId>();
   if (otherRelay.length > 0) {
     for (const { environmentId } of otherRelay) {
-      yield* dropMigratedRelay(environmentId).pipe(
+      yield* dropAccountRoutes(environmentId, "relay-change").pipe(
         Effect.catch((error) => {
           deferredDrops.add(environmentId);
           return Effect.logWarning("Could not drop a machine saved on another relay.", {
@@ -795,7 +798,11 @@ export const make = Effect.gen(function* () {
     };
     let entry = yield* readStoredEntry(environmentId);
     if (entry && needsDrop(entry)) {
-      yield* dropMigratedRelay(environmentId, platform);
+      yield* dropAccountRoutes(
+        environmentId,
+        reason === "sign-out" ? "sign-out" : "relay-change",
+        platform,
+      );
       entry = yield* readStoredEntry(environmentId);
       if (entry && needsDrop(entry)) {
         return yield* new Persistence.ConnectionPersistenceError({
@@ -943,7 +950,7 @@ export const make = Effect.gen(function* () {
     return yield* getEntry(environmentId);
   });
 
-  // On restart the old relay would lose its pin before the local backend could claim it.
+  // On restart cleanup runs before we know the local backend owns the pin.
   // Keep the id pending for sign-out in case another window saves an account route.
   const dropShadowedRelay = Effect.fn("EnvironmentRegistry.dropShadowedRelay")(function* (
     platform: ConnectionCatalogEntry,
@@ -951,7 +958,7 @@ export const make = Effect.gen(function* () {
     const { environmentId } = platform.target;
     const stored = yield* storage.list;
     if (stored.some((target) => target.environmentId === environmentId && fromOtherRelay(target))) {
-      yield* dropMigratedRelay(environmentId, platform);
+      yield* dropAccountRoutes(environmentId, "relay-change", platform);
     }
   });
 

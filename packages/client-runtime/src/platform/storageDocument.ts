@@ -228,8 +228,10 @@ export function removeConnectionFromCatalog(
   options?: ConnectionRemovalOptions,
 ): ConnectionCatalogDocument {
   if (options?.connectOnly === true) {
+    const routes = catalogRoutes(document, environmentId);
+    if (options.onlyIfRouteMatches && !routes.some(options.onlyIfRouteMatches)) return document;
     const kept = routesWithoutConnect(
-      catalogRoutes(document, environmentId),
+      routes,
       (connectionId) => document.profiles.find((profile) => profile.connectionId === connectionId),
       options.includeConnectPairings,
     );
