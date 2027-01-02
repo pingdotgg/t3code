@@ -34,6 +34,7 @@ export function threadsThatWentIdle(
 ): {
   readonly seen: ReadonlyMap<string, SeenThread>;
   readonly idle: ReadonlyArray<ScopedThreadRef>;
+  readonly deferred: ReadonlySet<string>;
 } {
   const next = new Map(seen);
   const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
@@ -71,9 +72,11 @@ export function threadsThatWentIdle(
     idle.push({ key, thread, seen: current });
   }
   const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
-  const saving = idle
-    .sort((left, right) => finishedAt(right.thread).localeCompare(finishedAt(left.thread)))
-    .slice(0, MAX_IDLE_PAGES_PER_UPDATE);
+  const sorted = idle.sort((left, right) =>
+    finishedAt(right.thread).localeCompare(finishedAt(left.thread)),
+  );
+  const saving = sorted.slice(0, MAX_IDLE_PAGES_PER_UPDATE);
+  const deferred = new Set(sorted.slice(MAX_IDLE_PAGES_PER_UPDATE).map(({ key }) => key));
   for (const entry of saving) next.set(entry.key, entry.seen);
   return {
     seen: next,
@@ -81,6 +84,7 @@ export function threadsThatWentIdle(
       environmentId: thread.environmentId,
       threadId: thread.id,
     })),
+    deferred,
   };
 }
 
@@ -95,15 +99,23 @@ export function startIdleThreadPageSaver(input: {
   readonly save: (ref: ScopedThreadRef) => void;
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
+  let deferred: ReadonlySet<string> = new Set();
   let previous: ReadonlyArray<EnvironmentThreadShell> = [];
   const update = (listed: ReadonlyArray<EnvironmentThreadShell>) => {
     // Streaming updates one row at a time, and a row that kept its object is already in `seen`.
-    const threads = listed.filter((thread, index) => thread !== previous[index]);
+    const threads = listed.filter((thread, index) => {
+      if (thread !== previous[index]) return true;
+      return deferred.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }));
+    });
     previous = listed;
-    if (threads.length === 0) return;
+    if (threads.length === 0) {
+      if (deferred.size > 0) deferred = new Set();
+      return;
+    }
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
     seen = result.seen;
+    deferred = result.deferred;
     for (const ref of result.idle) input.save(ref);
   };
   return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
