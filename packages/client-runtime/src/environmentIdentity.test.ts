@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentNameToSave, resolveEnvironmentNameEdit } from "./environmentIdentity.ts";
+import {
+  environmentNameToSave,
+  resolveEnvironmentNameEdit,
+  trackNameSelection,
+} from "./environmentIdentity.ts";
 
 const a = (length: number) => "a".repeat(length);
 
@@ -30,6 +34,36 @@ describe("resolveEnvironmentNameEdit", () => {
   ])("%s", (_name, text, proposedText, expected) => {
     expect(resolveEnvironmentNameEdit({ text, proposedText })).toBe(expected);
   });
+
+  it("keeps a shared emoji base only when it was outside the selection", () => {
+    const prefix = a(61);
+    const edit = { text: `${prefix}👍X`, proposedText: `${prefix}👍🏽` };
+    expect(resolveEnvironmentNameEdit({ ...edit, replacement: "👍🏽" })).toBe(prefix);
+    expect(resolveEnvironmentNameEdit({ ...edit, replacement: "🏽" })).toBe(`${prefix}👍`);
+    const replaceFrom = (start: number) =>
+      resolveEnvironmentNameEdit({ ...edit, afterCaret: 0, selectionBefore: { start, end: 64 } });
+    expect(replaceFrom(61)).toBe(prefix);
+    expect(replaceFrom(63)).toBe(`${prefix}👍`);
+    // A keyboard can report the collapsed caret before replacing text behind it.
+    expect(replaceFrom(64)).toBe(prefix);
+    expect(resolveEnvironmentNameEdit(edit)).toBe(prefix);
+    expect(resolveEnvironmentNameEdit({ ...edit, text: `${prefix}👍` })).toBe(`${prefix}👍`);
+  });
+
+  it.each([
+    ["replacing X", 63, `${a(61)}👍X`, `${a(61)}👍🏽`, `${a(61)}👍`],
+    ["replacing 👍X", 61, `${a(61)}👍X`, `${a(61)}👍🏽`, a(61)],
+    ["inserting after 👍", 62, `${a(62)}👍`, `${a(62)}👍🏽`, `${a(62)}👍`],
+  ] as const)(
+    "handles Android collapsing a selection before %s",
+    (_, start, text, proposedText, expected) => {
+      const range = trackNameSelection(null, { start, end: 64 });
+      const selectionBefore = trackNameSelection(range, { start: 64, end: 64 });
+      expect(
+        resolveEnvironmentNameEdit({ text, proposedText, selectionBefore, afterCaret: 0 }),
+      ).toBe(expected);
+    },
+  );
 
   it("keeps the name around a paste that repeats part of it", () => {
     const x = (length: number) => "x".repeat(length);

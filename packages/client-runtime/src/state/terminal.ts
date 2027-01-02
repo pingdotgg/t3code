@@ -177,17 +177,30 @@ export function createTerminalEnvironmentAtoms<R, E>(
     let latest = resumable ?? nextTerminalAttachSeedState();
     // Drop queued events from replaced attempts so a reconnect cannot apply them after sampling `latest`.
     let activeAttempt: unknown;
+    // The terminal keeps its screen and input modes until the whole snapshot is here.
+    let snapshotParts: string[] = [];
     const updates = subscribeAttempts(() =>
       Effect.sync(() => {
         const attempt = buildInput(latest);
         activeAttempt = attempt;
+        snapshotParts = [];
         return attempt;
       }),
     ).pipe(
       Stream.filterMap(([attempt, event]) => {
         if (attempt !== activeAttempt) return Result.failVoid;
         options?.onReply?.();
-        const next = applyTerminalAttachStreamEvent(latest, event);
+        if (event.type === "snapshotPart") {
+          snapshotParts.push(event.history);
+          return Result.failVoid;
+        }
+        let whole = event;
+        if (event.type === "snapshot" && snapshotParts.length > 0) {
+          const history = snapshotParts.join("") + event.snapshot.history;
+          whole = { ...event, snapshot: { ...event.snapshot, history } };
+          snapshotParts = [];
+        }
+        const next = applyTerminalAttachStreamEvent(latest, whole);
         latest = next;
         writeCachedBuffer(cacheKey, next, options?.attachSignature);
         return Result.succeed(next);
@@ -238,6 +251,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             ...incrementalCursor(latest),
             supportsSnapshotSequenceState: true,
+            supportsSnapshotParts: true,
           }),
           (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalObserve, makeInput),
         );
@@ -279,6 +293,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
             ...incrementalCursor(latest),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             supportsSnapshotSequenceState: true,
+            supportsSnapshotParts: true,
           }),
           (makeInput) =>
             subscribeDynamicWithInput(WS_METHODS.terminalAttach, () =>

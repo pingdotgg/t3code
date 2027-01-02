@@ -372,7 +372,7 @@ export const make = Effect.gen(function* () {
             Effect.option,
           );
         const target = yield* readProject(":fullpath");
-        if (Option.isNone(target)) return true;
+        if (Option.isNone(target)) return null;
         if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
           return true;
         }

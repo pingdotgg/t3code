@@ -38,6 +38,15 @@ export class PullRequestTargetIncompleteError extends Schema.TaggedError<PullReq
   }
 }
 
+export class PullRequestNumberRequiredError extends Schema.TaggedError<PullRequestNumberRequiredError>()(
+  "PullRequestNumberRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "Pass number with repository, or omit both for this thread's branch PR.";
+  }
+}
+
 export class PullRequestBranchHasNoneError extends Schema.TaggedError<PullRequestBranchHasNoneError>()(
   "PullRequestBranchHasNoneError",
   {},
