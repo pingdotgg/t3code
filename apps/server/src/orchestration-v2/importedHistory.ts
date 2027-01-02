@@ -1,4 +1,5 @@
 import { EventId, MessageId, TurnItemId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type {
   OrchestrationV2ConversationMessage,
@@ -16,6 +17,8 @@ export interface ImportedHistoryMessage {
   readonly context?: OrchestrationMessageContext | undefined;
   /** Set on a prompt the user did not type. */
   readonly sender?: OrchestratorMcpImportedSender | undefined;
+  /** Files here that the text embeds. They go with the thread when it is deleted. */
+  readonly embedded?: ReadonlyArray<ChatAttachment> | undefined;
 }
 
 /**
@@ -98,7 +101,8 @@ export function importedMessageEvents(input: {
     nodeId: null,
     role: input.message.role,
     text: input.message.text,
-    attachments: [],
+    // Not on the turn item, where clients would show them a second time below the text.
+    attachments: input.message.embedded ?? [],
     ...(context ? { context } : {}),
     streaming: false,
     createdAt: at,
