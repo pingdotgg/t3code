@@ -688,6 +688,21 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     };
   });
 
+  // Only UDIDs identify a device across hosts: adb serials and Simlock's AVD name repeat on each.
+  const withoutLeased = (devices: ReadonlyArray<DeviceSummary>) => {
+    const leased = new Set([...hosts.values()].flatMap((host) => host.leasedUdids?.() ?? []));
+    return leased.size === 0
+      ? devices
+      : devices.filter((device) => device.platform !== "ios" || !leased.has(device.id));
+  };
+
+  /** For a lease whose UDID became known only after its device was listed. */
+  const dropLeasedDevices = Effect.gen(function* () {
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    if (withoutLeased(state.devices).length === state.devices.length) return;
+    yield* publish((current) => ({ ...current, devices: withoutLeased(current.devices) }));
+  });
+
   const refresh = Effect.fn("DeviceService.refresh")(function* (ready: DeviceReadiness) {
     const host = hosts.get(ready.hostId);
     // A session opened while the listing ran is on a device the listing could
@@ -729,7 +744,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           ...state,
           hosts: hostSummaries,
           ...(ready.hostId === LOCAL_DEVICE_HOST_ID ? { hostStatusDetail: detail } : {}),
-          devices: [
+          devices: withoutLeased([
             ...state.devices.filter(
               (device) =>
                 device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
@@ -744,7 +759,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   ? device
                   : { ...device, booted };
               }),
-          ],
+          ]),
           // A host that ends devices itself (Expo stops sessions at their limits)
           // leaves sessions on devices it no longer lists with nothing to stream.
           // Other hosts can miss a device for one listing, so theirs stay.
@@ -1670,6 +1685,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }),
     setHostStatus,
     syncSettings,
+    dropLeasedDevices,
     withLifecycleLock: lifecycleLock.withPermit,
     refreshHosts: Effect.gen(function* () {
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -1956,6 +1972,7 @@ export const make = Effect.gen(function* () {
                 ),
               ),
               service.retryHost(host.id).pipe(Effect.ignore),
+              service.dropLeasedDevices,
             ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(simlockContext));
             hosts.set(host.id, instance);
             configured.set(host.id, { config: host, scope: hostScope });

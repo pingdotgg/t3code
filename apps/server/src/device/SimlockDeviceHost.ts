@@ -93,6 +93,9 @@ const LEASABLE_PHONE_STATES = new Set(["ready", "leased", "reclaiming"]);
 const decodeSessionRecord = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ leaseId: Schema.String })),
 );
+const decodeLeasedDevice = Schema.decodeUnknownEffect(
+  Schema.Struct({ lease: Schema.Struct({ udid: Schema.String }) }),
+);
 const CliFailure = Schema.Struct({
   error: Schema.Struct({
     message: Schema.String,
@@ -249,6 +252,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   savedConfig: Effect.Effect<SimlockDeviceHostConfig | undefined, ServerSettingsError>,
   /** Runs after a lease ends without a close, so sessions on it stop being listed. */
   onLeaseEnded: Effect.Effect<void>,
+  /** Runs once the UDID under a lease is known. */
+  onLeaseIdentified: Effect.Effect<void>,
 ) {
   const http = yield* HttpClient.HttpClient;
   const fs = yield* FileSystem.FileSystem;
@@ -263,6 +268,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const agentDeviceUrl = `${gateway}/v1/agent-device`;
   const hostDir = path.join(server.stateDir, "device", "simlock", hostId);
   const leases = new Map<string, Lease>();
+  /** The simulator under each iOS lease, by lease id. */
+  const udids = new Map<string, string>();
   let starting = 0;
   // Bumped by every stop, so an open that finishes after one returns its lease instead of keeping it.
   let stops = 0;
@@ -482,9 +489,30 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     ),
   );
 
+  /** Reads which simulator is under the lease, so the same one found by another host is not listed. */
+  const identify = Effect.fn("SimlockDeviceHost.identify")(
+    function* (lease: Lease) {
+      const response = yield* request(
+        lease.token,
+        "GET",
+        `/v1/leases/${encodeURIComponent(lease.leaseId)}`,
+      ).pipe(Effect.flatMap(decodeLeasedDevice));
+      udids.set(lease.leaseId, response.lease.udid);
+      yield* onLeaseIdentified;
+    },
+    (effect, lease) =>
+      effect.pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not identify Simlock lease", { leaseId: lease.leaseId, cause }),
+        ),
+        Effect.ignore,
+      ),
+  );
+
   const forget = (lease: Lease) =>
     Effect.suspend(() => {
       leases.delete(lease.leaseId);
+      udids.delete(lease.leaseId);
       return fs.remove(lease.dir, { recursive: true, force: true }).pipe(Effect.ignore);
     });
 
@@ -508,6 +536,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       (yield* Clock.currentTimeMillis) +
       Duration.toMillis(Duration.minutes(config.maxLeaseMinutes));
     while (true) {
+      // Here, not in a listing, so nobody waits for it; a failed read is tried again after a renewal.
+      if (lease.platform === "ios" && !udids.has(lease.leaseId)) yield* identify(lease);
       const left = deadline - (yield* Clock.currentTimeMillis);
       yield* Effect.sleep(Duration.millis(Math.min(left, Duration.toMillis(RENEW_INTERVAL))));
       if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -800,6 +830,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     id: hostId,
     label: config.label,
     summary,
+    leasedUdids: () => [...udids.values()],
     platformAvailability,
     ensureReady,
     ensureAgentReady: Effect.fn("SimlockDeviceHost.ensureAgentReady")(function* (onPhase) {
