@@ -2437,6 +2437,60 @@ it("a captain's thread list counts the thread moved to it, not that thread's old
   await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
 });
 
+// regression: #71667
+it("a captain's turn end is announced, and its steps are not at the default level", async () => {
+  const history = threadWithHistory("heard-captain", 1);
+  const captain = {
+    ...history,
+    captain: true as const,
+    working: true as const,
+    runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }],
+  };
+  using _environment = installFakeEnvironment([captain]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-captain-status=working]")).not.toBeNull(),
+  );
+  const event = {
+    threadId: captain.id,
+    occurredAt: history.items[0]!.updatedAt,
+  };
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("event-step"),
+    type: "turn-item.updated",
+    payload: {
+      ...history.items[0]!,
+      id: TurnItemId.make("step"),
+      ordinal: 2,
+      status: "running",
+      completedAt: null,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__t3_thread_send",
+      input: { threadId: "worker", message: "Add tests" },
+    } as never,
+  } as never);
+  const step = page.getByText("Messaging a thread", { exact: true });
+  await expect.element(step).toBeVisible();
+  expect
+    .soft(step.element().closest("[role=status], [aria-live]"), "the step is in a live region")
+    .toBeNull();
+
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("event-run"),
+    type: "run.updated",
+    payload: history.runs[0]!,
+  } as never);
+  finishThread(captain.id);
+  await expect.element(step).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll("[aria-live=polite]")].map((region) => region.textContent),
+    ).toContain("Done"),
+  );
+});
+
 it("a group folded in a captain's thread list stays folded while its threads start and finish", async () => {
   const captain = { ...threadWithHistory("folding-captain", 1), captain: true as const };
   const [finished, next] = ["finished", "next"].map((name) => ({
