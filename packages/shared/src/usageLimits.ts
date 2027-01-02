@@ -1328,7 +1328,6 @@ function latestReadings(
   connected: { readonly environmentId: EnvironmentId; readonly presentations: LimitPresentations },
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
-  routed: boolean,
 ) {
   const { environmentId } = connected;
   const reports = withEnvironmentReports(
@@ -1347,12 +1346,8 @@ function latestReadings(
       ? own
       : { ...reading, resetCredits: own.resetCredits };
   return {
-    native: (provider: ServerProvider, own: ServerProviderUsageLimits) => {
-      if (!routed) return keepCredits(resolveLatestAccountUsageLimits(provider, reports), own);
-      return isDirectLogin(provider) && limitsNotice(own) === null
-        ? keepCredits(rows.get(nativeRowKey(resolveKey, environmentId, provider))?.limits, own)
-        : own;
-    },
+    native: (provider: ServerProvider, own: ServerProviderUsageLimits) =>
+      keepCredits(resolveLatestAccountUsageLimits(provider, reports), own),
     hub: (source: UsageLimitSourceSnapshot, account: UsageLimitSourceAccount) =>
       keepCredits(
         rows.get(hubRowKey(resolveKey, environmentId, source, account))?.limits,
@@ -1397,7 +1392,7 @@ export function collectProviderUsageLimits(
     hubs.length > 0
       ? new Set(hubs.flatMap((source) => source.accounts.filter(routes).map(resolveKey)))
       : null;
-  const latest = connected && latestReadings(connected, providers, sources, hubs.length > 0);
+  const latest = connected && latestReadings(connected, providers, sources);
   type NativeSnapshot = { provider: ServerProvider; limits: ServerProviderUsageLimits };
   const nativeByAccount = new Map<
     string,

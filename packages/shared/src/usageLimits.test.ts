@@ -1345,6 +1345,18 @@ describe("/usage-limits", () => {
       { id: "hub:duplicate", limits: { ...expected, resetCredits: undefined } },
       { id: "hub:oss", limits },
     ]);
+
+    // A login with an unknown workspace may be another subscription than the remote one.
+    const unknownWorkspace = { ...selected, instanceId: ProviderInstanceId.make("codex-login") };
+    const ambiguous = collectProviderUsageLimits(
+      routed.instanceId,
+      [routed, unknownWorkspace],
+      sources,
+      now,
+      null,
+      connected(provider({ auth: { ...auth, workspaceId: "work" }, usageLimits: newer })),
+    );
+    expect(ambiguous?.accounts[0]).toMatchObject({ id: "codex-login", limits });
   });
 
   it("advertises global and workspace commands only for providers present in Limits", () => {
