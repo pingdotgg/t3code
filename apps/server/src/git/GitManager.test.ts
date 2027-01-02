@@ -4071,6 +4071,107 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("opens and finds a fork's PR when the branch remote is a URL", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "add", "origin", originDir]);
+      yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        cwd,
+        "origin",
+        "https://git.example/team/project.git",
+        originDir,
+      );
+      const forkUrl = "https://git.example/contributor/project.git";
+      yield* runGit(cwd, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
+      yield* runGit(cwd, ["checkout", "-b", "topic"]);
+      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(cwd, ["config", "branch.topic.remote", forkUrl]);
+      yield* runGit(cwd, ["config", "branch.topic.merge", "refs/heads/topic"]);
+      const open = {
+        number: 7,
+        title: "Topic",
+        url: "https://git.example/team/project/pull/7",
+        baseRefName: "main",
+        headRefName: "topic",
+        isCrossRepository: true,
+        headRepositoryNameWithOwner: "contributor/project",
+      };
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: {
+          headBranchProbe: null,
+          prListSequenceByHeadSelector: { topic: [[]] },
+          prListByHeadSelector: {
+            topic: [{ ...open, number: 6, headRepositoryNameWithOwner: "stranger/project" }, open],
+          },
+        },
+      });
+
+      yield* manager.createPullRequest({
+        cwd,
+        projectId: ProjectId.make("project-1"),
+        title: "Topic",
+        body: "Body",
+      });
+      expect(created(providerCalls)).toEqual([
+        { baseRefName: "main", headSelector: "contributor:topic" },
+      ]);
+      // Local status hands the remotes it read to remote status.
+      yield* manager.localStatus({ cwd });
+      expect((yield* manager.remoteStatus({ cwd }))?.pr).toMatchObject({ number: 7 });
+      expect(new Set(listedSelectors(providerCalls))).toEqual(
+        new Set(["contributor:topic", "topic"]),
+      );
+    }),
+  );
+
+  it.effect("reuses a same-repository PR when the branch remote is the primary remote's URL", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      const upstreamDir = yield* createBareRemote();
+      const upstreamUrl = "https://git.example/team/project.git";
+      yield* runGit(cwd, ["remote", "add", "upstream", upstreamDir]);
+      yield* runGit(cwd, ["push", "-u", "upstream", "main"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(cwd, "upstream", upstreamUrl, upstreamDir);
+      yield* runGit(cwd, ["remote", "add", "zfork", "https://git.example/contributor/project.git"]);
+      yield* runGit(cwd, ["checkout", "-b", "topic"]);
+      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(cwd, ["config", "branch.topic.remote", upstreamUrl]);
+      yield* runGit(cwd, ["config", "branch.topic.merge", "refs/heads/topic"]);
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListByHeadSelector: {
+            topic: [
+              {
+                number: 7,
+                title: "Topic",
+                url: "https://git.example/team/project/pull/7",
+                baseRefName: "main",
+                headRefName: "topic",
+                isCrossRepository: false,
+                headRepositoryNameWithOwner: "team/project",
+              },
+            ],
+          },
+        },
+      });
+
+      expect((yield* manager.remoteStatus({ cwd }))?.pr).toMatchObject({ number: 7 });
+      expect(
+        yield* manager.createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+        }),
+      ).toMatchObject({ status: "opened_existing", number: 7 });
+    }),
+  );
+
   it.effect("createPullRequest pushes the branch before opening its PR", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
