@@ -72,8 +72,9 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
 ): T[] {
   const last = items.at(-1);
   if (!last) return [];
-  const lineEnd = text.indexOf("\n", last.end);
-  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  // Inline code can close on a later line, but not past its paragraph.
+  const paragraphLength = text.slice(last.end).search(/\n[ \t\r]*\n/);
+  const source = paragraphLength === -1 ? text : text.slice(0, last.end + paragraphLength);
   return excludeOverlappingRanges(items, markdownCodeRanges(source));
 }
 
