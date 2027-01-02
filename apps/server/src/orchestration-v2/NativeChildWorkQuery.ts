@@ -8,6 +8,7 @@ import {
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
@@ -33,6 +34,7 @@ const NO_CHILDREN: OrchestrationV2GetNativeChildWorkResult = { children: [] };
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { stateDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
 
@@ -96,7 +98,11 @@ const make = Effect.gen(function* () {
       const directories = yield* resolveAntigravityInstanceDirectories(
         stateDir,
         subagent.providerInstanceId,
-      ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Digest.Digest, digest),
+        Effect.provideService(Path.Path, path),
+      );
       const { readAntigravityChildWork } = yield* loadProviderModule(
         () => import("../provider/acp/AntigravityChildWork.ts"),
       );

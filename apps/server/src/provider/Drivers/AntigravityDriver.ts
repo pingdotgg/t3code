@@ -467,7 +467,9 @@ export const AntigravityDriver: ProviderDriver<
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
+      { migrateLegacyProfile: true },
     ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(Path.Path, path),
       Effect.mapError(

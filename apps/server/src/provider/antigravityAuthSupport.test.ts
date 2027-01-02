@@ -1,4 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -26,6 +28,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  resolveAntigravityInstanceDirectories,
   splitSessionEnvironment,
 } from "./antigravityAuthSupport.ts";
 
@@ -357,6 +360,44 @@ describe("Antigravity stderr compatibility", () => {
 });
 
 it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
+  it.effect("shortens Windows subagent worktree paths and preserves existing profiles", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const resolve = (platform: NodeJS.Platform, migrateLegacyProfile = false) =>
+        resolveAntigravityInstanceDirectories(stateDir, instanceId, { migrateLegacyProfile }).pipe(
+          Effect.provide(NodeCrypto.layer),
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.map(({ profile }) => profile),
+        );
+      const legacy = yield* resolve("linux");
+      const short = yield* resolve("win32");
+      const worktree = path.join(
+        "C:/Users/tester/.t3/userdata",
+        path.relative(stateDir, short),
+        "antigravity-acp",
+        "worktrees",
+        "2c57bc25-37cc-4a78-b1e8-8ee351c54520",
+        "subagent-Cross-Platform-Stack-Researcher-self-771eca3b",
+      );
+      expect(worktree.length).toBeLessThan(229);
+
+      const token = path.join("antigravity-acp", "acp_token.json");
+      yield* fs.makeDirectory(path.join(legacy, "antigravity-acp"), { recursive: true });
+      yield* fs.writeFileString(path.join(legacy, token), "existing-token");
+      expect(yield* resolve("win32")).toBe(legacy);
+      const active = path.join(legacy, "antigravity-acp", "worktrees", "conversation", "branch");
+      yield* fs.makeDirectory(active, { recursive: true });
+      expect(yield* resolve("win32", true)).toBe(legacy);
+      yield* fs.remove(active);
+      expect(yield* resolve("win32", true)).toBe(short);
+      expect(yield* resolve("win32")).toBe(short);
+      expect(yield* fs.readFileString(path.join(short, token))).toBe("existing-token");
+    }),
+  );
+
   const prepareSpawn = Effect.fn(function* (
     bundles: ReadonlyArray<string>,
     baseEnv: NodeJS.ProcessEnv = {},
