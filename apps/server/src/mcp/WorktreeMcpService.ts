@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -71,6 +72,7 @@ const asOperationFailed = (prefix: string) =>
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -553,6 +555,17 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isRepository = (cwd: string) =>
+    gitWorkflow.repositoryRoot(cwd).pipe(Effect.map((root) => root !== null));
+
+  // A removed worktree's leftover folder has no `.git`, so Git answers for a repository around it.
+  const isOwnCheckout = (worktreePath: string) =>
+    fileSystem
+      .exists(path.join(worktreePath, ".git"))
+      .pipe(
+        Effect.flatMap((hasGit) => (hasGit ? isRepository(worktreePath) : Effect.succeed(false))),
+      );
+
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
     function* (callerScope) {
       yield* requireCapability(callerScope);
@@ -563,10 +576,18 @@ const make = Effect.gen(function* () {
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
-        worktreePath === null
-          ? null
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      const checkout = worktreePath ?? project.workspaceRoot;
+      const checkedOutBranch = yield* gitWorkflow.currentBranch(checkout).pipe(
+        Effect.filterOrElse(
+          (branch) => branch !== null || recordedBranch === null,
+          () =>
+            // A project can be a subfolder of its repository, with no `.git` of its own.
+            (worktreePath === null ? isRepository(checkout) : isOwnCheckout(checkout)).pipe(
+              Effect.map((detached) => (detached ? null : recordedBranch)),
+            ),
+        ),
+        Effect.orElseSucceed(() => recordedBranch),
+      );
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&
@@ -579,7 +600,7 @@ const make = Effect.gen(function* () {
       const result: WorktreeMcpStatusResult = {
         attached: worktreePath !== null,
         worktreePath,
-        branch: checkedOutBranch ?? recordedBranch,
+        branch: checkedOutBranch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };
@@ -612,6 +633,7 @@ export const layer: Layer.Layer<
   never,
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ProjectService.ProjectService
   | ServerSettings.ServerSettingsService
