@@ -14,6 +14,7 @@ Open a file chip to preview. **Unlock** uses the password on your device. Save a
 ## Reference work
 
 - Select reply or plan text and choose **Cite**. Select the quote to add a comment. Change live formatting in **Settings → Chat → Rich text composer**.
+- In the rich text composer, `Enter` after either ` ``` ` fence around text already in the draft joins the fences and that text into one code block, whichever fence you add last.
 - Type `@` for a thread, project path or model. A mention leaves the workspace and model unchanged. Agents read referenced threads on demand. Dragging a thread from an unlinked environment attaches a transcript instead.
 - On web and desktop, type `#` and a PR number or search term.
 
