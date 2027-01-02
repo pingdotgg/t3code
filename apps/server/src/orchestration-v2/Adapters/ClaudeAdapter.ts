@@ -14950,7 +14950,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   context,
                   nativeItemId: event.content_block.id,
                   toolName,
-                  toolInput: claudeNativeToolInputFromUnknown(event.content_block.input),
+                  toolInput: claudeNativeToolInputFromUnknown(event.content_block.input ?? {}),
                   parentToolUseId: null,
                   streamed: true,
                 });

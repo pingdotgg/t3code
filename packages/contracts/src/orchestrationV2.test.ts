@@ -830,3 +830,33 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
   });
 });
+
+describe("dynamic_tool turn-item.updated replay compatibility", () => {
+  it("defaults missing input to {} when decoding persisted dynamic_tool items", () => {
+    const decoded = decodeOrchestrationV2TurnItemJson({
+      id: "item-1",
+      threadId: "thread-1",
+      runId: "run-1",
+      rootNodeId: "node-1",
+      nodeId: "node-1",
+      parentNodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+      ordinal: 1,
+      type: "dynamic_tool",
+      status: "running",
+      startedAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+      completedAt: null,
+      toolName: "Read",
+    });
+    expect(decoded.type).toBe("dynamic_tool");
+    if (decoded.type !== "dynamic_tool") {
+      throw new Error("expected dynamic_tool");
+    }
+    expect(decoded.input).toEqual({});
+  });
+});
