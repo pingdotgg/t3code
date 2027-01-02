@@ -638,61 +638,156 @@ const make = Effect.gen(function* () {
     return sender;
   });
 
+  type TypedUserMessage = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
+
+  const isUserTyped = (item: OrchestrationV2TurnItem): item is TypedUserMessage =>
+    item.type === "user_message" &&
+    item.createdBy === "user" &&
+    item.scheduledTaskId === undefined &&
+    item.text.trim() !== "" &&
+    !isCompactionCommandMessage({ role: "user", text: item.text.slice(0, 200_000) });
+
+  const isAutomatedPrompt = (item: OrchestrationV2TurnItem, promotedAtMs: number): boolean =>
+    item.type === "user_message" &&
+    item.text.trim() !== "" &&
+    (item.createdBy !== "user" || item.scheduledTaskId !== undefined) &&
+    !(
+      DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) >= promotedAtMs &&
+      item.createdBy !== "user"
+    );
+
+  const toTypedMessage = (item: TypedUserMessage): OrchestratorMcpImportedMessage => {
+    const context = importableContext(item.context);
+    return {
+      role: "user",
+      text: item.text.slice(0, 200_000),
+      createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+      ...(context ? { context } : {}),
+    };
+  };
+
   /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
   const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
     { id: threadId, captain, captainEndedAt }: OrchestrationV2AppThread,
     destination: MoveDestination,
   ) {
+    // What a captain told the user sits in its tool calls.
+    const view = captain == null && captainEndedAt == null ? "messages" : "activity";
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
     const titles = new Map<ThreadId, string>();
     const promotedAtMs = captain == null ? Infinity : Date.parse(captain.promotedAt);
+    let hasAutomated = false;
+    let hasTypedInWindow = false;
+    let newestTypedItem: TypedUserMessage | undefined;
+    let oldestTypedItem: TypedUserMessage | undefined;
     let beforePosition = Number.POSITIVE_INFINITY;
-    while (newestFirst.length < 2_000) {
+    let tailBeforePosition: number | undefined;
+    while (true) {
       const page = yield* threads.getTimelinePage(threadId, {
-        // What a captain told the user sits in its tool calls.
-        view: captain == null && captainEndedAt == null ? "messages" : "activity",
+        view,
         beforePosition,
         limit: 2_000,
       });
-      for (const { item } of page.items.toReversed()) {
-        const startedAt = item.startedAt ?? item.updatedAt;
-        if (item.type === "dynamic_tool" && item.status === "completed") {
-          const text = sentMessageFromToolItem(item);
-          if (text !== undefined)
-            newestFirst.push({
-              role: "assistant",
-              text,
-              createdAt: DateTime.formatIso(startedAt),
-            });
-          continue;
+      if (newestFirst.length < 2_000) {
+        for (const { item } of page.items.toReversed()) {
+          if (newestFirst.length >= 2_000) {
+            if (isUserTyped(item)) {
+              if (!hasTypedInWindow && newestTypedItem === undefined) newestTypedItem = item;
+              oldestTypedItem = item;
+            } else if (!hasAutomated && isAutomatedPrompt(item, promotedAtMs)) {
+              hasAutomated = true;
+            }
+            continue;
+          }
+          const startedAt = item.startedAt ?? item.updatedAt;
+          if (item.type === "dynamic_tool" && item.status === "completed") {
+            const text = sentMessageFromToolItem(item);
+            if (text !== undefined)
+              newestFirst.push({
+                role: "assistant",
+                text,
+                createdAt: DateTime.formatIso(startedAt),
+              });
+            continue;
+          }
+          // The user never saw a captain's own text, nor what woke it.
+          if (
+            DateTime.toEpochMillis(startedAt) >= promotedAtMs &&
+            !(item.type === "user_message" && item.createdBy === "user")
+          )
+            continue;
+          if (
+            (item.type !== "user_message" && item.type !== "assistant_message") ||
+            (item.type === "assistant_message" && item.streaming) ||
+            item.text.trim() === ""
+          )
+            continue;
+          const context =
+            item.type === "user_message" ? importableContext(item.context) : undefined;
+          const sender =
+            item.type === "user_message" ? yield* senderFor(item, destination, titles) : undefined;
+          if (sender !== undefined) hasAutomated = true;
+          if (isUserTyped(item)) hasTypedInWindow = true;
+          newestFirst.push({
+            role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+            text: item.text.slice(0, 200_000),
+            createdAt: DateTime.formatIso(startedAt),
+            ...(context ? { context } : {}),
+            ...(sender ? { sender } : {}),
+          });
         }
-        // The user never saw a captain's own text, nor what woke it.
-        if (
-          DateTime.toEpochMillis(startedAt) >= promotedAtMs &&
-          !(item.type === "user_message" && item.createdBy === "user")
-        )
-          continue;
-        if (
-          (item.type !== "user_message" && item.type !== "assistant_message") ||
-          (item.type === "assistant_message" && item.streaming) ||
-          item.text.trim() === ""
-        )
-          continue;
-        const context = item.type === "user_message" ? importableContext(item.context) : undefined;
-        const sender =
-          item.type === "user_message" ? yield* senderFor(item, destination, titles) : undefined;
-        newestFirst.push({
-          role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
-          text: item.text.slice(0, 200_000),
-          createdAt: DateTime.formatIso(startedAt),
-          ...(context ? { context } : {}),
-          ...(sender ? { sender } : {}),
-        });
+      } else {
+        let newestOnPage: TypedUserMessage | undefined;
+        let oldestOnPage: TypedUserMessage | undefined;
+        for (const { item } of page.items) {
+          if (!isUserTyped(item)) continue;
+          oldestOnPage ??= item;
+          newestOnPage = item;
+        }
+        if (newestOnPage !== undefined) {
+          newestTypedItem = newestOnPage;
+          oldestTypedItem = oldestOnPage;
+        }
       }
-      if (!page.hasEarlier) break;
+      if (!page.hasEarlier || page.items.length === 0) break;
       beforePosition = page.items[0]!.position;
+      if (newestFirst.length >= 2_000) {
+        if (!hasAutomated) break;
+        if (hasTypedInWindow || newestTypedItem !== undefined) {
+          tailBeforePosition = beforePosition;
+          break;
+        }
+      }
     }
-    return newestFirst;
+    if (tailBeforePosition !== undefined) {
+      let afterPosition = -1;
+      while (afterPosition + 1 < tailBeforePosition) {
+        const page = yield* threads.getTimelinePage(threadId, {
+          view,
+          afterPosition,
+          limit: 2_000,
+        });
+        let done = false;
+        for (const row of page.items) {
+          if (row.position >= tailBeforePosition) {
+            done = true;
+            break;
+          }
+          if (isUserTyped(row.item)) {
+            oldestTypedItem = row.item;
+            done = true;
+            break;
+          }
+        }
+        if (done || !page.hasMore || page.items.length === 0) break;
+        afterPosition = page.items.at(-1)!.position;
+      }
+    }
+    if (newestTypedItem !== undefined) newestFirst.push(toTypedMessage(newestTypedItem));
+    if (oldestTypedItem !== undefined && oldestTypedItem !== newestTypedItem) {
+      newestFirst.push(toTypedMessage(oldestTypedItem));
+    }
+    return { items: newestFirst, hasAutomated };
   });
 
   /** Picks the messages a move carries. Without context, its room goes to older messages. */
@@ -702,7 +797,7 @@ const make = Effect.gen(function* () {
     reports: ReadonlyArray<string>,
   ) =>
     shownMessages(thread, destination).pipe(
-      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
+      Effect.zipWith(DateTime.now, ({ items, hasAutomated }, now) => (withContext: boolean) => {
         const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
           role: "assistant",
           text,
@@ -714,7 +809,7 @@ const make = Effect.gen(function* () {
         // Automated prompts can fill a move by themselves. Hold room for the instructions the
         // agent's history protects there: the first and the last the user typed.
         const held = new Set<OrchestratorMcpImportedMessage>();
-        if (items.some((item) => item.sender !== undefined)) {
+        if (hasAutomated) {
           const typed = (item: OrchestratorMcpImportedMessage) =>
             item.role === "user" && item.sender === undefined && !isCompactionCommandMessage(item);
           for (const item of [items.find(typed), items.findLast(typed)]) {
