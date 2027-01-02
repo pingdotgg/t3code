@@ -342,7 +342,9 @@ export function ThreadMarkdownImage(props: {
   const assetUrl = useImageAssetUrlState(
     props.environmentId,
     props.resource,
-    props.resource._tag === "media-file" ? workspaceMutationId : undefined,
+    props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file"
+      ? workspaceMutationId
+      : undefined,
   );
   const resourceKey =
     props.resource._tag === "attachment"
