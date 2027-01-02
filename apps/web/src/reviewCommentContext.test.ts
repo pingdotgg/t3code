@@ -328,6 +328,12 @@ describe("review comment context parsing", () => {
 
     const shifted = patch("shifted", ["@@ -0,0 +1,5 @@", "+new", "+new", "+dup", "+keep", "+dup"]);
     expect(restoreDiffReviewCommentRange(shifted, commentOn(2))).toEqual(at(4));
+    const replaced = patch("replaced", ["@@ -0,0 +1,3 @@", "+dup", "+other", "+dup"]);
+    const queued = commentOn(2);
+    expect(restoreDiffReviewCommentRange(replaced, queued)).toBeNull();
+    const restored = reviewCommentFromRecord(reviewCommentContextRecord(queued));
+    expect(restoreDiffReviewCommentRange(replaced, restored)).toBeNull();
+    expect(restoreDiffReviewCommentRange(shifted, restored)).toEqual(at(4));
     // Deleted rows above shift row indices, not line numbers; the nearer copy must not win.
     const unmoved = patch("unmoved", [
       "@@ -1,3 +1,3 @@",
