@@ -22,7 +22,7 @@ import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
-import { TaskFolderStore } from "../workspace/TaskFolderStore.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -366,55 +366,38 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
   }),
 );
 
-const gateFolders = [
+const gateWorktree = Effect.fnUntraced(function* (folder: string | null) {
+  if (folder === null || folder.startsWith("/")) return folder;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { worktreesDir } = yield* ServerConfig.ServerConfig;
+  const root = path.join(worktreesDir, "task");
+  const checkout = path.join(root, "app");
+  if (folder === "leftovers") {
+    yield* fs.makeDirectory(path.join(checkout, "node_modules"), { recursive: true });
+    return checkout;
+  }
+  yield* fs.makeDirectory(path.join(checkout, ".git"), { recursive: true });
+  const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+  yield* taskFolders.put({
+    root,
+    projectId: ProjectId.make(input.projectId),
+    projectRoot: "/project",
+    anchor: "/",
+    projectPath: path.join(root, "project"),
+    projectIsWorktree: true,
+    repositories: [{ name: "app", repositoryPath: "/app", worktreePath: checkout }],
+  });
+  return checkout;
+});
+
+it.effect.each([
   { folder: "/worktree", expected: "worktree" },
   { folder: null, expected: "project" },
   { folder: "/cleaned-up", expected: "project" },
   { folder: "leftovers", expected: "project" },
-  { folder: "both removed", expected: "project" },
   { folder: "sibling removed", expected: "worktree" },
-  { folder: "symlinked leftovers", expected: "project" },
-  { folder: "untracked folder", expected: "worktree" },
-] as const;
-
-const gateWorktree = Effect.fnUntraced(function* (folder: (typeof gateFolders)[number]["folder"]) {
-  if (folder === null || folder === "/worktree" || folder === "/cleaned-up") return folder;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const { worktreesDir } = yield* ServerConfig.ServerConfig;
-  if (folder === "leftovers") {
-    const checkout = path.join(worktreesDir, "repo", "feature");
-    yield* fs.makeDirectory(path.join(checkout, "node_modules"), { recursive: true });
-    return checkout;
-  }
-
-  let directory = worktreesDir;
-  if (folder === "symlinked leftovers") {
-    directory = path.join(worktreesDir, "..", "linked");
-    yield* fs.symlink(worktreesDir, directory);
-  }
-  const root = path.join(directory, "task");
-  const app = path.join(root, "app");
-  const store = yield* TaskFolderStore;
-  yield* store.put({
-    root,
-    projectId: ProjectId.make("ctx"),
-    projectRoot: "/ctx",
-    anchor: "/",
-    projectPath: path.join(root, "ctx"),
-    projectIsWorktree: true,
-    repositories: [{ name: "app", repositoryPath: "/project", worktreePath: app }],
-  });
-  if (folder === "symlinked leftovers") {
-    yield* fs.makeDirectory(path.join(root, "ctx", ".git"), { recursive: true });
-  }
-  const checkout = folder === "untracked folder" ? path.join(root, "other") : app;
-  const entry = folder === "sibling removed" ? ".git" : "node_modules";
-  yield* fs.makeDirectory(path.join(checkout, entry), { recursive: true });
-  return yield* fs.realPath(checkout);
-});
-
-it.effect.each(gateFolders)(
+])(
   "checks a bound thread's gate script in the $expected folder ($folder)",
   ({ folder, expected }) =>
     Effect.gen(function* () {

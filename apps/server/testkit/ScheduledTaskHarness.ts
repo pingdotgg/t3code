@@ -388,6 +388,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const base = Layer.mergeAll(
     layerDatabase,
     layerConfig,
+    layerGitWorkflow,
     layerTaskFolderStore,
     layerTaskFolders,
     layerNode,
