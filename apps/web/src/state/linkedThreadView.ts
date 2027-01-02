@@ -149,7 +149,10 @@ const targetOf = (
   input: { environmentId: surface.environmentId, threadId: surface.threadId },
 });
 
-/** One tab's subscription, which also keeps the tab's title to the thread's own. */
+/**
+ * One tab's stream, and the write that keeps the tab's title to the thread's own. An atom read
+ * runs during render, where React warns about updating the tab bar, so the write stays out of it.
+ */
 const tabView = Atom.family((key: string) => {
   const [panelEnvironmentId, panelThreadId, surfaceId, viaEnvironmentId, environmentId, threadId] =
     JSON.parse(key) as TabKey;
