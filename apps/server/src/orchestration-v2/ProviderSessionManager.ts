@@ -2126,11 +2126,13 @@ export const layerWithOptions = (
           if (candidate === undefined) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
+          const opened = new Set(candidate.openScopes);
           const remove = (keepRequested: boolean) =>
             Effect.zip(
               Ref.modify(sessions, (current) => {
                 const existing = current.get(key);
-                if (existing !== candidate) {
+                // An attached thread that opens again only adds its scope; the entry stays the same.
+                if (existing !== candidate || !existing.openScopes.isSubsetOf(opened)) {
                   return [existing === undefined ? "gone" : "changed", current] as const;
                 }
                 if (
@@ -4415,11 +4417,10 @@ export const layerWithOptions = (
                   providerInstanceId: existing.runtime.instanceId,
                 });
                 yield* touchActivity(input.providerSessionId);
+                // Hold first: a release either sees this scope and starts over, or the check below sees it.
+                yield* holdOpen(existing);
                 const live = (yield* Ref.get(sessions)).get(key);
-                if (live?.runtime === existing.runtime) {
-                  yield* holdOpen(live);
-                  return existing.exposedRuntime;
-                }
+                if (live?.runtime === existing.runtime) return existing.exposedRuntime;
                 // Released before the attach could hold it: open a fresh session instead.
               }
 
