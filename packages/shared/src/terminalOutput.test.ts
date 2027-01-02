@@ -29,6 +29,7 @@ describe("appendTerminalOutput", () => {
       "installing\r\u001b[Kadded 3 packages\nold\u001b[2K\u001b[1Gnew",
       "added 3 packages\nnew",
     ],
+    ["zero-padded erase to the cursor", "FAIL 34 passed\u001b[4G\u001b[01K", "     34 passed"],
     ["stray return", "file.cpp\r|\nnext", "|ile.cpp\nnext"],
     ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
     ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
@@ -98,6 +99,16 @@ describe("appendTerminalOutput", () => {
       ).toMatch(/^a*b*c+$/u);
     }
   });
+
+  it("redraws in the kept line's own style after the tail drops every newline", () => {
+    const line = "a".repeat(20);
+    expect(feed([`\u001b[31mred\n${line}`, "\rOK"], 20).text).toBe(
+      `\u001b[0;31mOK${"a".repeat(18)}`,
+    );
+    expect(feed([`\u001b[31mred\n\u001b[0m${line}`, "\u001b[2K\r\tOK"], 20).text).toBe(
+      "        OK",
+    );
+  });
 });
 
 describe("TerminalOutputBuffer", () => {
@@ -106,6 +117,16 @@ describe("TerminalOutputBuffer", () => {
     ["a colour left open across lines", (i: number) => `\u001b[3${i % 8}mline ${i}\n`],
     ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
     ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
+    [
+      "redraws after the tail drops every newline",
+      (i: number) =>
+        [
+          `\u001b[31mred\n${"a".repeat(220)}`,
+          "\rOK",
+          `\u001b[0m${"b".repeat(220)}`,
+          "\u001b[2K\r\tPLAIN\n",
+        ][i % 4]!,
+    ],
     ["one oversized write", (i: number) => (i === 100 ? "big\n".repeat(500) : `${i}\n`)],
   ])("keeps what appending each chunk would: %s", (_name, chunk) => {
     const buffer = new TerminalOutputBuffer(200);

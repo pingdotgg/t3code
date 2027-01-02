@@ -1,0 +1,81 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index 6893f1c..7247600 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -17891,7 +17891,8 @@ var init_validator = __esm({
+       mode: tOptional(tEnum(["ai", "default"])),
+       selector: tOptional(tString),
+       depth: tOptional(tInt),
+-      boxes: tOptional(tBoolean)
++      boxes: tOptional(tBoolean),
++      minLength: tOptional(tInt)
+     });
+     scheme.FrameAriaSnapshotResult = tObject({
+       snapshot: tString
+@@ -23411,12 +23412,38 @@ async function ariaSnapshotJSONForFrame(progress2, frame, selector, options = {}
+   const snapshot3 = await frame.retryWithProgressAndTimeouts(progress2, [1e3, 2e3, 4e3, 8e3], async (progress3, continuePolling) => {
+     try {
+       const resolved = await progress3.race(frame.selectors.callOnSelector({ selector: selector || "body,frameset", strict: options.strict ?? !!selector }, ({ injected, elements }, ariaOptions) => {
+-        return injected.ariaSnapshotJSON(elements[0], ariaOptions);
++        const snapshot = injected.ariaSnapshotJSON(elements[0], ariaOptions);
++        if (!ariaOptions.minLength)
++          return snapshot;
++        // T3 Code: drop the nodes after the first `minLength` rendered characters before serializing.
++        // Counts less than the renderer writes, and keeps every first child, so the kept lines stay the same.
++        let length = 0;
++        const iframeDepths = {};
++        const trim = (nodes) => {
++          let kept = 0;
++          while (kept < nodes.length && (kept === 0 || length < ariaOptions.minLength)) {
++            const node = nodes[kept++];
++            if (typeof node === "string") {
++              length += node.length;
++              continue;
++            }
++            length += "- ".length + node.role.length + (node.name && node.name.length <= 900 ? node.name.length : 0) + (node.text ? node.text.length : 0);
++            length += (node.ref ? ` [ref=${node.ref}]`.length : 0) + (node.box ? " [box=0,0,0,0]".length : 0);
++            if (node.ref in snapshot.iframeDepths)
++              iframeDepths[node.ref] = snapshot.iframeDepths[node.ref];
++            if (node.children)
++              trim(node.children);
++          }
++          nodes.length = kept;
++        };
++        trim(snapshot.json);
++        return { ...snapshot, iframeDepths };
+       }, {
+         mode: options.mode ?? "default",
+         doNotRenderActive: options.doNotRenderActive,
+         depth: options.depth,
+-        boxes: options.boxes
++        boxes: options.boxes,
++        minLength: options.minLength
+       }));
+       if (!resolved) {
+         if (selector)
+@@ -63549,7 +63576,7 @@ var init_page2 = __esm({
+         return result2.pdf;
+       }
+       async ariaSnapshot(options = {}) {
+-        const result2 = await this.mainFrame()._channel.ariaSnapshot({ mode: options.mode, depth: options.depth, boxes: options.boxes }, this._timeoutSettings.timeout(options));
++        const result2 = await this.mainFrame()._channel.ariaSnapshot({ mode: options.mode, depth: options.depth, boxes: options.boxes, minLength: options.minLength }, this._timeoutSettings.timeout(options));
+         return result2.snapshot;
+       }
+       async ariaSnapshotJSON(options = {}) {
+diff --git a/types/types.d.ts b/types/types.d.ts
+index 5d89ffc..8ac9638 100644
+--- a/types/types.d.ts
++++ b/types/types.d.ts
+@@ -2118,6 +2118,12 @@ export interface Page {
+      */
+     mode?: "ai"|"default";
+ 
++    /**
++     * T3 Code patch: may leave out what follows the first `minLength` characters. A snapshot shorter than that is
++     * complete.
++     */
++    minLength?: number;
++
+     /**
+      * Allows to cancel the operation using an
+      * [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal). If the signal is aborted, the

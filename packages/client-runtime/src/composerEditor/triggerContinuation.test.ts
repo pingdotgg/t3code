@@ -32,6 +32,19 @@ describe("continueComposerTrigger", () => {
     );
   });
 
+  it("keeps an @ search open when a name with a price in brackets is pasted", () => {
+    for (const [before, after] of [
+      ["@docs/预算", "@docs/预算（$100）.md"],
+      ["@My File", "@My File（$100）.md"],
+    ] as const) {
+      expect(typeSequence(before.split(" ")[0]!, before, after).at(-1)).toMatchObject({
+        kind: "path",
+        query: after.slice(1),
+        rangeStart: 0,
+      });
+    }
+  });
+
   it("does not reopen an old @ after the caret moves away", () => {
     const text = "Check @Foreign and more";
     const trigger = continueComposerTrigger({ previous: null, text, cursor: 14 });
@@ -51,6 +64,8 @@ describe("continueComposerTrigger", () => {
     ["a newline", "@Foreign", "@Foreign\n"],
     ["an email address", "@alice and bob", "@alice and bob@example.com"],
     ["a line reference", "@My File", "@My File.ts:12"],
+    ["a pasted pull request", "/tmp/log，@src", "/tmp/log，@src，#123。"],
+    ["a pasted skill after a space", "@My File", "@My File，$review。"],
     ["its closing parenthesis", "(@My File", "(@My File)"],
     ["a space right after the @", "@", "@ "],
     ["a space after a command", "/model", "/model "],

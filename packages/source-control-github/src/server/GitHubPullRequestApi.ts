@@ -573,7 +573,11 @@ const PULL_REQUEST_FALLBACK_MAX_ROWS = 1_000;
 // Larger pages make GitHub drop patches and report those files as 0/0.
 const DIFF_FILES_PAGE_SIZE = 30;
 const FILES_VIEWED_MAX_PAGES = 5;
-const FILES_VIEWED_PER_REQUEST = 100;
+// GitHub stops a mutation with RESOURCE_LIMITS_EXCEEDED after about 60 of these.
+const FILES_VIEWED_PER_REQUEST = 25;
+// Back to back, these requests trip the secondary rate limit after 30 to 45 seconds, which also
+// pauses every other GitHub read.
+const FILES_VIEWED_REQUEST_GAP = Duration.seconds(3);
 
 const NODE_ID_CACHE_CAPACITY = 128;
 const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
@@ -4383,13 +4387,18 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((pullRequestId) =>
             // Top-level mutation fields run in order, so the last toggle for a path wins.
             Effect.forEach(
-              input.files,
-              (file) =>
-                GraphQLResolver.request(
-                  { pullRequestId, path: file.path, viewed: file.viewed },
-                  setFileViewedResolver,
-                ),
-              { concurrency: "unbounded", discard: true },
+              Arr.chunksOf(input.files, FILES_VIEWED_PER_REQUEST),
+              (files, index) =>
+                Effect.forEach(
+                  files,
+                  (file) =>
+                    GraphQLResolver.request(
+                      { pullRequestId, path: file.path, viewed: file.viewed },
+                      setFileViewedResolver,
+                    ),
+                  { concurrency: "unbounded", discard: true },
+                ).pipe(Effect.delay(index === 0 ? Duration.zero : FILES_VIEWED_REQUEST_GAP)),
+              { discard: true },
             ),
           ),
           graphql(target),

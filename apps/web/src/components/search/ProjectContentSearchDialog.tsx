@@ -3,13 +3,16 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createStore, useStore } from "zustand";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { closeMobileSidebar } from "~/mobileSidebar";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjectContentSearch } from "~/state/queries";
 import {
@@ -31,8 +34,17 @@ interface ProjectContentSearchDialogProps {
   readonly onOpenChange: (open: boolean) => void;
 }
 
-/** Syntax-highlighting all 500 result rows at once stalls the UI. */
-const VISIBLE_MATCH_WINDOW = 100;
+// Sizes in --spacing units, matching the h-8 header, h-7 row and pb-2 group classes below.
+const LIST_PADDING = 2;
+const GROUP_HEADER_HEIGHT = 8;
+const GROUP_PADDING = 2;
+const ROW_HEIGHT = 7;
+/** Rendered rows follow the scroll position in these steps, with at least one step spare each way. */
+const WINDOW_STEP = 4 * ROW_HEIGHT;
+/** What the h-105 palette leaves for the list, until it is measured before the first paint. */
+const INITIAL_VIEWPORT_HEIGHT = 73;
+
+const spacing = (units: number) => `calc(var(--spacing) * ${units})`;
 
 function SearchOptionButton(props: {
   readonly active: boolean;
@@ -90,6 +102,35 @@ const createSearchSelection = () => createStore(() => ({ index: 0, scrollIntoVie
 
 type SearchSelection = ReturnType<typeof createSearchSelection>;
 
+/** One answer: its selection, and the place of each group and row in the full list. */
+function createSearchResults(matches: ReadonlyArray<ProjectContentMatch>) {
+  const rowTops: number[] = [];
+  let height = LIST_PADDING;
+  const groups = groupContentMatches(matches).map((group) => {
+    const top = height;
+    const lineCounts = new Map<number, number>();
+    const rows = group.matches.map(({ match, resultIndex }, position) => {
+      const occurrence = lineCounts.get(match.lineNumber) ?? 0;
+      lineCounts.set(match.lineNumber, occurrence + 1);
+      const topInGroup = GROUP_HEADER_HEIGHT + position * ROW_HEIGHT;
+      rowTops[resultIndex] = top + topInGroup;
+      return { key: `${match.lineNumber}:${occurrence}`, match, resultIndex, topInGroup };
+    });
+    const groupHeight = GROUP_HEADER_HEIGHT + rows.length * ROW_HEIGHT + GROUP_PADDING;
+    height += groupHeight;
+    return { ...group, rows, top, height: groupHeight };
+  });
+  return {
+    matches,
+    selection: createSearchSelection(),
+    groups,
+    rowTops,
+    height: height + LIST_PADDING,
+    // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
+    lineNumberWidth: `max(2.5rem, ${Math.max(0, ...matches.map((match) => String(match.lineNumber).length))}ch)`,
+  };
+}
+
 const resultElementId = (resultsId: string, resultIndex: number) => `${resultsId}-${resultIndex}`;
 
 /** The part of the input that follows the highlighted result. */
@@ -115,9 +156,11 @@ function ContentSearchInput({
   );
 }
 
-function ContentSearchMatchRow(props: {
+const ContentSearchMatchRow = memo(function ContentSearchMatchRow(props: {
   readonly match: ProjectContentMatch;
   readonly resultIndex: number;
+  readonly resultCount: number;
+  readonly topInGroup: number;
   readonly groupPath: string;
   readonly lineNumberWidth: string;
   readonly theme: ReturnType<typeof useRenderedAppearance>;
@@ -137,13 +180,16 @@ function ContentSearchMatchRow(props: {
       id={props.resultId}
       role="option"
       aria-selected={isSelected}
+      aria-posinset={props.resultIndex + 1}
+      aria-setsize={props.resultCount}
       tabIndex={-1}
       ref={shouldScroll ? scrollSelectedRowIntoView : undefined}
       className={cn(
-        "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
+        "absolute inset-x-0 flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
         isSelected &&
           "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
       )}
+      style={{ top: spacing(props.topInGroup) }}
       disabled={!props.canOpenMatches}
       onMouseEnter={() => {
         props.selection.setState({ index: props.resultIndex, scrollIntoView: false });
@@ -161,6 +207,124 @@ function ContentSearchMatchRow(props: {
       </span>
     </button>
   );
+});
+
+/** The full height of the list, holding only the rows near the viewport and the selected one. */
+function ContentSearchResultList(props: {
+  readonly results: ReturnType<typeof createSearchResults>;
+  readonly resultsId: string;
+  readonly canOpenMatches: boolean;
+  readonly onOpenMatch: (match: ProjectContentMatch) => void;
+}) {
+  const { results, resultsId } = props;
+  const { selection } = results;
+  const gt = useGT();
+  const { resolvedTheme } = useTheme();
+  const renderedAppearance = useRenderedAppearance();
+  const [viewport, setViewport] = useState({ selection, top: 0, height: INITIAL_VIEWPORT_HEIGHT });
+  // Each answer brings its own selection and starts at the top.
+  const viewportTop = viewport.selection === selection ? viewport.top : 0;
+  const isNearViewport = (top: number, size: number) =>
+    top < viewportTop + viewport.height + 2 * WINDOW_STEP && top + size > viewportTop - WINDOW_STEP;
+  // The input points at the selected row, so it stays mounted when scrolled away.
+  const pinnedIndex = useStore(selection, ({ index }) =>
+    isNearViewport(results.rowTops[index] ?? 0, ROW_HEIGHT) ? null : index,
+  );
+
+  const shownSelection = useRef<SearchSelection | null>(null);
+  const followViewport = (list: HTMLElement | null) => {
+    const scroller = list?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!list || !scroller) return;
+    if (shownSelection.current !== selection) {
+      shownSelection.current = selection;
+      scroller.scrollTop = 0;
+    }
+    const update = () => {
+      const unit = list.offsetHeight / results.height;
+      if (unit === 0) return;
+      const next = {
+        selection,
+        top: Math.floor(scroller.scrollTop / unit / WINDOW_STEP) * WINDOW_STEP,
+        height: Math.ceil(scroller.clientHeight / unit),
+      };
+      setViewport((current) =>
+        (current.selection === selection ? current.top : 0) === next.top &&
+        current.height === next.height
+          ? current
+          : next,
+      );
+    };
+    // Flushed so a long jump paints its rows in the same frame.
+    const onScroll = () => flushSync(update);
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const stopObserving = observeResize([scroller, list], update);
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      stopObserving();
+    };
+  };
+
+  return (
+    <div
+      ref={followViewport}
+      id={resultsId}
+      role="listbox"
+      aria-label={gt`Search project contents`}
+      className="relative"
+      style={{ height: spacing(results.height) }}
+    >
+      {results.groups.map((group) => {
+        const rows = group.rows.filter(
+          ({ resultIndex, topInGroup }) =>
+            resultIndex === pinnedIndex || isNearViewport(group.top + topInGroup, ROW_HEIGHT),
+        );
+        if (rows.length === 0 && !isNearViewport(group.top, group.height)) return null;
+        return (
+          <section
+            role="group"
+            aria-label={group.path}
+            className="absolute inset-x-0 pb-2"
+            key={group.path}
+            style={{ top: spacing(group.top), height: spacing(group.height) }}
+          >
+            <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
+              <PierreEntryIcon
+                pathValue={group.path}
+                kind="file"
+                theme={resolvedTheme}
+                className="size-3.5"
+              />
+              <span className="font-medium text-foreground">{group.name}</span>
+              {group.directory ? (
+                <span dir="ltr" className="min-w-0 truncate text-muted-foreground">
+                  {group.directory}
+                </span>
+              ) : null}
+              <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 tabular-nums text-3xs text-muted-foreground">
+                {group.matches.length}
+              </span>
+            </div>
+            {rows.map(({ key, match, resultIndex, topInGroup }) => (
+              <ContentSearchMatchRow
+                resultId={resultElementId(resultsId, resultIndex)}
+                key={key}
+                match={match}
+                resultIndex={resultIndex}
+                resultCount={results.matches.length}
+                topInGroup={topInGroup}
+                groupPath={group.path}
+                lineNumberWidth={results.lineNumberWidth}
+                theme={renderedAppearance}
+                canOpenMatches={props.canOpenMatches}
+                selection={selection}
+                onOpenMatch={props.onOpenMatch}
+              />
+            ))}
+          </section>
+        );
+      })}
+    </div>
+  );
 }
 
 function OpenContentSearchDialog(props: {
@@ -172,14 +336,10 @@ function OpenContentSearchDialog(props: {
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const messages = useMessages();
   const resultsId = useId();
-  const { resolvedTheme } = useTheme();
-  const renderedAppearance = useRenderedAppearance();
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
-
-  const [visibleCount, setVisibleCount] = useState(VISIBLE_MATCH_WINDOW);
 
   const search = useProjectContentSearch(
     {
@@ -194,44 +354,23 @@ function OpenContentSearchDialog(props: {
   );
   const canOpenMatches = search.canReadFiles && !search.isPending && search.error === null;
   const matches = search.matches;
-  const [results, setResults] = useState(() => ({ matches, selection: createSearchSelection() }));
+  const [results, setResults] = useState(() => createSearchResults(matches));
   if (results.matches !== matches) {
-    // An updater, because React Compiler caches a call without arguments made during render.
-    setResults(() => ({ matches, selection: createSearchSelection() }));
-    setVisibleCount(VISIBLE_MATCH_WINDOW);
+    setResults(createSearchResults(matches));
   }
   const { selection } = results;
-  const visibleMatches = matches.slice(0, visibleCount);
-  const groups = groupContentMatches(visibleMatches);
-  // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
-  const lineNumberWidth = `max(2.5rem, ${Math.max(0, ...visibleMatches.map((match) => String(match.lineNumber).length))}ch)`;
-  const matchCounts = new Map<string, number>();
-  for (const { path } of matches) {
-    matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
-  }
-
-  const observeLoadMoreSentinel = (sentinel: HTMLElement | null) => {
-    if (!sentinel) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisibleCount((current) => current + VISIBLE_MATCH_WINDOW);
-      }
-    });
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  };
 
   const openMatch = (match: ProjectContentMatch) => {
     if (!canOpenMatches || !readEnvironmentScope(target.environmentId, AuthFilesystemReadScope)) {
       return;
     }
     props.onOpenChange(false);
+    closeMobileSidebar();
     useRightPanelStore
       .getState()
       .openFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);
   };
   const selectWithKeyboard = (index: number) => {
-    if (index >= visibleCount) setVisibleCount(index + VISIBLE_MATCH_WINDOW);
     selection.setState({ index, scrollIntoView: true });
   };
   const fileCount = contentSearchFileCount(matches);
@@ -352,52 +491,13 @@ function OpenContentSearchDialog(props: {
                   : null}
         </div>
       ) : (
-        <ScrollArea className="min-h-0 flex-1" scrollFade>
-          <div
-            id={resultsId}
-            role="listbox"
-            aria-label={gt`Search project contents`}
-            className="py-2"
-          >
-            {groups.map((group) => (
-              <section role="group" aria-label={group.path} className="pb-2" key={group.path}>
-                <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
-                  <PierreEntryIcon
-                    pathValue={group.path}
-                    kind="file"
-                    theme={resolvedTheme}
-                    className="size-3.5"
-                  />
-                  <span className="font-medium text-foreground">{group.name}</span>
-                  {group.directory ? (
-                    <span dir="ltr" className="min-w-0 truncate text-muted-foreground">
-                      {group.directory}
-                    </span>
-                  ) : null}
-                  <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 tabular-nums text-3xs text-muted-foreground">
-                    {matchCounts.get(group.path)}
-                  </span>
-                </div>
-                {group.matches.map(({ match, resultIndex }) => (
-                  <ContentSearchMatchRow
-                    resultId={resultElementId(resultsId, resultIndex)}
-                    key={`${match.path}:${match.lineNumber}:${resultIndex}`}
-                    match={match}
-                    resultIndex={resultIndex}
-                    groupPath={group.path}
-                    lineNumberWidth={lineNumberWidth}
-                    theme={renderedAppearance}
-                    canOpenMatches={canOpenMatches}
-                    selection={selection}
-                    onOpenMatch={openMatch}
-                  />
-                ))}
-              </section>
-            ))}
-            {matches.length > visibleCount ? (
-              <div ref={observeLoadMoreSentinel} className="h-8" aria-hidden="true" />
-            ) : null}
-          </div>
+        <ScrollArea className="min-h-0 flex-1" observeContent scrollFade>
+          <ContentSearchResultList
+            results={results}
+            resultsId={resultsId}
+            canOpenMatches={canOpenMatches}
+            onOpenMatch={openMatch}
+          />
         </ScrollArea>
       )}
     </CommandPaletteContent>

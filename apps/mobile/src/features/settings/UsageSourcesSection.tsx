@@ -34,7 +34,7 @@ import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { FormEnvironments } from "./FormEnvironments";
 import { SecretValueSections } from "./ProviderSecretSheets";
 import { pushSettingsPage } from "./settings-navigation";
-import { updateUsageSources } from "./usageSources";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 /** Where quotas are read from besides the providers themselves, each once for all environments. */
 export function UsageSourcesSection(props: {
@@ -145,7 +145,7 @@ export function UsageSourceSheet(props: {
       source,
       (environmentId) =>
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.usageLimitSources,
-      updateUsageSources,
+      saveEnvironmentSettings,
     );
     setForm((current) => ({
       ...current,

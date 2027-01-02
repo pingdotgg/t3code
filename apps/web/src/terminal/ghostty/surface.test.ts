@@ -355,6 +355,27 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.restoreAllMocks();
   });
 
+  it("caps each measured dimension independently when reporting terminal resizes", async () => {
+    const harness = createHarness();
+    const onResize = vi.fn();
+    const width = vi.spyOn(harness.mount, "clientWidth", "get").mockReturnValue(8 * 1001 + 8);
+    const height = vi.spyOn(harness.mount, "clientHeight", "get");
+    const surface = await harness.create({ onResize });
+    window.dispatchEvent(new Event("pointerup"));
+    expect(onResize).toHaveBeenLastCalledWith(1000, 6);
+
+    height.mockReturnValue(16 * 10 + 8);
+    surface.fit();
+    window.dispatchEvent(new Event("pointerup"));
+    expect(onResize).toHaveBeenLastCalledWith(1000, 10);
+
+    width.mockReturnValue(8 * 80 + 8);
+    height.mockReturnValue(16 * 501 + 8);
+    surface.fit();
+    window.dispatchEvent(new Event("pointerup"));
+    expect(onResize).toHaveBeenLastCalledWith(80, 500);
+  });
+
   it("exposes rendered text for browse mode without leaking concealed cells", async () => {
     const harness = createHarness();
     const surface = await harness.create();
