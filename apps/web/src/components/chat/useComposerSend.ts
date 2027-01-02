@@ -842,10 +842,11 @@ export function useComposerSend(input: ComposerSendInput) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
         if (!startedOk) {
-          writeToEditor(
+          const restoredPrompt =
             useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ??
-              promptAtSend,
-          );
+            promptAtSend;
+          const cursor = collapseExpandedComposerCursor(restoredPrompt, restoredPrompt.length);
+          writeToEditor(restoredPrompt, { cursor, detectTrigger: true });
         }
         return;
       }
