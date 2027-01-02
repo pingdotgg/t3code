@@ -18,6 +18,8 @@ const {
   readFileSyncMock,
   symlinkSyncMock,
   readlinkSyncMock,
+  existsSyncMock,
+  rmSyncMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
@@ -32,6 +34,8 @@ const {
   readFileSyncMock: vi.fn(),
   symlinkSyncMock: vi.fn(),
   readlinkSyncMock: vi.fn(),
+  existsSyncMock: vi.fn(),
+  rmSyncMock: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -55,13 +59,14 @@ vi.mock("electron", () => ({
 
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
-  existsSync: () => false,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   renameSync: renameSyncMock,
   copyFileSync: copyFileSyncMock,
   symlinkSync: symlinkSyncMock,
   readlinkSync: readlinkSyncMock,
+  existsSync: existsSyncMock,
+  rmSync: rmSyncMock,
 }));
 
 vi.mock("node:child_process", () => ({
@@ -69,6 +74,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 import * as DesktopConfig from "./DesktopConfig.ts";
+import { renderUrlHandlerDesktopEntry } from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 const layerPrimaryLinuxStartup = (config: Record<string, string>) =>
@@ -94,6 +100,8 @@ describe("DesktopPreReadyPlatform", () => {
     readFileSyncMock.mockReset().mockReturnValue("{}");
     symlinkSyncMock.mockReset();
     readlinkSyncMock.mockReset();
+    existsSyncMock.mockReset().mockReturnValue(false);
+    rmSyncMock.mockReset();
   });
 
   it.effect(
@@ -181,7 +189,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
         assert.include(identity.desktopEntry ?? "", "StartupNotify=true");
-        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+        assert.notInclude(identity.desktopEntry ?? "", "MimeType=");
         assert.include(
           identity.desktopEntry ?? "",
           "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png",
@@ -266,6 +274,52 @@ describe("DesktopPreReadyPlatform", () => {
           renameSyncMock.mock.calls[0]?.[1],
           "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
         );
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+  });
+
+  it.effect.each([
+    {
+      label: "removes an earlier launch's entry",
+      previousEntry: renderUrlHandlerDesktopEntry({
+        displayName: "T3 Code (Beta)",
+        execTarget: "/usr/lib/electron/electron",
+        scheme: "t3code",
+      }),
+      removed: true,
+    },
+    {
+      label: "keeps a user's own entry",
+      previousEntry: "[Desktop Entry]\nType=Application\nExec=t3code %U\n",
+      removed: false,
+    },
+  ])("defers to an installed desktop entry and $label", ({ previousEntry, removed }) => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    getSwitchValueMock.mockReturnValue("");
+    const userEntry = "/xdg/applications/com.t3tools.T3Code.desktop";
+    existsSyncMock.mockImplementation(
+      (path: string) => path === "/opt/share/applications/com.t3tools.T3Code.desktop",
+    );
+    readFileSyncMock.mockImplementation((path: string) => {
+      if (path === userEntry) return previousEntry;
+      throw new Error("ENOENT");
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          layerPrimaryLinuxStartup({
+            XDG_DATA_HOME: "/xdg",
+            XDG_DATA_DIRS: "relative/share:/opt/share",
+          }),
+        );
+        assert.isFalse(renameSyncMock.mock.calls.some(([, to]) => to === userEntry));
+        assert.equal(copyFileSyncMock.mock.calls.length, 0);
+        assert.deepEqual(
+          rmSyncMock.mock.calls.map(([path]) => path),
+          removed ? [userEntry] : [],
+        );
+        assert.deepEqual(setDesktopNameMock.mock.calls, [["com.t3tools.T3Code.desktop"]]);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });

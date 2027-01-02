@@ -20,11 +20,19 @@ interface RecordedRegistration {
   readonly commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>;
   readonly copies: Array<{ readonly source: string; readonly destination: string }>;
   readonly icons: Array<{ readonly path: string; readonly bytes: ReadonlyArray<number> }>;
+  readonly removals: string[];
   readonly renames: Array<{ readonly from: string; readonly to: string }>;
   readonly links: Array<{ readonly target: string; readonly path: string }>;
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const APP_ID_ENTRY_PATH = "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop";
+const URL_HANDLER_ENTRY_PATH =
+  "/home/alice/.local/share/applications/com.t3tools.T3Code.UrlHandler.desktop";
+const XDG_MIME_DEFAULT = {
+  command: "xdg-mime",
+  args: ["default", "com.t3tools.T3Code.UrlHandler.desktop", "x-scheme-handler/t3code"],
+};
 const HANDLER_PATH = "/home/alice/.local/share/com.t3tools.T3Code/open-url";
 const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
   appImagePath: "/home/alice/Applications/T3-Code.AppImage",
@@ -41,6 +49,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     displayName: "T3 Code (Alpha)",
     linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
     linuxApplicationsDir: "/home/alice/.local/share/applications",
+    linuxSystemApplicationsDirs: ["/usr/local/share/applications", "/usr/share/applications"],
     desktopLauncherPath: Option.none(),
     appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
     configuredT3Home: Option.none(),
@@ -76,7 +85,8 @@ const layerHandler = (
     readonly updateDesktopDatabaseStarted?: Deferred.Deferred<void>;
     readonly xdgMimeExitCode?: number;
     readonly writeError?: PlatformError.PlatformError;
-    readonly existingEntry?: string;
+    readonly existingEntries?: Readonly<Record<string, string>>;
+    readonly installedEntries?: ReadonlyArray<string>;
     readonly existingHandler?: string;
     readonly iconSource?: string;
     readonly iconWriteError?: PlatformError.PlatformError;
@@ -126,8 +136,13 @@ const layerHandler = (
             Effect.succeed(
               path === HANDLER_PATH
                 ? (input.existingHandler ?? CURRENT_HANDLER)
-                : (input.existingEntry ?? ""),
+                : (input.existingEntries?.[path] ?? ""),
             ),
+          exists: (path) => Effect.succeed(input.installedEntries?.includes(path) ?? false),
+          remove: (path) =>
+            Effect.sync(() => {
+              recorded.removals.push(path);
+            }),
           symlink: (target, path) =>
             Effect.sync(() => {
               recorded.links.push({ target, path });
@@ -157,8 +172,9 @@ const layerHandler = (
             };
             if (childProcess.command === "update-desktop-database") {
               assert.isTrue(
-                recorded.files.length > 0 || input.existingEntry !== undefined,
-                "the desktop entry must exist before refreshing the MIME cache",
+                recorded.renames.some(({ to }) => to === URL_HANDLER_ENTRY_PATH) ||
+                  input.existingEntries?.[URL_HANDLER_ENTRY_PATH] !== undefined,
+                "the URL handler entry must exist before refreshing the MIME cache",
               );
             }
             recorded.commands.push({
@@ -201,6 +217,7 @@ const emptyRecording = (): RecordedRegistration => ({
   commands: [],
   copies: [],
   icons: [],
+  removals: [],
   renames: [],
   links: [],
 });
@@ -228,36 +245,34 @@ describe("DesktopLinuxUrlHandler", () => {
   });
 
   it.effect(
-    "writes the handler entry, refreshes the MIME cache, and claims the scheme default",
+    "writes the app-id and handler entries, refreshes the MIME cache, and claims the scheme default",
     () => {
       const recorded = emptyRecording();
 
       return Effect.gen(function* () {
         yield* runRegister(recorded);
 
-        assert.deepEqual(recorded.directories, ["/home/alice/.local/share/applications"]);
-        assert.equal(recorded.files.length, 1);
-        assert.equal(
-          recorded.files[0]?.path,
-          `/home/alice/.local/share/applications/com.t3tools.T3Code.desktop.${process.pid}.tmp`,
+        assert.deepEqual(
+          recorded.renames,
+          [APP_ID_ENTRY_PATH, URL_HANDLER_ENTRY_PATH].map((to) => ({
+            from: `${to}.${process.pid}.tmp`,
+            to,
+          })),
         );
-        assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
-        assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/t3code;");
-        assert.deepEqual(recorded.renames, [
-          {
-            from: recorded.files[0]?.path,
-            to: "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
-          },
-        ]);
+        assert.deepEqual(
+          recorded.files.map(({ path }) => path),
+          recorded.renames.map(({ from }) => from),
+        );
+        assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
+        // A second association would make the portal show a chooser.
+        assert.notInclude(recorded.files[0]?.content, "MimeType=");
+        assert.include(recorded.files[1]?.content, "MimeType=x-scheme-handler/t3code;");
         assert.deepEqual(recorded.commands, [
           {
             command: "update-desktop-database",
             args: ["/home/alice/.local/share/applications"],
           },
-          {
-            command: "xdg-mime",
-            args: ["default", "com.t3tools.T3Code.desktop", "x-scheme-handler/t3code"],
-          },
+          XDG_MIME_DEFAULT,
         ]);
       });
     },
@@ -294,7 +309,7 @@ describe("DesktopLinuxUrlHandler", () => {
       yield* runRegister(recorded, { environment: { appImagePath: Option.none() } });
 
       assert.include(
-        recorded.files[0]?.content,
+        recorded.files[1]?.content,
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "T3 Code (Alpha)",
           execTarget: process.execPath,
@@ -329,6 +344,65 @@ describe("DesktopLinuxUrlHandler", () => {
     );
   });
 
+  it.effect.each([
+    {
+      label: "a legacy generated entry",
+      previous: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
+        displayName: "T3 Code (Alpha)",
+        execTarget: "/usr/lib/electron/electron",
+        scheme: "t3code",
+      }).replace("X-T3Code-Generated=true\n", ""),
+      removed: true,
+    },
+    {
+      label: "a generated app-id entry",
+      previous: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
+        displayName: "T3 Code (Alpha)",
+        execTarget: "/usr/lib/electron/electron",
+      }),
+      removed: true,
+    },
+    {
+      label: "a user's own entry",
+      previous: [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=T3 Code",
+        "Exec=t3code --ozone-platform=x11 %U",
+        "MimeType=x-scheme-handler/t3code;",
+        "",
+      ].join("\n"),
+      removed: false,
+    },
+  ])(
+    "keeps an installed launcher visible, handles the scheme, and handles $label",
+    ({ previous, removed }) => {
+      const recorded = emptyRecording();
+
+      return Effect.gen(function* () {
+        // The installed launcher need not declare the scheme itself.
+        yield* runRegister(recorded, {
+          environment: { appImagePath: Option.none() },
+          installedEntries: ["/usr/share/applications/com.t3tools.T3Code.desktop"],
+          existingEntries: { [APP_ID_ENTRY_PATH]: previous },
+        });
+
+        assert.deepEqual(
+          recorded.renames.map(({ to }) => to),
+          [URL_HANDLER_ENTRY_PATH],
+        );
+        assert.deepEqual(recorded.removals, removed ? [APP_ID_ENTRY_PATH] : []);
+        assert.deepEqual(recorded.commands, [
+          {
+            command: "update-desktop-database",
+            args: ["/home/alice/.local/share/applications"],
+          },
+          XDG_MIME_DEFAULT,
+        ]);
+      });
+    },
+  );
+
   it.effect("never fails startup when registration cannot complete", () => {
     const desktopDatabaseFailed = emptyRecording();
     const xdgMimeFailed = emptyRecording();
@@ -351,7 +425,7 @@ describe("DesktopLinuxUrlHandler", () => {
         desktopDatabaseFailed.commands.map(({ command }) => command),
         ["update-desktop-database", "xdg-mime"],
       );
-      assert.equal(xdgMimeFailed.files.length, 1);
+      assert.equal(xdgMimeFailed.files.length, 2);
       assert.deepEqual(writeFailed.commands, []);
     });
   });
