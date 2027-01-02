@@ -40,6 +40,26 @@ it.each([
   expect(tree.children).toMatchObject([{ type: "Paragraph", children }]);
 });
 
+// md4c, unlike micromark, also needs a space between nested marks.
+it.each([
+  ["**注意：**请先备份", "Strong[注意：]请先备份"],
+  ["**重要\\***请", "Strong[重要*]请"],
+  ["这是~~**「重要」**~~内容", "这是Strikethrough[Strong[「重要」]]内容"],
+  ["这是**（https://example.com/a）**请", "这是Strong[（Link[https://example.com/a]）]请"],
+  ["**_重要_**请 $x$", "**Emphasis[重要]**请 LatexMathInline[x]"],
+])("styles %s next to Chinese text", async (markdown, expected) => {
+  type Tree = Awaited<ReturnType<typeof parseEnrichedMarkdown>>;
+  const outline = (node: Tree): string =>
+    node.type === "Text"
+      ? (node.content ?? "")
+      : `${node.type}[${(node.children ?? []).map(outline).join("")}]`;
+  const tree = await parseEnrichedMarkdown(render(markdown), {
+    latexMath: true,
+    permissiveAutolinks: true,
+  });
+  expect(outline(tree).replaceAll("\u200B", "")).toBe(`Document[Paragraph[${expected}]]`);
+});
+
 describe("bare URLs", () => {
   it.each([
     [

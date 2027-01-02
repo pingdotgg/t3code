@@ -26,7 +26,7 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+/** Ending URLs at CJK punctuation rewrites the tree, and bold beside it needs spaces, so such text needs `markdownWithNativeAutolinks`' own parse. */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
   SCRIPT_PUNCTUATION.test(markdown) || CJK_DELIMITER.test(markdown);
 
@@ -144,14 +144,16 @@ function withEdits(source: string, edits: readonly NativeAutolinkEdit[], end = s
 const CJK_DELIMITER = (() => {
   const cjk = String.raw`[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\uFF01-\uFF65]`;
   const mark = String.raw`(?:\*+|~+)`;
-  // Never a delimiter itself, or a long row of them is scanned again from each one.
+  // Never more of the same mark, or a long row of them is scanned again from each one.
+  const before = String.raw`(?:(?!\*)[\p{P}\p{S}]\*+|(?!~)[\p{P}\p{S}]~+)`;
+  const after = String.raw`(?:\*+(?!\*)|~+(?!~))[\p{P}\p{S}]`;
   const punctuation = String.raw`(?![*~])[\p{P}\p{S}]`;
   const letter = String.raw`[\p{L}\p{N}]`;
   const wide = `(?=${cjk})${punctuation}`;
   return new RegExp(
     [
-      `${punctuation}${mark}(?=${cjk})`,
-      `${cjk}${mark}(?=${punctuation})`,
+      `${before}(?=${cjk})`,
+      `${cjk}${after}`,
       `${wide}${mark}(?=${letter})`,
       `${letter}${mark}(?=${wide})`,
     ].join("|"),
@@ -169,6 +171,12 @@ const cjkParser = unified()
   .use(remarkCjkFriendly)
   .use(remarkCjkFriendlyGfmStrikethrough);
 
+function isEscaped(source: string, index: number): boolean {
+  let start = index;
+  while (source[start - 1] === "\\") start--;
+  return (index - start) % 2 === 1;
+}
+
 /**
  * Web opens and closes bold, italic and struck text next to CJK punctuation, as in `**注意。**请`.
  * md4c follows plain CommonMark and shows the `**`, so a zero-width space goes between the two.
@@ -178,22 +186,16 @@ function markdownWithCjkDelimiters(markdown: string): string {
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
   const offsets = new Set<number>();
-  // Math in a block lies between its first and last `$`, and takes no edit.
-  let mathFrom = -1;
-  let mathTo = -1;
+  // md4c also reads a formula's `$` by its neighbours.
+  const formulas = markdownMathRanges(source);
   const add = (offset: number) => {
-    if (offset <= mathFrom || offset > mathTo) offsets.add(offset);
+    if (!formulas.some(({ start, end }) => offset >= start && offset <= end)) offsets.add(offset);
   };
   const visit = (node: Root | RootContent) => {
     // `[text]` and `[text][]` find their address by that text.
     if (node.type === "linkReference" && node.referenceType !== "full") return;
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
-    if (from !== undefined && to !== undefined && mayHoldNativeMath(node, source)) {
-      if (/\\[([]/.test(source.slice(from, to))) return;
-      mathFrom = source.indexOf("$", from);
-      mathTo = source.lastIndexOf("$", to - 1);
-    }
     const marked = node.type === "strong" || node.type === "emphasis" || node.type === "delete";
     if (marked && from !== undefined && to !== undefined && source[from] !== "_") {
       // md4c judges a whole run such as `***` at once.
@@ -202,18 +204,21 @@ function markdownWithCjkDelimiters(markdown: string): string {
       let opened = from;
       let closing = to;
       let closed = to;
-      while (source[opening - 1] === mark) opening--;
+      while (source[opening - 1] === mark && !isEscaped(source, opening - 1)) opening--;
       while (source[opened] === mark) opened++;
-      while (source[closing - 1] === mark) closing--;
+      while (source[closing - 1] === mark && !isEscaped(source, closing - 1)) closing--;
       while (source[closed] === mark) closed++;
+      // A space put in for the mark around this one counts as a letter. `_` cannot open or close beside one.
       if (
-        atBoundary(LETTER_BEFORE, source, opening) &&
-        atBoundary(PUNCTUATION_AFTER, source, opened)
+        (offsets.has(opening) || atBoundary(LETTER_BEFORE, source, opening)) &&
+        atBoundary(PUNCTUATION_AFTER, source, opened) &&
+        source[opened] !== "_"
       )
         add(opened);
       if (
         atBoundary(PUNCTUATION_BEFORE, source, closing) &&
-        atBoundary(LETTER_AFTER, source, closed)
+        (offsets.has(closed) || atBoundary(LETTER_AFTER, source, closed)) &&
+        source[closing - 1] !== "_"
       )
         add(closing);
     }
@@ -270,11 +275,16 @@ interface Settled {
  * whole.
  */
 export function createNativeAutolinker(): (markdown: string) => string {
+  const autolink = createAutolinker();
+  // URLs first: until it is wrapped, one takes the `。**` after it as its own text.
+  return (markdown) => markdownWithCjkDelimiters(autolink(markdown));
+}
+
+function createAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
-  return (input) => {
-    const markdown = markdownWithCjkDelimiters(input);
+  return (markdown) => {
     if (!HTTP_SCHEME.test(markdown)) return markdown;
-    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
+    if (UNSETTLED.test(markdown) || SCRIPT_PUNCTUATION.test(markdown))
       return wholeNativeAutolinks(markdown);
     let index = -1;
     documents.forEach((document, at) => {

@@ -68,6 +68,9 @@ it.each([
   "$x$ **注意。**请看",
   "**注意。**请看 `$x$`",
   "[**注意。**请][1]\n\n[1]: https://example.com",
+  "$x$ **注意。**请看 $y$",
+  "\\(x\\) **注意。**请看",
+  "这是~~**「重要」**~~内容",
 ])("lets a CommonMark parser find the emphasis web finds in %s", (markdown) => {
   const styled = (source: string, plugins: PluggableList) => {
     const found: string[] = [];
@@ -96,7 +99,16 @@ it.each([
   "$a**注意。**请$",
   "\\(a**注意。**请\\)",
   "[**注意。**请]\n\n[**注意。**请]: /a",
+  "[注意](https://example.com/**注意。**请)",
+  "**$x$**请",
+  "**_重要_**请",
   "*".repeat(200_000),
 ])("leaves %s as written", (markdown) => {
   expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+});
+
+it("finds bold around a bare URL that CJK punctuation ends", () => {
+  expect(markdownWithNativeAutolinks("**https://example.com/a。**请")).toBe(
+    "**<https://example.com/a>。\u200B**请",
+  );
 });

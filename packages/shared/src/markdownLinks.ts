@@ -1482,7 +1482,7 @@ const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 const pathFrom = (root: string, nextRoot: string) =>
   `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+`;
 const bareAbsolutePath = (path: string) =>
-  new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
+  new RegExp(`(^|[\\s\u200B(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
 const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
 const FILE_URL_PREFIX = "file://";
 const POSIX_ROOT = `(?:${FILE_URL_PREFIX})?\\/`;
@@ -1509,7 +1509,7 @@ function bareFilePath(source: string): string | null {
     const character = source[end - 1]!;
     if (character === ")" && parentheses < 0) parentheses += 1;
     else if (character === "]" && brackets < 0) brackets += 1;
-    else if (!".,;!?:…".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
+    else if (!".,;!?:…\u200B".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
     end -= 1;
   }
   const path = source.slice(0, end);
