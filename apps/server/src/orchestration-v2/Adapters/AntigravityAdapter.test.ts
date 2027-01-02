@@ -3373,15 +3373,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("shares one launch lookup across running children adopted together, then polls", () =>
+  it.effect("running children share one launch lookup, then poll and share reconciles", () =>
     Effect.gen(function* () {
-      const children = ["call_a", "call_b"];
-      const reads = yield* Queue.unbounded<string>();
+      const children = ["call_a", "call_b", "call_c"];
+      const events = yield* Queue.unbounded<string>();
+      const releaseReconcile = yield* Deferred.make<void>();
       let batches = 0;
+      let polling = false;
       const reader =
         (source: string): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
         ({ nativeTaskId }) =>
-          Queue.offer(reads, `${source}:${nativeTaskId}`).pipe(Effect.as({ entries: [] }));
+          Queue.offer(events, `${source}:${nativeTaskId}`).pipe(Effect.as({ entries: [] }));
       const agy = yield* openAgyHarness({
         flavorOverrides: {
           outlivingSubagentsAtWork: () =>
@@ -3395,8 +3397,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
               })),
             ),
           subagentsOutlivingPrompt: () =>
-            Effect.succeed({ atWork: children, parked: [], ended: [] }),
-          readSubagentTranscript: reader("single"),
+            Effect.gen(function* () {
+              if (polling) {
+                yield* Queue.offer(events, "reconcile");
+                yield* Deferred.await(releaseReconcile);
+              }
+              return { atWork: children, parked: [], ended: [] };
+            }),
+          readSubagentTranscript: (input) => {
+            polling = true;
+            return reader("single")(input);
+          },
           makeSubagentTranscriptBatch: () => {
             const batch = `batch-${++batches}`;
             return (input) => reader(batch)(input);
@@ -3404,7 +3415,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         },
       });
       yield* agy.thread.startTurn("work");
-      const first = yield* Queue.takeN(reads, 2);
+      const first = yield* Queue.takeN(events, 3);
       const batch = first[0]!.split(":")[0];
       assert.match(batch!, /^batch-/);
       assert.sameMembers(
@@ -3412,10 +3423,33 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         children.map((id) => `${batch}:${id}`),
       );
       yield* TestClock.adjust("5 seconds");
-      assert.sameMembers(
-        yield* Queue.takeN(reads, 2),
-        children.map((id) => `single:${id}`),
-      );
+      assert.sameMembers(yield* Queue.takeN(events, 4), [
+        ...children.map((id) => `single:${id}`),
+        "reconcile",
+      ]);
+
+      // The other children asked for a reconcile too, and now the agent asks for a permission.
+      yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_read", kind: "read", title: "Read", status: "pending" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(
+          Effect.andThen(Queue.offer(events, "permission")),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* Deferred.succeed(releaseReconcile, undefined);
+      assert.equal(yield* Queue.take(events), "permission");
+      // The first reconcile spanned 3 s of virtual time, so the next one waits the 2 s cap.
+      yield* TestClock.adjust("1999 millis");
+      assert.equal(yield* Queue.size(events), 0);
+      yield* TestClock.adjust("1 millis");
+      assert.equal(yield* Queue.take(events), "reconcile");
+      // One reconcile answered both waiting children, so the next event is a poll.
+      yield* TestClock.adjust("5 seconds");
+      assert.match(yield* Queue.take(events), /^single:/);
     }).pipe(Effect.provide(layerSession)),
   );
 

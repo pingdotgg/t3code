@@ -2483,6 +2483,7 @@ function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry
 }
 
 const ACP_SUBAGENT_TRANSCRIPT_POLL_MS = [1_000, 2_000, 5_000] as const;
+const ACP_FOLLOWER_RECONCILE_MAX_REST_MS = 2_000;
 const ACP_PARKED_SUBAGENT_POLL_MS = 3_000;
 // A subagent can report idle to its parent before its transcript records the closing reply.
 const ACP_SUBAGENT_TRAILING_DRAIN_POLL_MS = [
@@ -5794,6 +5795,51 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
+        // Every follower asks for the same turn-wide reconcile. They take turns here, so at most one
+        // waits for the callback permit, and one reconcile answers every request made before it began.
+        const followerReconcilePermit = yield* Semaphore.make(1);
+        let followerReconcilesStarted = 0;
+        let nextFollowerReconcileAt = 0;
+        const shareFollowerReconcile = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          stop: Deferred.Deferred<void>,
+        ) {
+          const startedBefore = followerReconcilesStarted;
+          yield* Effect.gen(function* () {
+            if (followerReconcilesStarted !== startedBefore) return;
+            // Agent messages and permissions queue behind each scan, so leave them the callback
+            // permit for as long as the last scan took (capped) before starting another.
+            const restMs = nextFollowerReconcileAt - (yield* Clock.currentTimeMillis);
+            if (restMs > 0) {
+              yield* Deferred.await(stop).pipe(
+                Effect.timeoutOption(Math.min(restMs, ACP_FOLLOWER_RECONCILE_MAX_REST_MS)),
+              );
+            }
+            yield* runtimeCallbackPermit.withPermit(
+              Effect.gen(function* () {
+                if ((yield* Deferred.isDone(stop)) || (yield* Ref.get(stoppedRunQuarantine))) {
+                  return;
+                }
+                const current = yield* Ref.get(activeTurn);
+                if (
+                  current === null ||
+                  current.finalized ||
+                  current.interrupted ||
+                  current.nativeThreadId !== subagent.rootSessionId
+                ) {
+                  return;
+                }
+                followerReconcilesStarted += 1;
+                const startedAt = yield* Clock.currentTimeMillis;
+                yield* reconcileOutlivingSubagents(current, { rearmOnClear: true });
+                const endedAt = yield* Clock.currentTimeMillis;
+                nextFollowerReconcileAt =
+                  endedAt + Math.min(endedAt - startedAt, ACP_FOLLOWER_RECONCILE_MAX_REST_MS);
+              }),
+            );
+          }).pipe(followerReconcilePermit.withPermit, Effect.ignoreCause);
+        });
+
         const startSubagentTranscriptFollower = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           firstReader?: AcpAdapterFlavor["readSubagentTranscript"],
@@ -5824,26 +5870,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !active.interrupted &&
                     active.nativeThreadId === subagent.rootSessionId)
                 ) {
-                  yield* runtimeCallbackPermit.withPermit(
-                    Effect.gen(function* () {
-                      if (
-                        (yield* Deferred.isDone(stop)) ||
-                        (yield* Ref.get(stoppedRunQuarantine))
-                      ) {
-                        return;
-                      }
-                      const current = yield* Ref.get(activeTurn);
-                      if (
-                        current === null ||
-                        current.finalized ||
-                        current.interrupted ||
-                        current.nativeThreadId !== subagent.rootSessionId
-                      ) {
-                        return;
-                      }
-                      yield* reconcileOutlivingSubagents(current, { rearmOnClear: true });
-                    }),
-                  );
+                  yield* shareFollowerReconcile(subagent, stop);
                 }
               }
               idleStep = changed
