@@ -505,6 +505,35 @@ describe("GitHubRest", () => {
     },
   );
 
+  it.effect("keeps a capped body when GitHub drops the connection past the cap", () => {
+    const chunks = ["diff", " --git"];
+    const { layer } = harness(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                const chunk = chunks.shift();
+                if (chunk === undefined) controller.error(new TypeError("terminated"));
+                else controller.enqueue(new TextEncoder().encode(chunk));
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        ),
+    );
+    return Effect.gen(function* () {
+      const rest = yield* GitHubRest.GitHubRest;
+      const answer = yield* rest.rest({
+        host: "github.com",
+        operation: "getPullRequestDiff",
+        path: "repos/acme/web/pulls/7",
+        maxResponseBytes: 6,
+      });
+      expect(answer).toMatchObject({ body: "diff -", truncated: true });
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("traces the operation, path and quota, never the query string or the token", () => {
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
