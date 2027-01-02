@@ -142,7 +142,6 @@ const makeIdentity = Effect.gen(function* () {
       yield* fileSystem.open(tempPath, { flag: "r+" }).pipe(
         Effect.flatMap((file) => file.sync),
         Effect.scoped,
-        Effect.ignore,
       );
       // Publish the completed file without replacing an ID created by another process.
       yield* fileSystem.link(tempPath, destinationPath).pipe(
