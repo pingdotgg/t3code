@@ -600,13 +600,15 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     );
   }
 
-  // Skipping the names already found keeps a second pass from spending the budget again.
-  yield* scanDirectory(
-    antigravityUserAgentsSkillsDirectory(path, input.userHome),
-    "user",
-    "directory",
-    { includeGroups: [], excludeNames: [...skillsByName.keys()] },
-  );
+  // Skipping the folders skills.json already listed keeps them from spending the budget again.
+  const userAgentsSkills = antigravityUserAgentsSkillsDirectory(path, input.userHome);
+  const listedFolders = Array.from(skillsByName.values(), (skill) => path.dirname(skill.path))
+    .filter((folder) => path.dirname(folder) === userAgentsSkills)
+    .map((folder) => path.basename(folder));
+  yield* scanDirectory(userAgentsSkills, "user", "directory", {
+    includeGroups: [],
+    excludeNames: listedFolders,
+  });
 
   /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
   const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
