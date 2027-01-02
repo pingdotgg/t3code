@@ -5421,11 +5421,18 @@ it.effect("sends read no execution nodes; a restart looks up only the root node"
     const after = yield* projections.getThreadProjection(threadId);
     assert.equal(after.nodes.find(({ id }) => id === run.rootNodeId)?.status, "interrupted");
 
-    yield* setRun({ ...after.runs.find(({ id }) => id === run.id)!, status: "completed" });
-    const commandId = CommandId.make("resume-sends");
-    yield* orchestrator.dispatch({ type: "queue.resume", commandId, threadId });
-    assert.deepEqual(yield* rootStatuses(threadId, "stale"), Array(3).fill("cancelled"));
+    const endRunAndResume = Effect.fnUntraced(function* (messageId: string) {
+      const { runs } = yield* projections.getThreadProjection(threadId);
+      const ended = runs.find(({ userMessageId }) => userMessageId === messageId)!;
+      yield* setRun({ ...ended, status: "completed" });
+      const commandId = CommandId.make(`resume-after-${messageId}`);
+      yield* orchestrator.dispatch({ type: "queue.resume", commandId, threadId });
+    });
+    // The user's message goes ahead of the wake, which the next start then drops.
+    yield* endRunAndResume("restart");
     assert.deepEqual(yield* rootStatuses(threadId, "queued"), ["starting", "pending", "pending"]);
+    yield* endRunAndResume("queued");
+    assert.deepEqual(yield* rootStatuses(threadId, "stale"), Array(3).fill("cancelled"));
   }).pipe(Effect.provide(layerLiveSessionTest)),
 );
 
