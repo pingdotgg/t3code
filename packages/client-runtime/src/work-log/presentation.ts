@@ -1,3 +1,4 @@
+import { PATH_WILDCARD_STAND_IN, PATH_WILDCARDS } from "@t3tools/shared/markdownRanges";
 import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/assets";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -1319,11 +1320,9 @@ const unlinkedText = (markdown: string) =>
 const plainText = (unlinked: string) =>
   stripBoldMarkers(unlinked)
     .replace(/`+|~~/g, "")
-    // A star after a slash is a wildcard when a slash or an extension follows: `src/*/a`, `src/*.ts`.
-    .replace(
-      /(^|[^\w*])\*(?!\s|(?<=[/\\]\*)(?:[/\\]|\.[\w{*?[]))([^*\n]+)(?<!\s)\*(?![\w*]|(?<=[/\\]\*)(?:[/\\]|\.[\w{*?[]))/g,
-      "$1$2",
-    )
+    .replace(PATH_WILDCARDS, PATH_WILDCARD_STAND_IN)
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replaceAll(PATH_WILDCARD_STAND_IN, "*")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 

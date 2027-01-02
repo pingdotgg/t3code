@@ -442,6 +442,21 @@ describe("wordsHast", () => {
     expect(preview("---")).toBe("fallback");
   });
 
+  it("keeps path wildcards in a preview without touching emphasis, code, URLs or formulas", () => {
+    const preview = (markdown: string) =>
+      wordsHtml(markdown, {
+        math: true,
+        extensions: { preview: { fallback: "Thought", maxLength: 2_048 } },
+      });
+    expect(preview("Compare src/*.ts and test/*.js, then *edit* *src/*.")).toBe(
+      "Compare src/*.ts and test/*.js, then edit src/.",
+    );
+    expect(preview("Compare apps/*/src, `packages/*/src` and https://x.dev/*/a now.")).toBe(
+      "Compare apps/*/src, packages/*/src and https://x.dev/*/a now.",
+    );
+    expect(preview("src/*.ts $a/*.b$")).toContain('aria-label="a/*.b"');
+  });
+
   it("keeps escaped asterisks literal in a preview without touching formulas", () => {
     const options = {
       math: true,

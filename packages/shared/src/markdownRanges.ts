@@ -16,3 +16,8 @@ export function ascendingRangeLookup(
     return offset < reach;
   };
 }
+
+// Stars that stand for a name in a path, not emphasis: `src/*.ts`, `apps/*/src`.
+export const PATH_WILDCARDS = /(?<=[/\\])\*(?=[/\\]|\.[\w{*?[])/g;
+/** Takes a wildcard's place while emphasis is read. A noncharacter, so no text holds it. */
+export const PATH_WILDCARD_STAND_IN = "\uFDD0";

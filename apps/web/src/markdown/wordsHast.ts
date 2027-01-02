@@ -15,7 +15,12 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
-import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
+import {
+  ascendingRangeLookup,
+  type MarkdownRange,
+  PATH_WILDCARD_STAND_IN,
+  PATH_WILDCARDS,
+} from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
   GITHUB_ALERT_MARKER,
@@ -1822,6 +1827,20 @@ const PREVIEW_SEPARATED = new Set([
   "tr",
 ]);
 
+/**
+ * Backslash escapes would show up in code and URLs, so a stand-in keeps wildcards out of emphasis
+ * until `flattenPreview` restores them. A star after a backslash is already escaped.
+ */
+function hidePathWildcards(text: string, math: boolean): string {
+  if (text.search(PATH_WILDCARDS) === -1) return text;
+  const inMath = ascendingRangeLookup(
+    math ? markdownMathRanges(text).map(({ start, end }) => [start, end] as const) : [],
+  );
+  return text.replace(PATH_WILDCARDS, (star, offset: number) =>
+    text[offset - 1] === "\\" || inMath(offset) ? star : PATH_WILDCARD_STAND_IN,
+  );
+}
+
 /** remarkThoughtPreview: the message as one line of text, keeping math, cut at `maxLength`. */
 function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["preview"]>): Root {
   const children: ElementContent[] = [];
@@ -1829,7 +1848,8 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   let fragments: string[] = [];
   const flush = () => {
     if (fragments.length === 0) return;
-    children.push({ type: "text", value: fragments.join("").replace(/\s+/g, " ") });
+    const text = fragments.join("").replace(/\s+/g, " ");
+    children.push({ type: "text", value: text.replaceAll(PATH_WILDCARD_STAND_IN, "*") });
     fragments = [];
   };
   const take = (value: string) => {
@@ -2070,7 +2090,8 @@ function chatHast(tree: Root, walk: Walk, normalizeMath = walk.options.mathSearc
 
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
-  const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
+  const message = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
+  const text = extensions.preview ? hidePathWildcards(message, options.math) : message;
   const renderOptions = wordsOptions(options);
   const insights = options.insights ? insightSource(text, renderOptions) : null;
   const source = insights?.source ?? text;
