@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
-const { Worker, parentPort, workerData } = require("node:worker_threads");
+const { Worker, workerData } = require("node:worker_threads");
 
 const SHA1_BYTES = 20;
 const ENTRY_FIXED_BYTES = 62;
@@ -66,22 +66,14 @@ function settle(index, offsets, { root, indexSecond }) {
   }
 }
 
-// oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-const post = (message) => parentPort.postMessage(message);
-
 async function main() {
   const { source, indexPath, copyPath, indexSecond } = workerData;
   const original = fs.readFileSync(indexPath);
   const racy = racyEntries(original, indexSecond);
-  if (racy.length === 0) return post("unneeded");
-
   const shared = Buffer.from(new SharedArrayBuffer(original.length));
   original.copy(shared);
-  const threads = Math.min(
-    MAX_THREADS,
-    os.availableParallelism(),
-    Math.ceil(racy.length / FILES_PER_THREAD),
-  );
+  const wanted = Math.min(Math.ceil(racy.length / FILES_PER_THREAD), os.availableParallelism());
+  const threads = Math.max(1, Math.min(wanted, MAX_THREADS));
   const size = Math.ceil(racy.length / threads);
   const others = Array.from({ length: threads - 1 }, (_, thread) => {
     const part = { shared, offsets: racy.slice((thread + 1) * size, (thread + 2) * size) };
@@ -99,7 +91,6 @@ async function main() {
   // A copy keeps the index's permissions.
   fs.copyFileSync(indexPath, copyPath, fs.constants.COPYFILE_EXCL);
   fs.writeFileSync(copyPath, index, { flag: "r+" });
-  post("settled");
 }
 
 if (workerData.part) {
