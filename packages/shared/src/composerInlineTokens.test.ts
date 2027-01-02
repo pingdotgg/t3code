@@ -49,6 +49,8 @@ describe("collectComposerInlineTokens", () => {
     "Why does `echo $deploy now` fail?",
     "Why does `echo $deploy &&\necho done` fail?",
     ">     echo $deploy now",
+    "a <!-- `note\n--> `echo $deploy now` end",
+    "<!-- `echo $deploy now` -->",
   ])("takes no variable in code for a skill, only one in prose: %s", (code) => {
     expect(collectComposerInlineTokens(code)).toEqual([]);
     expect(
@@ -60,6 +62,11 @@ describe("collectComposerInlineTokens", () => {
 
   it("finds a skill between inline code that runs over a line break and more code", () => {
     const text = "Why does `a &&\nb` fail? Use $review on `it`.";
+    expect(collectComposerInlineTokens(text).map((token) => token.value)).toEqual(["review"]);
+  });
+
+  it("pairs no backtick in an HTML comment with one after it", () => {
+    const text = "<!-- a ` -->\nUse $review on `it`.";
     expect(collectComposerInlineTokens(text).map((token) => token.value)).toEqual(["review"]);
   });
 

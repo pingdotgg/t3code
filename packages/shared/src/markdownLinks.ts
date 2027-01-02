@@ -853,17 +853,39 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
+type TextRange = { start: number; end: number };
+
 /** Fenced and indented code lines, and inline code, in text order. */
 export function markdownCodeRanges(text: string) {
-  const ranges: Array<{ start: number; end: number }> = [];
-  if (!/`|~~~| {4}|\t/.test(text)) return ranges;
+  const blocks: TextRange[] = [];
+  if (!/`|~~~| {4}|\t/.test(text)) return blocks;
   const markdown = normalizeLoneCarriageReturns(text);
+  const lineSpans: TextRange[] = [];
   visitMarkdownLines(markdown, (line, start, code) => {
-    if (code) ranges.push({ start, end: start + line.length });
+    if (code) {
+      blocks.push({ start, end: start + line.length });
+      return;
+    }
+    visitLineCodeSpans(line, (open, close, ticks) => {
+      lineSpans.push({ start: start + open, end: start + close + ticks });
+    });
   });
-  if (!markdown.includes("`")) return ranges;
-  visitLinkTails(markdown, undefined, (start, end) => ranges.push({ start, end }));
-  return ranges.sort((left, right) => left.start - right.start);
+  if (!markdown.includes("`")) return blocks;
+  const spans: TextRange[] = [];
+  const visitCode = (start: number, end: number) => spans.push({ start, end });
+  visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
+  // That scan skips HTML comments, where code on one line still counts.
+  return addFreeRanges(addFreeRanges(blocks, spans), lineSpans);
+}
+
+/** `taken` and the `added` ranges that overlap none of it. All are in text order. */
+function addFreeRanges(taken: TextRange[], added: TextRange[]): TextRange[] {
+  let next = 0;
+  const free = added.filter(({ start, end }) => {
+    while ((taken[next]?.end ?? Infinity) <= start) next++;
+    return (taken[next]?.start ?? Infinity) >= end;
+  });
+  return free.length === 0 ? taken : [...taken, ...free].sort((a, b) => a.start - b.start);
 }
 
 /**
