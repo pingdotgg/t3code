@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
-import { scopedSettingsTargetMember } from "./scopedSettings";
+import { scopedSettingsTargetMember } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
@@ -65,16 +65,15 @@ export function ProjectActionsSettings() {
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
-      const environment = environments.find(
-        (entry) => entry.environmentId === candidate.environmentId,
-      );
-      if (!environment?.serverConfig) return [];
+      // With the saves still on their way, so an action just added here can be edited right away.
+      const { serverConfig } = candidate.environment;
+      if (!serverConfig) return [];
       const member = scopedSettingsTargetMember(scope, candidate);
       return [
         {
           environmentId: candidate.environmentId,
-          settings: environment.serverConfig.settings,
-          keybindings: environment.serverConfig.keybindings,
+          settings: serverConfig.settings,
+          keybindings: serverConfig.keybindings,
           ...(member ? { project: member } : {}),
         },
       ];

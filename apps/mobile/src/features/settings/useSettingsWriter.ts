@@ -1,96 +1,108 @@
-import { msg, useGT, useMessages } from "gt-react-native";
-import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
+import type { ScopedSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
-  createSettingsSaveQueue,
-  createSettingsSaveReporter,
-  saveScopedWrites,
-} from "@t3tools/client-runtime/settings-save-queue";
+  applyPendingScopedWrites,
+  createSaveAlerts,
+  createScopedSettingsWriter,
+  type EnvironmentSettingsChange,
+  pendingScopedWritesAtom,
+  saveEnvironmentSettingsWith,
+  type ScopedSettingsWriter,
+  settingsWriteFailure,
+} from "@t3tools/client-runtime/state/scoped-settings-writer";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { getMessages, msg, useMessages } from "gt-react-native";
 
-import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import type { SettingsTarget } from "./settings-environment-filter";
-import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { readEnvironmentScopeDenied } from "../../state/session";
 
-/** Every save that sends a setting whole goes through this, so none is built from older settings. */
-export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
-  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-);
+const readPresentation = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
 
-const reportSave = createSettingsSaveReporter(
-  (message, m) =>
-    new Promise<void>((resolve) => {
-      const buttons = [{ text: m(msg("OK")), onPress: () => resolve() }];
-      Dialog.alert(m(msg("Could not save settings")), message, buttons, { onDismiss: resolve });
-    }),
-);
+const readEnvironment = (environmentId: EnvironmentId): ScopedSettingsEnvironment | null => {
+  const found = readPresentation(environmentId);
+  return found === undefined
+    ? null
+    : {
+        environmentId,
+        label: found.entry.target.label,
+        connection: found.connection,
+        serverConfig: found.serverConfig,
+      };
+};
 
-/** Saves one environment's own setting, and says so when it did not take it. */
-export function useEnvironmentSettingSave(commandLabel: string) {
+/** Every settings write goes through this one queue, so none is built from older settings. */
+const saveScopedSettings = createScopedSettingsWriter({
+  registry: appAtomRegistry,
+  updateSettings: serverEnvironment.updateSettings,
+  readSettings: (environmentId) => readPresentation(environmentId)?.serverConfig?.settings ?? null,
+  deniesScope: readEnvironmentScopeDenied,
+});
+
+/** One environment's save, for a row or form that shows its own error. */
+export const saveEnvironmentSettings = async (
+  environmentId: EnvironmentId,
+  change: EnvironmentSettingsChange,
+) =>
+  saveEnvironmentSettingsWith(
+    saveScopedSettings,
+    readEnvironment(environmentId),
+    change,
+    await getMessages(),
+  );
+
+const alertFailure = createSaveAlerts(async (title, message) => {
+  const m = await getMessages();
+  await new Promise<void>((resolve) => {
+    const buttons = [{ text: m(msg("OK")), onPress: () => resolve() }];
+    Dialog.alert(title, message, buttons, { onDismiss: resolve });
+  });
+});
+
+/** For a form: resolves what to show when a save did not land, or null once all did. */
+export function useSettingsSave() {
   const m = useMessages();
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: commandLabel,
-    reportFailure: false,
-  });
-  return async (environment: SettingsTarget, patch: ServerSettingsPatch) => {
-    const { environmentId, label, serverConfig } = environment;
-    const result = await updateSettings({ environmentId, input: { patch } });
-    reportSave({ label, previous: serverConfig.settings, patch }, result, m);
-  };
-}
-
-type SettingsPlan = (targets: readonly ScopedMobileSettingsTarget[]) => readonly {
-  readonly environmentId: EnvironmentId;
-  readonly patch: ServerSettingsPatch;
-}[];
-
-function useSaveWrites() {
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "environment settings update",
-    reportFailure: true,
-  });
-  return (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
-    saveScopedWrites(
-      targets,
-      plan,
-      queueSettingsSave,
-      appAtomRegistry,
-      serverEnvironment.settingsValueAtom,
-      (environmentId, patch) => updateSettings({ environmentId, input: { patch } }),
+  return async (
+    environments: Parameters<ScopedSettingsWriter>[0],
+    plan: Parameters<ScopedSettingsWriter>[1],
+    named?: boolean,
+  ) =>
+    settingsWriteFailure(
+      await saveScopedSettings(environments, plan, m),
+      named ?? environments.length > 1,
+      m,
     );
 }
 
-/** For a form: resolves what to show when a write did not land, or null once all did. */
-export function useSettingsSave() {
+/** Saves to each environment, and says what did not save. Resolves whether all of it did. */
+export function useSettingsWriter() {
   const m = useMessages();
-  const saveWrites = useSaveWrites();
-  return async (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
-    environmentWriteFailure(await saveWrites(targets, plan), m)?.message ?? null;
+  const save = useSettingsSave();
+  return async (...change: Parameters<typeof save>): Promise<boolean> => {
+    const failure = await save(...change);
+    if (failure !== null) {
+      alertFailure({ title: m(msg("Could not save settings")), message: failure.message });
+    }
+    return failure === null;
+  };
 }
 
-/** Saves to each environment and resolves to whether all of them took it. */
-export function useSettingsWriter() {
-  const gt = useGT();
+/** Saves one environment's own setting, and says so when it did not take it. */
+export function useEnvironmentSettingSave() {
   const m = useMessages();
-  const saveWrites = useSaveWrites();
-  return async (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) => {
-    const { failed } = await saveWrites(targets, plan);
-    // An interrupted write has neither; the lost connection already shows.
-    const failures = failed.filter(({ error, refused }) => refused || error !== undefined);
-    if (failures.length > 0) {
-      Dialog.alert(
-        gt`Could not save settings`,
-        failures
-          .map(
-            ({ environment, reason }) =>
-              gt`${{ environment: environment.label }}: ${{ error: reason(m) }}`,
-          )
-          .join("\n\n"),
-      );
-    }
-    return failed.length === 0;
-  };
+  const save = useSettingsWriter();
+  return (environment: ScopedSettingsEnvironment, patch: ServerSettingsPatch) =>
+    save([environment], (current) => planEnvironmentPatches(current, () => patch, m), true);
+}
+
+/** The environments with every settings page's unfinished saves already in them. */
+export function useWithPendingSettings<T extends ScopedSettingsEnvironment>(
+  environments: readonly T[],
+): readonly T[] {
+  return applyPendingScopedWrites(environments, useAtomValue(pendingScopedWritesAtom));
 }

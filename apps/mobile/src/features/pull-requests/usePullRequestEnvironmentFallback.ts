@@ -6,7 +6,7 @@ import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/works
 import {
   pullRequestFallbackEnvironment,
   type PullRequestEnvironmentTarget,
-} from "./pullRequestEnvironmentFallback";
+} from "@t3tools/client-runtime/pull-request-environment-fallback";
 
 export function usePullRequestEnvironmentFallback(params: PullRequestEnvironmentTarget) {
   const navigation = useNavigation();

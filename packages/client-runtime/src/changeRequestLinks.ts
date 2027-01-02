@@ -46,8 +46,8 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
 
 /**
  * Where every client opens a change request link in the app, or null for the browser. A link
- * opened into a pull request view may borrow any project on its host, so a mirror's or a
- * sibling repository's link still opens in the app.
+ * opened into a pull request view may borrow any project on its host, or its own project when the
+ * host needs no checkout, so a mirror's or a sibling repository's link still opens in the app.
  */
 export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProject>({
   url,
@@ -92,7 +92,12 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+        candidates.find(
+          (candidate) =>
+            candidate.id === projectId &&
+            (!candidate.repositoryIdentity ||
+              sourceControlClients.findByPublicHost(link.host)?.readsPublicHostWithoutCheckout),
+        ))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {

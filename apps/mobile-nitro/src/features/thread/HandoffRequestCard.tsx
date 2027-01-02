@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
@@ -38,7 +39,7 @@ import {
 } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { threadHasUnsentAtom } from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -139,11 +140,10 @@ function PendingHandoffRequest(props: {
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
-    entries.some(
-      (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
-    ),
+  const unsentAtom = threadHasUnsentAtom(
+    scopedThreadKey({ environmentId: props.environmentId, threadId: item.threadId }),
   );
+  const outboxWaiting = useAtomValue(unsentAtom);
   const options = targetsData?.options ?? [];
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
@@ -246,12 +246,7 @@ function PendingHandoffRequest(props: {
       if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, mNow));
       return;
     }
-    const stillQueued = appAtomRegistry
-      .get(threadOutboxAtom)
-      .some(
-        (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
-      );
-    if (stillQueued) return;
+    if (appAtomRegistry.get(unsentAtom)) return;
     refreshTargets();
     if (project.clone) project.clone();
     else {

@@ -80,6 +80,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
 import { openAccount } from "../layout/account-presentation";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
   label: "updateLiveActivityPreference",
@@ -206,15 +207,14 @@ function PhoneAlertHoldRow() {
   const m = useMessages();
   const { environments } = useEnvironments();
   const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [saving, setSaving] = useState<boolean | null>(null);
-  const targets = phoneAlertHoldTargets(environments, (id) => writable.has(id));
+  const targets = phoneAlertHoldTargets(environments, (id) => writable.has(id), m);
   if (targets.length === 0) return null;
   const state = scopedSwitch(targets, m);
   const save = async (on: boolean) => {
     setSaving(on);
     const outcome = await writeToEnvironments(state.writes(on), ({ environmentId }) =>
-      updateSettings({ environmentId, input: { patch: { holdPhoneAlertsAtComputer: on } } }),
+      saveEnvironmentSettings(environmentId, { holdPhoneAlertsAtComputer: on }),
     );
     setSaving(null);
     const failure = environmentWriteFailure(outcome, m);
@@ -295,6 +295,9 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const notificationsOnlyWhenNeeded =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.notificationsOnlyWhenNeeded === true;
+  const inAppNotificationsEnabled =
+    !AsyncResult.isSuccess(preferencesResult) ||
+    preferencesResult.value.inAppNotificationsEnabled !== false;
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
@@ -650,6 +653,16 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
           />
           <PhoneAlertHoldRow />
+          <SettingsSwitchRow
+            icon="iphone"
+            label={gt`In-app notifications`}
+            subtitle={gt`Banners while the app is open`}
+            disabled={
+              !agentAwarenessPlatform.supported || !agentAwarenessPushAvailable || !preferencesReady
+            }
+            value={inAppNotificationsEnabled}
+            onValueChange={(value) => void savePreferences({ inAppNotificationsEnabled: value })}
+          />
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||

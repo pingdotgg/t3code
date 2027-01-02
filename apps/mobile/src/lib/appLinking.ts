@@ -94,6 +94,17 @@ export function takeCachedAndroidNotificationPath(
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
+const ABSOLUTE_FILE_LINK =
+  /^((?:[a-z][\w+.-]*:)?\/*(?:[^/?#]+\/+(?:--\/+)?)?(?:threads\/[^/?#]+\/[^/?#]+|new\/draft)\/files)\/\/(?=[^/?#])/i;
+
+/**
+ * Encodes the leading slash of an absolute path in a file link (`files//home/a.ts`), because React
+ * Navigation collapses `//` both when it strips the URL prefix and when it parses the path.
+ */
+export function preserveAbsoluteFileLinkPath(pathOrUrl: string): string {
+  return pathOrUrl.replace(ABSOLUTE_FILE_LINK, "$1/%2F");
+}
+
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(
   state: PartialState<NavigationState> | undefined,
