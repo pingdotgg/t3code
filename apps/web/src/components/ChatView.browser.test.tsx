@@ -38,6 +38,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
+  encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import {
   HTML_RENDER_SELECTION_SCRIPT,
@@ -73,7 +74,8 @@ import {
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { buildMessageContext } from "~/lib/composerContextRecords";
+import { attachmentContextRecord, buildMessageContext } from "~/lib/composerContextRecords";
+import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
@@ -1961,6 +1963,141 @@ it("folds large logs containing thread links in both focused and redirected past
   pasteLog(document.body, "unavailable");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+async function draftEndingInCodeBlock(editor: ReturnType<typeof page.getByTestId>) {
+  await userEvent.click(editor);
+  await userEvent.keyboard("```ts{Enter}");
+  await insertText("const a = 1;");
+  expect(editor.element().querySelector("pre")?.textContent).toBe("const a = 1;");
+}
+
+it("folds a large paste after a trailing code block while unfocused", async () => {
+  const thread = threadWithHistory("paste-fold-code-block", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await draftEndingInCodeBlock(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "retrying build job\n".repeat(2_000));
+  (editor.element() as HTMLElement).blur();
+  document.body.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+  );
+  await expect.element(page.getByText("pasted-text.txt")).toBeVisible();
+  expect(editor.element().querySelector("pre")?.textContent).toBe("const a = 1;");
+  expect(editor.element().textContent).not.toContain("retrying build job");
+  await userEvent.click(editor);
+  await userEvent.keyboard(" check");
+  expect(
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.files.map((file) => file.name),
+  ).toEqual(["pasted-text.txt"]);
+  await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
+});
+
+it("focuses a thread pop-out's composer after folding a paste at a code block end", async () => {
+  const thread = threadWithHistory("paste-fold-code-block-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  useComposerDraftStore.getState().setPrompt(threadRef, "```ts\nconst a = 1;\n```");
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(threadRef)!;
+  const popout = popoutWindow.document;
+  const editor = await vi.waitFor(() => {
+    const element = popout.querySelector<HTMLElement>('[data-testid="composer-editor"]');
+    expect(element?.querySelector("pre")?.textContent).toBe("const a = 1;");
+    return element!;
+  });
+  editor.blur();
+  // A hidden main window sends no frames, while the pop-out the user sees still does.
+  const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+  try {
+    const PopoutClipboardEvent = (popoutWindow as typeof window).ClipboardEvent;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "retrying build job\n".repeat(2_000));
+    popout.body.dispatchEvent(
+      new PopoutClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  } finally {
+    raf.mockRestore();
+  }
+  await vi.waitFor(() => expect(editor.textContent).toContain("pasted-text.txt"));
+  await vi.waitFor(() =>
+    expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
+  );
+  expect(editor.querySelector("pre")?.textContent).toBe("const a = 1;");
+});
+
+it("keeps a copied file and comment after a trailing code block when pasting unfocused", async () => {
+  const thread = threadWithHistory("paste-context-code-block", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  const sourceEnvironment = EnvironmentId.make("paste-context-source");
+  rememberCopiedComposerAttachments(
+    sourceEnvironment,
+    new Map([["copied-notes", new File(["notes"], "notes.txt", { type: "text/plain" })]]),
+  );
+  using _copy = {
+    [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironment, new Map()),
+  };
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await draftEndingInCodeBlock(editor);
+  const commentRecord = buildMessageContext({
+    terminalContexts: [],
+    reviewComments: [
+      {
+        id: "comment-1",
+        sectionId: "file-1",
+        sectionTitle: "File comment",
+        filePath: "src/a.ts",
+        startIndex: 0,
+        endIndex: 0,
+        rangeLabel: "L1",
+        text: "Rename this",
+        diff: "const a = 1;",
+      },
+    ],
+    previewAnnotations: [],
+  })!.records[0]!;
+  const fileRecord = attachmentContextRecord({
+    attachment: {
+      type: "file",
+      id: "copied-notes",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    },
+    attachmentId: "copied-notes",
+  });
+  const clipboardData = new DataTransfer();
+  clipboardData.setData(
+    "text/plain",
+    `Check ${formatComposerContextReference(fileRecord)} and ${formatComposerContextReference(commentRecord)}`,
+  );
+  clipboardData.setData(
+    COMPOSER_CONTEXT_CLIPBOARD_MIME,
+    encodeComposerContextFragment({
+      version: 1,
+      source: { environmentId: sourceEnvironment, threadId: thread.id },
+      records: [fileRecord, commentRecord],
+    })!,
+  );
+  (editor.element() as HTMLElement).blur();
+  document.body.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+  );
+  await expect.element(editor.getByText("notes.txt")).toBeVisible();
+  await expect.element(editor.getByText("a.ts L1")).toBeVisible();
+  expect(editor.element().querySelector("pre")?.textContent).toBe("const a = 1;");
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.
