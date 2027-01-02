@@ -1157,9 +1157,9 @@ export function PullRequestScreen() {
   useEffect(() => {
     if (embedWidth <= 0) return;
     // The native prewarm parses without line breaks, so a view that keeps them can't use it.
-    if (sourceControlClients.find(pr?.provider ?? "")?.hardLineBreaks) return;
+    if (pr === null || sourceControlClients.find(pr.provider)?.hardLineBreaks) return;
     if (section === "overview") {
-      if (pr && pr.body.trim().length > 0) {
+      if (pr.body.trim().length > 0) {
         prewarmMarkdown(pr.body, theme, m, { variant: "forge", width: embedWidth });
       }
       return;
