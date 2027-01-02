@@ -1734,13 +1734,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.map((result) => {
         if (result.exitCode !== 0) return [];
         const lines = result.stdout.split("\n");
-        // Truncated stdout may end inside the final record, cutting a move subject such as "pull: Fast-forward".
-        if (result.stdoutTruncated) lines.pop();
-        return lines.flatMap((line) => {
-          const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
-          return to === undefined || at === undefined || reason === undefined
+        const lastIndex = lines.length - 1;
+        return lines.flatMap((line, index) => {
+          const truncated = result.stdoutTruncated && index === lastIndex;
+          // Keep the marker's id and time when stdout truncates mid-record, but clear the incomplete subject.
+          const match = truncated
+            ? /^([0-9a-f]+) HEAD@\{(\d+)\}(?: |$)/.exec(line)
+            : /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line);
+          const [, to, at, reason = ""] = match ?? [];
+          return to === undefined || at === undefined
             ? []
-            : [{ to, at, reason }];
+            : [{ to, at, reason: truncated ? "" : reason }];
         });
       }),
       Effect.orElseSucceed(() => []),

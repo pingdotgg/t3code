@@ -1824,6 +1824,7 @@ it.effect.each([
   "truncated capture reflog",
   "pre-capture reflog",
   "branch switch",
+  "truncated branch switch marker",
   "pre-1973",
 ] as const)(
   "checkpoint authorship reuses capture HEAD reflog evidence only when conclusive ($0)",
@@ -1837,6 +1838,8 @@ it.effect.each([
       let failCaptureReflog = mode === "unreadable capture reflog";
       let staleCommitOid: string | undefined;
       let truncatedCommitOid: string | undefined;
+      let truncatedMarkerCommitOid: string | undefined;
+      let expectedStartHead: string | undefined;
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
@@ -1873,6 +1876,20 @@ it.effect.each([
                         return {
                           ...result,
                           stdout: result.stdout.slice(0, subjectStart + "pull: Fast-".length),
+                          stdoutTruncated: true,
+                        };
+                      }
+                    }
+                  }
+                  if (truncatedMarkerCommitOid !== undefined) {
+                    const marker = `${truncatedMarkerCommitOid} HEAD@{`;
+                    const lineStart = result.stdout.indexOf(marker);
+                    if (lineStart !== -1) {
+                      const subjectStart = result.stdout.indexOf("commit: start", lineStart);
+                      if (subjectStart !== -1) {
+                        return {
+                          ...result,
+                          stdout: result.stdout.slice(0, subjectStart + "commit: st".length),
                           stdoutTruncated: true,
                         };
                       }
@@ -1929,6 +1946,21 @@ it.effect.each([
         yield* git(["add", "local.txt"]);
         yield* gitAt(["commit", "-m", "local"], 1_700_000_015);
         staleCommitOid = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      } else if (mode === "truncated branch switch marker") {
+        const baseAt = Number((yield* git(["log", "-1", "--format=%ct"])).stdout.trim());
+        yield* gitAt(["commit", "-am", "baseline"], baseAt + 10);
+        yield* git(["branch", "other"]);
+        yield* gitAt(["checkout", "-b", "start"], baseAt + 10);
+        yield* fs.writeFileString(path.join(cwd, "start.txt"), "start\n");
+        yield* git(["add", "start.txt"]);
+        yield* gitAt(["commit", "-m", "start"], baseAt + 20);
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
+        truncatedMarkerCommitOid = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        yield* gitAt(["checkout", "other"], baseAt + 30);
+        expectedStartHead = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
+        yield* git(["add", "local.txt"]);
+        yield* gitAt(["commit", "-m", "local"], baseAt + 40);
       } else {
         yield* git(["commit", "-am", "baseline"]);
         if (mode === "branch switch") {
@@ -2013,6 +2045,10 @@ it.effect.each([
       } else if (mode === "truncated capture reflog") {
         assert.isTrue(range.localCreatedCommits?.has(endHead));
         assert.isFalse(range.localCreatedCommits?.has(truncatedCommitOid ?? "") ?? false);
+      } else if (mode === "truncated branch switch marker") {
+        assert.equal(range.startHead, expectedStartHead);
+        assert.isTrue(range.localCreatedCommits?.has(endHead));
+        assert.isFalse(range.localCreatedCommits?.has(truncatedMarkerCommitOid ?? "") ?? false);
       } else {
         assert.isTrue(range.localCreatedCommits?.has(endHead));
       }
@@ -2033,6 +2069,7 @@ it.effect.each([
         {
           local: [],
           "branch switch": [],
+          "truncated branch switch marker": [],
           "pre-1973": [],
           "unreadable capture reflog": ["HEAD"],
           "truncated capture reflog": ["HEAD", "refs", "worktree HEADs"],
