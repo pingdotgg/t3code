@@ -4343,11 +4343,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
 
         const attempted = yield* Deferred.make<void>();
+        const stopAttempted = yield* Deferred.make<void>();
         const close = orchestrator.closeThreadIfUnchanged;
         using _close = vi
           .spyOn(orchestrator, "closeThreadIfUnchanged")
           .mockImplementationOnce((input) =>
             close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
+          )
+          .mockImplementationOnce((input) =>
+            close(input).pipe(Effect.ensuring(Deferred.succeed(stopAttempted, undefined))),
           );
         const result = yield* threadManagement.closeThread({
           action,
@@ -4389,6 +4393,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ),
           ],
         });
+        yield* Deferred.await(stopAttempted);
+        const beforeClear = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        if (action === "archive") {
+          assert.isNull(beforeClear.archivedAt);
+        } else {
+          assert.isNull(beforeClear.settledOverride);
+        }
         yield* eventSink.write({
           events: [
             providerThreadUpdatedEvent(`${key}-bg-cleared`, {
