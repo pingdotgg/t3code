@@ -13,6 +13,8 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
@@ -50,6 +52,9 @@ const sizeChanged = (height: number) => ({
 
 describe("HtmlRenderDocument", () => {
   it("offers the same selection toolbar for preview text as for replies", async () => {
+    using _settings = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
     const html =
       injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span><script>
       addEventListener("message", ({ data }) => {
@@ -133,6 +138,30 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledTimes(2);
     await userEvent.keyboard("{/u}");
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+
+    // With Selection actions off, the menu is invisible but still takes Tab and the Cite shortcut.
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, citeSelectionEnabled: false });
+    const opacity = () => getComputedStyle(menu.element()).opacity;
+    await vi.waitFor(() => expect(canCite).toBe(false));
+    await revenue.dblClick();
+    await expect.element(menu).toBeInTheDocument();
+    expect(opacity()).toBe("0");
+    await vi.waitFor(() => expect(canCite).toBe(true));
+    await userEvent.keyboard("{Tab}");
+    await expect.element(cite).toHaveFocus();
+    expect(opacity()).toBe("1");
+    await userEvent.keyboard("{Enter}");
+    expect(onCite).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(canCite).toBe(false));
+    await revenue.dblClick();
+    await expect.element(menu).toBeInTheDocument();
+    expect(opacity()).toBe("0");
+    await vi.waitFor(() => expect(canCite).toBe(true));
+    await userEvent.keyboard("{Control>}{Shift>}{u>}");
+    await expect.element(menu).toHaveFocus();
+    expect(opacity()).toBe("1");
+    await userEvent.keyboard("{/Shift}{/Control}{/u}");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(5));
   });
 
   it("closes the selection toolbar of an inline preview on Escape", async () => {

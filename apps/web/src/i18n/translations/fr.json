@@ -13455,5 +13455,8 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Confié,", "other": [["count"], " confiés,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Retiré,", "other": [["count"], " retirés,"] }]],
   "40bd74cc95beb06e": "Impossible de retirer le fil au capitaine",
-  "5aabe752b834d77e": "Impossible de confier le fil au capitaine"
+  "5aabe752b834d77e": "Impossible de confier le fil au capitaine",
+  "10b816c8da726f85": "Affiche Citer, Demander en discussion annexe et Lire à partir d'ici lorsque vous sélectionnez du texte dans la réponse d'un agent. Désactivées, ces actions restent masquées : le raccourci Citer fonctionne toujours, et Tab les affiche pour une sélection dans une réponse.",
+  "b2fda02e0dbdd3a9": "Réinitialiser les actions sur la sélection",
+  "6c7f99e5fe49029c": "citer citation discussion annexe lire à voix haute sélectionner texte double clic fenêtre contextuelle barre"
 }

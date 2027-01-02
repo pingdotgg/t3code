@@ -13356,5 +13356,8 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Movida,", "other": [["count"], " movidas,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Removida,", "other": [["count"], " removidas,"] }]],
   "40bd74cc95beb06e": "Não foi possível remover a thread do capitão",
-  "5aabe752b834d77e": "Não foi possível mover a thread para o capitão"
+  "5aabe752b834d77e": "Não foi possível mover a thread para o capitão",
+  "10b816c8da726f85": "Mostra Citar, Perguntar no chat paralelo e Ler a partir daqui quando você seleciona texto na resposta de um agente. Desativado, elas ficam ocultas: o atalho de Citar continua funcionando, e Tab as mostra para uma seleção em uma resposta.",
+  "b2fda02e0dbdd3a9": "Redefinir ações da seleção para o padrão",
+  "6c7f99e5fe49029c": "citar citação chat paralelo ler em voz alta selecionar texto clique duplo pop-up barra"
 }

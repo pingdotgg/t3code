@@ -13650,5 +13650,8 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Übergeben,", "other": [["count"], " übergeben,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Zurückgenommen,", "other": [["count"], " zurückgenommen,"] }]],
   "40bd74cc95beb06e": "Der Thread konnte nicht vom Captain zurückgenommen werden",
-  "5aabe752b834d77e": "Der Thread konnte nicht an den Captain übergeben werden"
+  "5aabe752b834d77e": "Der Thread konnte nicht an den Captain übergeben werden",
+  "10b816c8da726f85": "Zeigt „Zitieren“, „Im Nebenchat fragen“ und „Ab hier vorlesen“, wenn du Text in einer Agent-Antwort markierst. Wenn aus, bleiben sie verborgen: Das Kürzel zum Zitieren funktioniert weiter, und Tab zeigt sie für eine Auswahl in einer Antwort an.",
+  "b2fda02e0dbdd3a9": "Auswahlaktionen auf Standard zurücksetzen",
+  "6c7f99e5fe49029c": "zitieren zitat nebenchat vorlesen text markieren doppelklick popup leiste"
 }
