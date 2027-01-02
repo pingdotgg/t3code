@@ -228,7 +228,14 @@ function decode(segment: string | undefined): string | null {
 function decodePathSegments(segments: ReadonlyArray<string>): string | null {
   if (segments.length === 0) return null;
   const decoded: string[] = [];
-  for (const segment of segments) {
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
+    // Preserve one leading empty segment so absolute paths like `/home/me/a.ts` round-trip.
+    if (index === 0 && segment === "") {
+      if (segments.length === 1) return null;
+      decoded.push("");
+      continue;
+    }
     const part = decode(segment);
     if (part === null) return null;
     decoded.push(part);
