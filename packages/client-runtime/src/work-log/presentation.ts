@@ -1343,10 +1343,30 @@ export function collapseWorkEntryWhitespace(value: string): string {
 
 const maxThoughtPrefix = 2_048;
 
-function firstSentence(text: string): string | undefined {
+function firstSentence(unlinked: string): string | undefined {
+  // Code spans are placeholders while the end is found, so their punctuation never ends it.
+  const code: string[] = [];
+  const text = plainText(
+    unlinked.replace(codeSpanPattern, (span, ticks: string) => {
+      const inner = span.slice(ticks.length, -ticks.length).replace(/`+/g, "");
+      return `\0${code.push(inner.replace(/\s+/g, " ")) - 1}\0`;
+    }),
+  ).trimStart();
   // CJK sentences end in full-width marks with no space after them.
-  const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
-  return end ? text.slice(0, end.index + end[0].length) : undefined;
+  const end = /(?<!(?:^|\s)["'“‘])[.?!؟۔।॥]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+  return end
+    ? text
+        .slice(0, end.index + end[0].length)
+        .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match)
+    : undefined;
+}
+
+// Up to the first code span left open, which may still close and hide the punctuation after it.
+// Closed spans are blanked at the same length, so a cut at a space or line break never splits one.
+function outsideCode(markdown: string): string {
+  const blanked = markdown.replace(codeSpanPattern, (span) => "\0".repeat(span.length));
+  const open = blanked.indexOf("`");
+  return open === -1 ? blanked : blanked.slice(0, open);
 }
 
 const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
@@ -1409,11 +1429,11 @@ function streamedThoughtText(markdown: string): string {
   const rest = markdown.slice(offset);
   const unsafe = markdown.length <= maxThoughtPrefix ? 0 : rest.search(/\[|\*\*/);
   let text = previous?.text ?? "";
-  const end = (unsafe === -1 ? rest : rest.slice(0, unsafe)).lastIndexOf("\n") + 1;
+  const end = outsideCode(unsafe === -1 ? rest : rest.slice(0, unsafe)).lastIndexOf("\n") + 1;
   if (end > 0) {
-    const block = plainText(unlinkedText(rest.slice(0, end))).trimStart();
+    const block = unlinkedText(rest.slice(0, end));
     const sentence = firstSentence(block);
-    text += sentence ?? block;
+    text += sentence ?? plainText(block).trimStart();
     completedLines = {
       source: markdown.slice(0, offset + end),
       text,
@@ -1422,11 +1442,12 @@ function streamedThoughtText(markdown: string): string {
     if (sentence !== undefined) return text;
   }
   if (unsafe !== -1) {
-    const whole = plainText(unlinkedText(markdown)).trim();
-    return firstSentence(whole) ?? whole;
+    const whole = unlinkedText(markdown);
+    return firstSentence(whole) ?? plainText(whole).trim();
   }
-  const tail = plainText(unlinkedText(rest.slice(end))).trim();
-  return tail ? text + (firstSentence(tail) ?? tail) : text.trimEnd();
+  const unlinked = unlinkedText(rest.slice(end));
+  const tail = plainText(unlinked).trim();
+  return tail ? text + (firstSentence(unlinked) ?? tail) : text.trimEnd();
 }
 
 // When the caller will truncate, two UTF-16 units per code point plus one extra
@@ -1450,28 +1471,29 @@ export function liveThoughtLine(
     while (boundary.exec(start) && boundary.lastIndex * 2 < markdown.length) {
       const prefix = markdown.slice(0, boundary.lastIndex);
       boundary.lastIndex *= 2;
-      if (prefix.length < enough && !/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+      if (prefix.length < enough && !/[.?!؟۔।॥][^\s\p{L}\p{N}.?!؟۔।॥]*\s|[。！？]/u.test(prefix))
+        continue;
       const unlinked = unlinkedText(prefix);
       if (unlinked.includes("[")) continue;
-      if (unlinked.includes("**")) {
-        if (!/\n[ \t]*\n$/.test(prefix)) break;
-        // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
-        if (unlinked.replace(codeSpanPattern, "").includes("`")) continue;
-      }
-      const text = plainText(unlinked).trimStart();
-      const sentence = firstSentence(text);
+      if (unlinked.includes("**") && !/\n[ \t]*\n$/.test(prefix)) break;
+      // A code span left open may close past the prefix and hide the sentence end found here.
+      if (unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+      const sentence = firstSentence(unlinked);
       if (sentence !== undefined) return sentence;
+      const text = plainText(unlinked).trimStart();
       if (text.trimEnd().length >= enough) return text;
     }
   }
   // In plain prose even a single space is a safe boundary. Keep the whitespace
   // so a list marker or sentence at the cut is read with its following delimiter.
   if (markdown.length > start.length && !/[[*_]/.test(start)) {
+    const prose = outsideCode(start);
     const end =
-      Math.max(start.lastIndexOf(" "), start.lastIndexOf("\n"), start.lastIndexOf("\t")) + 1;
-    const text = plainText(unlinkedText(start.slice(0, end))).trimStart();
-    const sentence = firstSentence(text);
+      Math.max(prose.lastIndexOf(" "), prose.lastIndexOf("\n"), prose.lastIndexOf("\t")) + 1;
+    const unlinked = unlinkedText(start.slice(0, end));
+    const sentence = firstSentence(unlinked);
     if (sentence !== undefined) return sentence;
+    const text = plainText(unlinked).trimStart();
     if (text.trimEnd().length >= enough) return text;
   }
   return streamedThoughtText(markdown);
