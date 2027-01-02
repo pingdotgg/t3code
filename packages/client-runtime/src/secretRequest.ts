@@ -18,6 +18,7 @@ import {
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
+import { urlDestination } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -369,6 +370,9 @@ interface SavedSecret {
   readonly secret: SettingsSecretValue;
 }
 
+const isSavedFor = (saved: SavedSecret, url: string) =>
+  urlDestination(saved.url) === urlDestination(url);
+
 /** What a form sends for an entry's secret, which is bound to the entry's address. */
 export interface SecretForUrl {
   readonly value: SettingsSecretValue;
@@ -390,7 +394,7 @@ export function secretForUrl(
   url: string,
   entered: SettingsSecretValue,
 ): SecretForUrl {
-  const moved = saved !== null && saved.url !== url;
+  const moved = saved !== null && !isSavedFor(saved, url);
   // A stored value arrives as a marker, and sending the marker back keeps it.
   const kept = saved !== null && !moved && typeof saved.secret === "string" ? saved.secret : "";
   return {
@@ -415,7 +419,11 @@ export const secretForUrlOrSaved = (
   url: string,
   entered: SettingsSecretValue,
 ): SecretForUrl =>
-  secretForUrl(saved, url, entered === "" && saved?.url === url ? saved.secret : entered);
+  secretForUrl(
+    saved,
+    url,
+    entered === "" && saved !== null && isSavedFor(saved, url) ? saved.secret : entered,
+  );
 
 /** A card value by input key. Own keys only: a field may be named `constructor`. */
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>

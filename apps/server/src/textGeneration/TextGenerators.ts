@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/settings";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { urlDestination } from "@t3tools/shared/url";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -140,7 +141,11 @@ export const make = Effect.gen(function* () {
             ? // The saved key goes only to the endpoint it was saved for.
               {
                 ...input.config,
-                apiKey: saved?.baseUrl === input.config.baseUrl ? saved.apiKey : "",
+                apiKey:
+                  saved !== undefined &&
+                  urlDestination(saved.baseUrl) === urlDestination(input.config.baseUrl)
+                    ? saved.apiKey
+                    : "",
               }
             : input.config;
       if (config === undefined) {

@@ -430,6 +430,20 @@ describe("saving an entry with a secret", () => {
     },
   );
 
+  it.each([
+    ["https://hub.test/v1", "https://hub.test/v1/"],
+    ["https://hub.test", "https://Hub.test"],
+  ])("keeps a saved secret when %s is respelled %s", (from, to) => {
+    expect(secretForUrl({ url: from, secret: marker }, to, "")).toMatchObject({
+      value: marker,
+      leftBehind: false,
+    });
+    expect(secretForUrlOrSaved({ url: from, secret: reference }, to, "")).toMatchObject({
+      value: reference,
+      leftBehind: false,
+    });
+  });
+
   it("keeps a reference that a form for several environments can't show", () => {
     const saved = { url, secret: reference };
     expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);

@@ -18,6 +18,7 @@ import {
   isSecretReference,
 } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { urlDestination } from "@t3tools/shared/url";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
@@ -290,13 +291,7 @@ export function withoutRemovedSecretProviderReferences(
   };
 }
 
-/** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
-const destination = (url: unknown) => {
-  if (typeof url !== "string" || !URL.canParse(url)) return url;
-  const parsed = new URL(url);
-  parsed.pathname = parsed.pathname.replace(/\/+$/, "");
-  return parsed.href;
-};
+const destination = (url: unknown) => (typeof url === "string" ? urlDestination(url) : url);
 
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
