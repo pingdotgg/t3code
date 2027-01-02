@@ -61,7 +61,11 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import {
+  idleThreadProjection,
+  launchedMessage,
+  liveThreadShell,
+} from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -821,6 +825,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       title: input.title,
                       modelSelection: input.modelSelection ?? modelSelection,
                     }),
+                    messages:
+                      input.initialMessage === undefined || runless
+                        ? []
+                        : [launchedMessage(input.threadId!, runId, input.initialMessage)],
                     runs:
                       input.initialMessage?.messageId && !runless
                         ? [runOf("running", runId, 1, input.initialMessage.messageId)]
