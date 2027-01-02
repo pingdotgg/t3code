@@ -30,6 +30,7 @@ import {
 } from "../../projectScripts";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { queueSettingsSave } from "../../state/settingsSaves";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
@@ -125,26 +126,26 @@ export function useProjectScriptSettings(
         : settings.defaultProjectScripts;
       const nextScripts = transform(current);
       const effectiveScripts = nextScripts ?? settings.defaultProjectScripts;
-      const result = await updateSettings({
+      const result = await queueSettingsSave(
         environmentId,
-        input: {
-          patch: project
+        (latest) =>
+          project
             ? {
                 projectSettingsOverrides: {
                   [project.id]:
                     nextScripts === null
-                      ? clearProjectSettingsOverrides(settings, project.id, [
+                      ? clearProjectSettingsOverrides(latest ?? settings, project.id, [
                           "defaultProjectScripts",
                         ])
                       : {
-                          ...settings.projectSettingsOverrides[project.id],
+                          ...(latest ?? settings).projectSettingsOverrides[project.id],
                           defaultProjectScripts: nextScripts,
                         },
                 },
               }
             : { defaultProjectScripts: nextScripts ?? [] },
-        },
-      });
+        (patch) => updateSettings({ environmentId, input: { patch } }),
+      );
       if (result._tag === "Failure") return reportScriptFailure(result, m);
       settings = result.value;
       savedSettings.set(environmentId, settings);

@@ -179,12 +179,12 @@ export function useProviderInstanceEditor(
           [environment],
           projectIds.map((id) => ({ environmentId, id })),
         ),
-        () => [
+        (targets) => [
           {
             environmentId,
             patch: {
               projectSettingsOverrides: buildProviderInstanceOverridePatch(
-                settings,
+                targets[0]?.environment.serverConfig.settings ?? settings,
                 projectIds,
                 instanceId,
                 enabled,

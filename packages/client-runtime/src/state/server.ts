@@ -102,6 +102,7 @@ import {
   type EnvironmentServerLifecycleState,
   type FetchedWorkspaceSnapshot,
   makeServerConfigValueResolver,
+  resolveServerConfigValue,
   resolveServerWelcomeState,
 } from "./environmentServers.ts";
 
@@ -1259,6 +1260,21 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
     ),
   );
+  /**
+   * `settingsValueAtom` before display grouping, which drops all but the last of several pushes.
+   * For saves, which compare each push with what they sent.
+   */
+  const latestSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        resolveServerConfigValue(
+          Option.getOrNull(
+            Option.flatten(AsyncResult.value(get(configProjectionSourceFamily(environmentId)))),
+          ),
+          get(options.initialConfigValueAtom(environmentId)),
+        )?.settings ?? null,
+    ).pipe(Atom.withLabel(`environment-data:server:latest-settings:${environmentId}`)),
+  );
   const listSettings = (
     get: Atom.AtomContext,
     environmentId: EnvironmentId,
@@ -1667,6 +1683,7 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     updateStateAtom,
     settingsValueAtom,
+    latestSettingsAtom,
     hiddenThreadTagsAtom,
     hiddenThreadTagsUnreadAtom,
     threadGroupsEnabledAtom,

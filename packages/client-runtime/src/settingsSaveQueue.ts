@@ -16,24 +16,71 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
 
+/** This client's latest save, until the server has pushed it back. */
+interface PendingEcho {
+  readonly settings: ServerSettings;
+  /** The last settings pushed to this client. */
+  readonly copy: ServerSettings | null;
+  /** Responses not pushed back yet, oldest first. */
+  readonly saved: readonly ServerSettings[];
+  /** `copy` is none of our saves, so another client changed the settings. */
+  readonly changedElsewhere: boolean;
+}
+
+/** Echoes arrive in order, so one also settles the responses before it. The last one settles all. */
+function receivePush(pending: PendingEcho, copy: ServerSettings): PendingEcho | undefined {
+  if (pending.copy === copy) return pending;
+  const index = pending.saved.findIndex((entry) => Equal.equals(entry, copy));
+  if (index === -1) return { ...pending, copy, changedElsewhere: true };
+  const saved = pending.saved.slice(index + 1);
+  return saved.length === 0 ? undefined : { ...pending, copy, saved, changedElsewhere: false };
+}
+
 /**
  * Some settings are saved whole, built from this client's copy, and that copy hears about a save
  * only when the server pushes it back. So saves to one environment run one at a time, each planned
- * as it starts from the newest settings this client holds: the previous save's response, unless an
- * independently changed copy has arrived.
+ * as it starts from the newest settings this client holds: the previous save's response until its
+ * echo arrives, unless an independently changed copy has arrived.
  */
 export function createSettingsSaveQueue(
   readSettings: (environmentId: EnvironmentId) => ServerSettings | null,
+  /**
+   * Hears every push while an echo is outstanding. Looking only when a save starts would take a
+   * value another client restored after our echoes for one of them. Needs each push on its own,
+   * before any grouping for display.
+   */
+  subscribe: (
+    environmentId: EnvironmentId,
+    onPush: (settings: ServerSettings | null) => void,
+  ) => () => void,
 ) {
   const queues = new Map<EnvironmentId, Promise<unknown>>();
-  const responses = new Map<
-    EnvironmentId,
-    {
-      readonly settings: ServerSettings;
-      readonly copy: ServerSettings;
-      readonly saved: readonly ServerSettings[];
+  const pendingEchoes = new Map<EnvironmentId, PendingEcho>();
+  const subscriptions = new Map<EnvironmentId, () => void>();
+  /** Pushes that arrived during the running save, which may include its own echo. */
+  const pushesWhileSaving = new Map<EnvironmentId, ServerSettings[]>();
+
+  const release = (environmentId: EnvironmentId) => {
+    if (pendingEchoes.has(environmentId) || pushesWhileSaving.has(environmentId)) return;
+    subscriptions.get(environmentId)?.();
+    subscriptions.delete(environmentId);
+  };
+  const setPending = (environmentId: EnvironmentId, pending: PendingEcho | undefined) => {
+    if (pending) pendingEchoes.set(environmentId, pending);
+    else pendingEchoes.delete(environmentId);
+  };
+  const receive = (environmentId: EnvironmentId, settings: ServerSettings | null) => {
+    if (settings === null) return;
+    const pushes = pushesWhileSaving.get(environmentId);
+    if (pushes) {
+      pushes.push(settings);
+      return;
     }
-  >();
+    const pending = pendingEchoes.get(environmentId);
+    if (pending) setPending(environmentId, receivePush(pending, settings));
+    release(environmentId);
+  };
+
   return <Result extends { readonly _tag: string; readonly value?: ServerSettings }>(
     environmentId: EnvironmentId,
     /** Null settings are not loaded. */
@@ -42,37 +89,53 @@ export function createSettingsSaveQueue(
   ): Promise<Result> => {
     const save = (queues.get(environmentId) ?? Promise.resolve()).then(async () => {
       const copy = readSettings(environmentId);
-      const response = responses.get(environmentId);
-      // A copy equal to one of our earlier responses is a delayed echo, older than the latest.
-      // Echoes arrive in order, so a seen echo and the responses before it cannot arrive again.
-      const sinceEcho = (saved: readonly ServerSettings[], settings: ServerSettings) => {
-        const index = saved.findIndex((entry) => Equal.equals(entry, settings));
-        return index === -1 ? null : saved.slice(index + 1);
-      };
-      const echoed =
-        copy === null || !response || response.copy === copy
-          ? null
-          : sinceEcho(response.saved, copy);
-      const continues =
-        copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
-      const settings = continues ? response.settings : copy;
-      const result = await persist(plan(settings));
-      const savedCopy = readSettings(environmentId);
-      if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
-        // A changed copy may be a newer remote push or the delayed echo of our previous save.
-        const history = [...(continues ? (echoed ?? response.saved) : []), result.value];
-        const savedEcho = savedCopy === copy ? history : sinceEcho(history, savedCopy);
-        if (savedEcho !== null || Equal.equals(savedCopy, settings)) {
-          responses.set(environmentId, {
-            settings: result.value,
-            copy: savedCopy,
-            saved: (savedEcho ?? history).slice(-OWN_ECHO_LIMIT),
-          });
-        } else {
-          responses.delete(environmentId);
-        }
+      receive(environmentId, copy);
+      const pending = pendingEchoes.get(environmentId);
+      const continued = copy === null || pending?.changedElsewhere ? undefined : pending;
+      const settings = continued?.settings ?? copy;
+      const pushes: ServerSettings[] = [];
+      pushesWhileSaving.set(environmentId, pushes);
+      if (!subscriptions.has(environmentId)) {
+        subscriptions.set(
+          environmentId,
+          subscribe(environmentId, (pushed) => receive(environmentId, pushed)),
+        );
       }
-      return result;
+      try {
+        const result = await persist(plan(settings));
+        const savedCopy = readSettings(environmentId);
+        receive(environmentId, savedCopy);
+        if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
+          // A save that changed nothing has no echo to wait for; keep any earlier one pending.
+          const unchanged = Equal.equals(result.value, settings);
+          setPending(
+            environmentId,
+            unchanged
+              ? continued
+              : {
+                  settings: result.value,
+                  copy,
+                  saved: [...(continued?.saved ?? []), result.value].slice(-OWN_ECHO_LIMIT),
+                  changedElsewhere: false,
+                },
+          );
+        }
+        return result;
+      } finally {
+        pushesWhileSaving.delete(environmentId);
+        let next = pendingEchoes.get(environmentId);
+        for (const push of pushes) {
+          if (next === undefined) break;
+          const received = receivePush(next, push);
+          // What this save was planned from, sent again, is no change.
+          next =
+            received?.changedElsewhere && Equal.equals(push, settings)
+              ? { ...next, copy: push }
+              : received;
+        }
+        setPending(environmentId, next);
+        release(environmentId);
+      }
     });
     queues.set(
       environmentId,

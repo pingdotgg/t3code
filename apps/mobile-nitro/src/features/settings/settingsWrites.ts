@@ -16,8 +16,10 @@ import { showAlert } from "../../ui/uikit.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
 /** Every save that sends a setting whole goes through this, so none is built from older settings. */
-export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
-  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+export const queueSettingsSave = createSettingsSaveQueue(
+  (environmentId) => appAtomRegistry.get(serverEnvironment.latestSettingsAtom(environmentId)),
+  (environmentId, onPush) =>
+    appAtomRegistry.subscribe(serverEnvironment.latestSettingsAtom(environmentId), onPush),
 );
 
 const reportSave = createSettingsSaveReporter((message) =>

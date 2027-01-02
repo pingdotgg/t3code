@@ -1,6 +1,7 @@
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   requiredScopesForServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
@@ -19,6 +20,7 @@ import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSe
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
+import { queueSettingsSave, readServerSettings } from "../../state/settingsSaves";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
@@ -27,6 +29,7 @@ import {
   narrowSettingsScope,
   pendingScopedWritesAtom,
   planProjectOverridesClear,
+  planProviderInstanceOverride,
   planScopedSettingsClear,
   planScopedSettingsPatch,
   scopedSettingsSource,
@@ -38,9 +41,7 @@ import {
 } from "./scopedSettings";
 import { targetsLackingModel } from "./useScopedModelAvailability";
 
-const readSettings = (environmentId: EnvironmentId) =>
-  readEnvironment(environmentId)?.serverConfig?.settings ?? null;
-const writeScopedSettings = createScopedSettingsWriter(readSettings);
+const writeScopedSettings = createScopedSettingsWriter(queueSettingsSave);
 
 export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
@@ -83,7 +84,7 @@ function useRunScopedPlan() {
         settlePendingScopedWrites(
           writes,
           { save, environmentId },
-          (id) => readSettings(id) ?? undefined,
+          (id) => readServerSettings(id) ?? undefined,
           saved,
         ),
       );
@@ -213,6 +214,22 @@ export function useClearProjectOverrides() {
     if (context === null) return;
     run(context.environments, (current) =>
       planProjectOverridesClear(current, entries, keys, field, m),
+    );
+  };
+}
+
+/** Turns a provider on or off for a project's checkouts on one environment. */
+export function useUpdateProviderInstanceOverride(
+  environmentId: EnvironmentId,
+  projectIds: readonly ProjectId[],
+) {
+  const m = useMessages();
+  const run = useRunScopedPlan();
+  return (instanceId: ProviderInstanceId, enabled: boolean | undefined) => {
+    const environment = readEnvironment(environmentId);
+    const members = projectIds.map((id) => ({ environmentId, id }));
+    run(environment ? [environment] : [], (current) =>
+      planProviderInstanceOverride(current, members, instanceId, enabled, m),
     );
   };
 }

@@ -1,8 +1,10 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
-import { describe, expect, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +27,9 @@ import * as Socket from "effect/socket/Socket";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { buildProviderInstanceOverridePatch } from "../providerInstanceSettings.ts";
+import { patchProjectOverrides } from "../scopedSettings.ts";
+import { createSettingsSaveQueue } from "../settingsSaveQueue.ts";
 import {
   createServerEnvironmentAtoms,
   diagnosticsHistorySinceTimestamp,
@@ -46,6 +51,7 @@ import {
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
+import { groupUpdatesIn } from "./groupedUpdates.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
@@ -140,6 +146,101 @@ it.effect("hides tagged threads from the first read, before an environment's con
     yield* readConfig(["secret", "work"], "cache");
     expect(yield* Queue.take(reopened.seen)).toEqual(["secret", "work"]);
     reopened.registry.dispose();
+  }),
+);
+
+it.effect("keeps another client's reset that a phone shows together with its own saves", () =>
+  Effect.gen(function* () {
+    // Groups publish only when the test says so.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+    const atoms = createServerEnvironmentAtoms(
+      Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentServers.EnvironmentServers, {
+            projection: () => SubscriptionRef.changes(projection),
+            workspaceSnapshots: () => Stream.empty,
+          } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
+          registryOf(yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(new Map())),
+          cacheOf({}),
+        ),
+      ),
+      { initialConfigValueAtom: () => Atom.make(null) },
+    );
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    groupUpdatesIn(registry);
+    const shown: Array<ServerSettings | null> = [];
+    registry.subscribe(atoms.settingsValueAtom(ENVIRONMENT_ID), (value) => shown.push(value));
+    const arrived = yield* Queue.unbounded<ServerSettings | null>();
+    registry.subscribe(atoms.latestSettingsAtom(ENVIRONMENT_ID), (value) =>
+      Queue.offerUnsafe(arrived, value),
+    );
+    const push = Effect.fn("push")(function* (settings: ServerSettings) {
+      const config = { ...CONFIG, settings };
+      yield* SubscriptionRef.set(
+        projection,
+        Option.some({ config, latestEvent: snapshotEvent(config), source: "live" }),
+      );
+      expect(yield* Queue.take(arrived)).toEqual(settings);
+    });
+
+    const projectId = ProjectId.make("project");
+    const codex = ProviderInstanceId.make("codex");
+    let stored: ServerSettings = DEFAULT_SERVER_SETTINGS;
+    const queue = createSettingsSaveQueue(
+      (id) => registry.get(atoms.latestSettingsAtom(id)),
+      (id, onPush) => registry.subscribe(atoms.latestSettingsAtom(id), onPush),
+    );
+    const save = (
+      entry: (settings: ServerSettings) => ServerSettings["projectSettingsOverrides"],
+    ) =>
+      Effect.promise(() =>
+        queue(
+          ENVIRONMENT_ID,
+          (settings) => ({ projectSettingsOverrides: entry(settings!) }),
+          async (patch) => {
+            stored = applyServerSettingsPatch(stored, patch);
+            return { _tag: "Success", value: stored };
+          },
+        ),
+      );
+
+    yield* push(stored);
+    vi.advanceTimersByTime(1_000);
+    yield* save((settings) => ({
+      [projectId]: patchProjectOverrides(settings, projectId, { defaultAutoPull: true }),
+    }));
+    const first = stored;
+    yield* save((settings) => ({
+      [projectId]: patchProjectOverrides(settings, projectId, { removeAgentCreditsOnMerge: true }),
+    }));
+    const second = stored;
+    // Another client's reset leaves the settings as they were after the first save.
+    stored = applyServerSettingsPatch(stored, {
+      projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+    });
+    shown.length = 0;
+    yield* push(first);
+    yield* push(second);
+    yield* push(stored);
+    vi.advanceTimersByTime(1_000);
+    expect(shown).toEqual([stored]);
+
+    yield* save(
+      (settings) =>
+        buildProviderInstanceOverridePatch(
+          settings,
+          [projectId],
+          codex,
+          false,
+        ) as ServerSettings["projectSettingsOverrides"],
+    );
+    expect(stored.projectSettingsOverrides[projectId]).toEqual({
+      defaultAutoPull: true,
+      providerInstances: { [codex]: { enabled: false } },
+    });
   }),
 );
 

@@ -16,8 +16,10 @@ import type { SettingsTarget } from "./settings-environment-filter";
 import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
 
 /** Every save that sends a setting whole goes through this, so none is built from older settings. */
-export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
-  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+export const queueSettingsSave = createSettingsSaveQueue(
+  (environmentId) => appAtomRegistry.get(serverEnvironment.latestSettingsAtom(environmentId)),
+  (environmentId, onPush) =>
+    appAtomRegistry.subscribe(serverEnvironment.latestSettingsAtom(environmentId), onPush),
 );
 
 const reportSave = createSettingsSaveReporter(
