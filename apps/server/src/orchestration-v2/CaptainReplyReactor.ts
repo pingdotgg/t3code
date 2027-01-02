@@ -4,7 +4,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -58,7 +58,8 @@ const isNews = (event: OrchestrationV2DomainEvent) =>
     (asksUser(event.payload) ||
       (event.payload.type === "dynamic_tool" &&
         event.payload.status === "completed" &&
-        sentMessageFromToolItem(event.payload) !== undefined)));
+        (sentMessageFromToolItem(event.payload) !== undefined ||
+          htmlRenderFromToolItem(event.payload) !== undefined))));
 
 /**
  * A captain's text is hidden, so a turn that ends without `message_user` leaves the user with
@@ -191,7 +192,7 @@ const make = Effect.gen(function* () {
   const handleNews: CaptainReplyReactor["Service"]["handleNews"] = Effect.fnUntraced(
     function* (event) {
       if (!isNews(event)) return;
-      // Only the captain's own messages are for the user, but the cards of its threads are too.
+      // Only the captain's own messages and pages are for the user, but the cards of its threads are too.
       const asks = event.type !== "turn-item.updated" || asksUser(event.payload);
       let thread = yield* projections.getThread(event.threadId);
       const visited = new Set([thread.id]);

@@ -629,7 +629,8 @@ export const sameThreadGroup = (
 
 /**
  * Labs "T3 Captains": this thread delegates its work and speaks to the user only through
- * `message_user`. Clients hide what it writes and does from `promotedAt` on.
+ * `message_user` and pages it shows with `html_render`. Clients hide what else it writes and does
+ * from `promotedAt` on.
  */
 export const ThreadCaptain = Schema.Struct({
   promotedAt: IsoDateTime,

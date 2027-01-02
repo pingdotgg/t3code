@@ -807,6 +807,27 @@ describe("Spec: Captains", () => {
         Story.emit(Provider.turnCompleted(captain)),
         ...settle,
 
+        // A page it shows is news too, even without a message.
+        Story.emit(Provider.assistantMessage(worker, "Report written.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /Report written/),
+        ...settled(true),
+        Story.emit(
+          Provider.turnItem(captain, {
+            type: "dynamic_tool",
+            id: "page",
+            status: "completed",
+            toolName: "mcp__t3-code__html_render",
+            input: {},
+            output: { htmlRender: { attachmentId: "page", title: "Report", height: 240 } },
+          }),
+        ),
+        ...settled(false),
+        Story.when(followUp("check again")),
+        Story.turnStarts(worker, /check again/),
+        Story.emit(Provider.turnCompleted(captain)),
+        ...settle,
+
         // Only the captain's chat shows what its thread asks.
         Story.emit(
           Provider.userInputRequest(worker, { id: "which-branch", responseMode: "message" }),

@@ -2990,7 +2990,7 @@ function isBackgroundWakeRunForShell(
 
 /**
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
- * sent message or rendered page. A captain's own text is hidden, so only a sent message counts.
+ * sent message or rendered page. A captain's own text is hidden, so only the last two count.
  */
 export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],

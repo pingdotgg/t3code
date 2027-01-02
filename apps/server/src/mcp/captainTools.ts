@@ -6,6 +6,8 @@ import type { T3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
  */
 export const CAPTAIN_TOOLS: ReadonlySet<string> = new Set<T3McpToolId>([
   "message_user",
+  // Shows the user a page, such as one a thread it runs wrote to a file.
+  "html_render",
   "user_status_update",
   "request_secret",
   "delegate_task",
