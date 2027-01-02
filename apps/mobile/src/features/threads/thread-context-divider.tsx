@@ -54,6 +54,7 @@ export function ThreadContextDivider(props: {
 export interface ThreadStatusLineModel {
   readonly key: string;
   readonly icon: AppSymbolName;
+  readonly subagentIcons?: ReactNode;
   readonly label: string;
   /** The state is live, so its label shimmers like running work. */
   readonly active?: boolean;
@@ -89,6 +90,7 @@ export function ThreadStatusLine(props: {
           ? { tintColorClassName: "accent-warning-foreground" }
           : { tintColor: props.iconColor })}
       />
+      {line.subagentIcons}
       {line.active ? (
         <ShimmeringWorkContent
           className="flex-none"

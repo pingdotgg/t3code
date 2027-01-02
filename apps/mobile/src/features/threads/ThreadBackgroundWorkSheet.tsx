@@ -44,10 +44,19 @@ import {
 } from "../pull-requests/pullRequestStatus";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSubagentElapsed } from "./ThreadAgentsSheet";
+import { RunningSubagentIcons, SubagentProviderMark, useSubagentProvider } from "./SubagentRow";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import { CommandCodeText } from "./thread-work-log";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+
+function AgentIcon(props: {
+  environmentId: EnvironmentId;
+  agent: Parameters<typeof useSubagentProvider>[1];
+}) {
+  const provider = useSubagentProvider(props.environmentId, props.agent);
+  return <SubagentProviderMark provider={provider} size={14} />;
+}
 
 function AgentElapsed({
   environmentId,
@@ -191,6 +200,11 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     className="min-h-14 justify-center gap-0.5 py-1.5 active:opacity-60"
                   >
                     <View className="flex-row items-center gap-2">
+                      {agent ? (
+                        <AgentIcon environmentId={target.environmentId} agent={agent} />
+                      ) : item.childThreadId ? (
+                        <RunningSubagentIcons threadRef={threadRef} source={[item]} />
+                      ) : null}
                       <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm">
                         {title}
                       </Text>

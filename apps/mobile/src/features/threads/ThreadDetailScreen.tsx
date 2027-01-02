@@ -265,6 +265,7 @@ import {
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
+import { RunningSubagentIcons } from "./SubagentRow";
 import {
   derivePendingUserInputMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
@@ -1022,6 +1023,10 @@ function ThreadDetailBody(
     return {
       key,
       icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
+      subagentIcons:
+        props.selectedThreadDetailRef && work.items.some((item) => item.kind === "subagent") ? (
+          <RunningSubagentIcons threadRef={props.selectedThreadDetailRef} source={work.items} />
+        ) : null,
       label: work.title,
       // The user's title already names its tasks.
       accessibilityLabel:

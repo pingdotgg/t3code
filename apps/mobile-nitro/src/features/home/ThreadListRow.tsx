@@ -983,6 +983,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         agents: provider,
         // A captain's own line counts its threads.
         subagents: thread.captain ? 0 : (thread.runningSubagentCount ?? 0),
+        threadId: thread.id,
         timeLabel: props.timeLabel,
       }}
       status={

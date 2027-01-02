@@ -20,13 +20,14 @@ import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities"
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
+import { RunningSubagentIcons } from "../RunningSubagentIcons";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useThreadNowDisclosure } from "./ThreadNow";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
-import { SubagentTurnItemLink } from "./V2LifecycleRow";
+import { EnvironmentSubagentAvatar, SubagentTurnItemLink } from "./V2LifecycleRow";
 import { WatchedPullRequests } from "./WatchedPullRequests";
 
 interface BackgroundWorkCommonProps {
@@ -161,6 +162,13 @@ function PendingSubagentRow({
           })
         : { render: <div /> })}
     >
+      {child ? (
+        <EnvironmentSubagentAvatar
+          environmentId={environmentId}
+          providerInstanceId={child.providerInstanceId}
+          plain
+        />
+      ) : null}
       <span
         dir={textDirection(displayTitle)}
         className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
@@ -212,15 +220,23 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   const repeatsLine =
     !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
   return (
-    <InlineButton
-      aria-expanded={open}
-      aria-controls={panelId}
-      // Expanding details that only repeat the line is noise, unless the line is cut off or already open.
-      className={!open && repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
-      onClick={() => setOpen(!open)}
-    >
-      {open ? <T>Hide</T> : <T>Details</T>}
-    </InlineButton>
+    <>
+      {!open && props.tasks.some((task) => task.kind === "subagent") ? (
+        <RunningSubagentIcons
+          threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+          source={props.tasks}
+        />
+      ) : null}
+      <InlineButton
+        aria-expanded={open}
+        aria-controls={panelId}
+        // Expanding details that only repeat the line is noise, unless the line is cut off or already open.
+        className={!open && repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <T>Hide</T> : <T>Details</T>}
+      </InlineButton>
+    </>
   );
 }
 

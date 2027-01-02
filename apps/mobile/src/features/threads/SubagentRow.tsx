@@ -1,7 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  runningSubagentIcons,
+  type RunningSubagentSource,
+} from "@t3tools/client-runtime/state/threads";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type BadgedServerProvider,
   resolveBadgedServerProviders,
@@ -23,6 +29,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { environmentThreadShells } from "../../state/threads";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
@@ -169,6 +177,41 @@ export function useSubagentProvider(
 }
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
+
+export function RunningSubagentIcons(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly source: RunningSubagentSource;
+  readonly textClassName?: string;
+}) {
+  const agents = useAtomValue(environmentThreadShells.runningSubagentsAtom(props.threadRef));
+  const providersByEnvironment = useAtomValue(
+    threadListEnvironmentsAtom,
+    (value) => value.providersByEnvironmentId,
+  );
+  const { providers, remaining } = runningSubagentIcons(
+    agents,
+    providersByEnvironment,
+    props.source,
+  );
+  const sidebar = typeof props.source === "number";
+  const text = cn("font-mono text-xs", props.textClassName ?? "text-foreground-muted");
+  if (!providers.length) return sidebar ? <Text className={text}>{remaining}</Text> : null;
+  return (
+    <View className="flex-row items-center gap-0.5">
+      {sidebar ? <Text className={text}>(</Text> : null}
+      {providers.map((provider) => (
+        <ProviderIcon
+          key={`${provider.driver}:${provider.iconUrl ?? ""}`}
+          provider={provider.driver}
+          iconUrl={provider.iconUrl}
+          size={12}
+        />
+      ))}
+      {sidebar ? <Text className={text}>)</Text> : null}
+      {remaining > 0 ? <Text className={text}>+{remaining}</Text> : null}
+    </View>
+  );
+}
 
 export function SubagentProviderMark(props: {
   readonly provider: SubagentProvider;
