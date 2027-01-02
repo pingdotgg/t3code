@@ -2617,6 +2617,29 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #71150 Qwen Code 0.36.0 puts the provider's HTTP error only in `data.details`
+  it.effect("shows the provider error an ACP agent sends as details of an internal error", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "test-agent",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            Effect.fail(
+              acpRequestError({
+                code: -32603,
+                message: "Internal error",
+                data: { details: "400 unknown provider for model no-such-model" },
+              }),
+            ),
+        },
+      });
+      const { terminal } = yield* reg.thread.turn("test prompt");
+      assert.equal(terminal.status, "failed");
+      assert.include(terminal.failure?.message, "400 unknown provider for model no-such-model");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       failure: "a lost session reported in the message",
