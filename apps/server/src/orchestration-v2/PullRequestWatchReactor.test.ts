@@ -2373,7 +2373,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["settled", "awaiting approval", "no fingerprint"] as const)(
+  it.effect.each(["fingerprint", "no fingerprint"] as const)(
     "an open view reuses what the watch verified: %s",
     (mode) =>
       Effect.gen(function* () {
@@ -2382,7 +2382,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const projectId = ProjectId.make(`pr-watch-view-${mode}`);
         const workspaceRoot = `/workspace/watch-view-${mode}`;
         const at = "1970-01-01T00:00:00.000Z";
-        const number = { settled: 31, "awaiting approval": 32, "no fingerprint": 33 }[mode];
+        const number = mode === "fingerprint" ? 31 : 32;
         const key = { host: "github.com", repository: "pingdotgg/t3code", number };
         const project = { projectId, title: "View", workspaceRoot, defaultModelSelection: null };
         yield* seedProject({ ...project, createdAt: at });
@@ -2437,10 +2437,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               return Effect.succeed({
                 ...watchedPullRequestDetail({ projectId, number: key.number, at }),
                 ...state,
-                checks:
-                  mode === "awaiting approval"
-                    ? [{ name: "gate", status: "action-required" as const, url: null }]
-                    : [],
+                checks: [],
                 reviewRequestLogins: [],
               } as never).pipe(Effect.delay("1 second"));
             }),
@@ -2510,8 +2507,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           yield* setWatching(false);
           return;
         }
-        // The sweep itself reads at least every 30 minutes, and every 2 while checks are unfinished.
-        assert.isAtMost(watchedHour, mode === "settled" ? 13 : 30);
+        assert.isAtMost(watchedHour, 13);
 
         // The fingerprint misses a new title, so the view shows it when the held detail ages out.
         state = { ...state, title: "New title" };

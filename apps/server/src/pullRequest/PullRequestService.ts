@@ -4347,6 +4347,7 @@ const make = Effect.gen(function* () {
       Effect.ignore,
     );
   let watchedDetailsAfter = -Infinity;
+  // Untraced, like `detail` below: the caller's span covers what is mostly a cache lookup.
   const watchedDetail = Effect.fnUntraced(function* (input: PullRequestRef, key: string) {
     // The key moves with every invalidation, so a held detail is never from before a known change.
     const held = lastGoodDetail.peek(key);
