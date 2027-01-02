@@ -253,6 +253,8 @@ const VcsStatusLocalShape = {
     filesOmitted: Schema.optional(Schema.Boolean),
     fileCount: Schema.optional(NonNegativeInt),
     filesDigest: Schema.optional(TrimmedNonEmptyString),
+    /** Moves when a changed file is edited again, even at the same line counts. */
+    contentDigest: Schema.optional(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
   }),

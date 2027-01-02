@@ -324,14 +324,12 @@ function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
 }
 
-function workingTreeFilesDigest(
+const shortDigest = (value: unknown) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+
+const workingTreeFilesDigest = (
   files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
-): string {
-  return NodeCrypto.createHash("sha256")
-    .update(JSON.stringify(files.map((file) => [file.path, file.insertions, file.deletions])))
-    .digest("hex")
-    .slice(0, 32);
-}
+) => shortDigest(files.map((file) => [file.path, file.insertions, file.deletions]));
 
 // Local snapshots are immutable and shared by every subscriber, so the compact form is
 // built once per snapshot. Weak keys keep this cache from retaining old snapshots.
@@ -593,6 +591,23 @@ export const make = Effect.gen(function* () {
         }),
     );
 
+  // Line counts alone miss an edit that replaces a changed line, which leaves open diffs stale.
+  // `lstat`, because Git diffs a symlink itself and not the file it points to.
+  const withContentDigest = Effect.fnUntraced(function* (local: VcsStatusLocalResult) {
+    const { files, rootPath } = local.workingTree;
+    if (rootPath === undefined || files.length === 0) return local;
+    const stamps = yield* Effect.forEach(
+      files,
+      (file) =>
+        fs.lstat(path.join(rootPath, file.path)).pipe(
+          Effect.map(({ size, mtime }) => `${size}:${Option.getOrUndefined(mtime)?.getTime()}`),
+          Effect.orElseSucceed(() => null),
+        ),
+      { concurrency: 16 },
+    );
+    return { ...local, workingTree: { ...local.workingTree, contentDigest: shortDigest(stamps) } };
+  });
+
   const readLocalStatus = Effect.fn("VcsStatusBroadcaster.readLocalStatus")(function* (
     cwd: string,
   ) {
@@ -600,12 +615,13 @@ export const make = Effect.gen(function* () {
     const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
     // A subscriber that shows totals arrived during the read and must not receive it without them.
     if (!includeBranchChanges && wantsBranchChanges(cwd)) {
-      return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
-        includesBranchChanges: true,
-      };
+      const withTotals = yield* workflow.localStatus({ cwd }, { includeBranchChanges: true });
+      return { local: yield* withContentDigest(withTotals), includesBranchChanges: true };
     }
-    return { local, includesBranchChanges: includeBranchChanges };
+    return {
+      local: yield* withContentDigest(local),
+      includesBranchChanges: includeBranchChanges,
+    };
   });
 
   const updateCachedLocalStatus = Effect.fn("VcsStatusBroadcaster.updateCachedLocalStatus")(
