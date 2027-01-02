@@ -184,6 +184,10 @@ export function sourceIdentity(
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
 
+function isAccountSource(fingerprint: UsageSourceFingerprint): boolean {
+  return fingerprint.resolvedHomePath === `cursor-account:${fingerprint.volumeId}`;
+}
+
 function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
   const providerSources = summary.sources.filter(
     (entry) => entry.fingerprint.provider === source.fingerprint.provider,
@@ -233,7 +237,9 @@ function claimSources(
         if (source.status !== status) continue;
         const key = sourceKey(source.fingerprint);
         if (ownerScanByFingerprint.has(key)) {
-          duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+          if (!isAccountSource(source.fingerprint)) {
+            duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+          }
           continue;
         }
         ownerScanByFingerprint.set(key, { environment, source });
