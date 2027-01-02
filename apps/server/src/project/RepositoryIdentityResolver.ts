@@ -100,8 +100,6 @@ function isInsteadOfShorthand(url: string): boolean {
 const isRecognizedRemote = (url: string) =>
   (sourceControlDefinitions.recognizeRemote(url)?.kind ?? "unknown") !== "unknown";
 
-// `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
-// A recognized configured URL wins unless it is a shorthand like `github:` rewritten to a forge.
 function parseConfiguredRemoteUrls(config: string, emptyClears: boolean): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
@@ -118,6 +116,20 @@ function parseConfiguredRemoteUrls(config: string, emptyClears: boolean): Map<st
   return urls;
 }
 
+// `git remote -v` applies url.*.insteadOf, which can point a remote at a proxy or mirror.
+// A recognized configured URL wins unless it is a shorthand like `github:` rewritten to a forge.
+function preferConfiguredRemote(configuredUrl: string, fetchUrl: string): boolean {
+  if (isRecognizedRemote(configuredUrl)) {
+    return !(isInsteadOfShorthand(configuredUrl) && isRecognizedRemote(fetchUrl));
+  }
+  // A local mirror has no identity across machines. Keep the self-hosted address it replaced.
+  return (
+    isLocalRemoteUrl(fetchUrl) &&
+    !isInsteadOfShorthand(configuredUrl) &&
+    parseGitRemoteHost(configuredUrl) !== null
+  );
+}
+
 function parseRemoteFetchUrls(
   stdout: string,
   configuredUrls: ReadonlyMap<string, string>,
@@ -129,21 +141,13 @@ function parseRemoteFetchUrls(
     const match = /^([^\t]+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
     if (!match) continue;
     const [, remoteName = "", fetchUrl = "", direction = ""] = match;
+    if (direction !== "fetch" || remoteName.length === 0) continue;
     const configuredUrl = configuredUrls.get(remoteName);
     const remoteUrl =
-      configuredUrl !== undefined &&
-      isRecognizedRemote(configuredUrl) &&
-      !(isInsteadOfShorthand(configuredUrl) && isRecognizedRemote(fetchUrl))
+      configuredUrl !== undefined && preferConfiguredRemote(configuredUrl, fetchUrl)
         ? configuredUrl
         : fetchUrl;
-    if (
-      direction !== "fetch" ||
-      remoteName.length === 0 ||
-      remoteUrl.length === 0 ||
-      isLocalRemoteUrl(remoteUrl)
-    ) {
-      continue;
-    }
+    if (remoteUrl.length === 0 || isLocalRemoteUrl(remoteUrl)) continue;
     // The identity names the remote, not the login used to reach it.
     remotes.set(remoteName, withoutRemoteUrlCredentials(remoteUrl));
   }
