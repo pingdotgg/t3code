@@ -46,7 +46,7 @@ type ScopedSettingsPlanner = (
 
 /**
  * A server save shown before its environment pushes the new settings back. It applies while in
- * flight, and after success only until that environment's settings change from `settledOver`.
+ * flight, and after success only while that environment still reports one of `settledOver`.
  */
 interface PendingScopedWrite {
   readonly save: object;
@@ -54,7 +54,8 @@ interface PendingScopedWrite {
   readonly patch: ServerSettingsPatch;
   /** Until the save is sent, its patch is planned again over the saves queued before it. */
   readonly plan?: ScopedSettingsPlanner | undefined;
-  readonly settledOver?: ServerSettings;
+  /** The settings held when it was saved, then the replies to earlier saves not yet reported. */
+  readonly settledOver?: readonly ServerSettings[];
 }
 
 export const pendingScopedWritesAtom = Atom.make<readonly PendingScopedWrite[]>([]).pipe(
@@ -63,7 +64,11 @@ export const pendingScopedWritesAtom = Atom.make<readonly PendingScopedWrite[]>(
 );
 
 const pendingWriteApplies = (write: PendingScopedWrite, settings: ServerSettings | undefined) =>
-  settings !== undefined && (write.settledOver === undefined || write.settledOver === settings);
+  settings !== undefined &&
+  (write.settledOver === undefined ||
+    write.settledOver.some((over, index) =>
+      index === 0 ? over === settings : Equal.equals(over, settings),
+    ));
 
 /** Settles one environment's write: a failure or an already-pushed result drops it. */
 function settlePendingScopedWrites(
@@ -71,6 +76,7 @@ function settlePendingScopedWrites(
   target: Pick<PendingScopedWrite, "save" | "environmentId">,
   readSettings: (environmentId: EnvironmentId) => ServerSettings | undefined,
   saved?: ServerSettings,
+  unreported: readonly ServerSettings[] = [],
 ): readonly PendingScopedWrite[] {
   return writes.flatMap((write) => {
     const current = readSettings(write.environmentId);
@@ -78,7 +84,7 @@ function settlePendingScopedWrites(
       return pendingWriteApplies(write, current) ? [write] : [];
     }
     if (saved === undefined || current === undefined || Equal.equals(current, saved)) return [];
-    return [{ ...write, settledOver: current }];
+    return [{ ...write, settledOver: [current, ...unreported] }];
   });
 }
 
@@ -195,6 +201,12 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
       : [];
   });
 }
+
+/**
+ * How long a saved value stands in for a report that hasn't come. An environment can skip straight
+ * to a newer value, which looks the same as an old report, so its word counts after this.
+ */
+export const REPORT_WAIT = "5 seconds";
 
 const OWN_ECHO_LIMIT = 8;
 
@@ -329,8 +341,21 @@ export function createScopedSettingsWriter(options: {
         { save, environmentId },
         (id) => readSettings(id) ?? undefined,
         result._tag === "Success" ? result.value : undefined,
+        responses.get(environmentId)?.saved.slice(0, -1),
       ),
     );
+    const settled = (pending: PendingScopedWrite) =>
+      pending.save === save && pending.environmentId === environmentId;
+    if (registry.get(pendingScopedWritesAtom).some(settled)) {
+      const forget = Effect.sync(() => {
+        updatePending((writes) => writes.filter((pending) => !settled(pending)));
+        // The next save starts from what the page shows again, or it would bring this one back.
+        if (result._tag === "Success" && responses.get(environmentId)?.settings === result.value) {
+          responses.delete(environmentId);
+        }
+      });
+      Effect.runFork(Effect.delay(forget, REPORT_WAIT));
+    }
     return { write, result };
   };
 

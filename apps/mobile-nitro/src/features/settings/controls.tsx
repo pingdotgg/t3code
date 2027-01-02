@@ -180,21 +180,17 @@ export function ToggleRow(props: {
   readonly icon?: string;
   readonly title: string;
   readonly description?: string;
-  /** One line in place of the description, such as which environment can't change. */
-  readonly note?: string | undefined;
   readonly value: boolean | null;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
   const on = props.value === true;
-  const description = props.note ?? props.description;
   const disabled = props.disabled === true || props.value === null;
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
-      {...(description === undefined ? {} : { description })}
-      oneLine={props.note !== undefined}
+      {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
       trailing={
         <Switch
@@ -716,6 +712,8 @@ export function ValueRow(props: {
   readonly value: string;
   /** One line under the label, such as why the value has no effect. */
   readonly line?: string;
+  /** Lines the label up with the rows above that have an icon. */
+  readonly indented?: boolean;
   /** Left out for a row that acts in place. */
   readonly chevron?: "menu" | "right";
   readonly onPress?: () => void;
@@ -731,7 +729,7 @@ export function ValueRow(props: {
         alignItems: "center",
         gap: props.icon === undefined ? 12 : 14,
         minHeight: 52,
-        paddingLeft: 18,
+        paddingLeft: props.indented === true ? 54 : 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
@@ -797,6 +795,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
   }>;
   /** One line under the label, such as which environment can't change. */
   readonly line?: string;
+  readonly indented?: boolean;
   /** `null` when no option applies; the row then shows `unselected`. */
   readonly selected: Id | null;
   readonly unselected?: string;
@@ -812,6 +811,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
       label={props.label}
       value={value === undefined ? (props.unselected ?? "") : m(value.title)}
       {...(props.line === undefined ? {} : { line: props.line })}
+      indented={props.indented === true}
       chevron="menu"
       disabled={props.disabled === true}
       menu={
