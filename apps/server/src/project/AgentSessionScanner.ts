@@ -37,6 +37,7 @@ import * as Pull from "effect/Pull";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -53,6 +54,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   listOpenCodeSessions,
+  openOpenCodeDatabase,
   readOpenCodeSession,
   resolveOpenCodeDatabase,
   type OpenCodeSessionFolder,
@@ -1728,15 +1730,20 @@ export const make = Effect.gen(function* () {
   ) {
     const databaseStats = yield* statOption(databasePath);
     if (Option.isNone(databaseStats)) return null;
-    const sessions = yield* listOpenCodeSessions(databasePath, MAX_TRANSCRIPTS_PER_SOURCE + 1).pipe(
+    const database = yield* openOpenCodeDatabase(databasePath).pipe(
+      Effect.flatMap((sql) =>
+        listOpenCodeSessions(sql, MAX_TRANSCRIPTS_PER_SOURCE + 1).pipe(
+          Effect.map((sessions) => (sessions === null ? null : { sql, sessions })),
+        ),
+      ),
       Effect.catch((cause) =>
         Effect.logWarning("Could not read OpenCode sessions", { databasePath, cause }).pipe(
           Effect.as(null),
         ),
       ),
     );
-    if (sessions === null) return null;
-    return sessions.map((session) => ({
+    if (database === null) return null;
+    const sessions = database.sessions.map((session) => ({
       session,
       filePath: `${databasePath}#${session.id}`,
       // The last sequence and the session's own time stand in for a file's size and time.
@@ -1749,6 +1756,7 @@ export const make = Effect.gen(function* () {
         birthtime: Option.none(),
       } satisfies FileSystem.File.Info,
     }));
+    return { sql: database.sql, sessions };
   });
 
   /** A session's folder or, once that is gone, its project's checkout and the worktree it lost. */
@@ -1773,15 +1781,11 @@ export const make = Effect.gen(function* () {
   });
 
   const readOpenCodeTranscript = Effect.fn("AgentSessionScanner.readOpenCodeTranscript")(function* (
+    sql: SqlClient.SqlClient,
     filePath: string,
   ) {
-    const separator = filePath.lastIndexOf("#");
-    const sessionId = filePath.slice(separator + 1);
-    const session = yield* readOpenCodeSession(
-      filePath.slice(0, separator),
-      sessionId,
-      MAX_IMPORT_HISTORY_BYTES,
-    ).pipe(
+    const sessionId = filePath.slice(filePath.lastIndexOf("#") + 1);
+    const session = yield* readOpenCodeSession(sql, sessionId, MAX_IMPORT_HISTORY_BYTES).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not read an OpenCode session", { filePath, cause }).pipe(
           Effect.as(null),
@@ -1812,7 +1816,6 @@ export const make = Effect.gen(function* () {
     decompressionBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
   ) {
-    if (source === "opencode") return yield* readOpenCodeTranscript(filePath);
     const compressed = isCompressedTranscript(filePath);
     const readToEnd = compressed && prefix === undefined;
     const readBytes =
@@ -2324,8 +2327,8 @@ export const make = Effect.gen(function* () {
   const discoverOpenCodeTranscripts = Effect.fn("AgentSessionScanner.discoverOpenCodeTranscripts")(
     function* (databasePath: string, providerInstanceId: ProviderInstanceId) {
       const transcripts: Array<TranscriptCandidate> = [];
-      for (const { filePath, stats, session } of (yield* readOpenCodeSessions(databasePath)) ??
-        []) {
+      const database = yield* readOpenCodeSessions(databasePath);
+      for (const { filePath, stats, session } of database?.sessions ?? []) {
         transcripts.push({
           filePath,
           mtimeMs: session.updatedAtMs,
@@ -2337,6 +2340,7 @@ export const make = Effect.gen(function* () {
       }
       return { transcripts, truncated: false, operationsUsed: 1 };
     },
+    Effect.scoped,
   );
 
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
@@ -2858,6 +2862,7 @@ export const make = Effect.gen(function* () {
 
     // Listed again, like a file's stats: a session may have changed since the scan.
     const openCodeStats = new Map<string, Option.Option<FileSystem.File.Info>>();
+    const openCodeClients = new Map<string, SqlClient.SqlClient>();
     const openCodeDatabases = new Set(
       eligibleTranscripts.flatMap(({ candidate }) =>
         candidate.source === "opencode" ? [candidate.homePath] : [],
@@ -2865,9 +2870,13 @@ export const make = Effect.gen(function* () {
     );
     let openCodeReadable = openCodeDatabases.size > 0;
     for (const databasePath of openCodeDatabases) {
-      const sessions = yield* readOpenCodeSessions(databasePath);
-      if (sessions === null) openCodeReadable = false;
-      for (const { filePath, stats } of sessions ?? []) {
+      const database = yield* readOpenCodeSessions(databasePath);
+      if (database === null) {
+        openCodeReadable = false;
+        continue;
+      }
+      openCodeClients.set(databasePath, database.sql);
+      for (const { filePath, stats } of database.sessions) {
         openCodeStats.set(filePath, Option.some(stats));
       }
     }
@@ -3015,12 +3024,16 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
           bytesRemaining -= identity.size;
-          const snapshot = yield* readTranscript(
-            transcript.filePath,
-            identity,
-            candidate.source,
-            decompressionBudget,
-          );
+          const openCodeClient = openCodeClients.get(candidate.homePath);
+          const snapshot =
+            openCodeClient === undefined
+              ? yield* readTranscript(
+                  transcript.filePath,
+                  identity,
+                  candidate.source,
+                  decompressionBudget,
+                )
+              : yield* readOpenCodeTranscript(openCodeClient, transcript.filePath);
           if (candidate.source === "opencode" && (snapshot === null || snapshot === "limit")) {
             openCodeReadable = false;
           }
