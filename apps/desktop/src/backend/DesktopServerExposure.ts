@@ -117,11 +117,16 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map((address) => ({ name, address: address.address })),
+      .map(({ address, netmask }) => ({ name, address, netmask })),
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
+  const direct = lanAddresses.filter(
+    ({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-"),
+  );
+  // Windows VPN adapters can have arbitrary names and a /32 address with no shared subnet.
   const preferred =
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
+    direct.find(({ netmask }) => netmask !== "255.255.255.255") ??
+    direct[0] ??
     lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];
   return preferred?.address ?? null;

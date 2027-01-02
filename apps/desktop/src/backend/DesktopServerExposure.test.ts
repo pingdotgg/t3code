@@ -334,7 +334,12 @@ describe("DesktopServerExposure", () => {
     const networkInterfaces: Record<
       string,
       readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
-    > = { ...lanNetworkInterfaces };
+    > = {
+      ProtonVPN: [
+        { address: "10.2.0.2", family: "IPv4", internal: false, netmask: "255.255.255.255" },
+      ],
+      ...lanNetworkInterfaces,
+    };
 
     return withHarness(
       networkInterfaces,
@@ -354,6 +359,9 @@ describe("DesktopServerExposure", () => {
           ["http://127.0.0.1:4173/", "http://10.0.0.5:4173/"],
         );
         assert.equal((yield* serverExposure.backendConfig).bindHost, "0.0.0.0");
+
+        networkInterfaces.en0 = undefined;
+        assert.equal((yield* serverExposure.getState).advertisedHost, "10.2.0.2");
       }),
     );
   });
