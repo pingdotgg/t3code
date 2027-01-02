@@ -72,6 +72,7 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
 function setup() {
   mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
+  mocks.sshHosts = [];
   return stubGlobal("desktopBridge", {});
 }
 
@@ -142,17 +143,13 @@ describe("AddEnvironmentDialog", () => {
       }),
     });
     mocks.sshHosts = [{ alias: "devbox", hostname: "devbox", username: null, port, source }];
-    try {
-      await using _screen = await render(<Owner />);
-      await openDialogOnSsh();
-      await userEvent.click(page.getByPlaceholder("Search hosts or type devbox"));
-      await userEvent.click(page.getByRole("option", { name: /devbox/ }));
+    await using _screen = await render(<Owner />);
+    await openDialogOnSsh();
+    await userEvent.click(page.getByPlaceholder("Search hosts or type devbox"));
+    await userEvent.click(page.getByRole("option", { name: /devbox/ }));
 
-      await vi.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
-      expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({ target: { port } });
-    } finally {
-      mocks.sshHosts = [];
-    }
+    await vi.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
+    expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({ target: { port } });
   });
 
   it("reopens on Remote link after adding an SSH environment", async () => {
