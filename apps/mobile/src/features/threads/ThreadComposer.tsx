@@ -43,7 +43,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, useWindowDimensions, View } from "react-native";
+import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -126,8 +126,7 @@ import {
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
-import { useComposerTextRole, useScaledTextRole } from "../settings/appearance/useScaledTextRole";
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
@@ -242,12 +241,8 @@ export interface ThreadComposerProps {
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
-// The attach, mic and send buttons; a collapsed field narrower than one is too small to tap.
-const CONTROL_WIDTH = 44;
-// The average width of a character in a count such as "218K".
-const COUNT_CHARACTER_EM = 0.55;
-// A 30 pt thumbnail and the 4 pt before it.
-const COMPACT_THUMBNAIL_SLOT = 34;
+// Beside the compaction count, the collapsed field stays as wide as a button.
+const INLINE_EDITOR_MIN_TAP_WIDTH = 44;
 const COMPOSER_ATTACHMENT_ENTERING =
   Platform.OS === "android"
     ? FadeIn.duration(160)
@@ -673,9 +668,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
-  const { scale: controlScale, smallIconSize } = useAndroidControlSizing();
-  const countText = useScaledTextRole(usesLargeControls ? "body" : "footnote");
-  const { width: windowWidth, fontScale } = useWindowDimensions();
   const showsCommandMenu =
     !isEditorLocked &&
     composerMenu.trigger !== null &&
@@ -989,31 +981,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? props.compactBeforeSend
       : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
-  // Added up rather than measured, so a crowded draft opens with its photos already in the strip.
-  const controlIconSize = usesLargeControls ? 20 : smallIconSize;
-  const collapsedControlsWidth =
-    CONTROL_WIDTH +
-    (compactTokens === null
-      ? 0
-      : 24 +
-        controlIconSize +
-        compactTokens.length * COUNT_CHARACTER_EM * countText.fontSize * fontScale) +
-    (24 +
-      controlIconSize +
-      (currentModelOption?.providerBadge?.showBadge ? 18 : 0) +
-      Math.round((usesLargeControls ? 12 : 10) * controlScale)) +
-    (voiceInput.isAvailable ? CONTROL_WIDTH : 0) +
-    (usesLargeControls ? 62 : CONTROL_WIDTH);
-  const thumbnailsCrowdField =
-    stripAttachments.length > 0 &&
-    !compactEditor.isExpanded &&
-    (compactRowWidth || windowWidth - 24) -
-      collapsedControlsWidth -
-      Math.min(stripAttachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT <
-      CONTROL_WIDTH;
   const showAttachmentStrip =
     isExpanded ||
-    thumbnailsCrowdField ||
+    // Thumbnails beside the count leave no room for the message field or their remove buttons.
+    (compactTokens !== null && stripAttachments.length > 0) ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const compactControl =
@@ -1208,9 +1179,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {
                     minWidth: compactEditor.isExpanded
                       ? 0
-                      : stripAttachments.length > 0 || compactControl !== null
-                        ? CONTROL_WIDTH
-                        : INLINE_EDITOR_MIN_WIDTH,
+                      : compactControl !== null
+                        ? INLINE_EDITOR_MIN_TAP_WIDTH
+                        : stripAttachments.length > 0
+                          ? 0
+                          : INLINE_EDITOR_MIN_WIDTH,
                   },
                   compactEditor.containerStyle,
                   compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,

@@ -199,11 +199,7 @@ import {
   goToCitedMessage,
   openAssistantCitationSheet,
 } from "./AssistantCitationSheet.tsx";
-import {
-  CompactBeforeSendControl,
-  compactBeforeSendWidth,
-  useCompactBeforeSend,
-} from "./CompactBeforeSend.tsx";
+import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
 import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
@@ -246,12 +242,6 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
-// A collapsed field narrower than the buttons beside it is too small to read or tap.
-const COLLAPSED_FIELD_MIN_WIDTH = BUTTON;
-// A 30 pt thumbnail and the 4 pt before it.
-const COMPACT_THUMBNAIL_SLOT = 34;
-// The icon-only model chip: its padding, 16 pt icon, gap and chevron.
-const MODEL_CHIP_WIDTH = 43;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 const ANDROID_EXPANDED_LAYOUT = { flex: 1, paddingTop: TEXT_INSET } as const;
 
@@ -1825,27 +1815,10 @@ export const Composer = memo(function Composer(props: {
         );
     setSuggestionSize({ runId: offerId, height: measured.height, expanded: !fitsInline });
   }, [offeredPromptSuggestion, offerId, suggestionHint, textSize.inlineWidth]);
-  const compactAttachmentLimit = splitExpanded ? 3 : 1;
-  const thumbnailsWidth =
-    Math.min(attachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT;
-  // Added up rather than measured, so a crowded draft opens with its photos already in the strip,
-  // and because iOS reports no size for a field squeezed to zero.
-  const inlineControlWidths = [
-    BUTTON,
-    thumbnailsWidth,
-    ...(compaction.tokens === null ? [] : [compactBeforeSendWidth(compaction.tokens)]),
-    MODEL_CHIP_WIDTH + (summary.badge?.showBadge === true ? 18 : 0),
-    ...(dictation.isAvailable || dictating ? [BUTTON] : []),
-    usesLargeControls ? 52 : BUTTON,
-  ];
-  const fieldWidth = inlineControlWidths.reduce(
-    (room, width) => room - width - 2,
-    sides.contentWidth - 24 - 2 * rowPadding - 2,
-  );
-  const thumbnailsCrowdField = sides.contentWidth > 0 && fieldWidth < COLLAPSED_FIELD_MIN_WIDTH;
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
-    ((expanded || thumbnailsCrowdField) && attachments.length > 0) ||
+    // Thumbnails beside the count leave no room for the message field or their remove buttons.
+    ((expanded || compaction.tokens !== null) && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(MAX_INPUT_HEIGHT, Math.max(BUTTON, textHeight + 2 * TEXT_INSET));
   const editorScrolls = textHeight + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
@@ -2100,20 +2073,21 @@ export const Composer = memo(function Composer(props: {
     }),
     [minHeight, rowPadding, rowPaddingVertical],
   );
-  const hasCompactAttachments = attachments.length > 0 || compactControl !== null;
+  const hasAttachments = attachments.length > 0;
+  const hasCompactControl = compactControl !== null;
   const textLayout = useMemo(
     () => ({
       flex: 1,
       // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
-      // one-row composer unless attachments or the compaction control need it. It stays tappable
-      // at any system font size: the compaction count shrinks first.
-      minWidth: expanded ? 0 : hasCompactAttachments ? COLLAPSED_FIELD_MIN_WIDTH : ("40%" as const),
+      // one-row composer unless attachments or the compaction control need it. Beside that
+      // control it stays as wide as a button, and the count truncates first.
+      minWidth: expanded ? 0 : hasCompactControl ? BUTTON : hasAttachments ? 0 : ("40%" as const),
       height: editorHeight,
       // apps/mobile's inline editor starts 4 pt after the attach button.
       marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
     }),
-    [expanded, hasCompactAttachments, editorHeight, rowPadding],
+    [expanded, hasAttachments, hasCompactControl, editorHeight, rowPadding],
   );
   return (
     <View
@@ -2421,7 +2395,7 @@ export const Composer = memo(function Composer(props: {
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}
-                    limit={compactAttachmentLimit}
+                    limit={splitExpanded ? 3 : 1}
                     {...(editable
                       ? {
                           onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),

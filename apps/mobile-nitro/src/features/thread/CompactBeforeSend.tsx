@@ -85,11 +85,6 @@ export function useCompactBeforeSend(
   };
 }
 
-/** The control's width before layout: its padding, icon, gap and about 0.55 em per character. */
-export function compactBeforeSendWidth(tokens: number): number {
-  return 12 + 14 + 5 + formatTokens(tokens).length * 0.55 * 13;
-}
-
 /** apps/mobile's compact control by the model chip: highlighted while the next send compacts. */
 export function CompactBeforeSendControl(props: {
   readonly composerKey: string;
