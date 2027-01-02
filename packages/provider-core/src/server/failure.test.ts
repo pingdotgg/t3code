@@ -50,14 +50,36 @@ it("redacts credentials whose key names end in a credential word", () => {
   const failure = makeProviderFailure({
     code: '{"refresh_token":"code value"}',
     message:
-      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096 Cookie: session=cookie-value; csrf=second-value {"set-cookie":"sid=json-cookie; Path=/"} Cookie: session="quoted-value"; csrf=third-value {"set-cookie":["sid=array-value; Path=/","tok=array-second"]} Set-Cookie: sid=list-value; HttpOnly, tok=list-second',
+      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096',
   });
 
   assert.equal(failure.code, '{"refresh_token":"[REDACTED]"}');
   assert.equal(
     failure.message,
-    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096 Cookie: [REDACTED] {"set-cookie":"[REDACTED]"} Cookie: [REDACTED] {"set-cookie":[REDACTED]} Set-Cookie: [REDACTED]',
+    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096',
   );
+});
+
+it("redacts cookie headers in every shape a provider error carries them", () => {
+  const redacted = (message: string) => makeProviderFailure({ message }).message;
+
+  assert.equal(
+    redacted(
+      'fork failed\nCookie: session="quoted-value"; csrf=second-value\nSet-Cookie: sid=first; Expires=Wed, 09 Jun 2027 10:18:14 GMT, tok=after-date\nstatus 401',
+    ),
+    "fork failed\nCookie: [REDACTED]\nSet-Cookie: [REDACTED]\nstatus 401",
+  );
+  assert.equal(
+    redacted(
+      '{"cookie":"session=\\"escaped-value\\"; csrf=x","set-cookie":["sid=abc]def; Path=/","tok=array-second"],"message":"unauthorized"}',
+    ),
+    '{"cookie":[REDACTED],"set-cookie":[REDACTED],"message":"unauthorized"}',
+  );
+  assert.equal(
+    redacted('body: {\\"cookie\\":\\"sid=nested-value\\",\\"message\\":\\"unauthorized\\"}'),
+    'body: {\\"cookie\\":[REDACTED],\\"message\\":\\"unauthorized\\"}',
+  );
+  assert.equal(redacted('{"set-cookie":["sid=cut-off'), '{"set-cookie":[REDACTED]');
 });
 
 it("reports an oversized provider request as not retryable instead of the gateway's error page", () => {

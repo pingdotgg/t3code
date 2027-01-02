@@ -395,11 +395,12 @@ function replaceUnsafeControlCharacters(value: string): string {
   return sanitized.join("");
 }
 
-// A cookie value may be quoted (escaped inside JSON) or left unterminated by truncation.
-const COOKIE_VALUE = String.raw`(?:\\?"[^"]*"|\\?'[^']*'|[^\s;,"']+|\\?["'][^\s;,"']+)?`;
-const COOKIE_NAME = String.raw`[^\s;,"'=]+`;
+// A cookie header's value has no reliable end in free text (an Expires date holds a comma and
+// spaces), so only a JSON string or array value is matched exactly. Anything else goes to the
+// end of the line: an unrecognised shape loses trailing text instead of keeping a cookie.
+const QUOTED = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`;
 const COOKIE_HEADER_VALUE = new RegExp(
-  String.raw`((?<![\w-])(?:set-)?cookie["']?\s*[:=]\s*["']?)(?:\[[^\]]*\]|${COOKIE_NAME}(?:=${COOKIE_VALUE})?(?:[;,]\s*${COOKIE_NAME}(?:=${COOKIE_VALUE})?)*)`,
+  String.raw`((?<![\w-])(?:set-)?cookie\\?["']?\s*[:=]\s*)(?:\[(?:${QUOTED}|[^\]"'])*\]|${QUOTED}|\\"(?:(?!\\").)*\\"|[^\r\n]*)`,
   "giu",
 );
 
