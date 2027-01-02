@@ -112,8 +112,8 @@ const makeIdentity = Effect.gen(function* () {
     }
 
     const raw = yield* fileSystem.readFileString(serverConfig.environmentIdPath).pipe(
-      // Power lost after the first start can leave a file of NULs, which holds no ID to keep.
-      Effect.map((value) => value.replaceAll("\0", "").trim()),
+      // Power lost after the first start can leave a file of NULs. Anything else may be an ID to keep.
+      Effect.map((value) => (value.replaceAll("\0", "").trim() === "" ? "" : value.trim())),
       Effect.mapError(
         (cause) =>
           new ServerEnvironmentIdPersistenceError({
@@ -149,6 +149,10 @@ const makeIdentity = Effect.gen(function* () {
         // Keep the recovery ID so delayed initializers also publish the same winner.
         yield* fileSystem.remove(tempPath);
         yield* fileSystem.copyFile(destinationPath, tempPath);
+        // A second name keeps the damaged file, and never replaces one kept earlier.
+        yield* fileSystem
+          .link(serverConfig.environmentIdPath, `${serverConfig.environmentIdPath}.damaged`)
+          .pipe(Effect.ignore);
         yield* fileSystem.rename(tempPath, serverConfig.environmentIdPath);
       }
     },
