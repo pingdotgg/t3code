@@ -27,7 +27,11 @@ import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { DesktopServerExposureStateSchema } from "@t3tools/contracts/ipc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentRegistry,
+  type PreparedConnection,
+  routeHttpBaseUrl,
+} from "@t3tools/client-runtime/connection";
 import {
   connectedPairingEndpoints,
   resolveCurrentOriginPairingUrl,
@@ -72,6 +76,7 @@ import {
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor, storedMessages } from "../../i18n/messages.ts";
 import * as Environments from "../../services/Environments.ts";
+import * as T3Connect from "../../services/T3Connect.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { AccessAction } from "./AgentsCommands.ts";
 import { MACHINE_KIND_LABELS, MachineIcon } from "./AgentsMachineIcon.ts";
@@ -352,8 +357,8 @@ class GetDesktopNetworkAccess extends Query.Service<GetDesktopNetworkAccess>()(
 }
 
 /**
- * apps/web's Create link addresses: the desktop's, else, for a loopback page on this machine with
- * none, the ones its server reports.
+ * apps/web's Create link addresses: the desktop's, which are only this machine's; else, for another
+ * environment or a loopback page on this machine with none, the ones it can be reached at.
  */
 const pairingEndpoints = (
   environment: AccessEnvironment,
@@ -362,13 +367,13 @@ const pairingEndpoints = (
 ): ReadonlyArray<AdvertisedEndpoint> => {
   const desktop = network?.endpoints ?? [];
   const usesReported =
-    environment.primary &&
-    desktop.every((endpoint) => endpoint.status === "unavailable") &&
-    !network?.exposure.endpointUrl &&
-    resolveCurrentOriginPairingUrl(
-      "",
-      typeof window === "undefined" ? "http://localhost/" : window.location.href,
-    ) === null;
+    !environment.primary ||
+    (desktop.every((endpoint) => endpoint.status === "unavailable") &&
+      !network?.exposure.endpointUrl &&
+      resolveCurrentOriginPairingUrl(
+        "",
+        typeof window === "undefined" ? "http://localhost/" : window.location.href,
+      ) === null);
   return usesReported
     ? environment.reportedEndpoints.map((endpoint) => ({ ...endpoint, label: m(endpoint.label) }))
     : desktop;
@@ -1244,13 +1249,34 @@ export const AccessSettings = Html.component({
               Effect.service(ServerConfig.ServerConfig),
               Effect.service(Environments.Environments),
               Effect.service(EnvironmentRegistry.EnvironmentRegistry),
+              Effect.service(T3Connect.T3Connect),
             ]),
-            ([service, environments, registry]) =>
+            ([service, environments, registry, connect]) =>
               Stream.zipLatest(
                 Stream.zipLatest(service.config, environments.entries),
-                SubscriptionRef.changes(registry.entries),
+                Stream.zipLatest(SubscriptionRef.changes(registry.entries), connect.discovery),
               ).pipe(
-                Stream.map(([[config, entries], catalog]) =>
+                // Another environment's addresses include the ones this client reaches it by.
+                Stream.mapEffect(([[config, entries], [catalog, discovery]]) => {
+                  const id = config.environment.environmentId;
+                  const primary = entries.find((entry) => entry.environmentId === id)?.primary;
+                  return Effect.map(
+                    primary === true
+                      ? Effect.succeed(Option.none<PreparedConnection>())
+                      : environments.prepared(id),
+                    (prepared) =>
+                      [
+                        config,
+                        entries,
+                        catalog,
+                        prepared,
+                        primary === true
+                          ? undefined
+                          : discovery.environments.get(id)?.environment.endpoint.httpBaseUrl,
+                      ] as const,
+                  );
+                }),
+                Stream.map(([config, entries, catalog, prepared, connectHttpBaseUrl]) =>
                   AccessSettingsMessage.ReceivedEnvironment({
                     environment: {
                       environmentId: config.environment.environmentId,
@@ -1278,8 +1304,14 @@ export const AccessSettings = Html.component({
                               {
                                 entry,
                                 directEndpoints: config.directEndpoints,
-                                prepared: null,
-                                connectHttpBaseUrl: undefined,
+                                prepared: Option.getOrNull(prepared),
+                                connectHttpBaseUrl,
+                                // A WSL distro's NAT address only this machine can open.
+                                hostOnlyHttpBaseUrl:
+                                  entry.target._tag === "BearerConnectionTarget" &&
+                                  entry.target.connectionId.startsWith("local:")
+                                    ? routeHttpBaseUrl(entry)
+                                    : null,
                               },
                               storedMessages,
                             ))(catalog.get(config.environment.environmentId)),
