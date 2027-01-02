@@ -83,8 +83,8 @@ export class RunContext extends Context.Service<
     readonly inFlight: InFlight;
     /** Opened once the wake of the wait with this token is stored, by that token. */
     readonly listening: Map<string, Latch.Latch>;
-    /** How many waits of this pass are parked beside its steps. */
-    readonly parked: { count: number };
+    /** The waits of this pass that are parked beside its steps, and whether it is suspending. */
+    readonly parked: { readonly waits: Set<object>; suspending: boolean };
     /** Have the engine see the agent turn behind the open wait `wait` through, and wake it. */
     readonly watchTurn: (wait: string) => Effect.Effect<void>;
     /** Queue the wait `name` for a place in `pool`, which wakes it once it has one. */
@@ -398,11 +398,17 @@ const awaitBeside = <S extends Schema.Top>(
   ) => Effect.Effect<S["Type"], never, WorkflowEngine.WorkflowInstance>,
 ) =>
   Effect.flatMap(WorkflowEngine.WorkflowInstance, (pass) => {
-    const nothingRuns = () => pass.activityState.count <= run.parked.count;
+    const { parked } = run;
+    const self = {};
+    let live = true;
+    const nothingRuns = () => live && pass.activityState.count <= parked.waits.size;
+    // Decided once for all the waits: one told after that suspends too, and goes on in the replay.
+    // Let on alone, it could start a long step while the waits beside it no longer listen.
     const quiet = Effect.gen(function* () {
       // A branch between two steps has nothing running for a moment.
       if (nothingRuns()) yield* Effect.yieldNow;
-      return nothingRuns();
+      if (nothingRuns()) parked.suspending = true;
+      return parked.suspending;
     });
     const untilQuiet = Effect.gen(function* () {
       while (!(yield* quiet)) {
@@ -411,7 +417,7 @@ const awaitBeside = <S extends Schema.Top>(
         else yield* Effect.sleep(QUIET_LOOK);
       }
     });
-    return Activity.make({
+    const woken = Activity.make({
       name: `${deferred.name}/woken`,
       success: deferred.successSchema,
       execute: Effect.gen(function* () {
@@ -425,22 +431,28 @@ const awaitBeside = <S extends Schema.Top>(
         instance.awaitedDeferreds.set(deferred.name, 1);
         const before = yield* stored;
         if (Option.isSome(before)) return before.value;
-        const leave = Effect.sync(() => void run.parked.count--);
-        run.parked.count++;
-        const woken = yield* Effect.flatMap(quiet, (alone) =>
+        if (live) parked.waits.add(self);
+        const value = yield* Effect.flatMap(quiet, (alone) =>
           alone
             ? Effect.succeed(Option.none<S["Type"]>())
             : Effect.raceFirst(
                 Effect.asSome(told(stored)),
                 Effect.as(untilQuiet, Option.none<S["Type"]>()),
               ),
-        ).pipe(Effect.onInterrupt(() => leave));
+        );
         // Still counted as parked when it suspends, so the waits beside it suspend with it.
-        if (Option.isNone(woken)) return yield* Workflow.suspend(instance);
-        yield* leave;
-        return woken.value;
+        if (Option.isNone(value) || parked.suspending) return yield* Workflow.suspend(instance);
+        parked.waits.delete(self);
+        return value.value;
       }),
     });
+    // A wait that lost a race stops counting with its branch, not when its activity hears of it.
+    return Effect.onInterrupt(woken, () =>
+      Effect.sync(() => {
+        live = false;
+        parked.waits.delete(self);
+      }),
+    );
   });
 
 /** Awaits the wake of the open wait that `token` names. */
@@ -1318,7 +1330,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,
             listening: link.listening,
-            parked: { count: 0 },
+            parked: { waits: new Set(), suspending: false },
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {
               if (link.current !== undefined) yield* link.current.watchTurn(runId, wait);
             }),
