@@ -1,12 +1,12 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
+import { isSameRepository } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
-  isSameRepository,
   newTaskDestination,
   newTaskListEnvironmentId,
   resolveDraftProjectSelection,

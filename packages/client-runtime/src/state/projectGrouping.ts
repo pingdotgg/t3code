@@ -151,6 +151,19 @@ export function findSameRepositoryFolderProject<
   return caseless;
 }
 
+/** Both projects have a known repository identity, and it is the same one. */
+export function isSameRepository(
+  left: Pick<EnvironmentProject, "repositoryIdentity"> | null,
+  right: Pick<EnvironmentProject, "repositoryIdentity"> | null,
+): boolean {
+  return (
+    left?.repositoryIdentity != null &&
+    right?.repositoryIdentity != null &&
+    repositoryGroupingKeyOf(left.repositoryIdentity) ===
+      repositoryGroupingKeyOf(right.repositoryIdentity)
+  );
+}
+
 /** A group's default checkout for new threads: its repository root, else its first member. */
 export function selectGroupDefaultProject<
   TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,

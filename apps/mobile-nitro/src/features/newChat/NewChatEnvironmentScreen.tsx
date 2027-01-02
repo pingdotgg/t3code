@@ -1,6 +1,9 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  findSameRepositoryFolderProject,
+  isSameRepository,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -176,6 +179,10 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         projectId: match?.id ?? null,
         baseBranch: base,
         repositories: null,
+        // A title match may be another repository, which must not receive the PR checkout.
+        ...(isSameRepository(match ?? null, project)
+          ? { pullRequestReference: props.draft.pullRequestReference }
+          : {}),
       });
       if (match !== undefined && base !== null) {
         void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
