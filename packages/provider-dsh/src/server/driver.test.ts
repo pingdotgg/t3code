@@ -6,6 +6,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -47,6 +48,22 @@ const decodeDshSettings = Schema.decodeSync(DshSettings);
 const decodeDshSettingsEffect = Schema.decodeEffect(DshSettings);
 const DEFAULT_SETTINGS = decodeDshSettings({});
 const API_KEY_SETTINGS = decodeDshSettings({ apiKey: "sk-configured" });
+
+const LARGE_PAGE_AGENT = `
+import { createInterface } from "node:readline";
+const sessions = Array.from({ length: 300 }, (_, index) => ({
+  sessionId: "native-" + (index + 1),
+  cwd: process.cwd(),
+}));
+const results = {
+  initialize: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {} } } },
+  "session/list": { sessions },
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: results[method] }));
+}
+`;
 
 function makeProbeSpawner(options: {
   readonly dshVersion?: string;
@@ -174,6 +191,34 @@ it.layer(layerTest)("DshDriver", (it) => {
         assert.instanceOf(deleteError, AcpRegistryOperationError);
         assert.equal(deleteError.reason, "session_delete_unsupported");
       }),
+  );
+
+  it.effect("lists every native session of a page past the list result's limit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dsh-large-page-" });
+      const config = yield* decodeDshSettingsEffect({
+        binaryPath: writeFakeCli({ directory, name: "dsh", source: LARGE_PAGE_AGENT }),
+      });
+      const instance = yield* DshDriver.create({
+        instanceId: ProviderInstanceId.make("dsh-large-page"),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        config,
+      });
+
+      const { listSessions } = instance.acpSessionManagement!;
+      const first = yield* listSessions({ cwd: directory });
+      assert.equal(first.sessions.length, 256);
+      assert.isString(first.nextCursor);
+      const rest = yield* listSessions({ cwd: directory, cursor: first.nextCursor ?? "" });
+      assert.equal(rest.nextCursor, null);
+      assert.deepEqual(
+        [...first.sessions, ...rest.sessions].map(({ sessionId }) => sessionId),
+        Array.from({ length: 300 }, (_, index) => `native-${index + 1}`),
+      );
+    }),
   );
 
   it.effect("reports an error when the resolved Node runtime is below 24.9.0", () =>

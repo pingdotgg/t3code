@@ -1,7 +1,7 @@
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
-  AcpRegistryListSessionsResult,
+  type AcpRegistryListSessionsResult,
   AcpRegistryOperationError,
   type ServerProviderAuth,
   type ServerProviderModel,
@@ -434,7 +434,7 @@ export const listDshSessions = Effect.fn("DshStatus.listSessions")(
         message: "DeepSeek Harness returned a session page cursor that is too long.",
       });
     }
-    const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
+    const sessions = listed.sessions.flatMap((session) => {
       const sessionId = boundedString(session.sessionId, 1_024);
       const cwd = boundedString(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
@@ -449,13 +449,15 @@ export const listDshSessions = Effect.fn("DshStatus.listSessions")(
         },
       ];
     });
-    return AcpRegistryListSessionsResult.make({
+    // Uncapped: the driver's session pages split a large agent page into list results.
+    const result: AcpRegistryListSessionsResult = {
       sessions,
       ...nextPageCursor(listed.nextCursor),
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
-    });
+    };
+    return result;
   },
   (effect) =>
     effect.pipe(

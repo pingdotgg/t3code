@@ -39,6 +39,10 @@
       "types": "./src/server/sessionConfig.ts",
       "import": "./src/server/sessionConfig.ts"
     },
+    "./server/sessionPages": {
+      "types": "./src/server/sessionPages.ts",
+      "import": "./src/server/sessionPages.ts"
+    },
     "./server/stderr": {
       "types": "./src/server/stderr.ts",
       "import": "./src/server/stderr.ts"

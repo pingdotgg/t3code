@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+import { makeAcpRegistrySessionPages } from "@t3tools/provider-acp/server/sessionPages";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -259,6 +260,8 @@ export const DshDriver: ProviderDriver<DshSettings, DshDriverEnv> = {
       ),
     );
 
+    const sessionPages = yield* makeAcpRegistrySessionPages;
+
     return {
       instanceId,
       driverKind: DSH_DRIVER_KIND,
@@ -304,16 +307,20 @@ export const DshDriver: ProviderDriver<DshSettings, DshDriverEnv> = {
               ),
             ),
       acpSessionManagement: {
-        listSessions: ({ cwd, cursor }) =>
-          listDshSessions({
-            settings: effectiveConfig,
-            environment: processEnv,
-            cwd,
-            ...(cursor === undefined ? {} : { cursor }),
-          }).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provideService(SecureRandom.SecureRandom, random),
-          ),
+        listSessions: (input) =>
+          sessionPages
+            .list(input, (cursor) =>
+              listDshSessions({
+                settings: effectiveConfig,
+                environment: processEnv,
+                cwd: input.cwd,
+                ...(cursor === undefined ? {} : { cursor }),
+              }),
+            )
+            .pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(SecureRandom.SecureRandom, random),
+            ),
         deleteSession: () =>
           unsupportedManagementOperation(
             "session_delete_unsupported",
