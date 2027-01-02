@@ -784,16 +784,19 @@ describe("wrappedHistory legacy migration completeness", () => {
 
   const makeWrappedHarness = (input: {
     readonly saved?: WrappedHistory;
+    readonly legacyThreadMigration?: EnvironmentServers.EnvironmentServerLifecycleState["legacyThreadMigration"];
     readonly respond: (attempt: number) => Effect.Effect<WrappedHistory>;
   }) =>
     Effect.gen(function* () {
       const lifecycle =
         yield* SubscriptionRef.make<EnvironmentServers.EnvironmentServerLifecycleState>({
           ...EnvironmentServers.EMPTY_SERVER_LIFECYCLE_STATE,
-          legacyThreadMigration: Option.some({
-            status: "running",
-            totalThreadCount: 1,
-          }),
+          legacyThreadMigration:
+            input.legacyThreadMigration ??
+            Option.some({
+              status: "running",
+              totalThreadCount: 1,
+            }),
         });
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
       const connectionState = yield* SubscriptionRef.make({
@@ -989,6 +992,135 @@ describe("wrappedHistory legacy migration completeness", () => {
         expect(harness.registry.get(viewAtom).environments[0]?.status).toBe("ready");
       }),
     ),
+  );
+
+  const promptsOf = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      t: 0,
+      at: Date.parse(`2026-06-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`),
+      f: "codex" as const,
+      m: 0,
+    }));
+
+  const makeWrappedViewAtom = (server: ReturnType<typeof createServerEnvironmentAtoms>) =>
+    createWrappedViewAtom({
+      presentationsAtom: Atom.make(
+        new Map([
+          [
+            ENVIRONMENT_ID,
+            {
+              connection: { phase: "connected" as const },
+              entry: { target: { environmentId: ENVIRONMENT_ID, label: "Local" } },
+              serverConfig: null,
+            },
+          ],
+        ]),
+      ) as unknown as Parameters<typeof createWrappedViewAtom>[0]["presentationsAtom"],
+      sessionStateAtom: (() =>
+        Atom.make(
+          AsyncResult.success({
+            authenticated: true,
+            scopes: ["diagnostics:read", "orchestration:read"],
+          }),
+        )) as unknown as Parameters<typeof createWrappedViewAtom>[0]["sessionStateAtom"],
+      server,
+    })("UTC");
+
+  it.effect("keeps a settled partial reply loading while migration runs until completion", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { countsPaths: _countsPaths, ...partialReply } = baseHistory({
+          prompts: promptsOf(20),
+        });
+        const completeReply = baseHistory({
+          prompts: promptsOf(24),
+          threadsRestored: 1,
+        });
+        const harness = yield* makeWrappedHarness({
+          respond: (attempt) => Effect.succeed(attempt === 1 ? partialReply : completeReply),
+        });
+        const viewAtom = makeWrappedViewAtom(harness.server);
+        const historyAtom = harness.server.wrappedHistory({
+          environmentId: ENVIRONMENT_ID,
+          input: {},
+        });
+        const historyResults =
+          yield* Queue.unbounded<AsyncResult.AsyncResult<WrappedHistory, Error>>();
+        const views = yield* Queue.unbounded<Atom.Type<typeof viewAtom>>();
+        harness.registry.subscribe(
+          historyAtom,
+          (result) => Queue.offerUnsafe(historyResults, result),
+          { immediate: true },
+        );
+        harness.registry.subscribe(viewAtom, (view) => Queue.offerUnsafe(views, view), {
+          immediate: true,
+        });
+
+        while (true) {
+          const current = yield* Queue.take(historyResults);
+          if (AsyncResult.isFailure(current)) {
+            expect.unreachable(Cause.pretty(current.cause));
+          }
+          if (AsyncResult.isSuccess(current) && !current.waiting) {
+            expect(current.value.threadsRestored).toBeUndefined();
+            expect(current.value.prompts).toHaveLength(20);
+            break;
+          }
+        }
+        expect(yield* Ref.get(harness.attempts)).toBe(1);
+        const whileMigrating = harness.registry.get(viewAtom);
+        expect(whileMigrating.environments[0]?.status).toBe("loading");
+        expect(whileMigrating.isLoading).toBe(true);
+
+        yield* SubscriptionRef.update(harness.lifecycle, (state) => ({
+          ...state,
+          legacyThreadMigration: Option.some({
+            status: "complete" as const,
+            totalThreadCount: 1,
+          }),
+        }));
+
+        while (true) {
+          const view = yield* Queue.take(views);
+          if (view.environments[0]?.status === "ready") {
+            expect(view.isLoading).toBe(false);
+            expect(view.isPending).toBe(false);
+            expect(view.report?.prompts).toBe(24);
+            break;
+          }
+        }
+        expect(yield* Ref.get(harness.attempts)).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect(
+    "treats a settled reply without threadsRestored as ready when migration is absent",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const olderReply = baseHistory({ prompts: promptsOf(20) });
+          const harness = yield* makeWrappedHarness({
+            legacyThreadMigration: Option.none(),
+            respond: () => Effect.succeed(olderReply),
+          });
+          const viewAtom = makeWrappedViewAtom(harness.server);
+          const views = yield* Queue.unbounded<Atom.Type<typeof viewAtom>>();
+          harness.registry.subscribe(viewAtom, (view) => Queue.offerUnsafe(views, view), {
+            immediate: true,
+          });
+
+          while (true) {
+            const view = yield* Queue.take(views);
+            if (view.environments[0]?.status === "ready") {
+              expect(view.isLoading).toBe(false);
+              expect(view.isPending).toBe(false);
+              expect(view.report?.prompts).toBe(20);
+              break;
+            }
+          }
+        }),
+      ),
   );
 
   it.effect("does not prefer a saved partial history over a spend-less complete reply", () =>
