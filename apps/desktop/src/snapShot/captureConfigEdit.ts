@@ -6,13 +6,16 @@ export type CaptureConfigFormat = "niri" | "hyprland" | "hyprland-lua";
 
 export function captureConfigKeys(input = "Ctrl+Shift+2") {
   const keys = parseKeybindingShortcut(input.replace(/super/gi, "meta"));
+  const isFunctionKey = Boolean(keys && /^f(?:[1-9]|1[0-9]|2[0-4])$/.test(keys.key));
   if (
     !keys ||
     keys.modKey ||
-    !/^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$/.test(keys.key) ||
-    !(keys.ctrlKey || keys.altKey || keys.metaKey)
+    (!/^[a-z0-9]$/.test(keys.key) && !isFunctionKey) ||
+    !(keys.ctrlKey || keys.altKey || keys.metaKey || (keys.shiftKey && isFunctionKey))
   )
-    throw new Error("Choose a letter, number, or function key with Ctrl, Alt, or Super.");
+    throw new Error(
+      "Choose a letter, number, or function key with Ctrl, Alt, or Super, or a function key with Shift.",
+    );
   const modifiers = [
     keys.ctrlKey && "Ctrl",
     keys.altKey && "Alt",

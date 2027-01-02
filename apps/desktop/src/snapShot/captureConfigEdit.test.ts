@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   captureConfigBinding,
+  captureConfigKeys,
   editCaptureConfig,
   niriConfigConflict,
 } from "./captureConfigEdit.ts";
@@ -91,4 +92,36 @@ describe("Hyprland capture config edits", () => {
   it.each(['Ctrl+"\nexec'])("rejects unsafe or ambiguous keys: %s", (keys) => {
     expect(() => editCaptureConfig("", "hyprland", app, "install", keys)).toThrow();
   });
+});
+
+describe("Shift-only capture shortcuts", () => {
+  it.each(["niri", "hyprland", "hyprland-lua"] as const)(
+    "round-trips Shift+F1 for %s",
+    (format) => {
+      expect(captureConfigKeys("shift+f1")).toEqual({
+        label: "Shift+F1",
+        modifiers: "SHIFT",
+        key: "F1",
+        mask: 1,
+      });
+      const before = format === "niri" ? "binds {\n}\n" : "";
+      const added = editCaptureConfig(before, format, app, "install", "Shift+F1");
+      expect(added.shortcut).toBe("Shift+F1");
+      expect(added.after).toContain(captureConfigBinding(format, app, "Shift+F1"));
+      expect(editCaptureConfig(added.after, format, app, "install", "Shift+F1").after).toBe(
+        added.after,
+      );
+      const removed = editCaptureConfig(added.after, format, app, "remove");
+      expect(removed.shortcut).toBe("Shift+F1");
+      expect(removed.after.trim()).toBe(before.trim());
+    },
+  );
+  it.each(["Shift+A", "Shift+2", "F1"])(
+    "rejects non-function Shift-only or bare key %s",
+    (keys) => {
+      expect(() => captureConfigKeys(keys)).toThrow(
+        "Choose a letter, number, or function key with Ctrl, Alt, or Super, or a function key with Shift.",
+      );
+    },
+  );
 });
