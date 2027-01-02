@@ -67,7 +67,7 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
       }),
     ).annotate({
       description:
-        "Ask the user without pausing your turn. Shows an alert card; their answer arrives as a message, and anything else they write closes it. Put related open questions in one message when you can.",
+        "Ask the user without pausing your turn. Shows an alert card; their answer arrives as a message and leaves your other questions open. Any other message from them closes all. Put related open questions in one message when you can.",
     }),
   }),
   success: SendToUserTool.successSchema,

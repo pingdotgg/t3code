@@ -2280,6 +2280,8 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
       isOrchestrationV2WorkActive(task.status),
   );
 
+const CAPTAIN_QUESTION_REQUEST_PREFIX = "runtime-request:captain:";
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
@@ -15517,7 +15519,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { readonly type: "captain_question.record" }
       >,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const projection = yield* projectionStore
         .getThreadRecords(
@@ -15549,32 +15550,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Cannot ask the user without an active captain turn.",
         });
       }
-      for (const item of projection.turnItems) {
-        if (item.type !== "user_input_request" || item.responseMode !== "message") continue;
-        if (!projection.runtimeRequests.some((request) => request.id === item.requestId)) continue;
-        const [asked] = item.questions;
-        if (asked?.question !== command.question) continue;
-        // The user may be answering this card, so an identical question leaves it as it is.
-        if (
-          asked.options.length === command.choices.length &&
-          asked.options.every((option, index) => option.label === command.choices[index])
-        ) {
-          return;
-        }
-        yield* dispatchRuntimeRequestRespond(
-          {
-            type: "runtime-request.respond",
-            commandId: command.commandId,
-            threadId: command.threadId,
-            requestId: item.requestId,
-            decision: "cancel",
-          },
-          events,
-          effects,
-        );
-      }
+      // An identical question keeps its card, which the user may be answering. Only the captain's own
+      // cards count: an agent's native questions can also be answered with a message.
+      const alreadyOpen = projection.turnItems.some(
+        (item) =>
+          item.type === "user_input_request" &&
+          item.requestId.startsWith(CAPTAIN_QUESTION_REQUEST_PREFIX) &&
+          projection.runtimeRequests.some((request) => request.id === item.requestId) &&
+          item.questions.some(
+            ({ question, options }) =>
+              question === command.question &&
+              options.length === command.choices.length &&
+              options.every((option, index) => option.label === command.choices[index]),
+          ),
+      );
+      if (alreadyOpen) return;
       const now = yield* DateTime.now;
-      const requestId = RuntimeRequestId.make(`runtime-request:captain:${command.commandId}`);
+      const requestId = RuntimeRequestId.make(
+        `${CAPTAIN_QUESTION_REQUEST_PREFIX}${command.commandId}`,
+      );
       const nodeId = NodeId.make(`node:captain-question:${command.commandId}`);
       const providerTurnId = providerTurnForRun(projection, run)?.id ?? null;
       const scope = {
@@ -22803,7 +22797,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchCaptainStatusRecord(command, events);
         break;
       case "captain_question.record":
-        yield* dispatchCaptainQuestionRecord(command, events, effects);
+        yield* dispatchCaptainQuestionRecord(command, events);
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
