@@ -20,6 +20,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   foldSearchQuery,
+  withoutTrailingPeriod,
   projectSearchPathTerm,
   rankSearchItems,
   scoreThreadSearch,
@@ -85,7 +86,7 @@ function archivedGroups(input: {
   readonly query: string;
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
-  const query = foldSearchText(input.query.trim());
+  const query = foldSearchText(withoutTrailingPeriod(input.query.trim()));
   const foldedQuery = foldSearchQuery(input.query);
   const matches = (value: string | null | undefined) =>
     value != null && foldSearchText(value).includes(query);

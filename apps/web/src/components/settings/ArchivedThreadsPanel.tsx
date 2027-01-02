@@ -11,6 +11,7 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
+  withoutTrailingPeriod,
   projectSearchPathTerm,
   scoreThreadSearch,
 } from "@t3tools/shared/paletteSearch";
@@ -215,7 +216,7 @@ export function ArchivedThreadsPanel() {
   })();
 
   const filteredGroups = (() => {
-    const query = foldSearchText(searchQuery.trim());
+    const query = foldSearchText(withoutTrailingPeriod(searchQuery.trim()));
     const foldedQuery = foldSearchQuery(searchQuery);
     const matches = (text: string) => foldSearchText(text).includes(query);
     const filtered = [];

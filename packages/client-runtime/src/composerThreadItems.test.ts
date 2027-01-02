@@ -57,6 +57,18 @@ it("references projects by their host folder, leaving out other machines, archiv
       (item) => item.label,
     ),
   ).toEqual(["Web", "Site", "web-a", "web-b", "web-c"]);
+
+  const dotted = ["web-a", "web-b", "web-c", "web-d", "web-e", "web.codes"].map((name) => ({
+    ...project,
+    id: ProjectId.make(name),
+    title: name,
+    workspaceRoot: `/work/${name}`,
+  }));
+  expect(
+    matchComposerProjectItems({ projects: dotted, environmentId, query: "web." }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["web.codes"]);
 });
 
 function shell(

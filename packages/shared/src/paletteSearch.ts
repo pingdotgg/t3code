@@ -376,12 +376,7 @@ export function foldWords(text: string): string {
  * so "." and "..." stay searchable.
  */
 export function withoutTrailingPeriod(query: string): string {
-  return query.replace(/(?<=[\p{L}\p{M}\p{N}])\.$/u, "");
-}
-
-function foldQueryWords(query: string): string {
-  const words = foldWords(unwrapQuery(query));
-  return isExactQuery(query) ? words : withoutTrailingPeriod(words);
+  return query.endsWith(".") ? query.replace(/(?<=[\p{L}\p{M}\p{N}])\.$/u, "") : query;
 }
 
 /**
@@ -389,7 +384,12 @@ function foldQueryWords(query: string): string {
  * An exact query keeps straight double quotes around its words, so scoring sees it.
  */
 export function foldSearchQuery(query: string): string {
-  const words = foldQueryWords(query);
+  return withoutTrailingPeriod(foldMentionQuery(query));
+}
+
+/** `foldSearchQuery` for an @ mention, where a period is part of the name ("acme.codes") or ends it. */
+export function foldMentionQuery(query: string): string {
+  const words = foldWords(unwrapQuery(query));
   return words.length > 0 && isExactQuery(query) ? `"${words}"` : words;
 }
 
@@ -1976,7 +1976,8 @@ let lastPickedQuery: { readonly input: string; readonly value: string } | undefi
 export function pickedQuery(query: string): string {
   if (lastPickedQuery?.input === query) return lastPickedQuery.value;
   // Without an exact query's quotes: the cut could keep one and drop the other.
-  const cut = foldQueryWords(query).slice(0, THREAD_SEARCH_PICK_MAX_LENGTH);
+  const folded = foldSearchQuery(query);
+  const cut = (exactPhrase(folded) ?? folded).slice(0, THREAD_SEARCH_PICK_MAX_LENGTH);
   const value = (/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut).trim();
   lastPickedQuery = { input: query, value };
   return value;

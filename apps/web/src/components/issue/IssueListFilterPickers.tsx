@@ -8,6 +8,7 @@ import {
   type IssueInvolvement,
   type IssueListState,
 } from "@t3tools/contracts/issue";
+import { withoutTrailingPeriod } from "@t3tools/shared/paletteSearch";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -196,7 +197,7 @@ function ProjectChoices(props: {
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = withoutTrailingPeriod(query.trim()).toLowerCase();
   const visible = props.projects.filter((project) =>
     matchesIssueFilterQuery(needle, project.title),
   );

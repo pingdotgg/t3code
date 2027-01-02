@@ -3,6 +3,7 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { withoutTrailingPeriod } from "@t3tools/shared/paletteSearch";
 import { part, plural, T, useGT } from "gt-react";
 import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
 import {
@@ -166,7 +167,9 @@ export function SidebarProjectScopeMenu({
   const initialSelectedIndex =
     hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
 
-  const normalizedQuery = hasPopupContent ? menuState.query.trim().normalize("NFC") : "";
+  const normalizedQuery = hasPopupContent
+    ? withoutTrailingPeriod(menuState.query.trim().normalize("NFC"))
+    : "";
   const filteredKeys: readonly string[] =
     !hasPopupContent || normalizedQuery.length === 0
       ? orderedKeys

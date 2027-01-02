@@ -24,6 +24,7 @@ import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
+import { withoutTrailingPeriod } from "@t3tools/shared/paletteSearch";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
@@ -347,7 +348,9 @@ function DraftHeroProjectPicker({
   // Pinning from a row keeps rows in place while the picker is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
-  const pickerSearch = hasPopupContent ? pickerQuery.trim().normalize("NFC") : "";
+  const pickerSearch = hasPopupContent
+    ? withoutTrailingPeriod(pickerQuery.trim().normalize("NFC"))
+    : "";
   const filteredKeys =
     !hasPopupContent || pickerSearch.length === 0
       ? orderedKeys
