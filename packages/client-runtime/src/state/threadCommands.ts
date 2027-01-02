@@ -534,6 +534,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: optimistic.pendingSyncAtom,
     queuedRequestsAtom: optimistic.queuedRequestsAtom,
+    sentRequestSequencesAtom: optimistic.sentRequestSequencesAtom,
     cancelQueuedRequest: optimistic.cancelQueuedRequest,
     respondToApproval: optimistic.queueRequestWhenOffline(commands.respondToApproval, (input) =>
       input.fromComposer ? null : { type: "approval.respond", decision: input.decision },

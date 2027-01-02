@@ -380,7 +380,7 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
 
 // A successful answer may have steered a running turn instead of consuming the pick.
 // Wait for its commit in the live shell, even if the user has left the thread.
-// A queued answer has no sequence yet: it commits once it left the queue and closed the request.
+// A queued answer gets its sequence when it is sent, before it leaves the queue.
 export function reconcileAnswerModel(
   ref: ThreadRef,
   pick: ModelSelection,
@@ -394,7 +394,8 @@ export function reconcileAnswerModel(
     if (
       shell.status !== "live" ||
       !snapshot ||
-      snapshot.snapshotSequence < sequence ||
+      snapshot.snapshotSequence <
+        (get(threadEnvironment.sentRequestSequencesAtom).get(requestId) ?? sequence) ||
       get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
     )
       return "pending";

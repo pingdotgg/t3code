@@ -260,6 +260,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   registry.mount(pendingSyncAtom);
   const queuedRequestsAtom = commands.queuedRequestsAtom;
   registry.mount(queuedRequestsAtom);
+  const sentRequestSequencesAtom = commands.sentRequestSequencesAtom;
+  registry.mount(sentRequestSequencesAtom);
   const reconnect = (status: EnvironmentShellStatus = "live") =>
     SubscriptionRef.set(session, liveSession).pipe(
       Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
@@ -273,6 +275,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     visibleAtom,
     pendingSyncAtom,
     queuedRequestsAtom,
+    sentRequestSequencesAtom,
     reconnect,
     store,
     requestStore,
@@ -885,6 +888,26 @@ describe("responses while the environment is offline", () => {
       yield* h.reconnect();
       yield* Effect.yieldNow;
       expect(yield* Queue.size(h.requests)).toBe(0);
+    }),
+  );
+
+  it.effect("knows a queued answer's sequence by the time it leaves the queue", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+      yield* h.commands.respondToUserInput.run(h.registry, {
+        ...answer,
+        input: { ...answer.input, modelSelection },
+      });
+      const atRemoval = yield* Deferred.make<number | undefined>();
+      h.registry.subscribe(h.queuedRequestsAtom, (items) => {
+        if (items.length > 0) return;
+        const sequences = h.registry.get(h.sentRequestSequencesAtom);
+        Deferred.doneUnsafe(atRemoval, Effect.succeed(sequences.get(answer.input.requestId)));
+      });
+      yield* h.reconnect();
+      yield* Deferred.succeed((yield* Queue.take(h.requests)).reply, { sequence: 42 });
+      expect(yield* Deferred.await(atRemoval)).toBe(42);
     }),
   );
 

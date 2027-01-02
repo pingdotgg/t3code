@@ -42,6 +42,19 @@ const sameEntries = (a: PendingThreadRequestResponses, b: PendingThreadRequestRe
       entry.commandId === b[index]!.commandId && entry.attempted === b[index]!.attempted,
   );
 
+export interface QueuedThreadRequests {
+  readonly responses: PendingThreadRequestResponses;
+  /**
+   * The server's sequence for each sent answer that carries a model, by request. It is set before
+   * the response leaves `responses`, so its reader can wait for the shell to reach it.
+   */
+  readonly sentSequences: ReadonlyMap<RuntimeRequestId, number>;
+}
+export const NO_QUEUED_THREAD_REQUESTS: QueuedThreadRequests = {
+  responses: [],
+  sentSequences: new Map(),
+};
+
 const isFor =
   (thread: ScopedThreadRef, requestId: RuntimeRequestId) => (entry: PendingThreadRequestResponse) =>
     entry.environmentId === thread.environmentId &&
@@ -70,11 +83,20 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   ) => Effect.Effect<A, E, R>;
   /** The shell can synchronize on a socket that is still opening; this waits for its session. */
   readonly awaitSession: (environmentId: EnvironmentId) => Effect.Effect<void, SessionError>;
-  readonly send: (entry: PendingThreadRequestResponse) => Effect.Effect<unknown, SendError>;
+  readonly send: (
+    entry: PendingThreadRequestResponse,
+  ) => Effect.Effect<{ readonly sequence: number }, SendError>;
 }) {
   const store = yield* ThreadRequestOutboxStore;
   const random = yield* SecureRandom.SecureRandom;
-  const entries = yield* SubscriptionRef.make<PendingThreadRequestResponses>([]);
+  const queued = yield* SubscriptionRef.make(NO_QUEUED_THREAD_REQUESTS);
+  const setResponses = (
+    change: (current: PendingThreadRequestResponses) => PendingThreadRequestResponses,
+  ) =>
+    SubscriptionRef.update(queued, (current) => {
+      const responses = change(current.responses);
+      return responses === current.responses ? current : { ...current, responses };
+    });
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = yield* Semaphore.make(1);
   // What this runtime is sending. Another attempted entry is another tab's, or was left by an app
@@ -88,9 +110,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     store.update(change).pipe(
       Effect.tap((stored) => {
         const open = stored.filter(isOpen);
-        return SubscriptionRef.update(entries, (current) =>
-          sameEntries(current, open) ? current : open,
-        );
+        return setResponses((current) => (sameEntries(current, open) ? current : open));
       }),
       order.withPermit,
     );
@@ -100,7 +120,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     Effect.suspend(() => {
       sending.delete(commandId);
       return update(without(commandId));
-    }).pipe(Effect.catch(() => SubscriptionRef.update(entries, without(commandId))));
+    }).pipe(Effect.catch(() => setResponses(without(commandId))));
   /** Stores a claimed entry that was not sent; a tab that started meanwhile dropped it as sent. */
   const release = (entry: PendingThreadRequestResponse) =>
     update((stored) => {
@@ -113,6 +133,13 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
       // Not stored, it stays this runtime's own and is tried again with the next live shell.
       Effect.ignore,
     );
+  const noteSequence = (entry: PendingThreadRequestResponse, sequence: number) =>
+    entry.action.type === "user-input.respond" && entry.action.modelSelection !== undefined
+      ? SubscriptionRef.update(queued, (current) => ({
+          ...current,
+          sentSequences: new Map(current.sentSequences).set(entry.requestId, sequence),
+        }))
+      : Effect.void;
   /** False when it was cancelled or another tab took it. */
   const claim = Effect.fnUntraced(function* (commandId: CommandId) {
     let claimed = false;
@@ -136,6 +163,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
       Effect.gen(function* () {
         if (!(yield* claim(entry.commandId))) return true;
         const sent = yield* input.send(entry).pipe(
+          Effect.tap(({ sequence }) => noteSequence(entry, sequence)),
           Effect.onExit((exit) =>
             Exit.isFailure(exit) && isUnsent(exit.cause) ? release(entry) : forget(entry.commandId),
           ),
@@ -160,9 +188,9 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
 
   // Shells are watched only for what is stored, which is almost always nothing.
   const deliveries = yield* FiberMap.make<CommandId>();
-  yield* Stream.runForEach(SubscriptionRef.changes(entries), (current) =>
+  yield* Stream.runForEach(SubscriptionRef.changes(queued), (current) =>
     Effect.forEach(
-      current.filter((entry) => !entry.attempted),
+      current.responses.filter((entry) => !entry.attempted),
       (entry) => FiberMap.run(deliveries, entry.commandId, deliver(entry), { onlyIfMissing: true }),
       { discard: true },
     ),
@@ -190,7 +218,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     // Only right after launch: an older response to this request may still be read from storage.
     yield* Fiber.join(loading);
     // The stored response stands until it is cancelled.
-    if (action !== null && (yield* SubscriptionRef.get(entries)).some(isTarget)) {
+    if (action !== null && (yield* SubscriptionRef.get(queued)).responses.some(isTarget)) {
       return QUEUED_OFFLINE;
     }
     const commandId = CommandId.make(yield* random.uuidV4());
@@ -240,5 +268,5 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     return removed;
   });
 
-  return { queueWhenOffline, cancelQueued, queued: SubscriptionRef.changes(entries) };
+  return { queueWhenOffline, cancelQueued, queued: SubscriptionRef.changes(queued) };
 });

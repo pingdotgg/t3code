@@ -36,7 +36,6 @@ import {
 } from "../operations/commands.ts";
 import type {
   PendingThreadRequestResponse,
-  PendingThreadRequestResponses,
   ThreadRequestOutboxStorageError,
 } from "../platform/threadRequestOutboxStore.ts";
 import type {
@@ -47,7 +46,7 @@ import type {
 import { request } from "../rpc/client.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
-import { makeThreadRequestOutbox } from "./threadRequestOutbox.ts";
+import { makeThreadRequestOutbox, type QueuedThreadRequests } from "./threadRequestOutbox.ts";
 import type { QUEUED_OFFLINE } from "./threadRequests.ts";
 import {
   applyQueuedTriages,
@@ -166,7 +165,7 @@ export class ThreadCommandQueue extends Context.Service<
       requestId: RuntimeRequestId,
     ) => Effect.Effect<boolean, ThreadRequestOutboxStorageError>;
     /** The responses kept on the device for any environment, then each change. */
-    readonly queuedRequests: Stream.Stream<PendingThreadRequestResponses>;
+    readonly queuedRequests: Stream.Stream<QueuedThreadRequests>;
     /** The environment's updates its shell may not reflect yet, then each change. */
     readonly pending: (
       environmentId: EnvironmentId,

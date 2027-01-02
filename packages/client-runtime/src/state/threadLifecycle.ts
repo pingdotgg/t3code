@@ -12,7 +12,6 @@ import * as Atom from "effect/reactivity/Atom";
 
 import type {
   PendingThreadRequestResponse,
-  PendingThreadRequestResponses,
   ThreadRequestOutboxStorageError,
 } from "../platform/threadRequestOutboxStore.ts";
 import type {
@@ -32,6 +31,7 @@ import {
   ThreadCommandQueue,
   type ThreadShellUpdate,
 } from "./threadCommandQueue.ts";
+import { NO_QUEUED_THREAD_REQUESTS } from "./threadRequestOutbox.ts";
 import type { QUEUED_OFFLINE } from "./threadRequests.ts";
 import { applyQueuedTriages, queuedThreadIds } from "./threadTriageOutbox.ts";
 
@@ -39,7 +39,6 @@ type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: In
 
 const EMPTY_PENDING: ReadonlyArray<PendingThreadUpdate> = [];
 const EMPTY_QUEUED: PendingThreadTriages = [];
-const EMPTY_QUEUED_REQUESTS: PendingThreadRequestResponses = [];
 
 type Threads = OrchestrationV2ShellSnapshot["threads"];
 type Thread = Threads[number];
@@ -130,8 +129,11 @@ export function createOptimisticThreadLifecycle<R, E>(
   const queuedAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.queued(environmentId), EMPTY_QUEUED),
   );
+  const requestsAtom = streamAtom((queue) => queue.queuedRequests, NO_QUEUED_THREAD_REQUESTS);
   /** Responses to questions and approvals kept on the device until the environment is reachable. */
-  const queuedRequestsAtom = streamAtom((queue) => queue.queuedRequests, EMPTY_QUEUED_REQUESTS);
+  const queuedRequestsAtom = Atom.map(requestsAtom, (requests) => requests.responses);
+  /** See `QueuedThreadRequests.sentSequences`. */
+  const sentRequestSequencesAtom = Atom.map(requestsAtom, (requests) => requests.sentSequences);
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: Filtered | undefined;
@@ -258,6 +260,7 @@ export function createOptimisticThreadLifecycle<R, E>(
     pendingThreadIdsAtom,
     pendingSyncAtom,
     queuedRequestsAtom,
+    sentRequestSequencesAtom,
     wrap,
     queueWhenOffline,
     cancelQueued,
