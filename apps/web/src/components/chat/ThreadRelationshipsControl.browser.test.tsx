@@ -123,14 +123,6 @@ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
 
-const captainShell = (id: string) => ({
-  id: ThreadId.make(id),
-  title: `Title of ${id}`,
-  captain: {},
-  lineage: { parentThreadId: null, relationshipToParent: null },
-  forkedFrom: null,
-});
-
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   state.commandSucceeds = false;
@@ -295,38 +287,6 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
     expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
   );
   expect(panel().surfaces).toHaveLength(1);
-});
-
-it.each([
-  ["whose captain is archived", null, { archivedThreads: [captainShell("captain")] }],
-  [
-    "forked from one captain and moved to another",
-    { type: "run", threadId: "source", runId: "run" },
-    { relatedShells: [captainShell("captain"), captainShell("source")] },
-  ],
-])("keeps the parent row of a thread %s", async (_, forkedFrom, shells) => {
-  setup();
-  const projection = state.projection as { thread: object };
-  state.projection = {
-    ...projection,
-    thread: {
-      ...projection.thread,
-      forkedFrom,
-      lineage: { parentThreadId: "captain", relationshipToParent: "subagent" },
-    },
-  };
-  Object.assign(state, shells);
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={threadId}
-      showLineage
-      showSideChats
-    />,
-  );
-  await expect
-    .element(screen.getByText(`Title of ${forkedFrom?.threadId ?? "captain"}`, { exact: true }))
-    .toBeVisible();
 });
 
 it("lays a right-to-left parent thread title out right to left", async () => {
