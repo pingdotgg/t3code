@@ -37,6 +37,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Each query is its own resource, named at the well-known address that keeps it. */
+    readonly queryScoped?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -47,6 +49,8 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          /** The RFC 8707 resource each token request named. */
+          readonly resources: Array<string>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
@@ -56,6 +60,7 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          const resources: Array<string> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -65,11 +70,11 @@ const oauthServer = (
                 response.writeHead(status, { "content-type": "application/json" });
                 response.end(JSON.stringify(value));
               };
-              const path = (request.url ?? "").split("?")[0] ?? "";
+              const { pathname: path, search } = new URL(request.url ?? "", base);
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
-                resource: `${base}/mcp`,
+                resource: `${base}/mcp${options.queryScoped ? search : ""}`,
                 authorization_servers: [options.authorizationServer ?? issuer],
                 scopes_supported: ["mcp"],
               };
@@ -107,6 +112,7 @@ const oauthServer = (
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
+                resources.push(form.get("resource") ?? "");
                 tokenRequests.push({
                   grant: form.get("grant_type") ?? "",
                   basic: (request.headers.authorization ?? "").startsWith("Basic "),
@@ -134,6 +140,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            resources,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
@@ -527,6 +534,40 @@ it.effect(
       assert.strictEqual(yield* check("ECONNREFUSED"), "unreachable");
       assert.strictEqual(yield* check(), "noSignIn");
     }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("signs in a server whose URL has a query, as the resource its metadata names", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "tools-query",
+      transport: { type: "http", url: `${mock.url}?tools=3p`, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("resource"), mock.url);
+    yield* oauth.complete(server, approve(authorizationUrl).toString());
+    assert.strictEqual(yield* oauth.status(server), "signedIn");
+    // The code exchange and the refresh name the resource the authorization server knows.
+    assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
+    assert.deepStrictEqual(mock.resources, [mock.url, mock.url]);
+
+    // A query alone doesn't make another path the same resource.
+    const elsewhere: ResolvedMcpServer = {
+      name: "other-path",
+      transport: { type: "http", url: `${mock.base}/other?tools=3p`, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(elsewhere), "noSignIn");
+
+    const scoped = yield* oauthServer({ queryScoped: true });
+    const url = `${scoped.url}?tools=3p`;
+    const started = yield* oauth.start({
+      name: "query-scoped",
+      transport: { type: "http", url, headers: [] },
+    });
+    assert.strictEqual(new URL(started.authorizationUrl).searchParams.get("resource"), url);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("reads no metadata past its size limit", () =>
