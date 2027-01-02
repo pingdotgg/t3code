@@ -1,6 +1,9 @@
 import {
   type ActiveTurnComposerAction,
   composerThreadRunning,
+  queuedFollowUpModelSelection,
+  queuedRunFollowsThread,
+  queuedRunModel,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -432,20 +435,35 @@ export function resolveThreadSend(input: ThreadSend) {
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const running = composerThreadRunning(projection?.runs, shell);
+  const dispatchMode =
+    running && input.followUp !== undefined
+      ? input.followUp
+      : resolveComposerDispatchMode({
+          running,
+          alternateModifier: false,
+          activeTurnDefault: readPreferences().followUpBehavior,
+          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
+        });
+  // Only a queued message waits behind the queue; any other runs on the thread as it is now.
+  const modelSelection =
+    pick &&
+    queuedFollowUpModelSelection({
+      pick,
+      threadSelection: thread.modelSelection,
+      waitingAhead:
+        dispatchMode === "queue"
+          ? (appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(input))?.queuedRuns ??
+            [])
+          : [],
+      modelOf: queuedRunModel,
+      followsThread: queuedRunFollowsThread,
+    });
   return {
     pick,
-    ...(pick && !modelSelectionsEqual(pick, thread.modelSelection) ? { modelSelection: pick } : {}),
+    ...(modelSelection ? { modelSelection } : {}),
     runtimeMode: settings.runtimeMode ?? thread.runtimeMode,
     interactionMode: thread.interactionMode,
-    dispatchMode:
-      running && input.followUp !== undefined
-        ? input.followUp
-        : resolveComposerDispatchMode({
-            running,
-            alternateModifier: false,
-            activeTurnDefault: readPreferences().followUpBehavior,
-            ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-          }),
+    dispatchMode,
   };
 }
 

@@ -1,6 +1,13 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
-import { compactionBlocksSteering, composerRunsDraftLocally } from "./composerDispatch.ts";
+import {
+  compactionBlocksSteering,
+  composerRunsDraftLocally,
+  queuedFollowUpModelSelection,
+  queuedRunFollowsThread,
+  queuedRunModel,
+} from "./composerDispatch.ts";
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
   const during = (
@@ -82,4 +89,33 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, text: "/captain fix the bug" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
+});
+
+it("names a queued follow-up's model only when the thread would not be on it at start", () => {
+  const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
+  const pinned: {
+    readonly run: { readonly modelSelection: typeof claude };
+    readonly message?: { readonly followsThreadSelection?: true };
+  } = { run: { modelSelection: claude }, message: {} };
+  const follower = {
+    run: { modelSelection: claude },
+    message: { followsThreadSelection: true as const },
+  };
+  const named = (waitingAhead: ReadonlyArray<typeof pinned>, pick = codex) =>
+    queuedFollowUpModelSelection({
+      pick,
+      threadSelection: codex,
+      waitingAhead,
+      modelOf: queuedRunModel,
+      followsThread: queuedRunFollowsThread,
+    });
+
+  expect(named([])).toBeUndefined();
+  expect(named([], claude)).toEqual(claude);
+  // A follower shows the model it was queued behind, which the thread may have left since.
+  expect(named([follower])).toBeUndefined();
+  expect(named([follower, pinned])).toEqual(codex);
+  // A message the client has not attributed yet counts as naming its model.
+  expect(named([{ run: { modelSelection: claude } }])).toEqual(codex);
 });

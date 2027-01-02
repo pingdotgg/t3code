@@ -3812,8 +3812,13 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const queuedUserRuns = serverProjection ? getUserQueuedThreadRuns(serverProjection) : EMPTY_RUNS;
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
+    queuedUserRuns,
+    queuedRunFollowsThread: (run) =>
+      serverProjection?.messages.find((message) => message.id === run.userMessageId)
+        ?.followsThreadSelection === true,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -4107,7 +4112,7 @@ export default function ChatView(props: ChatViewProps) {
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const shownWorkNow = captainView === null ? workNow : null;
   const hasThreadNow = attentionNow !== null || shownWorkNow !== null || goalNow !== null;
-  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  const queuedRunCount = queuedUserRuns.length;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =

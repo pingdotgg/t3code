@@ -131,9 +131,11 @@ import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
   FORK_UNAVAILABLE,
+  queuedFollowUpModelSelection,
   type ComposerDispatchMode,
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { getUserQueuedThreadRuns } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -236,6 +238,8 @@ type DraftEnvironmentRouting = ReturnType<typeof useDraftEnvironmentRouting>;
 type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
+type QueuedUserRun = ReturnType<typeof getUserQueuedThreadRuns>[number];
+
 interface ComposerSendInput {
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
@@ -251,6 +255,10 @@ interface ComposerSendInput {
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
   readonly activeMessageCount: number;
   readonly isServerThread: boolean;
+  /** The thread's queued runs, as the queue shows them. */
+  readonly queuedUserRuns: ReadonlyArray<QueuedUserRun>;
+  /** Whether a queued run named no model, so it runs on the thread's pick when it starts. */
+  readonly queuedRunFollowsThread: (run: QueuedUserRun) => boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
   /** Undefined until the project folder's Git status has loaded. */
@@ -360,6 +368,8 @@ export function useComposerSend(input: ComposerSendInput) {
     activeProjectDefaultModelSelection,
     activeMessageCount,
     isServerThread,
+    queuedUserRuns,
+    queuedRunFollowsThread,
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
@@ -1775,6 +1785,17 @@ export function useComposerSend(input: ComposerSendInput) {
         baseBranchForWorktree === undefined && !sendQueuesBehindSetup && isCurrentRouteThread()
           ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
           : undefined;
+      // A /compact sent first already carries the pick, and this message queues behind it.
+      const modelSelection =
+        isServerThread && turnDispatchMode === "queue" && !compactBeforeSend
+          ? queuedFollowUpModelSelection({
+              pick: ctxSelectedModelSelection,
+              threadSelection: activeThread.modelSelection,
+              waitingAhead: queuedUserRuns,
+              modelOf: (run) => run.modelSelection,
+              followsThread: queuedRunFollowsThread,
+            })
+          : ctxSelectedModelSelection;
       const launch = startThreadTurn({
         environmentId,
         input: {
@@ -1790,7 +1811,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

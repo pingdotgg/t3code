@@ -120,6 +120,9 @@ import { setThreadCaptain } from "../features/threads/threadCaptainActions";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
+  queuedFollowUpModelSelection,
+  queuedRunFollowsThread,
+  queuedRunModel,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -993,6 +996,18 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+    // The outbox holds messages the server has not queued yet; they start before this one too.
+    const queuedModelSelection =
+      followUpDispatchMode === "queue"
+        ? queuedFollowUpModelSelection({
+            pick: modelSelection,
+            threadSelection: thread.modelSelection,
+            waitingAhead: [...(queueWorkflow?.queuedRuns ?? []), ...selectedThreadQueuedMessages],
+            modelOf: (waiting) =>
+              "run" in waiting ? queuedRunModel(waiting) : waiting.modelSelection,
+            followsThread: (waiting) => "run" in waiting && queuedRunFollowsThread(waiting),
+          })
+        : modelSelection;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -1004,7 +1019,7 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      ...(queuedModelSelection === undefined ? {} : { modelSelection: queuedModelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend

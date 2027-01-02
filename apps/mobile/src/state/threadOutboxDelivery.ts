@@ -1069,6 +1069,12 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
+    // A queued follow-up stored without a model stays without one, whatever the thread or the
+    // picker is on by now: the server runs it on the thread's model when it starts.
+    const followsThread =
+      queuedMessage.dispatchMode === "queue" &&
+      queuedMessage.compactBeforeSend !== true &&
+      queuedMessage.modelSelection === undefined;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
@@ -1088,7 +1094,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...(followsThread ? {} : { modelSelection: sendSettings.modelSelection }),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

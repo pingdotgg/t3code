@@ -1,9 +1,11 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 
@@ -27,6 +29,40 @@ export function composerThreadRunning(
   if (runs !== undefined) return runs.some((run) => BUSY_RUN_STATUSES.has(run.status));
   return shell?.latestRun != null && BUSY_RUN_STATUSES.has(shell.latestRun.status);
 }
+
+/**
+ * The model a queued follow-up names. Undefined when it is the thread's own, so the message runs
+ * on whatever the thread is on when it starts instead of a copy from now. A message waiting ahead
+ * that names another model moves the thread first, so behind it the pick is named.
+ */
+export function queuedFollowUpModelSelection<Waiting>(input: {
+  readonly pick: ModelSelection;
+  readonly threadSelection: ModelSelection;
+  readonly waitingAhead: ReadonlyArray<Waiting>;
+  readonly modelOf: (waiting: Waiting) => ModelSelection | undefined;
+  /** Asked only about a message on another model than the thread's. */
+  readonly followsThread: (waiting: Waiting) => boolean;
+}): ModelSelection | undefined {
+  const { pick, threadSelection } = input;
+  if (!modelSelectionsEqual(pick, threadSelection)) return pick;
+  const movesThread = input.waitingAhead.some((waiting) => {
+    const model = input.modelOf(waiting);
+    return (
+      model !== undefined &&
+      !modelSelectionsEqual(model, threadSelection) &&
+      !input.followsThread(waiting)
+    );
+  });
+  return movesThread ? pick : undefined;
+}
+
+/** `queuedFollowUpModelSelection` accessors for the queue the thread's workflow lists. */
+export const queuedRunModel = (queued: {
+  readonly run: { readonly modelSelection: ModelSelection };
+}): ModelSelection => queued.run.modelSelection;
+export const queuedRunFollowsThread = (queued: {
+  readonly message?: { readonly followsThreadSelection?: true | undefined } | undefined;
+}): boolean => queued.message?.followsThreadSelection === true;
 
 export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
