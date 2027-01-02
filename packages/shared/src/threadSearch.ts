@@ -71,7 +71,8 @@ let cachedQuery: CompiledThreadSearchQuery | null = null;
 function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   if (cachedQuery !== null && cachedQuery.query === query) return cachedQuery;
   const folded = foldThreadSearchCase(query);
-  const composed = foldThreadSearchCase(query.normalize("NFC"));
+  // Lowercasing İ produces i plus a dot, which NFC only recomposes for uppercase I.
+  const composed = foldThreadSearchCase(query.normalize("NFC").replaceAll("i\u0307", "i"));
   const decomposed = foldThreadSearchCase(query.normalize("NFD"));
   // Try decomposed first so composed İ matches the full I\u0307 instead of stopping at I.
   const forms = [...new Set([decomposed, folded, composed])];
