@@ -98,9 +98,9 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted, custom default only in project",
   "not installed",
   "disabled",
-  "disabled, custom default only in project",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
 ] as const;
@@ -158,7 +158,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -188,7 +188,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           config: { customModels: [threadDefault.model] },
         },
       },
-      ...(primaryState === "disabled, custom default only in project"
+      ...(primaryState === "exhausted, custom default only in project"
         ? { projectSettingsOverrides: { [projectId]: { defaultModelSelection: threadDefault } } }
         : { defaultModelSelection: threadDefault }),
       ...(primaryState === "disabled, fallback disabled for project"
