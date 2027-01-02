@@ -330,6 +330,7 @@ import {
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
 import {
+  SidebarProjectDropLine,
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
@@ -1444,11 +1445,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
-  const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
+  const [projectDrag, setProjectDrag] = useState<{ key: string; overKey: string | null } | null>(
+    null,
+  );
   const draggedProject =
-    draggedProjectKey === null
+    projectDrag === null
       ? undefined
-      : projectGroups.find((group) => group.projectKey === draggedProjectKey);
+      : projectGroups.find((group) => group.projectKey === projectDrag.key);
+  const dragProject = useStableCallback((key: string | null) =>
+    setProjectDrag(key === null ? null : { key, overKey: null }),
+  );
+  const dragOverProject = useStableCallback((key: string, over: boolean) =>
+    setProjectDrag((drag) => {
+      if (drag === null) return drag;
+      if (over) return { ...drag, overKey: key };
+      return drag.overKey === key ? { ...drag, overKey: null } : drag;
+    }),
+  );
   const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
     if (!draggedProject) return;
     useUiStateStore
@@ -1458,7 +1471,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         projectGroups.indexOf(draggedProject),
         projectGroups.indexOf(target),
       );
-    setDraggedProjectKey(null);
+    setProjectDrag(null);
   });
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
@@ -1577,6 +1590,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+  // Index of the folder the drop line sits above. A folder dragged down lands after its target.
+  const projectDropLineIndex = (() => {
+    if (!draggedProject || projectDrag?.overKey == null || projectFolders === null) return -1;
+    const target = projectFolders.findIndex(
+      (folder) => folder.group.projectKey === projectDrag.overKey,
+    );
+    if (target === -1) return -1;
+    const movesDown =
+      projectGroups.indexOf(draggedProject) <
+      projectGroups.findIndex((group) => group.projectKey === projectDrag.overKey);
+    return movesDown ? target + 1 : target;
+  })();
 
   const setThreadGroups = useSetThreadGroups();
   const setThreadCaptain = useSetThreadCaptain();
@@ -4567,7 +4592,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        for (const folder of projectFolders) {
+                        for (const [folderIndex, folder] of projectFolders.entries()) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
@@ -4576,8 +4601,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
-                              onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
+                              onDragProject={manualProjectOrder ? dragProject : undefined}
                               draggedProject={draggedProject}
+                              isProjectDropTarget={projectDrag?.overKey === folder.group.projectKey}
+                              onProjectDragOver={dragOverProject}
+                              showDropLine={projectDropLineIndex === folderIndex}
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
@@ -4619,6 +4647,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             );
                           }
+                        }
+                        if (projectDropLineIndex === projectFolders.length) {
+                          items.push(
+                            <li
+                              key="project-folder-drop-end"
+                              role="presentation"
+                              className="relative top-2 -mb-px h-0 list-none"
+                            >
+                              <SidebarProjectDropLine />
+                            </li>,
+                          );
                         }
                         continue;
                       }

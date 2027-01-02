@@ -42,6 +42,17 @@ export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
 }
 
+/** Centered in the gap above its row, without taking up space. */
+export function SidebarProjectDropLine() {
+  return (
+    <span
+      aria-hidden
+      data-testid="sidebar-project-drop-line"
+      className="pointer-events-none absolute inset-x-0 -top-[5px] z-10 h-0.5 rounded-full bg-primary"
+    />
+  );
+}
+
 /**
  * A project folder in the boring sidebar. It reads like a shelf header: a trailing
  * count and chevron, with the count only while closed and a status dot whenever hidden
@@ -53,6 +64,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
+  isProjectDropTarget: boolean;
+  onProjectDragOver: (key: string, over: boolean) => void;
+  showDropLine: boolean;
   onDropProject: (group: SidebarProjectSnapshot) => void;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
@@ -65,14 +79,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
-  const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
     props.onDragProject &&
     props.draggedProject &&
     props.draggedProject !== group &&
     folderSection(props.draggedProject) === folderSection(group);
-  if (dragOver && !canDrop) setDragOver(false);
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
@@ -95,6 +107,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-testid="sidebar-project-folder"
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
+      {props.showDropLine ? <SidebarProjectDropLine /> : null}
       <button
         type="button"
         data-sidebar-row={rowId}
@@ -111,7 +124,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
-          setDragOver(true);
+          if (!props.isProjectDropTarget) props.onProjectDragOver(group.projectKey, true);
         }}
         onDragLeave={(event) => {
           if (
@@ -119,15 +132,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             event.currentTarget.contains(event.relatedTarget)
           )
             return;
-          setDragOver(false);
+          props.onProjectDragOver(group.projectKey, false);
         }}
         onDrop={(event) => {
           if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
           event.preventDefault();
-          setDragOver(false);
           props.onDropProject(group);
         }}
-        data-thread-move-over={dragOver ? "" : undefined}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {
           event.preventDefault();
