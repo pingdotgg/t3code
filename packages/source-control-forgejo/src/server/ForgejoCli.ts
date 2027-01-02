@@ -561,7 +561,11 @@ export const make = Effect.gen(function* () {
               stream: response.stream,
               maxBytes: 8 * 1024 * 1024,
             });
-      if (body.truncated || body.invalidUtf8)
+      // A diff holds its files' raw bytes, so one Latin-1 file makes the whole reply invalid UTF-8.
+      const isDiff =
+        status === 200 &&
+        /^repos\/[^/]+\/[^/]+\/(?:pulls|git\/commits)\/[^/]+\.diff$/.test(input.path);
+      if (body.truncated || (body.invalidUtf8 && !isDiff))
         return yield* new ForgejoCliError({
           command: "fj",
           cwd: input.cwd,

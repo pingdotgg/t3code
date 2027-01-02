@@ -2111,6 +2111,8 @@ describe("v2 run and attempt history", () => {
     [false, "completed", 9, "You stopped after 5s"],
     // A restart cancels the command without a stop event.
     [false, "cancelled", 7, "Worked for 7s"],
+    // A failed provider retry's row starts at the first retry; the turn ran until the last one.
+    [false, "failed", 8, "Worked for 8s"],
   ] as const)(
     "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
     (requestedFirst, lastWorkStatus, lastWorkEnd, expectedLabel) => {
@@ -2130,7 +2132,7 @@ describe("v2 run and attempt history", () => {
             : {
                 projectedItem: {
                   item: {
-                    type: "command_execution",
+                    type: lastWorkStatus === "failed" ? "error" : "command_execution",
                     status: lastWorkStatus,
                     completedAt: DateTime.makeUnsafe(time(endedSecond)),
                   },
@@ -2195,7 +2197,9 @@ describe("v2 run and attempt history", () => {
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
           work("stopped-work-2", "turn-1", 4, lastWorkEnd),
-          ...(lastWorkStatus === "cancelled" ? [] : [interrupt("run_interrupt_result", 5)]),
+          ...(lastWorkStatus === "cancelled" || lastWorkStatus === "failed"
+            ? []
+            : [interrupt("run_interrupt_result", 5)]),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
           message("next-reply", "assistant", "turn-2", 14),

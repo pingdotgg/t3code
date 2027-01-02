@@ -283,9 +283,11 @@ export function evaluatePullRequestWatch(
     checksPending =
       checks.some((check) => check.status === "pending") ||
       (checksBaseline && unread && watch.checksPending === true);
-    // The baseline hides failures from before the watch, but CI running at the start can fail
-    // before the first read.
-    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    // The baseline hides failures from before the watch, but CI running or unknown at the start
+    // can fail before the first read.
+    toldFailed =
+      newlyFailed.length > 0 &&
+      (!checksBaseline || watch.checksPending === true || watch.checksUnknown === true);
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
