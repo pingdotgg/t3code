@@ -69,7 +69,7 @@ describe("parseGitHubRepositorySelector", () => {
     }
   });
 
-  it("reads an scp-style SSH address on its API host", () => {
+  it("reads an SSH clone address on its API host", () => {
     for (const [selector, expected] of [
       ["git@github.com:Acme/Web.git", { host: "github.com", owner: "Acme", name: "Web" }],
       ["git@github.com-work_user:acme/web.git", { host: "github.com", owner: "acme", name: "web" }],
@@ -80,6 +80,16 @@ describe("parseGitHubRepositorySelector", () => {
       ["git@gitlab.com:acme/web.git", null],
       ["git@github.com#other:acme/web", null],
       ["git@github.com:acme/web/tree", null],
+      ["ssh://git@github.com:22/Acme/Web.git", { host: "github.com", owner: "Acme", name: "Web" }],
+      [
+        "ssh://git@github.com-work_user/acme/web.git",
+        { host: "github.com", owner: "acme", name: "web" },
+      ],
+      [
+        "ssh://git@ssh.github.com:443/acme/web.git",
+        { host: "github.com", owner: "acme", name: "web" },
+      ],
+      ["ssh://-oProxyCommand=x@github.com/acme/web.git", null],
     ] as const) {
       assert.deepStrictEqual(
         parseGitHubRepositorySelector(selector, "github.com"),
@@ -89,6 +99,13 @@ describe("parseGitHubRepositorySelector", () => {
     }
     assert.deepStrictEqual(
       parseGitHubRepositorySelector("git@GHE.corp.example:acme/web.git", "ghe.corp.example"),
+      { host: "ghe.corp.example", owner: "acme", name: "web" },
+    );
+    assert.deepStrictEqual(
+      parseGitHubRepositorySelector(
+        "ssh://git@GHE.corp.example:2222/acme/web.git",
+        "ghe.corp.example",
+      ),
       { host: "ghe.corp.example", owner: "acme", name: "web" },
     );
   });

@@ -122,17 +122,24 @@ export function parseGitHubRepositorySelector(
       return null;
     }
   }
-  const scp = /^[^-@/\\:\s][^/\\:\s]*@([^@:/\s]+):(.+)$/.exec(trimmed);
-  if (scp !== null) {
-    const sshHost = scp[1]!.toLowerCase();
+  const parseSsh = (rawHost: string, path: string): GitHubRepositoryLocator | null => {
+    const sshHost = rawHost.toLowerCase();
     // Hostname characters plus `_`, which SSH aliases such as `github.com-work_user` use.
     if (!/^[a-z0-9._-]+$/.test(sshHost)) return null;
     // A GitHub Enterprise host can't be recognised by name; trust it when it is the configured one.
     const host =
       gitHubApiHostForRemote(trimmed) ?? (sshHost === defaultHost.toLowerCase() ? sshHost : null);
-    const [owner, name, ...rest] = withoutGitSuffix(scp[2]!).split("/").filter(Boolean);
+    const [owner, name, ...rest] = withoutGitSuffix(path).split("/").filter(Boolean);
     return host !== null && owner && name && rest.length === 0 ? { host, owner, name } : null;
+  };
+  if (/^ssh:\/\//i.test(trimmed)) {
+    const url = URL.parse(trimmed);
+    return url !== null && !url.username.startsWith("-")
+      ? parseSsh(url.hostname, url.pathname)
+      : null;
   }
+  const scp = /^[^-@/\\:\s][^/\\:\s]*@([^@:/\s]+):(.+)$/.exec(trimmed);
+  if (scp !== null) return parseSsh(scp[1]!, scp[2]!);
   const parts = withoutGitSuffix(trimmed).split("/").filter(Boolean);
   if (parts.length === 2) return { host: defaultHost, owner: parts[0]!, name: parts[1]! };
   const host = parts[0]?.toLowerCase();
@@ -171,6 +178,8 @@ export function parsePullRequestReference(
 const GITHUB_DOT_COM_SSH_ALIAS = /^github\.com-[a-z0-9_-]+$/u;
 
 function apiHostForSshAlias(host: string): string | null | undefined {
+  // GitHub's SSH-over-443 endpoint serves no API.
+  if (host === "ssh.github.com") return "github.com";
   if (!host.includes(".")) return host.includes("github") ? "github.com" : null;
   return GITHUB_DOT_COM_SSH_ALIAS.test(host) ? "github.com" : undefined;
 }
