@@ -28,6 +28,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
+const BELOW_TITLE_INSET_LAYOUT = { paddingLeft: PROJECT_ICON_SIZE + 8 } as const;
 
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
@@ -81,7 +82,8 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
+export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -414,6 +416,7 @@ export function renderThreadRowToken(
             iconUrl={iconUrl}
             displayName={instance.displayName}
             accentColor={instance.accentColor}
+            badgeText={instance.initials}
             showBadge={instance.showBadge}
             opacity={opacity}
           />
@@ -603,7 +606,11 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? props.belowTitle : null}
+            {isTitleLine && props.belowTitle ? (
+              <View layout={hasLeadingProjectIcon ? BELOW_TITLE_INSET_LAYOUT : undefined}>
+                {props.belowTitle}
+              </View>
+            ) : null}
           </View>
         );
       })}

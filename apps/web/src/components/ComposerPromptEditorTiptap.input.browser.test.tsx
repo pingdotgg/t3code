@@ -22,7 +22,7 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -1232,12 +1232,16 @@ it.each([
 });
 
 it.each([
+  ["- [x] shipped", "shipped", "Ready\n", "- [ ] Ready\n- [x] shipped"],
+  ["- [x] done", "done", "Ready\n", "- [x] Ready\n- [ ] ", "replace"],
+  ["- [x] ", "", "Ready\n", "- [x] Ready\n- [ ] "],
   ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
+  ["- [ ] next", "next", "- [x] built\n", "- [x] built\n- [ ] next"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
   "keeps list markers when pasting at the start of an item in %j",
-  async (initial, target, pasted, result) => {
+  async (initial, target, pasted, result, mode = "insert") => {
     await using screen = await mountEditor(initial);
     const { editor } = screen;
     let at = -1;
@@ -1246,7 +1250,9 @@ it.each([
     });
     expect(at).toBeGreaterThan(0);
     await act(async () => {
-      editor.commands.setTextSelection(at);
+      editor.commands.setTextSelection(
+        mode === "replace" ? { from: at, to: at + target.length } : at,
+      );
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", pasted);
       editor.view.dom.dispatchEvent(
@@ -1469,4 +1475,41 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
   });
 
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
+
+it.each([true, false])(
+  "keeps the caret after multiline text a dictation tool inserts (rich text: %s)",
+  async (richTextEnabled) => {
+    await using screen = await mountEditor("", richTextEnabled);
+    const { editor } = screen;
+    await act(async () => editor.view.focus());
+    await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+    await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+    await userEvent.keyboard("X");
+
+    await vi.waitFor(() =>
+      expect(serializeEditorDoc(editor.state.doc).value).toBe("First.\n\nSecond.X"),
+    );
+  },
+);
+
+it.each([
+  ["replaces a selected draft that starts with a rule", "---\n\nOld", true, "First.\n\nSecond.X"],
+  ["ends a list at a blank line", "- one", false, "- oneFirst.\n\nSecond.X"],
+])("%s with multiline dictated text", async (_, value, selectAll, expected) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+    if (selectAll) editor.commands.selectAll();
+  });
+  await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+  await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+  await userEvent.keyboard("X");
+
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
 });

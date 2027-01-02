@@ -1,3 +1,4 @@
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -8,6 +9,7 @@ function setup() {
   let queue: ReturnType<typeof useSubmitAfterNativeImages>;
   let generation = 0;
   let blocked = false;
+  let approvals: Array<{ requestId: RuntimeRequestId }> = [];
   const onSubmit = vi.fn();
   const preparations: Array<(success: boolean) => void> = [];
   const onPasteImages = () => new Promise<boolean>((resolve) => preparations.push(resolve));
@@ -16,9 +18,10 @@ function setup() {
       draftKey: "draft",
       readResetGeneration: () => generation,
       blocked,
+      approvals,
       onPasteImages,
-      onSubmit: (action) => {
-        if (!blocked) onSubmit(action);
+      onSubmit: (action, keepFocus) => {
+        if (!blocked) onSubmit(action, keepFocus);
       },
     });
     useLayoutEffect(() => {
@@ -36,6 +39,11 @@ function setup() {
     setBlocked(value: boolean) {
       blocked = value;
       render();
+    },
+    setApprovals(ids: string[]) {
+      approvals = ids.map((id) => ({ requestId: RuntimeRequestId.make(id) }));
+      render();
+      return approvals;
     },
     reset() {
       generation += 1;
@@ -98,7 +106,7 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   act(release);
   expect(state.onSubmit).not.toHaveBeenCalled();
   act(() => finishContext(true));
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", undefined);
   state.onSubmit.mockClear();
   const stale = state.queue.afterDictation();
   const finishStale = state.queue.beginContextPaste();
@@ -123,8 +131,19 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   await Promise.all([first, second]);
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.setBlocked(false);
-  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", undefined);
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+it("keeps a dictated draft unsent when another approval arrived after Send", () => {
+  using state = setup();
+  const release = state.queue.afterDictation("steer", state.setApprovals(["a"]), true);
+  state.setApprovals(["b"]);
+  act(release);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+
+  act(state.queue.afterDictation("steer", state.setApprovals(["b"]), true));
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer", true);
 });
