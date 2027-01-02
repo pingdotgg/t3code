@@ -274,6 +274,12 @@ describe("v2 thread shell lists", () => {
         AsyncResult.initial(true),
       );
       expectListed([]);
+      // Nor does a failed read show that the conversation is back.
+      registry.set(
+        threadFamilyAtom(remoteEnvironmentId, continuationId),
+        AsyncResult.fail("unreachable"),
+      );
+      expectListed([]);
 
       // Still active below the cut, the conversation keeps its row.
       family([continuation]);
@@ -359,6 +365,12 @@ describe("v2 thread shell lists", () => {
 
       // Archived while connected: the removal decides over the older read. Then unarchived.
       shell("live", true);
+      expectRows(0);
+      // A new snapshot forgets the removal, and neither a pending nor a failed read takes it back.
+      family(AsyncResult.initial(true));
+      shell("live");
+      expectRows(0);
+      family(AsyncResult.fail("unreachable"));
       expectRows(0);
       remote([child]);
       expectRows(1);

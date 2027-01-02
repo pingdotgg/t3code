@@ -1451,8 +1451,8 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Whether a thread missing from its environment's shell was archived or deleted. Shells leave out
   // older settled threads, so a missing one is gone only once its live environment removed it or
-  // reads its family without it. Resyncs and pending reads keep the last answer, which idle TTL 0
-  // forgets once the thread is listed. Otherwise what stands for it here stays reachable.
+  // reads its family without it. Resyncs and pending or failed reads keep the last answer, which idle
+  // TTL 0 forgets once the thread is listed. Otherwise what stands for it here stays reachable.
   const threadGoneAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
@@ -1462,7 +1462,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       if (shell.status === "synchronizing") return previous;
       if (shell.removedAt.has(threadId)) return true;
       const family = get(input.threadFamilyAtom(environmentId, threadId));
-      if (threadFamilyRead(family) === "pending") return previous;
+      if (threadFamilyRead(family) !== "settled") return previous;
       return (
         AsyncResult.isSuccess(family) &&
         !family.value.threads.some((thread) => thread.id === threadId)
