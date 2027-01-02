@@ -15,6 +15,7 @@ import {
   type SecretRequestAnswerInput,
 } from "@t3tools/contracts/secretRequest";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -30,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { WindowsSecretAcl } from "../auth/windowsSecretAcl.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -111,8 +113,13 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const isWindows = yield* HostProcess.isWindows;
+  const windowsAcl = yield* WindowsSecretAcl;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
-  const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
+  const filesDir =
+    store.directory === undefined
+      ? undefined
+      : path.join(store.directory, ServerSecretStore.SECRET_FILES_DIRECTORY);
 
   const mac = yield* Mac.Mac;
   // Keyed by the salt's hex text, as refs saved by earlier versions were.
@@ -333,6 +340,19 @@ const make = Effect.gen(function* () {
     return value;
   });
 
+  // The store's directory admits only the server's own Windows account, and a provider may run
+  // the agent's commands as another one. An account or group of this machine that was granted
+  // read access to files in the state directory gets to read this one file, by the path the agent
+  // was given; it still cannot list the deliveries or open the store.
+  const stateDir = store.directory === undefined ? undefined : path.dirname(store.directory);
+  const handOff = (file: string) =>
+    isWindows && stateDir !== undefined
+      ? Effect.try({
+          try: () => windowsAcl.allowReadersOf(file, stateDir),
+          catch: (cause) => new SecretRequestError({ reason: "store_failed", cause }),
+        })
+      : Effect.void;
+
   const writeSecretFile = (dir: string, file: string, value: string) => {
     const partial = `${file}.partial`;
     return fileSystem.makeDirectory(dir, { recursive: true, mode: 0o700 }).pipe(
@@ -345,6 +365,7 @@ const make = Effect.gen(function* () {
           mode: 0o600,
         }),
       ),
+      Effect.andThen(handOff(partial)),
       Effect.andThen(fileSystem.rename(partial, file)),
       Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
     );
@@ -381,6 +402,8 @@ const make = Effect.gen(function* () {
         ),
       );
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+        // A restart puts every delivery back under the directory's own list.
+        yield* handOff(file);
         return yield* removeStored;
       }
       // The stored value goes only after the file is complete, so a failed write can retry.
@@ -420,7 +443,10 @@ const make = Effect.gen(function* () {
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
-      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
+      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+        yield* handOff(file);
+        return file;
+      }
       yield* writeSecretFile(filesDir, file, value);
       return file;
     }).pipe(consumeLock.withPermits(1));

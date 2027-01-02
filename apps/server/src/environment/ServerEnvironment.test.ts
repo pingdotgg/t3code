@@ -13,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { WindowsSecretAcl } from "../auth/windowsSecretAcl.ts";
 import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -187,6 +188,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }).pipe(
         Effect.provide(layerServerEnvironment(baseDir)),
         Effect.provideService(HostProcess.Platform, host.platform),
+        Effect.provideService(WindowsSecretAcl, {
+          restrictToCurrentUser: () => true,
+          allowReadersOf: () => undefined,
+        }),
         Effect.provideService(HostProcess.Architecture, host.architecture),
         Effect.provideService(HostProcess.LinuxLibc, "libc" in host ? host.libc : "gnu"),
       );
