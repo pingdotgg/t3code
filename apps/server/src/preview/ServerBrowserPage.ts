@@ -1253,19 +1253,22 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   if (!(textControl || element.isContentEditable)) return null;
   const host = textControl ? element : editingHost(element);
   if (host.disabled || host.readOnly) return null;
+  const caretScope = target ?? host;
+  const doc = host.ownerDocument;
+  const selection = doc?.defaultView?.getSelection?.();
+  const caretInScope = () =>
+    Boolean(
+      selection?.rangeCount &&
+      selection.anchorNode &&
+      caretScope.contains(selection.anchorNode as FocusCandidate),
+    );
+  // Focusing an editor that held no caret puts one at its start; only a caret from before is kept.
+  const keepCaret = caretInScope();
   host.focus?.();
   const active = host.getRootNode().activeElement;
   if (active == null || !(active === host || host.contains(active))) return null;
   if (textControl) return active;
-  const caretScope = target ?? host;
-  const doc = host.ownerDocument;
-  const selection = doc?.defaultView?.getSelection?.();
-  if (
-    selection &&
-    doc?.createRange &&
-    (selection.rangeCount === 0 ||
-      !(selection.anchorNode && caretScope.contains(selection.anchorNode as FocusCandidate)))
-  ) {
+  if (selection && doc?.createRange && !(keepCaret && caretInScope())) {
     const range = doc.createRange();
     range.selectNodeContents(caretScope);
     range.collapse(false);

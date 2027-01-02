@@ -423,6 +423,22 @@ describe("server browser element refs", () => {
     expect(await page.locator("p").allTextContents()).toEqual(["first", "secondX"]);
   });
 
+  it.each(["#editor", "#first"])(
+    "types at the end of %s when it was never focused, and at a caret left in it",
+    async (target) => {
+      await page.setContent(
+        "<div id=editor contenteditable><p id=first>old</p></div><button>Elsewhere</button>",
+      );
+      await ServerBrowserPage.type(page, { locator: target, text: "NEW" });
+      expect(await page.locator("#first").textContent()).toBe("oldNEW");
+
+      await page.keyboard.press("Home");
+      await page.locator("button").focus();
+      await ServerBrowserPage.type(page, { locator: target, text: "X" });
+      expect(await page.locator("#first").textContent()).toBe("XoldNEW");
+    },
+  );
+
   it("stops typing when clearing the target or typing a character moves focus", async () => {
     await page.setContent(
       `<label for=a>Title</label><input id=a value=old oninput="b.focus()"><input id=b value=keep onkeydown="this.value+=event.key">`,
