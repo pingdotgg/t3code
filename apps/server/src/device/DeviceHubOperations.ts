@@ -41,6 +41,9 @@ const EMULATOR_SERIAL = /^emulator-\d+$/;
 const SCREENSHOT_TIMEOUT = Duration.seconds(20);
 // The hub's Android shutdown waits up to 30 s for the emulator to leave adb after the kill.
 const ANDROID_SHUTDOWN_TIMEOUT = Duration.seconds(45);
+const HUB_EMULATOR_EXIT_TIMED_OUT = /did not exit within \d+s of the shutdown$/;
+// The hub gives up at 30 s, but an emulator may save its quick boot snapshot for 60 s.
+const ANDROID_SLOW_EXIT_TIMEOUT = Duration.seconds(40);
 const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
 // How long a freshly spawned emulator gets to show up in `adb devices` before a stop is attempted.
 const ANDROID_SPAWN_REGISTER_TIMEOUT = Duration.seconds(30);
@@ -320,15 +323,19 @@ export const makeDeviceHubOperations = (options: {
       ? adbListsSerial(serial, timeoutMs).pipe(Effect.map((listed) => listed === false))
       : Effect.succeed(false);
 
-  // Right after a spawn adb has not registered the emulator yet, so `emu kill` fails and
-  // emulatorExited would misread the missing serial as an exit.
-  const waitForEmulatorListed = Effect.fn("DeviceHubOperations.waitForEmulatorListed")(function* (
+  const waitForAdbListing = Effect.fn("DeviceHubOperations.waitForAdbListing")(function* (
     serial: string,
+    listed: boolean,
+    timeout: Duration.Duration,
   ) {
-    const deadlineMs =
-      (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_SPAWN_REGISTER_TIMEOUT);
+    const deadlineMs = (yield* Clock.currentTimeMillis) + Duration.toMillis(timeout);
+    // An adb server restart can briefly return an empty list, so one omission is not an exit.
+    const requiredMatches = listed ? 1 : 2;
+    let matches = 0;
     while (true) {
-      if (yield* adbListsSerial(serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT))) return true;
+      const current = yield* adbListsSerial(serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT));
+      matches = current === listed ? matches + 1 : 0;
+      if (matches === requiredMatches) return true;
       if ((yield* Clock.currentTimeMillis) >= deadlineMs) return false;
       yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
     }
@@ -549,7 +556,9 @@ export const makeDeviceHubOperations = (options: {
         !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
       ) {
         const serial = result.serial;
-        yield* waitForEmulatorListed(serial).pipe(
+        // Right after a spawn adb has not registered the emulator yet, so `emu kill` fails and
+        // emulatorExited would misread the missing serial as an exit.
+        yield* waitForAdbListing(serial, true, ANDROID_SPAWN_REGISTER_TIMEOUT).pipe(
           Effect.flatMap((listed) =>
             listed
               ? shutdown({ ...device, id: serial })
@@ -611,16 +620,24 @@ export const makeDeviceHubOperations = (options: {
       const postShutdown = (path: string, body: Record<string, string>, timeout?: Duration.Input) =>
         postJson(path, body, "shutdown").pipe(
           Effect.flatMap((request) => hubJson(request, HubActionResult, "shutdown", timeout)),
-          Effect.flatMap((result) =>
-            result.ok
-              ? Effect.void
-              : Effect.fail(
-                  new DeviceOperationError({
-                    operation: "shutdown",
-                    reason: "hub_rejected",
-                    cause: result,
-                  }),
-                ),
+          Effect.flatMap(
+            Effect.fnUntraced(function* (result) {
+              if (result.ok) return;
+              const timedOut = result.errors?.some(({ message }) =>
+                HUB_EMULATOR_EXIT_TIMED_OUT.test(message),
+              );
+              if (
+                timedOut &&
+                (yield* waitForAdbListing(device.id, false, ANDROID_SLOW_EXIT_TIMEOUT))
+              ) {
+                return;
+              }
+              return yield* new DeviceOperationError({
+                operation: "shutdown",
+                reason: "hub_rejected",
+                cause: result,
+              });
+            }),
           ),
         );
       // serve-sim's shutdown closes its in-process capture session before it
