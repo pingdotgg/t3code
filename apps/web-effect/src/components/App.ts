@@ -2311,6 +2311,16 @@ export const AppNoDeps = Html.component({
       const panelKey = rightPanelKey(model);
       const terminalOpen = panelKey !== null && terminalOpenIn(panelStoresNow(), panelKey);
       const shownThread = activeThreadOf(model);
+      // apps/web ChatView's scriptKeybindings: the open thread's scripts are its machine's.
+      const threadConfig =
+        shownThread === null
+          ? undefined
+          : queries.environmentConfigs.find(
+              (entry) => entry.args.environmentId === shownThread.environmentId,
+            )?.result;
+      // Only the primary's config is not among `environmentConfigs`; it is `keybindings`.
+      const scriptKeybindings =
+        threadConfig === undefined ? keybindings : keybindingsOf(threadConfig);
       const shownProjectId =
         shownThread === null
           ? undefined
@@ -2440,7 +2450,8 @@ export const AppNoDeps = Html.component({
         HtmlSubscription.onDocument(
           "keydown",
           // The panel stores are read at the press: subscriptions have no `reads`.
-          (press) => shortcutOf(model, keybindings, press, "capture", panelStoresNow()),
+          (press) =>
+            shortcutOf(model, keybindings, press, "capture", panelStoresNow(), scriptKeybindings),
           {
             preventDefault: true,
             capture: true,
@@ -2448,7 +2459,8 @@ export const AppNoDeps = Html.component({
         ),
         HtmlSubscription.onDocument(
           "keydown",
-          (press) => shortcutOf(model, keybindings, press, "bubble", panelStoresNow()),
+          (press) =>
+            shortcutOf(model, keybindings, press, "bubble", panelStoresNow(), scriptKeybindings),
           {
             preventDefault: true,
           },

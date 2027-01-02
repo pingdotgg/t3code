@@ -3262,7 +3262,7 @@ const resolveComposerCommand = (
   composerFocus: boolean,
 ) =>
   resolveShortcutCommand(press, {
-    keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    keybindings: model.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     // apps/web's getShortcutContext: the chat's terminal drawer and right panel, then the
     // composer's own state and where focus sits.
     context: {
@@ -3392,6 +3392,7 @@ const MESSAGE_ACTION_PILL =
 
 const FOOTER_FIELDS = [
   "catalog",
+  "keybindings",
   "settings",
   "panel",
   "modelQuery",
@@ -3704,13 +3705,13 @@ function RestingRow(
 
 /** apps/web's stopShortcutLabel: a side chat's Escape stays with its own pane. */
 const stopShortcutLabel = (
-  model: { readonly catalog: ComposerView["catalog"] },
+  model: { readonly keybindings: ComposerView["keybindings"] },
   props: Pick<ComposerProps, "sideChat">,
 ) =>
   props.sideChat === true
     ? null
     : shortcutLabelForCommand("thread.stop", {
-        keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+        keybindings: model.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
         context: { composerEmpty: true, turnRunning: true },
       });
 
@@ -3863,7 +3864,7 @@ function ComposerFooter(
       "queue";
   const mod = MOD_LABEL;
   const alternateShortcut = shortcutLabelForCommand("composer.sendAlternate", {
-    keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    keybindings: model.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     context: {
       composerFocus: true,
       draftThreadRoute: props.threadId === undefined,
@@ -3876,9 +3877,9 @@ function ComposerFooter(
       : null;
   const compactShown = compactTokens !== null && !props.isRunning && !editingQueued;
   const dictationShortcut =
-    model.catalog?.keybindings === undefined
+    model.keybindings === null
       ? DICTATION_SHORTCUT
-      : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
+      : shortcutLabelForCommand("composer.dictation", { keybindings: model.keybindings });
   // apps/web's micDisabled: a choice-only or answered question takes no dictation, but a mic
   // whose machine is out of reach still explains on a press.
   const voiceBlocked = asking && !questionTyping && model.voiceDisconnected === null;
@@ -4028,7 +4029,7 @@ function ComposerFooter(
         expandedSubProviders: model.expandedSubProviders,
         multiSelect: props.selectedModels !== undefined,
         selectedModels: props.selectedModels ?? [],
-        keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+        keybindings: model.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
         scanning: scanningWorkspace(model, props),
         lockedInstance: props.lockedProviderInstance ?? null,
         awaitsWorktree: props.providerSwitchAwaitsWorktree === true,
@@ -4872,7 +4873,7 @@ function AttachmentPreviewDialog(
             // apps/web: the app's Find key searches a previewed text file, as a chat link's does.
             .onMount(
               PassFindToCode({
-                keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+                keybindings: model.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
               }),
             )
             .children(
@@ -5086,6 +5087,7 @@ const DEFAULT_SETTINGS_VIEW: Pick<ComposerData, "settings" | "favorites"> = {
 interface ComposerDataResults {
   readonly settings: AsyncResult.AsyncResult<ClientSettings, unknown>;
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
+  readonly homeConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
   readonly notices: AsyncResult.AsyncResult<ComposerEnvironmentNotices, unknown>;
   readonly serverConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
   readonly runtimeModeLimits: AsyncResult.AsyncResult<
@@ -5098,17 +5100,30 @@ interface ComposerDataResults {
  * The Model with what the composer reads from its queries. Each part keeps its identity while
  * its query's value does, so the footer's `h.lazy` still skips a keystroke.
  */
-const withData = (model: ComposerModel, queries: ComposerDataResults): ComposerView => ({
+const withData = (
+  model: ComposerModel,
+  queries: ComposerDataResults,
+  props: Pick<ComposerProps, "environmentId" | "homeEnvironmentId">,
+): ComposerView => ({
   ...model,
   ...Option.match(AsyncResult.value(queries.settings), {
     onNone: () => DEFAULT_SETTINGS_VIEW,
     onSome: settingsViewOf,
   }),
   catalog: Option.getOrNull(AsyncResult.value(queries.catalog)),
+  // apps/web's primaryServerKeybindingsAtom: the home machine's keymap, read from the catalog
+  // when the composer is on that machine.
+  keybindings:
+    props.homeEnvironmentId === undefined || props.homeEnvironmentId === props.environmentId
+      ? (Option.getOrNull(AsyncResult.value(queries.catalog))?.keybindings ?? null)
+      : Option.match(AsyncResult.value(queries.homeConfig), {
+          onNone: () => null,
+          onSome: (config) => config.keybindings,
+        }),
   notices: Option.getOrElse(AsyncResult.value(queries.notices), () => NO_NOTICES),
 });
 
-const viewOf = ($: ComposerStep) => withData($.model, $.queries);
+const viewOf = ($: ComposerStep) => withData($.model, $.queries, $.props);
 
 const defaultRuntimeModeMessages = Stream.unwrap(
   Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
@@ -5215,6 +5230,17 @@ const ComposerDef = Html.component({
       query: LiveComposerCatalog,
       args: ({ props }) =>
         props.onScreen === false ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
+    // The app's keymap, when another machine holds it than the composer's own.
+    homeConfig: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.onScreen === false ||
+        props.homeEnvironmentId === undefined ||
+        props.homeEnvironmentId === props.environmentId
+          ? undefined
+          : { environmentId: props.homeEnvironmentId },
       restore: false,
     },
     notices: {
@@ -12718,7 +12744,7 @@ export const ComposerNoDeps = ComposerDef.make({
     },
   },
   subscriptions: ({ props, model: stored, queries }) => {
-    const model = withData(stored, queries);
+    const model = withData(stored, queries, props);
     const onScreen = props.onScreen !== false;
     const oversized = oversizedUploads(model, props.environmentId);
     return [
@@ -13329,7 +13355,7 @@ export const ComposerNoDeps = ComposerDef.make({
   view: (h, stored) => {
     // Kept-alive background threads retain Composer's model/draft but skip TipTap + toolbar DOM.
     if (h.props.onScreen === false) return h.div.attr("data-composer-hidden", "");
-    const model = withData(stored, h.queries);
+    const model = withData(stored, h.queries, h.props);
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
     const menu = menuStateOf(model, props, h.queries, m);
@@ -13403,7 +13429,7 @@ export const ComposerNoDeps = ComposerDef.make({
         const sendsQueuedMessage =
           command === "composer.sendAndNextThread" &&
           resolveShortcutCommand(p, {
-            keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+            keybindings: model.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
             // The queued row resolves the chord it shows with this same context.
             context: { terminalFocus: false, editableFocus: false },
           }) === "thread.steerQueuedMessage";

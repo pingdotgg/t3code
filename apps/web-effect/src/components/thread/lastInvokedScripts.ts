@@ -24,6 +24,15 @@ const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 export const projectScriptIdFromCommand = (command: string): string | null =>
   isScriptRunCommand(command) ? command.slice("script.".length, -".run".length) : null;
 
+const scriptBindings = new WeakMap<ResolvedKeybindingsConfig, ResolvedKeybindingsConfig>();
+
 /** The keymap's script shortcuts, which a thread's page runs as apps/web's chat route does. */
-export const scriptRunCommands = (keybindings: ResolvedKeybindingsConfig): ReadonlySet<string> =>
-  new Set(keybindings.flatMap((rule) => (isScriptRunCommand(rule.command) ? [rule.command] : [])));
+export const scriptBindingsOf = (
+  keybindings: ResolvedKeybindingsConfig,
+): ResolvedKeybindingsConfig => {
+  const known = scriptBindings.get(keybindings);
+  if (known !== undefined) return known;
+  const scripts = keybindings.filter((rule) => isScriptRunCommand(rule.command));
+  scriptBindings.set(keybindings, scripts);
+  return scripts;
+};

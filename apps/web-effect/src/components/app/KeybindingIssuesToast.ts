@@ -110,7 +110,7 @@ export class CloseKeybindingIssuesToast extends Command.Service<CloseKeybindingI
     Effect.map(
       Toast.ToastForwarding,
       (toasts) => () =>
-        Effect.as(toasts.post(Toast.close(KEYBINDING_ISSUES_TOAST_ID)), Component.noop),
+        Effect.as(toasts.post(Toast.closeScoped(KEYBINDING_ISSUES_TOAST_ID)), Component.noop),
     ),
   );
 }
@@ -136,15 +136,17 @@ export const KeybindingIssuesToast = Html.component({
       const next = $.evolve({ known: keybindingIssueKeys(issues) });
       if (decision === null) return next;
       if (decision._tag === "Close")
-        return next.send(Toast.Owner, Toast.close(KEYBINDING_ISSUES_TOAST_ID));
+        return next.send(Toast.ScopedOwner, Toast.closeScoped(KEYBINDING_ISSUES_TOAST_ID));
       const m = messagesFor($.reads.i18n.locale);
+      // On every page, with no timer of its own: apps/web closes it once it has been seen, with
+      // the page visible and focused, for 15 seconds.
       return next.send(
-        Toast.Owner,
-        Toast.add({
+        Toast.ScopedOwner,
+        Toast.addScoped(null, {
           id: KEYBINDING_ISSUES_TOAST_ID,
           variant: "warning",
-          // apps/web keeps it until it has been seen for 15 seconds.
-          timeout: 15_000,
+          timeout: 0,
+          dismissAfterVisibleMs: 15_000,
           title: decision.issues.some((issue) => issue.kind === "keybindings.malformed-config")
             ? m(msg("Couldn’t read your keybindings"))
             : m(msg("Some keybindings were ignored")),
