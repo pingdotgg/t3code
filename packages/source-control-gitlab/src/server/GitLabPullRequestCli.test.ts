@@ -1094,6 +1094,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       const read = yield* cli.listCommits({ cwd: "/w", repository: "acme/web", number: 7 });
 
       expect(read).toMatchObject({ commits: [{ oid: row.id }], total: 250 });
+      expect(argsOfCall(0)).toContain("--include");
       expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );

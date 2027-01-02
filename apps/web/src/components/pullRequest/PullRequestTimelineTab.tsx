@@ -1141,6 +1141,7 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     );
   }
 
+  const linkMissing = anchor !== null && targetIndex < 0 && revealUrl === undefined;
   const oldestEnd = pullRequestCommitsTruncated(detail) ? (
     <p className="py-4 text-xs text-muted-foreground">
       <T>More activity is available on the provider.</T>
@@ -1173,15 +1174,14 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       className="scrollbar-gutter-both h-full px-4 outline-none"
       contentContainerClassName="relative mx-auto w-full max-w-3xl before:absolute before:bottom-10 before:left-[15px] before:top-6 before:w-px before:bg-border/45"
       ListHeaderComponent={
-        anchor !== null && targetIndex < 0 && revealUrl === undefined ? (
-          <p role="status" className="py-4 text-xs text-muted-foreground">
-            <T>The linked item is not in the loaded activity.</T>
-          </p>
-        ) : order === "newest" ? (
-          <div className="h-5" />
-        ) : (
-          oldestEnd
-        )
+        <>
+          {linkMissing ? (
+            <p role="status" className="py-4 text-xs text-muted-foreground">
+              <T>The linked item is not in the loaded activity.</T>
+            </p>
+          ) : null}
+          {order === "oldest" ? oldestEnd : linkMissing ? null : <div className="h-5" />}
+        </>
       }
       ListFooterComponent={order === "newest" ? oldestEnd : <div className="h-5" />}
     />

@@ -97,22 +97,35 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
 });
 
 it("says older commits are left out where the oldest event is", async () => {
-  const timeline = (commitCount: number) => (
+  const timeline = (
+    commitCount: number,
+    order: "oldest" | "newest" = "oldest",
+    revealUrl?: string,
+  ) => (
     <div style={{ height: 600 }}>
       <PullRequestTimelineTab
         scrollerRef={() => {}}
         detail={{ ...detail, commitCount }}
         environmentId={EnvironmentId.make("environment")}
         reference={detail}
-        order="oldest"
+        order={order}
+        revealUrl={revealUrl}
         onOpenCommit={() => {}}
         onRefresh={() => {}}
       />
     </div>
   );
-  await using screen = await render(timeline(COMMITS + 1));
+  await using screen = await render(
+    timeline(COMMITS + 1, "oldest", `${detail.url}#issuecomment-404`),
+  );
+  await screen.rerender(timeline(COMMITS + 1));
   const notice = screen.getByText("More activity is available on the provider.");
-  await expect.element(notice).toBeVisible();
+  await expect.element(notice).toBeInViewport();
+  await expect
+    .element(screen.getByText("The linked item is not in the loaded activity."))
+    .toBeInViewport();
+  await screen.rerender(timeline(COMMITS + 1, "newest"));
+  await expect.element(notice).not.toBeInViewport();
   await screen.rerender(timeline(COMMITS));
   await expect.element(notice).not.toBeInTheDocument();
 });

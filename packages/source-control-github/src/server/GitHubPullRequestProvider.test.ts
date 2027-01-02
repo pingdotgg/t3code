@@ -601,7 +601,13 @@ describe("getChangeRequestActivity", () => {
   const failingThreadRead = (error: GitHubPullRequestApi.GitHubPullRequestApiError) =>
     mockApi({
       getPullRequestActivity: () =>
-        Effect.succeed({ author: null, comments: [], commits: [], truncated: false }),
+        Effect.succeed({
+          author: null,
+          comments: [],
+          commits: [],
+          commitCount: 0,
+          truncated: false,
+        }),
       listReviewThreadComments: () => Effect.fail(error),
     });
   const retryAt = 1_900_000_000_000;
