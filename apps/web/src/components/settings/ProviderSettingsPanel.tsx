@@ -823,6 +823,7 @@ export function EnvironmentProviderSettings({
           environmentLabel={environmentLabel}
           providers={serverProviders}
           readOnly={readOnly}
+          canWriteSettings={canWriteSettings}
         />
       ) : null}
 

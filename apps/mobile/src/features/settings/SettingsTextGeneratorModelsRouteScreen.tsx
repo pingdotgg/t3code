@@ -5,7 +5,7 @@ import {
   buildTextGeneratorRows,
   refreshTextGeneratorModels,
   textGeneratorFailure,
-  textGeneratorLock,
+  textGeneratorModelCells,
   type TextGeneratorModelRow,
   textGeneratorModelRows,
   textGeneratorModelsKey,
@@ -40,10 +40,7 @@ export function SettingsTextGeneratorModelsRouteScreen({
   const generator = buildTextGeneratorRows(environments, m).find(
     ({ key }) => key === route.params.generatorKey,
   );
-  const cells = (generator?.cells ?? []).filter(
-    ({ environment, id, config }) =>
-      environment.online && config.enabled && textGeneratorLock(environment, id) === null,
-  );
+  const { cells, lock } = textGeneratorModelCells(generator?.cells ?? []);
   const results = useAtomValue(
     textGeneratorModels.catalogAtom(
       JSON.stringify(
@@ -123,7 +120,11 @@ export function SettingsTextGeneratorModelsRouteScreen({
             ) : cells.length === 0 ? (
               <EmptyState
                 title={gt`No models`}
-                detail={gt`Connect an environment that has this text generator turned on.`}
+                detail={
+                  lock === null
+                    ? gt`Connect an environment that has this text generator turned on.`
+                    : m(lock)
+                }
                 variant="plain"
               />
             ) : problem !== null ? null : (

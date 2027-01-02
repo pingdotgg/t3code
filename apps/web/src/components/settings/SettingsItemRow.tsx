@@ -58,7 +58,8 @@ export function SettingsItemRow({
   readonly readOnly: boolean;
   readonly menuItems?: ReactNode;
   readonly onEnabledChange: (enabled: boolean) => void;
-  readonly onEdit: () => void;
+  /** Left out when this session can't edit the item. */
+  readonly onEdit?: (() => void) | undefined;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
@@ -84,9 +85,11 @@ export function SettingsItemRow({
           <MoreVertical />
         </SharedTooltipTrigger>
         <MenuPopup align="end">
-          <MenuItem onClick={onEdit}>
-            <T>Edit</T>
-          </MenuItem>
+          {onEdit ? (
+            <MenuItem onClick={onEdit}>
+              <T>Edit</T>
+            </MenuItem>
+          ) : null}
           {menuItems}
           <MenuItem variant="destructive" onClick={onRemove}>
             <T>Remove</T>

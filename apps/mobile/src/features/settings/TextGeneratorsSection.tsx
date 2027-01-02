@@ -6,10 +6,10 @@ import {
   sameSentTextGenerator,
   saveTextGenerator,
   TEXT_GENERATOR_PRESETS,
+  textGeneratorAdding,
   type TextGeneratorForm,
   textGeneratorForm,
   textGeneratorHost,
-  textGeneratorLock,
   textGeneratorLogo,
   type TextGeneratorRow,
   textGeneratorView,
@@ -72,6 +72,7 @@ export function TextGeneratorsSection(props: {
   const { environments, online } = props;
   const rows = buildTextGeneratorRows(environments, m);
   const [adding, setAdding] = useState(false);
+  const access = textGeneratorAdding(online);
   return (
     <>
       {props.hidden ? null : (
@@ -84,7 +85,11 @@ export function TextGeneratorsSection(props: {
           onOpen={({ key }) =>
             pushSettingsPage(navigation, "SettingsTextGenerator", { generatorKey: key })
           }
-          footer={gt`Write titles and commit messages without starting an agent.`}
+          footer={
+            access.lock === null
+              ? gt`Write titles and commit messages without starting an agent.`
+              : m(access.lock)
+          }
         >
           {rows.length > 0 ? null : (
             <Text textRole="body" className="px-4 py-3 text-foreground-muted">
@@ -93,7 +98,7 @@ export function TextGeneratorsSection(props: {
                 : gt`No text generators yet`}
             </Text>
           )}
-          {online.some((environment) => textGeneratorLock(environment) === null) ? (
+          {access.canAdd ? (
             <ListActionRow
               icon="plus"
               label={gt`Add text generator`}
