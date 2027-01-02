@@ -132,6 +132,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
    */
   checksPending: Schema.optional(Schema.Boolean),
   /**
+   * The agent was given no checks status when the watch started, so a pass or failure on the first
+   * reliable read is news. Unset after that read.
+   */
+  checksUnknown: Schema.optional(Schema.Boolean),
+  /**
    * Checks were running before a push, so none showing up on the new head is news on any host.
    * Unset once a check shows up or the agent is told.
    */

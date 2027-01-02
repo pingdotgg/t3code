@@ -7900,6 +7900,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("settles a script that reports while the turn that launched it is still held", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["script-result"]);
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const codemodeReport = (inboxID: string, jobID: string, label?: string) =>
+        ev(
+          "session.inbox.enqueued",
+          {
+            sessionID: SESSION,
+            inboxID,
+            item: {
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: `${jobID} done`,
+                metadata: { source: "codemode", jobID, state: "completed" },
+              },
+            },
+          },
+          label,
+        );
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          // OpenCode starts a turn on its own; that turn moves a script to the background.
+          codemodeReport("msg_earlier", "cm_earlier"),
+          execStart(),
+          delivered("msg_earlier"),
+          ...toolOk(
+            "call-script",
+            "execute",
+            { code: "work()" },
+            [{ type: "text", text: "Running" }],
+            { jobID: "cm_script" },
+          ),
+          execOk(),
+          modelSel(SESSION, "held"),
+          // The script finishes and OpenCode starts the next turn.
+          codemodeReport("msg_script", "cm_script", "script-result"),
+          execStart(),
+          delivered("msg_script"),
+          textEnded("msg_reply", "All done"),
+          execOk(),
+          modelSel(SESSION, "reported"),
+        ],
+        { replayGate: gate },
+      ).pipe(offerLayer((request) => Effect.sync(() => void offers.push(request))));
+      const seen = (model: string) =>
+        harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+        );
+      const admit = (index: number) =>
+        Effect.gen(function* () {
+          const turn = yield* startContinuation(thread, offers[index]!, `wake-${index}`);
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        });
+      yield* thread.turn("hi");
+      yield* seen("held");
+      gate.release("script-result");
+      yield* seen("reported");
+      yield* admit(0);
+      yield* admit(1);
+      assert.deepEqual(
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId) ?? [],
+        [],
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("replays only its own background reply into a continuation turn", () =>
     Effect.gen(function* () {
       const CHILD_B = "ses_f1485c529ffeBBBBBBBBBBBBBB";
@@ -8236,6 +8309,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
       assert.lengthOf(prompts, 2);
       assert.include(asstTexts(harness), "Hello");
+    }),
+  );
+
+  it.effect("[#70919] keeps the answer when a background run ends before the prompt arrives", () =>
+    Effect.gen(function* () {
+      const offered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let prompts = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...bgLaunch(CHILD),
+          execOk(),
+          ...bgWake("msg_report", "CHILD_OK"),
+          ...promptSeq("next", PROMPT_ID),
+          textEnded("msg_report_reply", "They passed."),
+          execOk(),
+          ev("session.inbox.enqueued", {
+            inboxID: PROMPT_ID,
+            sessionID: SESSION,
+            item: { type: "user", payload: { text: "next", files: [] }, delivery: "steer" },
+          }),
+          execStart(),
+          delivered(PROMPT_ID),
+          textEnded("msg_reply", "Hello"),
+          execOk(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/prompt") && ++prompts === 2 ? Deferred.await(release) : Effect.void,
+        },
+      ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+      yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      const next = yield* thread.turn("next").pipe(Effect.forkChild);
+      // Both runs finish on the event stream before the second POST returns.
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      yield* Deferred.succeed(release, undefined);
+      const { terminal } = yield* Fiber.join(next);
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["They passed.", "Hello"]);
     }),
   );
 
