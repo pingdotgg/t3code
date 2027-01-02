@@ -37,7 +37,7 @@ extension HybridT3UIKit {
 
   func pickDocuments(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
     return .async {
-      let picked = await AttachmentPicker.presentDocuments()
+      let picked = await AttachmentPicker.presentDocuments(options)
       return await AttachmentPicker.copy(picked, options: options, fromDocuments: true)
     }
   }
@@ -68,6 +68,11 @@ private struct PendingPick: Sendable {
   let name: String
   var isDocument = false
   let copy: @Sendable (_ destination: URL) async throws -> Void
+}
+
+/// A document left where it was; JS rejects the pick by this size.
+private struct OversizedFile: Error {
+  let size: Int
 }
 
 private enum AttachmentPicker {
@@ -114,16 +119,20 @@ private enum AttachmentPicker {
   }
 
   @MainActor
-  static func presentDocuments() async -> [PendingPick] {
+  static func presentDocuments(_ options: AttachmentPickerOptions) async -> [PendingPick] {
     guard let presenter = presenterViewController() else { return [] }
+    let inPlace = options.plainDocuments
+    let maxBytes = Int(options.maxVideoBytes)
     return await withCheckedContinuation { continuation in
-      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+      let picker = UIDocumentPickerViewController(
+        forOpeningContentTypes: [.item], asCopy: !inPlace)
       picker.allowsMultipleSelection = true
       let handler = DocumentPickerDelegate { urls in
         delegate = nil
         continuation.resume(
           returning: urls.map { url in
             PendingPick(name: url.lastPathComponent) { destination in
+              if inPlace { return try copyInPlace(url, to: destination, maxBytes: maxBytes) }
               // `asCopy` stages each pick in tmp/<bundle id>-Inbox, which nothing else empties.
               defer { try? FileManager.default.removeItem(at: url) }
               try FileManager.default.moveItem(at: url, to: destination)
@@ -134,6 +143,30 @@ private enum AttachmentPicker {
       picker.delegate = handler
       presenter.present(picker, animated: true)
     }
+  }
+
+  /// Copies a document of at most `maxBytes`, which is read into memory whole.
+  private static func copyInPlace(_ source: URL, to destination: URL, maxBytes: Int) throws {
+    let accessing = source.startAccessingSecurityScopedResource()
+    defer { if accessing { source.stopAccessingSecurityScopedResource() } }
+    // Checked before the coordinated read, which downloads a cloud file.
+    let size = fileSize(source)
+    if size > maxBytes { throw OversizedFile(size: size) }
+    var coordinationError: NSError?
+    var copied = Result<Void, Error>.success(())
+    NSFileCoordinator().coordinate(
+      readingItemAt: source, options: .withoutChanges, error: &coordinationError
+    ) { url in
+      copied = Result {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: maxBytes + 1) ?? Data()
+        if data.count > maxBytes { throw OversizedFile(size: data.count) }
+        try data.write(to: destination)
+      }
+    }
+    if let coordinationError { throw coordinationError }
+    try copied.get()
   }
 
   private static func photoPick(_ result: PHPickerResult) -> PendingPick {
@@ -186,6 +219,12 @@ private enum AttachmentPicker {
           try describe(
             destination, name: pick.name, id: id, directory: directory, options: options,
             fromDocuments: fromDocuments || pick.isDocument))
+      } catch let oversized as OversizedFile {
+        attachments.append(
+          PickedAttachment(
+            path: relativePath(destination), name: pick.name, mimeType: "application/octet-stream",
+            sizeBytes: Double(oversized.size), kind: "file", width: 0, height: 0,
+            thumbnailPath: ""))
       } catch {
         try? FileManager.default.removeItem(at: destination)
         failedNames.append(pick.name)
@@ -203,7 +242,7 @@ private enum AttachmentPicker {
     let size = fileSize(file)
     guard size > 0 else { throw RuntimeError("\(name) is empty.") }
     let thumbnail = directory.appendingPathComponent("\(id)-thumbnail.jpg")
-    if type?.conforms(to: .movie) == true {
+    if !options.plainDocuments, type?.conforms(to: .movie) == true {
       let dimensions = videoSize(file)
       let thumbnailPath = writeVideoThumbnail(file, to: thumbnail) ? relativePath(thumbnail) : ""
       return PickedAttachment(
@@ -211,7 +250,7 @@ private enum AttachmentPicker {
         kind: "video", width: dimensions.width,
         height: dimensions.height, thumbnailPath: thumbnailPath)
     }
-    let isImage = type?.conforms(to: .image) == true
+    let isImage = !options.plainDocuments && type?.conforms(to: .image) == true
     let keepsFormat = options.imageMimeTypes.contains(mimeType)
     // The document picker keeps an unsupported or oversized picture a plain file, like apps/mobile.
     if !isImage || (fromDocuments && (!keepsFormat || Double(size) > options.maxImageBytes)) {

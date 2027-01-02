@@ -93,8 +93,8 @@ internal object AttachmentImporter {
     val cacheRoot = File(context.cacheDir, "t3code").apply { mkdirs() }
     val outDir = File(cacheRoot, ATTACHMENTS_REL_DIR).apply { mkdirs() }
 
-    val isImage = mime.startsWith("image/")
-    val isVideo = mime.startsWith("video/")
+    val isImage = !options.plainDocuments && mime.startsWith("image/")
+    val isVideo = !options.plainDocuments && mime.startsWith("video/")
 
     if (isImage) {
       // Bounds, orientation and pixels are read from a cache copy, so a large photo is never
