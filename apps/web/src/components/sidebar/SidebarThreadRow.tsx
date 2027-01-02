@@ -1062,11 +1062,10 @@ function ThreadRenameInput(props: {
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      // The field always sits in the sidebar (and inside a captain card), so it follows the sidebar
-      // surface. Content-surface tokens (bg-card) diverge from the sidebar under custom themes and
-      // render as a jarring light box.
+      // Edits the title in place: no frame, fill or padding, so the text stays where the row draws it.
+      // outline-hidden still outlines the field in forced-colors mode.
       className={cn(
-        "min-w-0 flex-1 rounded-sm bg-sidebar px-1 text-sm font-medium text-sidebar-foreground outline-none ring-1 ring-inset ring-sidebar-border focus:ring-foreground",
+        "min-w-0 flex-1 bg-transparent text-sm font-medium text-sidebar-foreground outline-hidden",
         props.className,
       )}
     />
@@ -1549,12 +1548,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
-      // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
       // Stretched, so a spacer on the title's line cannot take half the field.
-      className={cn(
-        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-        variant !== "card" && "-mx-1",
-      )}
+      className={sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true)}
     />
   ) : (
     <span
