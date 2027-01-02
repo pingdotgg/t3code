@@ -7,7 +7,7 @@ import { act, render } from "../../../test/render";
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
-import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
+import { DEFAULT_SIDEBAR_ROW_LAYOUT, type SidebarRowLayout } from "./sidebarRowLayout";
 
 const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
@@ -15,6 +15,7 @@ function DraftBlock(props: {
   routeDraftId?: string | null;
   terminalLabels?: ReadonlyMap<string, string>;
   projectDisplayNameByKey?: ReadonlyMap<string, string>;
+  layout?: SidebarRowLayout;
   onFileDropDraft?: (draftId: DraftId, files: File[]) => void;
 }) {
   const routeDraftId = props.routeDraftId ?? null;
@@ -29,7 +30,7 @@ function DraftBlock(props: {
       projectByKey={new Map()}
       projectDisplayNameByKey={props.projectDisplayNameByKey ?? new Map()}
       routeDraftId={routeDraftId}
-      layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+      layout={props.layout ?? DEFAULT_SIDEBAR_ROW_LAYOUT}
       onNavigateToDraft={vi.fn()}
       onDraftContextMenu={vi.fn()}
       onFileDropDraft={props.onFileDropDraft ?? vi.fn()}
@@ -135,6 +136,44 @@ it("lays a right-to-left project name out right to left above the draft preview"
   });
 
   await expect.element(screen.getByText(projectName)).toHaveAttribute("dir", "rtl");
+});
+
+it("hides the project name on a draft when the layout hides it", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+  const environmentId = EnvironmentId.make("draft-hidden-environment");
+  const projectId = ProjectId.make("draft-hidden-project");
+  const draftId = DraftId.make("draft-hidden");
+  initial.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, {
+    threadId: ThreadId.make("draft-hidden-thread"),
+  });
+  initial.setPrompt(draftId, "Plan the launch");
+  const { top, middle, bottom, hidden } = DEFAULT_SIDEBAR_ROW_LAYOUT;
+  const tokens = [...top, ...middle, ...bottom, ...hidden];
+  await using screen = await render(
+    <ul>
+      <DraftBlock
+        projectDisplayNameByKey={new Map([[`${environmentId}:${projectId}`, "Sample Project"]])}
+        layout={{
+          ...DEFAULT_SIDEBAR_ROW_LAYOUT,
+          top: tokens.filter((token) => token.id === "title"),
+          middle: [],
+          bottom: [],
+          hidden: tokens.filter((token) => token.id !== "title"),
+        }}
+      />
+    </ul>,
+  );
+
+  await expect.element(screen.getByText("Plan the launch")).toBeInTheDocument();
+  expect(screen.getByText("Sample Project").query()).toBeNull();
 });
 
 it("does not re-render while typing in the open draft", async () => {
