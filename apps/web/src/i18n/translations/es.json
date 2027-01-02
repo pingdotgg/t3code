@@ -9615,7 +9615,7 @@
   "80912ab954e56b70": "Proceso principal de Electron",
   "118c91c9bd1d0bd3": "Tiempo de recopilación",
   "94619d8024241268": "Escaneo de procesos",
-  "58eacccf4f9beae1": [["retained"], "/", ["scanned"], " guardados"],
+  "58eacccf4f9beae1": [["retained"], "/", ["scanned"], " ", ["retained", "plural", { "one": "guardado", "other": "guardados" }]],
   "b827f227bca31cd9": "Inaccesible",
   "4e7ae2fa84e3341d": "Sidecar",
   "7e1a2c0ff8376354": "Reinicios",
