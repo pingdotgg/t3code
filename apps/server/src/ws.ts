@@ -3418,6 +3418,7 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
             terminalManager.observeStream(input, listener, registerCleanup),
           (listener, registerCleanup) =>
             terminalManager.resyncStream(input, listener, registerCleanup),
+          { snapshotParts: input.supportsSnapshotParts },
         ),
       [WS_METHODS.subscribeTerminalMetadata]: (_input) =>
         Stream.callback<TerminalMetadataStreamEvent>((queue) =>
