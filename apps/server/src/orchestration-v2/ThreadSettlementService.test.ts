@@ -339,6 +339,66 @@ describe("resolveAutoSettlementAt", () => {
     ).toBeNull();
   });
 
+  it("keeps an idle thread with a late manual PR link only while retention is on", () => {
+    const endedAt = DateTime.formatIso(at(-6 * DAY_MS));
+    const linkedAt = at(-5 * DAY_MS);
+    const snapshot = {
+      title: "Pull request",
+      headBranch: "feature",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: endedAt,
+      syncedAt: DateTime.formatIso(linkedAt),
+    };
+    const mergedLink = {
+      ...persistedLink("merged", linkedAt),
+      snapshot: { ...snapshot, state: "merged" as const, mergedAt: endedAt },
+    };
+    const closedLink = {
+      ...persistedLink("open", linkedAt),
+      snapshot: { ...snapshot, state: "closed" as const, closedAt: endedAt },
+    };
+    const inputFor = (link: NonNullable<SettlementShell["pullRequests"]>[number]) => ({
+      thread: shell({
+        branch: "follow-up",
+        latestUserMessageAt: at(-4 * DAY_MS),
+        pullRequests: [link],
+      }),
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 3,
+      autoSettleOnMerge: true,
+    });
+
+    for (const link of [mergedLink, closedLink]) {
+      const input = inputFor(link);
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...input,
+          autoSettleKeepPullRequests: true,
+        }),
+      ).toBeNull();
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...input,
+          autoSettleKeepPullRequests: false,
+        }),
+      ).toEqual(at(-4 * DAY_MS));
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...inputFor({ ...link, source: "stack-dismissed" }),
+          autoSettleKeepPullRequests: true,
+        }),
+      ).toEqual(at(-4 * DAY_MS));
+    }
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...inputFor(persistedLink("open", linkedAt)),
+        autoSettleKeepPullRequests: true,
+      }),
+    ).toBeNull();
+  });
+
   it("uses the latest activity time when the inactivity window elapses", () => {
     const idle = shell({
       latestUserMessageAt: at(-4 * DAY_MS),
