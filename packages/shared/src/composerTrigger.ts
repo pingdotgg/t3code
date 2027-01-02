@@ -136,7 +136,7 @@ const SEPARATED_TRIGGER_PATTERN = new RegExp(
 );
 
 const SEPARATED_COLON_SKILL = String.raw`:(?=[\p{L}\p{N}_-])(?<=${MENTION_SEPARATOR}:)`;
-const SEPARATED_CURRENCY_SKILL = String.raw`\p{Sc}(?<=${MENTION_SEPARATOR}.)(?=[\p{L}\p{N}_-])(?!${CURRENCY_AMOUNT_SOURCE}(?:${SCRIPT_PUNCTUATION.source}|\s|$))`;
+const SEPARATED_CURRENCY_SKILL = String.raw`\p{Sc}(?<=${MENTION_SEPARATOR}.)(?=[\p{L}\p{N}_-])(?!${CURRENCY_AMOUNT_SOURCE}(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))`;
 
 /**
  * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
