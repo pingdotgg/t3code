@@ -210,6 +210,7 @@ it("keeps the indentation of a reply that opens with indented code", async () =>
 });
 
 it("keeps a reply typed while the previous one was sending", async () => {
+  usePullRequestReviewStore.setState({ commentBodies: {} });
   const sends: Array<(sent: boolean) => void> = [];
   const onReply = vi.fn(() => new Promise<boolean>((resolve) => sends.push(resolve)));
   await using screen = await render(
