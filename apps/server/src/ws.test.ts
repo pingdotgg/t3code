@@ -3999,6 +3999,26 @@ it.effect(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
       );
+
+      const first = Effect.fnUntraced(function* (passedOver: ReadonlyArray<ThreadId>) {
+        const wire = yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          threadId: rootId,
+          firstSubagentOnly: true,
+          passedOver,
+        });
+        return (yield* decodeWireThreadFamily(wire)).threads.map((thread) => thread.id);
+      });
+      assert.deepEqual(yield* first([]), [activeChildId]);
+      assert.deepEqual(yield* first([activeChildId]), []);
+
+      const only = yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId: rootId,
+        onlyThreadIds: [activeChildId, archivedChildId],
+      });
+      assert.deepEqual(
+        (yield* decodeWireThreadFamily(only)).threads.map((thread) => thread.id),
+        [activeChildId],
+      );
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 

@@ -147,6 +147,7 @@ import {
   projectAtomOrNone,
   runningCaptainAtom,
   threadActiveAgentCountAtom,
+  threadHasSubagentsAtom,
   threadEnvironment,
   threadSendsInFlightAtom,
   threadStateAtom,
@@ -202,7 +203,7 @@ import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
-import { ThreadAgentsScreen, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
+import { ThreadAgentsScreen } from "./ThreadAgentsScreen.tsx";
 import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
@@ -542,6 +543,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  useAtomMount(environmentThreadShells.openThreadRowsAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -768,7 +770,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const hasSubagents = useThreadHasSubagents(threadRef);
+  const hasSubagents = useAtomValue(threadHasSubagentsAtom(threadRef));
   const openAgents = useCallback(() => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);

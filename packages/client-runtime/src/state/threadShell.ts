@@ -29,7 +29,12 @@ import {
   threadRuntimeIsActive,
 } from "./models.ts";
 import type { CaptainWorker, ListedCaptain } from "./captain.ts";
-import { threadFamilyRead } from "./threadFamilies.ts";
+import {
+  threadFamilyRead,
+  type ThreadFamilyAtoms,
+  type ThreadFamilyRead,
+} from "./threadFamilies.ts";
+import { selectEnvironmentQueryData } from "./runtime.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
@@ -55,6 +60,8 @@ const EMPTY_SIDE_CHATS_BY_PARENT: ReadonlyMap<
   ReadonlyArray<OrchestrationV2ThreadShell>
 > = new Map();
 const EMPTY_THREAD_IDS: ReadonlySet<ThreadId> = new Set();
+const NO_BATCHES: ReadonlyArray<ReadonlyArray<ThreadId>> = [];
+const NO_ROWS_MOUNT = Atom.make(null);
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = Object.freeze([]);
 const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
   ProjectId,
@@ -571,6 +578,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly subagentsSourceAtom?: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
+  /** Reads the rows an open thread needs and the shell leaves out, without its family. */
+  readonly threadRows?: Pick<ThreadFamilyAtoms, "threadRowsAtom" | "mountOpenThreadRows">;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
@@ -1743,33 +1752,119 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // A replacement family can lag parent detail. Remember only children already known to be
   // missing, so new children that finished offline can show before the family catches up.
-  const excludedSubagentIds = Atom.family((key: string) => {
-    const ref = parseThreadKey(key);
-    return Atom.make((get): ReadonlySet<ThreadId> | null => {
-      if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
-      const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
-      const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
-      const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
-      const source = get(input.subagentsSourceAtom(ref));
-      if (!source?.subagents.length) return read === "settled" ? null : previous;
-      const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
-      const excluded = new Set<ThreadId>();
-      for (const { childThreadId, status } of source.subagents) {
-        if (
-          childThreadId !== null &&
-          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
-          !present.has(childThreadId) &&
-          !isOrchestrationV2WorkActive(status)
-        ) {
-          excluded.add(childThreadId);
+  const excludedSubagentIdsFamily = (
+    readState: (get: Atom.AtomContext, ref: ScopedThreadRef) => ThreadFamilyRead,
+  ) =>
+    Atom.family((key: string) => {
+      const ref = parseThreadKey(key);
+      return Atom.make((get): ReadonlySet<ThreadId> | null => {
+        if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId)))
+          return null;
+        const read = readState(get, ref);
+        const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+        const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
+        const source = get(input.subagentsSourceAtom(ref));
+        if (!source?.subagents.length) return read === "settled" ? null : previous;
+        const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
+        const excluded = new Set<ThreadId>();
+        for (const { childThreadId, status } of source.subagents) {
+          if (
+            childThreadId !== null &&
+            (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
+            !present.has(childThreadId) &&
+            !isOrchestrationV2WorkActive(status)
+          ) {
+            excluded.add(childThreadId);
+          }
         }
+        return excluded.size > 0 ? excluded : null;
+      }).pipe(Atom.setIdleTTL(0));
+    });
+  const excludedSubagentIds = excludedSubagentIdsFamily((get, ref) =>
+    threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId))),
+  );
+
+  const shellLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.snapshotAtom(environmentId)) !== null),
+  );
+  // The open thread, the threads it was forked or started from, and its loaded finished agents, as
+  // far as the shell leaves them out. Each batch is one read. Ids stay in their batch: dropping one once its row is merged in would
+  // release that row again.
+  const openThreadBatches = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get): ReadonlyArray<ReadonlyArray<ThreadId>> => {
+      const batches = Option.getOrElse(
+        get.self<ReadonlyArray<ReadonlyArray<ThreadId>>>(),
+        () => NO_BATCHES,
+      );
+      if (!get(shellLoadedAtom(ref.environmentId))) return batches;
+      const index = get(environmentThreadIndexAtom(ref.environmentId));
+      const removed = get(removalsAtom(ref.environmentId));
+      const source = input.subagentsSourceAtom ? get(input.subagentsSourceAtom(ref)) : null;
+      const missing = new Set<ThreadId>();
+      const add = (id: ThreadId) => {
+        if (index.has(id) || removed.has(id) || batches.some((batch) => batch.includes(id))) return;
+        missing.add(id);
+      };
+      const walked = new Set<ThreadId>();
+      let current: ThreadId | null = ref.threadId;
+      while (current !== null && !walked.has(current)) {
+        walked.add(current);
+        add(current);
+        current = index.get(current)?.lineage.parentThreadId ?? null;
       }
-      return excluded.size > 0 ? excluded : null;
+      for (const { childThreadId, status } of source?.subagents ?? []) {
+        if (childThreadId !== null && !isOrchestrationV2WorkActive(status)) add(childThreadId);
+      }
+      return missing.size === 0 ? batches : [...batches, [...missing]];
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-open-thread-missing:${key}`));
+  });
+  const openThreadReads = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) =>
+      input.threadRows === undefined
+        ? []
+        : get(openThreadBatches(key)).map((ids) =>
+            get(input.threadRows!.threadRowsAtom(ref.environmentId, ref.threadId, ids)),
+          ),
+    ).pipe(Atom.setIdleTTL(0));
+  });
+  const openThreadRowsMount = Atom.family((key: string) => {
+    const rows = Atom.make((get) => {
+      const reads = get(openThreadReads(key));
+      const rows = reads.flatMap((read) => selectEnvironmentQueryData(read) ?? []);
+      return rows.length === 0 && reads.length > 0 ? null : rows;
     }).pipe(Atom.setIdleTTL(0));
+    return Atom.make((get) => {
+      const release = input.threadRows?.mountOpenThreadRows(
+        get.registry,
+        parseThreadKey(key),
+        rows,
+      );
+      if (release) get.addFinalizer(release);
+      return null;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-open-thread-rows:${key}`));
+  });
+  const excludedOpenSubagentIds = excludedSubagentIdsFamily((get, ref) => {
+    const states = get(openThreadReads(threadKey(ref))).map(threadFamilyRead);
+    return states.includes("pending")
+      ? "pending"
+      : states.includes("failed")
+        ? "failed"
+        : "settled";
   });
 
   return {
+    /** Needs the whole family, for a view that lists it. */
     excludedSubagentIdsAtom: (ref: ScopedThreadRef) => excludedSubagentIds(threadKey(ref)),
+    /** As `excludedSubagentIdsAtom`, from the rows `openThreadRowsAtom` reads. */
+    excludedOpenSubagentIdsAtom: (ref: ScopedThreadRef) => excludedOpenSubagentIds(threadKey(ref)),
+    /**
+     * While mounted, an open thread's own row, its ancestors' and its loaded agents' are in the
+     * rows even when the shell leaves them out (`useAtomMount`).
+     */
+    openThreadRowsAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? NO_ROWS_MOUNT : openThreadRowsMount(threadKey(ref)),
     environmentThreadsAtom,
     environmentThreadIndexAtom,
     environmentThreadRefsAtom,

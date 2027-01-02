@@ -75,6 +75,7 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
   useExcludedSubagentIds,
+  useSubagentFamily,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -561,8 +562,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
-  const threadHasSubagents = useThreadHasSubagents(ref);
-  const excludedChildIds = useExcludedSubagentIds(ref);
+  const lineageRef = props.showLineage ? ref : null;
+  // Mounted first: the two reads below then take their rows from it.
+  useSubagentFamily(lineageRef);
+  const threadHasSubagents = useThreadHasSubagents(lineageRef);
+  const excludedChildIds = useExcludedSubagentIds(lineageRef);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();

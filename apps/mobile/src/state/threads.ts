@@ -10,6 +10,7 @@ import {
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
   createThreadActiveAgentCountAtom,
+  createThreadHasSubagentsAtom,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
@@ -77,6 +78,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
+  threadRows: threadFamilies,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
@@ -181,7 +183,14 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
 export const threadActiveAgentCountAtom = createThreadActiveAgentCountAtom({
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   descendantSubagentsAtom: environmentThreadShells.descendantSubagentsAtom,
-  excludedSubagentIdsAtom: environmentThreadShells.excludedSubagentIdsAtom,
+});
+export const threadHasSubagentsAtom = createThreadHasSubagentsAtom({
+  subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
+  descendantSubagentsAtom: environmentThreadShells.descendantSubagentsAtom,
+  excludedSubagentIdsAtom: environmentThreadShells.excludedOpenSubagentIdsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  firstSubagentAtom: threadFamilies.firstSubagentAtom,
+  removedAtAtom: threadFamilies.removedAtAtom,
 });
 
 // Long enough for the opened screen to subscribe; its subscription keeps the thread after this.

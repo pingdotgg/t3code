@@ -3118,7 +3118,14 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     // Rows the shell can omit, read with the same snapshot sequence the shell uses.
     const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
       function* (
-        options: { readonly location: "active"; readonly familyOf: ThreadId },
+        options: { readonly location: "active" } & (
+          | { readonly familyOf: ThreadId }
+          | { readonly threadIds: ReadonlyArray<ThreadId> }
+          | {
+              readonly firstSubagentOf: ThreadId;
+              readonly passedOver: ReadonlyArray<ThreadId> | undefined;
+            }
+        ),
         message: string,
       ) {
         const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
@@ -3135,7 +3142,15 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     return OrchestrationReadWsRpcGroup.of({
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
         readOmittableShellRows(
-          { location: "active", familyOf: input.threadId },
+          input.onlyThreadIds !== undefined
+            ? { location: "active", threadIds: input.onlyThreadIds }
+            : input.firstSubagentOnly === true
+              ? {
+                  location: "active",
+                  firstSubagentOf: input.threadId,
+                  passedOver: input.passedOver,
+                }
+              : { location: "active", familyOf: input.threadId },
           "Failed to load the thread family",
         ).pipe(
           Effect.map((family) => ({

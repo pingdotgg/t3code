@@ -881,6 +881,10 @@ export interface ShellSnapshotOptions {
    * subagent trees. The thread may be deleted: forks keep a deleted source's root.
    */
   readonly familyOf?: ThreadId;
+  /** Only one of this thread's subagents, if any is not archived, deleted, or rolled back. */
+  readonly firstSubagentOf?: ThreadId;
+  /** With `firstSubagentOf`, subagents to leave out. */
+  readonly passedOver?: ReadonlyArray<ThreadId> | undefined;
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
@@ -14215,6 +14219,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         unsettledOnly = false,
         activityCandidatesOnly = false,
         familyOf,
+        firstSubagentOf,
+        passedOver = [],
         worktreePath,
         threadIds,
         groupId,
@@ -14411,6 +14417,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END
                     IN ${familyRootIds(familyOf)}`
+            }${
+              firstSubagentOf === undefined
+                ? sql``
+                : // These expressions match the index, so no thread's payload is read.
+                  sql` AND t.thread_id = (
+                    SELECT child.thread_id
+                    FROM orchestration_v2_projection_threads child
+                      INDEXED BY orchestration_v2_projection_threads_active_shell_idx
+                    WHERE child.deleted_at IS NULL AND child.archived_at IS NULL
+                      AND child.thread_id NOT IN (SELECT value FROM json_each(${encodeIdList(passedOver)}))
+                      AND CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END = ${firstSubagentOf}
+                      AND CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.relationshipToParent') END = 'subagent'
+                      AND CASE WHEN json_valid(child.payload_json) THEN json_extract(child.payload_json, '$.lineage.sideChat') END IS NOT 1
+                      -- A subagent without a task record still counts.
+                      AND COALESCE((
+                        SELECT MAX(run.status IS NOT 'rolled_back')
+                        FROM orchestration_v2_projection_subagents task
+                        LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = task.run_id
+                        WHERE task.child_thread_id = child.thread_id
+                      ), 1)
+                    LIMIT 1
+                  )`
             }${
               worktreePath === undefined
                 ? sql``
