@@ -1227,11 +1227,13 @@ const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 const codeOrStrikePattern = /`+|~~/g;
-const closingItalicPattern = /(?!\s)[^*\n]+(?<!\s)\*(?![\w*])/y;
+const italicPattern = /(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g;
+const stripCodeAndItalic = (text: string) =>
+  text.replace(codeOrStrikePattern, "").replace(italicPattern, "$1$2");
 
-// Strips inline code/strikethrough markers, then removes each unclosed opening `*` left by `***`
-// when plainText's italic pass will not consume it.
-function dropUnclosedItalicStars(text: string, rawStars: number[]): string {
+// Strips inline code/strikethrough markers and italic pairs, then removes any unclosed opening `*`
+// left by `***` that the italic pass did not consume so deleting it cannot create a new pair.
+function stripCodeItalicAndUnclosedStars(text: string, rawStars: number[]): string {
   const stars: number[] = [];
   let cleaned = "";
   let from = 0;
@@ -1250,23 +1252,46 @@ function dropUnclosedItalicStars(text: string, rawStars: number[]): string {
     i++;
   }
   cleaned += text.slice(from);
+  let afterItalic = "";
+  const unmatched: number[] = [];
+  from = 0;
+  i = 0;
+  for (const match of cleaned.matchAll(italicPattern)) {
+    const start = match.index;
+    const prefix = match[1]!;
+    const inner = match[2]!;
+    const open = start + prefix.length;
+    const close = open + 1 + inner.length;
+    while (i < stars.length && stars[i]! < open) {
+      unmatched.push(afterItalic.length + (stars[i]! - from));
+      i++;
+    }
+    if (stars[i] === open) i++;
+    if (stars[i] === close) i++;
+    afterItalic += cleaned.slice(from, start) + prefix + inner;
+    from = start + match[0].length;
+  }
+  while (i < stars.length) {
+    unmatched.push(afterItalic.length + (stars[i]! - from));
+    i++;
+  }
+  afterItalic += cleaned.slice(from);
+  if (unmatched.length === 0) return afterItalic;
   let result = "";
   let kept = 0;
-  for (const star of stars) {
-    closingItalicPattern.lastIndex = star + 1;
-    if (closingItalicPattern.test(cleaned)) continue;
-    result += cleaned.slice(kept, star);
+  for (const star of unmatched) {
+    result += afterItalic.slice(kept, star);
     kept = star + 1;
   }
-  return result + cleaned.slice(kept);
+  return result + afterItalic.slice(kept);
 }
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
-function stripBoldAndCode(text: string): string {
-  if (!text.includes("**")) return text.replace(codeOrStrikePattern, "");
+function stripBoldCodeAndItalic(text: string): string {
+  if (!text.includes("**")) return stripCodeAndItalic(text);
   const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
@@ -1346,8 +1371,8 @@ function stripBoldAndCode(text: string): string {
   }
   const plain = stripped + text.slice(from);
   return rawStars.length === 0
-    ? plain.replace(codeOrStrikePattern, "")
-    : dropUnclosedItalicStars(plain, rawStars);
+    ? stripCodeAndItalic(plain)
+    : stripCodeItalicAndUnclosedStars(plain, rawStars);
 }
 
 // Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
@@ -1361,8 +1386,7 @@ const unlinkedText = (markdown: string) =>
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
-  stripBoldAndCode(unlinked)
-    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+  stripBoldCodeAndItalic(unlinked)
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 
