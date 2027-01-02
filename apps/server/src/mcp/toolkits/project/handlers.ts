@@ -42,7 +42,7 @@ import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -579,11 +579,9 @@ const launchesThread = McpToolAccess.startsThreads(
         caller?.modelSelection ??
         (models
           ? resolveNewThreadModelSelection({
-              defaultSelection: replaceHiddenModel(
-                models,
-                projectId,
-                models.settings.defaultModelSelection,
-              ),
+              defaultSelection:
+                replaceHiddenModel(models, projectId, models.settings.defaultModelSelection) ??
+                firstListedModel(models, projectId, null),
               fallbackSelection: replaceHiddenModel(
                 models,
                 projectId,
@@ -612,8 +610,12 @@ const launchesThread = McpToolAccess.startsThreads(
               cwd,
             )
           : resolvedSelection;
+      // A task delegated over a link does have a parent: `runtimeMode` is already that thread's
+      // mode, capped by the link's access.
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
+        projectDefaults !== undefined &&
+        input.runtimeMode === undefined &&
+        (linkOrigin === undefined || input.delegatedFrom === undefined)
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
               Effect.orElseSucceed(() => runtimeMode),
             )
@@ -703,8 +705,14 @@ const launchesThread = McpToolAccess.startsThreads(
           return unavailable();
         }),
       );
+      if (input.clientRequestId !== undefined && result.replayedDifferentMessage) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `clientRequestId ${input.clientRequestId} was already used for a different message. Use a new clientRequestId to launch another thread.`,
+        });
+      }
       const thread = result.projection.thread;
-      const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+      const run = ThreadLaunch.initialRun(result, messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* (yield* LaunchNotices.LaunchNotices).watch({
@@ -928,6 +936,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              useProjectsFolder: true,
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
