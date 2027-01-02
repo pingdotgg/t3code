@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
+  KNOWN_TURN_ITEM_TYPES,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
 } from "./orchestrationCache.ts";
@@ -321,6 +322,7 @@ describe("cooperative thread cache encoding", () => {
         encodeOriginal({
           ...stored(projection),
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+          turnItemTypes: KNOWN_TURN_ITEM_TYPES,
         });
       const { attempts, nodes, providerTurns, checkpoints } = turnTables(71);
       const cold = {
@@ -413,6 +415,31 @@ describe("cooperative thread cache encoding", () => {
           schemaVersion: format === "full" ? 5 : 6,
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+      }
+    }),
+  );
+
+  it.effect("a copy names the item types its writer skipped, and saving it again keeps them", () =>
+    Effect.gen(function* () {
+      const cards = ["feedback_request", "handoff_request", "link_request", "secret_request"];
+      for (const format of ["full", "compact"] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        const raw = Option.getOrThrow(yield* encode(stored(projectionWith(3))));
+        const { turnItemTypes, ...record } = JSON.parse(raw);
+        const missed = (saved: string) =>
+          Effect.map(decodeStoredThreadSnapshot(saved), ({ snapshot }) =>
+            "missedTurnItemTypes" in snapshot ? snapshot.missedTurnItemTypes?.toSorted() : [],
+          );
+        const listing = (types: ReadonlyArray<string>) =>
+          JSON.stringify({ ...record, turnItemTypes: types });
+        const older = listing(turnItemTypes.filter((type: string) => type !== "handoff_request"));
+        expect(yield* missed(older)).toEqual(["handoff_request"]);
+        const savedAgain = yield* encode(yield* decodeStoredThreadSnapshot(older));
+        expect(yield* missed(Option.getOrThrow(savedAgain))).toEqual(["handoff_request"]);
+        // Clients before the list existed can have skipped any card added since they began to.
+        expect(yield* missed(JSON.stringify(record))).toEqual(cards);
+        // A newer client skipped nothing this one knows.
+        expect(yield* missed(listing([...turnItemTypes, "future_item"]))).toEqual([]);
       }
     }),
   );

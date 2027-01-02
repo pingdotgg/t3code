@@ -1,4 +1,5 @@
 import {
+  KNOWN_TURN_ITEM_TYPES,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
@@ -921,6 +922,7 @@ describe("mobile SQLite environment cache store", () => {
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       const raw = yield* encodeLegacyThreadSnapshot({
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+        turnItemTypes: KNOWN_TURN_ITEM_TYPES,
         environmentId: ENVIRONMENT_ID,
         threadId: THREAD_ID,
         snapshot,

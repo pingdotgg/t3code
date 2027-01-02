@@ -15,8 +15,11 @@ import * as Schema from "effect/Schema";
 import { yieldToHost } from "./hostYield.ts";
 import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
+  KNOWN_TURN_ITEM_TYPES,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
+  UNLISTED_WRITER_TURN_ITEM_TYPES,
+  type CachedThreadSnapshot,
 } from "./orchestrationCache.ts";
 
 // Keep the full format for web/desktop; older clients discard compact records. 8 can hold
@@ -210,8 +213,8 @@ const encodeVisibleRowChunk = Schema.encodeEffect(
 
 type StoredThread = Pick<
   typeof StoredOrchestrationThreadSnapshot.Type,
-  "environmentId" | "threadId" | "snapshot"
->;
+  "environmentId" | "threadId"
+> & { readonly snapshot: CachedThreadSnapshot };
 type Projection = StoredThread["snapshot"]["projection"];
 
 interface EncodedRow {
@@ -440,7 +443,10 @@ export function makeStoredThreadSnapshotEncoder(options: {
         };
       });
 
-    const { snapshot } = stored;
+    const { missedTurnItemTypes, ...snapshot } = stored.snapshot;
+    const turnItemTypes = KNOWN_TURN_ITEM_TYPES.filter(
+      (type) => !missedTurnItemTypes?.includes(type),
+    );
     let payload: string;
     if (options.format === "full") {
       const projection = yield* encodeProjectionRows(snapshot.projection);
@@ -448,6 +454,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
       payload = yield* encodeFullEnvelope({
         ...stored,
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+        turnItemTypes,
         snapshot: { ...snapshot, projection },
       });
     } else {
@@ -457,6 +464,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
       payload = yield* encodeCompactEnvelope({
         ...stored,
         schemaVersion: COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+        turnItemTypes,
         snapshot: {
           ...snapshot,
           projection,
@@ -472,7 +480,13 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeRecord(yield* decodeJson(raw));
+  const decoded = yield* decodeRecord(yield* decodeJson(raw));
+  const writerTypes = decoded.turnItemTypes ?? UNLISTED_WRITER_TURN_ITEM_TYPES;
+  const missedTurnItemTypes = KNOWN_TURN_ITEM_TYPES.filter((type) => !writerTypes.includes(type));
+  const stored =
+    missedTurnItemTypes.length === 0
+      ? decoded
+      : { ...decoded, snapshot: { ...decoded.snapshot, missedTurnItemTypes } };
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

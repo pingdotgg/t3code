@@ -158,7 +158,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeThreadInput,
-    "threadId" | "afterSequence" | "eventLogId" | "background"
+    "threadId" | "afterSequence" | "eventLogId" | "background" | "missedTurnItemTypes"
   >
 >;
 type ShellResumeField =

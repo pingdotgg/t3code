@@ -162,6 +162,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const subscriptionCount = yield* SubscriptionRef.make(0);
   const loaderCalls = yield* Ref.make(0);
   const lastSubscribeAfterSequence = yield* Ref.make<number | undefined>(undefined);
+  const lastMissedTurnItemTypes = yield* Ref.make<ReadonlyArray<string> | undefined>(undefined);
   const lastRequestCompletionMarker = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
@@ -188,6 +189,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
       readonly afterSequence?: number;
+      readonly missedTurnItemTypes?: ReadonlyArray<string>;
       readonly requestCompletionMarker?: true;
       readonly acceptBoundedSnapshot?: true;
       readonly acceptCompactTurnItems?: true;
@@ -196,6 +198,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       Stream.unwrap(
         Effect.all([
           Ref.set(lastSubscribeAfterSequence, input.afterSequence),
+          Ref.set(lastMissedTurnItemTypes, input.missedTurnItemTypes),
           Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
           Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot),
           Ref.set(lastAcceptCompactTurnItems, input.acceptCompactTurnItems),
@@ -385,6 +388,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     subscriptionCount,
     loaderCalls,
     lastSubscribeAfterSequence,
+    lastMissedTurnItemTypes,
     lastRequestCompletionMarker,
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
@@ -805,6 +809,45 @@ describe("EnvironmentThreads", () => {
       expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
       expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+    }),
+  );
+
+  it.effect.each([
+    { server: "checks for", checked: true },
+    { server: "is too old to check for", checked: false },
+  ])("saves updates to a copy with skipped item types the server $server", ({ checked }) =>
+    Effect.gen(function* () {
+      const missedTurnItemTypes = ["handoff_request"];
+      const scope = yield* Scope.make();
+      const harness = yield* makeHarness({
+        loadCached: Effect.succeedSome({
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: BASE_PROJECTION,
+          missedTurnItemTypes,
+        }),
+        completionMarker: true,
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      yield* awaitSubscriptionCount(harness, 1);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      expect(yield* Ref.get(harness.lastMissedTurnItemTypes)).toEqual(missedTurnItemTypes);
+
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("New reply", CACHED_SNAPSHOT_SEQUENCE + 1),
+        { kind: "synchronized", ...(checked ? { missedTurnItemTypesChecked: true } : {}) },
+      ]);
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* Scope.close(scope, Exit.void);
+
+      // The copy opens offline with the update, and asks again until a server has checked.
+      const saved = (yield* Ref.get(harness.savedThreads)).at(-1);
+      expect(saved?.projection.thread.title).toBe("New reply");
+      expect(saved?.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
+      expect(saved).toEqual(
+        checked
+          ? expect.not.objectContaining({ missedTurnItemTypes: expect.anything() })
+          : expect.objectContaining({ missedTurnItemTypes }),
+      );
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
     }),
   );
 
