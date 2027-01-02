@@ -1195,6 +1195,22 @@ export function instanceHubs(
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
 
+/** The id under which an account of these hubs lists the model, or undefined when none does. */
+export function hubListedModel(
+  sources: UsageLimitSourceSnapshots,
+  model: string | null,
+): string | undefined {
+  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
+  const full = model?.replace(/\[1m\]$/i, "");
+  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
+  const base = full?.replace(/\([^)]*\)$/, "");
+  return [base, full].find(
+    (id) =>
+      id !== undefined &&
+      sources.some((source) => source.accounts.some((account) => account.models?.includes(id))),
+  );
+}
+
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
 export function hubRoutes(
   sources: UsageLimitSourceSnapshots,
@@ -1202,13 +1218,7 @@ export function hubRoutes(
   model: string | null,
   options?: { readonly requireListedModel?: boolean },
 ): (account: UsageLimitSourceAccount) => boolean {
-  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
-  const full = model?.replace(/\[1m\]$/i, "");
-  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
-  const base = full?.replace(/\([^)]*\)$/, "");
-  const lists = (id: string | undefined) =>
-    sources.some((source) => source.accounts.some((account) => account.models?.includes(id ?? "")));
-  const slug = lists(base) ? base : full;
+  const slug = hubListedModel(sources, model);
   const listed = (account: UsageLimitSourceAccount) =>
     slug !== undefined && account.models?.includes(slug) === true;
   if (options?.requireListedModel) return listed;

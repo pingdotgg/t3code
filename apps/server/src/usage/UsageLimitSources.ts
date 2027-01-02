@@ -14,12 +14,19 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes, planUsageWindows, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  hubListedModel,
+  hubRoutes,
+  planUsageWindows,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -72,6 +79,11 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    /**
+     * Reads the enabled hubs at `origin` now, without publishing to `current`. Empty when the
+     * configured hubs could not be read as one set.
+     */
+    readonly readOrigin: (origin: string) => Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -309,6 +321,35 @@ export const make = Effect.gen(function* () {
   const refresh = refreshSources(false);
   const automaticRefresh = refreshSources(true);
 
+  const hubsAt = (origin: string) =>
+    Effect.map(settingsService.getSettings, (settings) =>
+      Object.entries(settings.usageLimitSources).filter(
+        ([, config]) =>
+          config.enabled && config.kind === "cliproxy" && URL.parse(config.url)?.origin === origin,
+      ),
+    );
+  // Threads that fail together share one read of their hub.
+  const originReads = yield* Cache.make({
+    capacity: Infinity,
+    timeToLive: 0,
+    lookup: Effect.fn("UsageLimitSources.readOrigin")(function* (origin: string) {
+      const hubs = yield* hubsAt(origin);
+      const snapshots = yield* Effect.forEach(
+        hubs,
+        ([id, config]) => readSource(id as UsageLimitSourceId, config),
+        { concurrency: "unbounded" },
+      );
+      // A hub added or changed meanwhile was not read, and it may have room.
+      return samePlainValue(hubs, yield* hubsAt(origin)) ? snapshots : [];
+    }),
+  });
+  const readOrigin = (origin: string) =>
+    Cache.get(originReads, origin).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("usage limit origin read failed", cause).pipe(Effect.as([])),
+      ),
+    );
+
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
     input: UsageLimitSourceConsumeResetCreditInput,
@@ -407,6 +448,7 @@ export const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     consumeResetCredit,
     refresh,
+    readOrigin,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -437,8 +479,17 @@ export function hubPoolResetAt(
   for (const account of sources.flatMap((source) => source.accounts).filter(routes)) {
     // An unread account may be the one still blocked, so its refill is unknown.
     if (account.usageLimits.unavailable) return null;
-    const spent = account.usageLimits.windows.filter(
-      (window) => window.usedPercent >= 100 && windowLimitsModel(window, model),
+    // Claude's monthly spend cap covers extra usage, so it does not hold a plan window (see
+    // exhaustedUsageWindow); at 100% with no reset it would otherwise mask the plan reset.
+    const windows = planUsageWindows(account.driver, account.usageLimits.windows);
+    const hasPlan =
+      account.driver === "claudeAgent" &&
+      windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+    const spent = windows.filter(
+      (window) =>
+        !(hasPlan && window.id === "monthly_spend") &&
+        window.usedPercent >= 100 &&
+        windowLimitsModel(window, model),
     );
     if (spent.length === 0) return null;
     const resets = spent.map((window) => Date.parse(window.resetsAt ?? ""));
@@ -485,10 +536,15 @@ export function hubRouteOpen(
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{
+  /**
+   * A cached reading can fill in a known limit's reset. `freshOnly` is for proving a limit: a pool
+   * that was spent may have room again, so it counts only what its own read returned.
+   */
   readonly resetAt: (
     driver: ProviderDriverKind,
     endpoint: string,
     model: string | null,
+    options: { readonly freshOnly: boolean },
   ) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {
   defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
@@ -499,7 +555,39 @@ export const layerResetFallback = Layer.effect(
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
     return {
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (
+        driver,
+        endpoint,
+        model,
+        { freshOnly },
+      ) {
+        if (freshOnly) {
+          // Without the model, the pool is only this driver's accounts, and another may serve it.
+          if (!model?.trim()) return null;
+          const hubs = Option.getOrElse(
+            yield* sources.readOrigin(endpoint).pipe(Effect.timeoutOption("5 seconds")),
+            () => [],
+          );
+          // Proof needs every account that may serve the model, so an unknown one leaves it open.
+          const incomplete = hubs.some(
+            (hub) =>
+              hub.error !== undefined ||
+              (hub.unreadProviders?.length ?? 0) > 0 ||
+              hub.accounts.some(
+                (account) => account.driver !== driver && account.models === undefined,
+              ) ||
+              // hubRoutes would guess the driver's accounts, though they list only other models.
+              (hubListedModel([hub], model) === undefined &&
+                hub.accounts.some(
+                  (account) => account.driver === driver && (account.models?.length ?? 0) > 0,
+                )),
+          );
+          if (incomplete) return null;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          // Hubs that share an origin route apart, so auto-resume waits until every hub has refilled.
+          const resets = hubs.map((hub) => hubPoolResetAt([hub], driver, model, now));
+          return resets.includes(null) ? null : (resets.toSorted().at(-1) ?? null);
+        }
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>
           current.filter((source) => source.origin === endpoint),

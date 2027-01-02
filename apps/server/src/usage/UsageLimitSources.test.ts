@@ -465,6 +465,26 @@ it.each([
     model: "gpt-5.6-sol",
     expected: at(3),
   },
+  {
+    // The Claude extra-spend cap has no reset and must not block a routed account's session reset.
+    name: "a Claude monthly spend cap at 100% does not mask the plan window reset",
+    accounts: [
+      {
+        models: ["gpt-5.6-sol"],
+        windows: [
+          spent("five_hour", 3),
+          {
+            kind: "monthly" as const,
+            id: "monthly_spend",
+            label: "Monthly spend",
+            usedPercent: 100,
+          },
+        ],
+      },
+    ],
+    model: "gpt-5.6-sol",
+    expected: at(3),
+  },
 ])("hub pool reset: $name", ({ accounts, model, expected }) => {
   expect(
     UsageLimitSources.hubPoolResetAt(
@@ -494,33 +514,122 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     let refresh: Effect.Effect<void> = Effect.sync(() => {
       current = [roomLeft];
     });
-    const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
-      Effect.flatMap((fallback) =>
-        fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", null),
-      ),
-      Effect.provide(
-        UsageLimitSources.layerResetFallback.pipe(
-          Layer.provide(
-            Layer.succeed(
-              UsageLimitSources.UsageLimitSources,
-              UsageLimitSources.UsageLimitSources.of({
-                current: Effect.sync(() => current),
-                refresh: Effect.suspend(() => refresh),
-                streamChanges: Stream.empty,
-                consumeResetCredit: () => Effect.die("unused"),
-              }),
+    let read: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>> = Effect.succeed([]);
+    const lookup = (freshOnly: boolean, model: string | null) =>
+      UsageLimitSources.UsageLimitResetFallback.pipe(
+        Effect.flatMap((fallback) =>
+          fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", model, {
+            freshOnly,
+          }),
+        ),
+        Effect.provide(
+          UsageLimitSources.layerResetFallback.pipe(
+            Layer.provide(
+              Layer.succeed(
+                UsageLimitSources.UsageLimitSources,
+                UsageLimitSources.UsageLimitSources.of({
+                  current: Effect.sync(() => current),
+                  refresh: Effect.suspend(() => refresh),
+                  readOrigin: () => Effect.suspend(() => read),
+                  streamChanges: Stream.empty,
+                  consumeResetCredit: () => Effect.die("unused"),
+                }),
+              ),
             ),
           ),
         ),
+      );
+    // The last poll saw room; the account was spent after it.
+    expect(yield* lookup(false, null)).toBe(at(2));
+
+    // regression: #54372 a new limit needs a fresh read of every account that may serve the model
+    const prove = (model: string | null, ...hubs: ReadonlyArray<UsageLimitSourceSnapshot>) => {
+      read = Effect.succeed(hubs);
+      return lookup(true, model);
+    };
+    const model = "claude-haiku-5-5";
+    const later = hub([{ windows: [spent("five_hour", 3)] }]);
+    const withCodex = (models?: ReadonlyArray<string>) =>
+      hub([
+        { windows: [spent("five_hour", 2)] },
+        { driver: "codex", ...(models ? { models } : {}) },
+      ]);
+    expect(yield* prove(model)).toBeNull();
+    expect(yield* prove(null, roomLeft)).toBeNull();
+    expect(yield* prove(model, roomLeft, cached)).toBeNull();
+    expect(yield* prove(model, roomLeft, { ...later, error: "unreadable" })).toBeNull();
+    expect(yield* prove(model, { ...roomLeft, unreadProviders: ["antigravity"] })).toBeNull();
+    expect(yield* prove(model, withCodex())).toBeNull();
+    expect(yield* prove(model, withCodex(["gpt-5.6-sol"]))).toBe(at(2));
+    const listing = (id: string) => hub([{ models: [id], windows: [spent("five_hour", 2)] }]);
+    expect(yield* prove(model, listing("claude-sonnet-5-6"))).toBeNull();
+    expect(yield* prove(`${model}(high)`, listing(model))).toBe(at(2));
+    // Hubs that share an origin route apart, so the last one to refill decides.
+    expect(yield* prove(model, roomLeft, later)).toBe(at(3));
+
+    refresh = Effect.never;
+    read = Effect.never;
+    const afterStall = Effect.fnUntraced(function* (freshOnly: boolean) {
+      const stalled = yield* Effect.forkChild(lookup(freshOnly, model));
+      yield* TestClock.adjust("5 seconds");
+      return yield* Fiber.join(stalled);
+    });
+    // A pool last seen spent still dates a known limit, but cannot prove a new one.
+    expect(yield* afterStall(false)).toBe(at(2));
+    expect(yield* afterStall(true)).toBeNull();
+    current = [cached];
+    expect(yield* afterStall(false)).toBeNull();
+  }),
+);
+
+// regression: #59429 threads that fail together share one read of their own hub
+it.effect("concurrent origin reads share one read of the hubs at that origin", () =>
+  Effect.gen(function* () {
+    let listings = 0;
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const client = HttpClient.make((request) => {
+      const respond = (body: object) => HttpClientResponse.fromWeb(request, Response.json(body));
+      // CLIProxyAPI lists accounts at /auth-files in v0 and /credentials in v8.
+      if (!/\/(auth-files|credentials)$/.test(new URL(request.url).pathname)) {
+        return Effect.succeed(respond({ models: [], status_code: 200, body: "{}" }));
+      }
+      listings += 1;
+      return Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as(respond({ files: [] })),
+      );
+    });
+    const hubSource = (host: string) => ({
+      kind: "cliproxy" as const,
+      url: `http://${host}:8317`,
+      managementKey: "management-secret",
+      enabled: true,
+    });
+    yield* Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      const reads = yield* Effect.forEach([1, 2], () =>
+        Effect.forkChild(sources.readOrigin("http://hub.test:8317"), { startImmediately: true }),
+      );
+      yield* Deferred.await(started);
+      yield* Deferred.succeed(release, undefined);
+      const [first, second] = yield* Effect.forEach(reads, Fiber.join);
+      expect(first?.map((source) => source.id)).toEqual(["hub"]);
+      expect(second).toBe(first);
+      expect(listings).toBe(1);
+    }).pipe(
+      Effect.provide(
+        layerUsageTestEnv(
+          {
+            usageLimitSources: {
+              [UsageLimitSourceId.make("hub")]: hubSource("hub.test"),
+              [UsageLimitSourceId.make("other")]: hubSource("other.test"),
+            },
+          },
+          client,
+        ),
       ),
     );
-    // The last poll saw room; the account was spent after it.
-    expect(yield* lookup).toBe(at(2));
-    current = [cached];
-    refresh = Effect.never;
-    const stalled = yield* Effect.forkChild(lookup);
-    yield* TestClock.adjust("5 seconds");
-    expect(yield* Fiber.join(stalled)).toBeNull();
   }),
 );
 
