@@ -43,6 +43,10 @@ interface Seed {
 
 const LONG_THREAD_TURNS = 30;
 
+// Its input closes when this process ends, even by a crash, and the server must end with it.
+const RUN_UNTIL_INPUT_CLOSES =
+  'exec 3<&0; "$@" </dev/null & server=$!; (read -r _ <&3; kill "$server") & wait "$server"';
+
 /** No agent CLI on the PATH and an empty home, so a host's config is the same on every machine. */
 const hostEnv = (home: string): NodeJS.ProcessEnv => ({
   HOME: home,
@@ -185,8 +189,12 @@ export async function startHosts(options: HostsOptions) {
     const port = await freePort();
     const output = NodeFS.openSync(NodePath.join(baseDir, "server.log"), "w");
     const server = NodeChildProcess.spawn(
-      NodeProcess.execPath,
+      "/bin/sh",
       [
+        "-c",
+        RUN_UNTIL_INPUT_CLOSES,
+        "sh",
+        NodeProcess.execPath,
         "apps/server/src/bin.ts",
         "serve",
         "--host",
@@ -199,10 +207,10 @@ export async function startHosts(options: HostsOptions) {
         "--log-level",
         "warn",
       ],
-      { cwd: root, env, stdio: ["ignore", output, output] },
+      { cwd: root, env, stdio: ["pipe", output, output] },
     );
     NodeFS.closeSync(output);
-    stops.push(() => server.kill());
+    stops.push(() => server.stdin?.end());
     for (let attempt = 0; ; attempt++) {
       const status = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`).then(
         (response) => response.status,
