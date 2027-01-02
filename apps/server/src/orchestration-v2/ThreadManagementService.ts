@@ -2194,10 +2194,11 @@ const make = Effect.gen(function* () {
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
     if (yield* orchestrator.restartContinuationPending(run))
       yield* orchestrator.awaitRestartContinuation(run);
+    const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     // A message steered into this run and read after the request supersedes it.
     const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
       turnItemRunIds: [run.id],
-      turnItemTypes: ["user_message"],
+      turnItemTypes: ["user_message", "run_interrupt_request"],
     });
     if (
       turnItems.some(
@@ -2209,7 +2210,6 @@ const make = Effect.gen(function* () {
       )
     )
       return;
-    const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const tryAction = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
@@ -2304,26 +2304,16 @@ const make = Effect.gen(function* () {
     });
     // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
     // Stop drops those, so only after it does an ended item leave nothing to wait for.
-    let stopRequested = false;
+    let stopRequested = turnItems.some((item) => item.type === "run_interrupt_request");
     yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
-        Stream.mergeAll(
-          // Background work can end without another run, and nothing else archives the thread later.
-          (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated", "turn-item.updated"] as const)
-            : (["run.updated"] as const)
-          ).map((eventType) =>
-            orchestrator.streamStoredEventsFrom({
-              threadId: input.threadId,
-              afterSequence,
-              eventType,
-            }),
-          ),
-          { concurrency: "unbounded" },
-        ).pipe(
+        orchestrator.streamStoredEventsFrom({ threadId: input.threadId, afterSequence }).pipe(
           Stream.filter(({ event }) => {
-            if (event.type !== "turn-item.updated") return true;
-            if (event.payload.type === "run_interrupt_request") stopRequested = true;
+            if (event.type === "run.updated") return true;
+            if (event.type === "provider-thread.updated")
+              return input.action === "archive" || stopRequested;
+            if (event.type !== "turn-item.updated") return false;
+            if (event.payload.type === "run_interrupt_request") return (stopRequested = true);
             return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
           }),
           Stream.mapEffect(() => tryAction),
