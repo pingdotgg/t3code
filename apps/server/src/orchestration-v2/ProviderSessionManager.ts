@@ -465,6 +465,8 @@ interface SessionSubscriber {
   /** Resolves when the consumer closes its subscription, after storing what it took. */
   readonly closed: Deferred.Deferred<void>;
   consuming: boolean;
+  /** Whether it was sent an approval or question, which it can still store after a release. */
+  carriedRequest: boolean;
 }
 
 type ProviderSessionEventSignal =
@@ -1209,8 +1211,15 @@ export const layerWithOptions = (
         event: ProviderAdapter.ProviderAdapterEvent,
       ) {
         const signal = { type: "event", event } as const;
-        for (const { queue, accept } of (yield* Ref.get(subscribers)).values()) {
-          if (accept === undefined || accept(event)) yield* Queue.offer(queue, signal);
+        const carriesRequest =
+          event.type === "runtime_request.updated" ||
+          (event.type === "turn_item.updated" &&
+            (event.turnItem.type === "approval_request" ||
+              event.turnItem.type === "user_input_request"));
+        for (const subscriber of (yield* Ref.get(subscribers)).values()) {
+          if (subscriber.accept !== undefined && !subscriber.accept(event)) continue;
+          if (carriesRequest) subscriber.carriedRequest = true;
+          yield* Queue.offer(subscriber.queue, signal);
         }
       });
 
@@ -1620,22 +1629,38 @@ export const layerWithOptions = (
         }
       });
 
+      const readSessionProviderThreads = Effect.fn(
+        "ProviderSessionManager.readSessionProviderThreads",
+      )(function* (input: Parameters<typeof releasedThreadIds>[0]) {
+        const providerSessionId = input.entry.runtime.providerSessionId;
+        const found = [];
+        for (const threadId of releasedThreadIds(input)) {
+          const { providerThreads } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["providerThreads"],
+            { providerThreadSessionId: providerSessionId },
+          );
+          for (const { id, driver } of providerThreads) {
+            found.push({ threadId, providerSessionId, providerThreadId: id, driver });
+          }
+        }
+        return found;
+      });
+
       // Read the session's provider threads as soon as it leaves the live map, before a
       // replacement reports its own tasks. Keep OpenCode's background work: its background
-      // subagents share a server and can outlive the session, even one Force stop retired.
+      // subagents share a server and can outlive the session.
       const readReleasedProviderThreads = Effect.fn(
         "ProviderSessionManager.readReleasedProviderThreads",
       )(
         function* (input: {
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
-          readonly retireProcess?: boolean;
           readonly detachedThreadId?: ThreadId;
         }) {
-          const endsBackgroundWork = input.entry.runtime.backgroundTasksEndWithProcess === true;
           if (
             input.reason === "server_shutdown" ||
-            (!endsBackgroundWork && input.retireProcess !== true)
+            input.entry.runtime.backgroundTasksEndWithProcess !== true
           ) {
             return [];
           }
@@ -1664,13 +1689,8 @@ export const layerWithOptions = (
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 driver: providerThread.driver,
-                // Background tasks can outlive Force stop here, so only the stopped runs' own
-                // tool calls are known to have ended.
-                interruptedRunsOnly: !endsBackgroundWork,
                 taskIds: new Set(
-                  endsBackgroundWork
-                    ? (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId)
-                    : [],
+                  (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
                 ),
                 lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
                 lostItems: noteLostWork
@@ -1753,54 +1773,35 @@ export const layerWithOptions = (
       // replacement session.
       const writeReleasedToolCallEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedToolCallEvents",
-      )(function* (released: ReleasedProviderThread, releasedAt: DateTime.Utc) {
-        const { threadId, providerSessionId, providerThreadId, driver, interruptedRunsOnly } =
-          released;
-        const readCutOff = Effect.gen(function* () {
-          const projection = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      )(function* (
+        released: Pick<
+          ReleasedProviderThread,
+          "threadId" | "providerSessionId" | "providerThreadId" | "driver"
+        >,
+        releasedAt: DateTime.Utc,
+        onlyEnded: (
+          items: ReadonlyArray<OrchestrationV2TurnItem>,
+        ) => Effect.Effect<
+          ReadonlyArray<OrchestrationV2TurnItem>,
+          ProjectionStore.ProjectionStoreV2Error
+        > = Effect.succeed,
+      ) {
+        const { threadId, providerSessionId, providerThreadId, driver } = released;
+        const readCutOff = projectionStore
+          .getThreadRecords(threadId, ["turnItems"], {
             turnItemTypes: releasedToolCallTypes,
             turnItemStatuses: activeTurnItemStatuses,
-          });
-          const candidates = projection.turnItems.filter(
-            (item) =>
-              item.providerThreadId === providerThreadId &&
-              DateTime.isLessThanOrEqualTo(item.startedAt ?? item.updatedAt, releasedAt),
-          );
-          if (!interruptedRunsOnly || candidates.length === 0) return candidates;
-          const runIds = new Set(
-            candidates.flatMap((item) => (item.runId === null ? [] : [item.runId])),
-          );
-          if (runIds.size === 0) return [];
-          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-            runIds: [...runIds],
-          });
-          const stoppedRunIds = new Set(
-            runs
-              .filter((run) => run.status === "interrupted" || run.status === "failed")
-              .map((run) => run.id),
-          );
-          const { providerThreads } = yield* projectionStore.getThreadRecords(
-            threadId,
-            ["providerThreads"],
-            { providerThreadIds: [providerThreadId] },
-          );
-          // Force stop keeps tasks the provider still runs in the roster.
-          const runningNativeIds = new Set(
-            providerThreads.flatMap((thread) =>
-              (thread.pendingBackgroundTasks ?? []).flatMap((task) => [
-                task.taskId,
-                ...(task.nativeItemId == null ? [] : [task.nativeItemId]),
-              ]),
+          })
+          .pipe(
+            Effect.map((projection) =>
+              projection.turnItems.filter(
+                (item) =>
+                  item.providerThreadId === providerThreadId &&
+                  DateTime.isLessThanOrEqualTo(item.startedAt ?? item.updatedAt, releasedAt),
+              ),
             ),
+            Effect.flatMap(onlyEnded),
           );
-          return candidates.filter(
-            (item) =>
-              item.runId !== null &&
-              stoppedRunIds.has(item.runId) &&
-              (item.nativeItemRef?.nativeId == null ||
-                !runningNativeIds.has(item.nativeItemRef.nativeId)),
-          );
-        });
         // One write per item: a late completion from the dead session's queued events rejects
         // only the interrupt of its own item, and that item then is no longer open. Read again
         // after each pass: queued events can also store more cut-off items.
@@ -1845,6 +1846,58 @@ export const layerWithOptions = (
           providerThreadId,
           openToolCalls: pending.length,
         });
+      });
+
+      // Force stop settles what was stored before the release. Where background tasks can outlive
+      // the session, a command stored later ended with its run unless the provider or the stored
+      // roster says otherwise; the roster alone can miss one, since a stopped run rejects its update.
+      const writeLateForceStoppedToolCalls = Effect.fn(
+        "ProviderSessionManager.writeLateForceStoppedToolCalls",
+      )(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+        released: Parameters<typeof writeReleasedToolCallEvents>[0],
+        releasedAt: DateTime.Utc,
+      ) {
+        const { threadId, providerThreadId } = released;
+        yield* writeReleasedToolCallEvents(
+          released,
+          releasedAt,
+          Effect.fnUntraced(function* (items) {
+            if (items.length === 0) return items;
+            const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
+              threadId,
+              ["runs", "providerThreads"],
+              {
+                runIds: items.flatMap((item) => (item.runId === null ? [] : [item.runId])),
+                providerThreadIds: [providerThreadId],
+              },
+            );
+            const providerThread = providerThreads.find(({ id }) => id === providerThreadId);
+            if (providerThread === undefined) return [];
+            const reportsRunning =
+              runtime.backgroundTaskProbeAfterStop === undefined
+                ? () => false
+                : yield* (
+                    runtime
+                      .backgroundTaskProbeAfterStop(providerThread)
+                      // A failed probe cannot confirm that the work ended.
+                      .pipe(Effect.catchCause(() => Effect.succeed(() => true)))
+                  );
+            const roster = providerThread.pendingBackgroundTasks ?? [];
+            return items.filter((item) => {
+              const run = runs.find(({ id }) => id === item.runId);
+              if (run?.status !== "interrupted" && run?.status !== "failed") return false;
+              const nativeId = item.nativeItemRef?.nativeId;
+              return (
+                nativeId == null ||
+                (!reportsRunning(nativeId) &&
+                  !roster.some(
+                    (task) => task.taskId === nativeId || task.nativeItemId === nativeId,
+                  ))
+              );
+            });
+          }),
+        );
       });
 
       // Background native subagents die with the process too, often after their run completed,
@@ -2121,18 +2174,6 @@ export const layerWithOptions = (
         },
       );
 
-      const writeReleasedCutOffWork = (
-        released: ReleasedProviderThread,
-        releasedAt: DateTime.Utc,
-      ) =>
-        writeReleasedToolCallEvents(released, releasedAt).pipe(
-          Effect.andThen(
-            released.interruptedRunsOnly
-              ? Effect.void
-              : writeReleasedSubagentEvents(released, releasedAt),
-          ),
-        );
-
       const writeReleasedBackgroundWorkEvents = (
         released: ReadonlyArray<ReleasedProviderThread>,
         releasedAt: DateTime.Utc,
@@ -2141,7 +2182,8 @@ export const layerWithOptions = (
           released,
           (providerThread) =>
             writeReleasedRosterEvents(providerThread).pipe(
-              Effect.andThen(writeReleasedCutOffWork(providerThread, releasedAt)),
+              Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
+              Effect.andThen(writeReleasedSubagentEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedWorkNote(providerThread)),
             ),
           { discard: true },
@@ -2342,29 +2384,62 @@ export const layerWithOptions = (
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
                     entry,
                     reason: input.reason,
-                    ...(input.retireProcess === undefined
-                      ? {}
-                      : { retireProcess: input.retireProcess }),
                     ...detachedThread,
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
+                  const subscribers = [...(yield* Ref.get(entry.eventSubscribers)).values()];
+                  // Read now, before a replacement takes over the provider threads, but off the
+                  // release, which Force stop waits for.
+                  const forceStopped =
+                    input.retireProcess === true &&
+                    entry.runtime.backgroundTasksEndWithProcess !== true &&
+                    subscribers.length > 0
+                      ? yield* FiberSet.run(
+                          releaseCleanups,
+                          readSessionProviderThreads({ entry, ...detachedThread }),
+                        )
+                      : undefined;
                   const requests = { entry, reason: input.reason, releasedAt, ...detachedThread };
                   const afterDrain = Effect.all(
                     [
                       Effect.exit(
-                        writeReleasedRuntimeRequestEvents(requests).pipe(
-                          Effect.andThen(writeReleasedRequestCardEvents(requests)),
-                          entry.requestEventPermit.withPermits(1),
+                        Effect.suspend(() =>
+                          subscribers.some(({ carriedRequest }) => carriedRequest)
+                            ? writeReleasedRuntimeRequestEvents(requests).pipe(
+                                Effect.andThen(writeReleasedRequestCardEvents(requests)),
+                                entry.requestEventPermit.withPermits(1),
+                              )
+                            : Effect.void,
                         ),
                       ),
                       Effect.exit(
                         Effect.forEach(
                           releasedProviderThreads,
-                          (thread) => writeReleasedCutOffWork(thread, releasedAt),
+                          (thread) =>
+                            writeReleasedToolCallEvents(thread, releasedAt).pipe(
+                              Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+                            ),
                           { discard: true },
                         ),
+                      ),
+                      Effect.exit(
+                        forceStopped === undefined
+                          ? Effect.void
+                          : Fiber.join(forceStopped).pipe(
+                              Effect.flatMap(
+                                Effect.forEach(
+                                  (thread) =>
+                                    writeLateForceStoppedToolCalls(
+                                      entry.runtime,
+                                      thread,
+                                      releasedAt,
+                                    ),
+                                  { discard: true },
+                                ),
+                              ),
+                            ),
                       ),
                     ],
                     { concurrency: 1 },
@@ -3403,6 +3478,7 @@ export const layerWithOptions = (
             accept,
             closed: yield* Deferred.make<void>(),
             consuming: false,
+            carriedRequest: false,
           };
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);

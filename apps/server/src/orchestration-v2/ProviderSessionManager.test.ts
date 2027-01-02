@@ -5029,61 +5029,76 @@ it.effect("closes approvals and their cards stored after the session closed", ()
   }),
 );
 
-it.effect("Force stop ends a late command, but not one a shared server still runs", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    yield* Effect.gen(function* () {
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-late-commands");
-      const providerSessionId = ProviderSessionId.make("session-late-commands");
-      const providerThread = {
-        ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
-        pendingBackgroundTasks: [
-          { taskId: "by-task-id", kind: "command" as const },
-          { taskId: "other", nativeItemId: "by-item-id", kind: "command" as const },
-        ],
-      };
-      const closed = yield* closedAfterLateDrain({
-        state,
-        threadId,
-        providerThread,
-        // Cleanup goes by ordinal, so a surviving command it ended would come first.
-        queued: ["by-task-id", "by-item-id", "cut-off"].map((nativeId, ordinal) =>
-          makeTurnItem(threadId, TurnItemId.make(nativeId), now, {
-            type: "command_execution",
-            input: "npm run dev",
-            runId: RunId.make("late-run"),
-            providerThreadId: providerThread.id,
-            nativeItemRef: { driver: CODEX_DRIVER, nativeId, strength: "strong" },
-            ordinal,
-            status: "running",
+it.effect.each([
+  { evidence: "the provider's report", roster: [], reported: ["shell-1"] },
+  {
+    evidence: "the stored roster",
+    roster: [
+      { taskId: "shell-1", kind: "command" as const },
+      { taskId: "other", nativeItemId: "shell-2", kind: "command" as const },
+    ],
+    reported: [],
+  },
+])(
+  "Force stop ends a late command, but not one still running by $evidence",
+  ({ roster, reported }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-late-commands");
+        const providerSessionId = ProviderSessionId.make("session-late-commands");
+        const providerThread = {
+          ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          pendingBackgroundTasks: roster,
+        };
+        const survivors = [
+          ...reported,
+          ...roster.map((task) => ("nativeItemId" in task ? task.nativeItemId! : task.taskId)),
+        ];
+        const closed = yield* closedAfterLateDrain({
+          state,
+          threadId,
+          providerThread,
+          // Cleanup goes by ordinal, so a surviving command it ended would come first.
+          queued: [...survivors, "cut-off"].map((nativeId, ordinal) =>
+            makeTurnItem(threadId, TurnItemId.make(nativeId), now, {
+              type: "command_execution",
+              input: "npm run dev",
+              runId: RunId.make("late-run"),
+              providerThreadId: providerThread.id,
+              nativeItemRef: { driver: CODEX_DRIVER, nativeId, strength: "strong" },
+              ordinal,
+              status: "running",
+            }),
+          ),
+          release: (manager) =>
+            manager.releaseUnlessBusy({
+              providerSessionId,
+              ownProviderThreadIds: [providerThread.id],
+              throughRunOrdinal: 1,
+              retireProcess: true,
+              reason: "manual_shutdown",
+            }),
+          count: 1,
+        });
+        assert.deepEqual(Array.from(closed), [["cut-off", "interrupted"]]);
+        const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
+        assert.deepEqual(providerThreads[0]!.pendingBackgroundTasks, roster);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            backgroundTasksEndWithProcess: false,
+            runtime: {
+              backgroundTaskProbeAfterStop: () =>
+                Effect.succeed((nativeId) => reported.some((id) => id === nativeId)),
+            },
           }),
         ),
-        release: (manager) =>
-          manager.releaseUnlessBusy({
-            providerSessionId,
-            ownProviderThreadIds: [providerThread.id],
-            throughRunOrdinal: 1,
-            retireProcess: true,
-            reason: "manual_shutdown",
-          }),
-        count: 1,
-      });
-      assert.deepEqual(Array.from(closed), [["cut-off", "interrupted"]]);
-      const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
-      assert.lengthOf(providerThreads[0]!.pendingBackgroundTasks!, 2);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          backgroundTasksEndWithProcess: false,
-          // Another session still borrows the retired server, so it never exits.
-          runtime: { processExit: Effect.never },
-        }),
-      ),
-      Effect.scoped,
-    );
-  }),
+        Effect.scoped,
+      );
+    }),
 );
