@@ -1,3 +1,4 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AppState, type AppStateStatus } from "react-native";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,11 +11,13 @@ import {
   type AppUpdateEnvironment,
 } from "./app-updates";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { createVoiceInputTarget } from "../voice-input/voiceInputSession";
 
 const voice = vi.hoisted(() => ({
   attempt: Promise.withResolvers<PromiseWithResolvers<string>>(),
+  deleted: 0,
 }));
 
 vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: vi.fn() }));
@@ -72,7 +75,9 @@ vi.mock("expo-audio", () => ({
 }));
 vi.mock("expo-file-system", () => ({
   File: class {
-    delete() {}
+    delete() {
+      voice.deleted++;
+    }
   },
 }));
 vi.mock("expo-keep-awake", () => ({
@@ -348,4 +353,23 @@ describe("a downloaded update and dictation", () => {
     await reloaded.promise;
     expect(draftsAtReload).toEqual(["Check the schedule"]);
   });
+});
+
+it("deletes every failed recording when dictation is turned off", async () => {
+  const { session } = appAtomRegistry.get(voiceInputAtom);
+  for (const thread of ["first", "second"]) {
+    voice.attempt = Promise.withResolvers();
+    await session.start(createVoiceInputTarget(thread, () => "", vi.fn(), { start: 0, end: 0 }));
+    const stopped = session.controller.stop();
+    (await voice.attempt.promise).reject(new Error("offline"));
+    await stopped;
+  }
+  expect(session.getSnapshot().state.phase).toBe("error");
+  voice.deleted = 0;
+  appAtomRegistry.set(
+    mobilePreferencesAtom as never,
+    AsyncResult.success({ dictationEnabled: false }) as never,
+  );
+  expect(voice.deleted).toBe(2);
+  expect(session.getSnapshot().state.phase).toBe("idle");
 });

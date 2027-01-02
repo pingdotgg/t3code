@@ -239,6 +239,12 @@ export const voiceInputAtom = Atom.make((get) => {
       session.controller.cancel();
     }
   });
+  // Only the setting itself: a server that is briefly unable to transcribe deletes nothing.
+  get.subscribe(mobilePreferencesAtom, (preferences) => {
+    if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled !== false) return;
+    session.controller.discardSetAside();
+    if (session.controller.currentState.phase === "error") session.controller.cancel();
+  });
   get.subscribe(dictationEnabledAtom, (enabled) => {
     if (
       !enabled &&

@@ -189,6 +189,7 @@ class GlobalVoiceSession {
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
+  private unsubscribePreferences: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
@@ -317,6 +318,12 @@ class GlobalVoiceSession {
       if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
         this.controller?.cancel();
       }
+    });
+    // Only the setting itself: a server that is briefly unable to transcribe deletes nothing.
+    this.unsubscribePreferences = appAtomRegistry.subscribe(preferencesAtom, (preferences) => {
+      if (preferences.dictationEnabled) return;
+      this.controller?.discardSetAside();
+      if (this.controller?.currentState.phase === "error") this.controller.cancel();
     });
     this.unsubscribeDictation = appAtomRegistry.subscribe(dictationEnabledAtom, (enabled) => {
       if (
@@ -465,6 +472,8 @@ class GlobalVoiceSession {
     this.unsubscribeRawAudio = null;
     this.unsubscribeDictation?.();
     this.unsubscribeDictation = null;
+    this.unsubscribePreferences?.();
+    this.unsubscribePreferences = null;
     this.unsubscribeAppState?.();
     this.unsubscribeAppState = null;
     this.stopRecordingActivity();

@@ -539,7 +539,7 @@ it("holds files to the limits of the server their thread moved to while they wer
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { discard: vi.fn() } }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadRefsAtom,
