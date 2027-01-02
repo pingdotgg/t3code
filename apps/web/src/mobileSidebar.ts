@@ -1,5 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
-
 import { keepThreadUndoShortcut } from "./hooks/showThreadUndoNotice";
 
 interface MobileSidebar {
@@ -23,25 +21,4 @@ export function closeMobileSidebar(): void {
   sidebar.close();
   // The sheet takes the Undo notice with it. The action is still the last thing the user did.
   keepThreadUndoShortcut();
-}
-
-const nothingToStop = () => {};
-
-/**
- * Closes an open sheet when the command that is starting navigates. Call the result once the
- * command has finished, so one that stays on its page leaves nothing waiting for a later navigation.
- */
-export function closeMobileSidebarOnNavigation(router: AnyRouter): () => void {
-  if (!sidebar?.isOpen()) return nothingToStop;
-  let closed = false;
-  const stopWatching = router.history.subscribe(() => {
-    stopWatching();
-    closed = true;
-    closeMobileSidebar();
-  });
-  return () => {
-    stopWatching();
-    // A redirect can close the sheet before the command's own Undo notice is up.
-    if (closed) keepThreadUndoShortcut();
-  };
 }

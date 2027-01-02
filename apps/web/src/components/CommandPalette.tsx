@@ -135,7 +135,7 @@ import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
-import { closeMobileSidebar, closeMobileSidebarOnNavigation } from "../mobileSidebar";
+import { closeMobileSidebar } from "../mobileSidebar";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -442,7 +442,12 @@ function OpenCommandPaletteDialog(props: {
   const gt = useGT();
   const messages = useMessages();
   const router = useRouter();
-  const navigate = useNavigate();
+  const routerNavigate = useNavigate();
+  // Every page a command opens would otherwise load under the narrow-window sidebar.
+  const navigate: typeof routerNavigate = (options) => {
+    closeMobileSidebar();
+    return routerNavigate(options);
+  };
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -520,8 +525,18 @@ function OpenCommandPaletteDialog(props: {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
-  const startTriage = useStartTriage();
+  const {
+    scratchEnvironmentId,
+    scratchWorkspaceRootFor,
+    startScratchThread: openScratchThread,
+  } = useScratchProject();
+  const startScratchThread = async (environmentId: EnvironmentId) => {
+    if (await openScratchThread(environmentId)) closeMobileSidebar();
+  };
+  const openTriage = useStartTriage();
+  const startTriage = async (environmentId: EnvironmentId) => {
+    if (await openTriage(environmentId)) closeMobileSidebar();
+  };
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
   });
@@ -700,7 +715,6 @@ function OpenCommandPaletteDialog(props: {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {
-      closeMobileSidebar();
       await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
     }
     return true;
@@ -1295,7 +1309,6 @@ function OpenCommandPaletteDialog(props: {
 
   const openSourceControlSettings = () => {
     setOpen(false);
-    closeMobileSidebar();
     void navigate({ to: "/settings/source-control" });
   };
 
@@ -1486,7 +1499,6 @@ function OpenCommandPaletteDialog(props: {
 
   const openConnectionSettings = () => {
     setOpen(false);
-    closeMobileSidebar();
     void navigate({ to: "/settings/connections" });
   };
   const addProjectEntry = resolveAddProjectEntry(
@@ -2470,7 +2482,6 @@ function OpenCommandPaletteDialog(props: {
         clientSettings.sidebarThreadSortOrder,
       );
       if (latestThread && latestThread.settledOverride !== "settled") {
-        closeMobileSidebar();
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(
@@ -3469,20 +3480,15 @@ function OpenCommandPaletteDialog(props: {
       setOpen(false);
     }
 
-    // Not closed right away: a command like Unpin stays on the page and shows Undo in the sidebar.
-    const stopClosingSidebar = closeMobileSidebarOnNavigation(router);
-    void item
-      .run()
-      .catch((error: unknown) => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Unable to run command`,
-            description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
-          }),
-        );
-      })
-      .finally(stopClosingSidebar);
+    void item.run().catch((error: unknown) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Unable to run command`,
+          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
+        }),
+      );
+    });
   }
 
   const handleOpenProjectFromFileManager = async () => {
