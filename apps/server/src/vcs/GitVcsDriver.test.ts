@@ -1633,7 +1633,7 @@ it.effect.each([1_700_000_000])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as const)(
+it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray"] as const)(
   "checkpoint authorship uses local evidence or full fallback ($0)",
   (mode) =>
     Effect.gen(function* () {
@@ -1690,6 +1690,11 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           ],
           env: { GIT_COMMITTER_DATE: "@1700000000 +0000" },
         });
+        if (mode === "stray") {
+          // A volume that ignores case can leave a reflog under a name Git does not list.
+          const logs = path.join(cwd, ".git/logs/refs/remotes/origin");
+          yield* fs.copyFile(path.join(logs, "main"), path.join(logs, "Other"));
+        }
       }
       yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
       yield* git(["add", "."]);
@@ -1752,10 +1757,17 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
         }),
         new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]),
       );
-      // Git before 2.45 echoes the flag and keeps searching every ref.
+      // Git before 2.45 echoes the flag. It and other platforms keep searching every ref.
       const refFormat = (yield* git(["rev-parse", "--show-ref-format"])).stdout.trim();
-      if (imports && refFormat === "files") {
-        assert.strictEqual(searchedRefs[0], "refs/remotes/origin/main\n");
+      if (imports) {
+        const narrowed =
+          HostProcess.Platform.defaultValue() === "linux" &&
+          refFormat === "files" &&
+          mode !== "stray";
+        assert.strictEqual(
+          searchedRefs[0],
+          narrowed ? "refs/remotes/origin/main\n" : "refs/remotes",
+        );
       }
       assert.deepEqual(
         reflogScopes,
@@ -1766,6 +1778,7 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           exit: ["HEAD"],
           "non-UTF-8 refs": ["HEAD", "--remotes", "worktree HEADs and --branches"],
           "pruned ref": ["HEAD", "refs", "worktree HEADs"],
+          stray: ["HEAD", "refs", "worktree HEADs"],
         }[mode],
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

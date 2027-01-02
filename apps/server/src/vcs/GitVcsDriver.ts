@@ -5021,18 +5021,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }),
         ),
       );
-      // Volumes on macOS and Windows usually ignore case, and a reflog's folder keeps the spelling
-      // it was created with after its refs are packed. Git's filter matches only its own spelling.
-      const foldRefName = (ref: string) => ref.normalize("NFC").toLowerCase();
-      const spelledRefs = yield* Effect.cached(
-        listLines(["for-each-ref", "--format=%(refname)", "refs/remotes", "refs/heads"]),
+      const listedRefs = yield* Effect.cached(
+        listLines(["for-each-ref", "--format=%(refname)", "refs/remotes", "refs/heads"]).pipe(
+          Effect.map((refs) => new Set(refs)),
+        ),
       );
       // Refs under `namespace` whose reflog may have an entry since the previous checkpoint; the
       // others add nothing to walkReflogs. Null when Git should search the whole namespace.
       // Untraced: runs inside listRefsContaining's span.
       const listMovedRefs = Effect.fnUntraced(
         function* (namespace: string, commits: ReadonlySet<string> | null) {
-          if (!/^\d+$/.test(capturedAt)) return null;
+          // Reading thousands of small files is costly off Linux: on macOS it slowed down
+          // repositories with a short history.
+          if (hostPlatform !== "linux" || !/^\d+$/.test(capturedAt)) return null;
           const since = Number(capturedAt);
           const commonDir = yield* reflogCommonDir;
           if (commonDir === null) return null;
@@ -5066,13 +5067,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             { concurrency: 16 },
           );
           if (moved.length > MOVED_REFS_LIMIT) return null;
-          if (moved.length === 0 || (hostPlatform !== "darwin" && hostPlatform !== "win32")) {
-            return moved;
-          }
-          const folded = new Set(moved.map(foldRefName));
-          return (yield* spelledRefs).filter(
-            (ref) => ref.startsWith(`${namespace}/`) && folded.has(foldRefName(ref)),
-          );
+          if (moved.length === 0) return moved;
+          // A volume that ignores case, such as a Windows drive under WSL, can spell a reflog's
+          // folder differently from its ref. Git's filter would then miss that ref.
+          const listed = yield* listedRefs;
+          return moved.every((ref) => listed.has(ref)) ? moved : null;
         },
         Effect.orElseSucceed(() => null),
       );
