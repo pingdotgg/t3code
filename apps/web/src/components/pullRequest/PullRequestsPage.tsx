@@ -111,6 +111,8 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import { registerPageShortcuts } from "~/components/shortcutSheet/shortcutSheetStore";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
@@ -1684,6 +1686,23 @@ export function PullRequestsPage() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [keybindings]);
+  const handlesShortcut = useEffectEvent((command: KeybindingCommand) => {
+    switch (command) {
+      case "thread.copyReference":
+        return readActiveCopyTarget() !== null;
+      case "rightPanel.toggle":
+        return rightPanelAvailable;
+      case "rightPanel.toggleMaximized":
+        return rightPanelState.isOpen || rightPanelAvailable;
+      case "rightPanel.close":
+      case "pullRequest.copyNumber":
+        return activePullRequestSurface !== null;
+      default:
+        return false;
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the page what it handles when it opens.
+  useEffect(() => registerPageShortcuts((command) => handlesShortcut(command)), []);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">

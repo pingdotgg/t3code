@@ -11,6 +11,7 @@ import {
 } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { registerChatShortcutSource } from "../shortcutSheet/shortcutSheetStore";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -418,5 +419,25 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       }
     };
   }, [composerElement, embedded, view]);
+  const readShortcutSource = useEffectEvent(() => ({
+    context: input.getShortcutContext(view.document.activeElement),
+    scriptKeybindings: input.scriptKeybindings,
+    handles: (command: KeybindingCommand) =>
+      COMPOSER_SHORTCUT_COMMANDS.has(command) ||
+      (embedded
+        ? SIDE_CHAT_PANE_COMMANDS.has(command) || SIDE_CHAT_OWN_COMMANDS.has(command)
+        : input.commands[command] !== undefined || input.fallback(command) !== undefined),
+  }));
+  const inMainWindow = view === window && (embedded || input.enabled);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the chat on screen for its context when it opens.
+  useEffect(() => {
+    if (!inMainWindow) return;
+    const pane = composerElement?.closest("[data-side-chat-pane]");
+    if (embedded && !pane) return;
+    return registerChatShortcutSource(
+      pane ? () => sideChatOwnerFor(document.activeElement) === pane : null,
+      () => readShortcutSource(),
+    );
+  }, [composerElement, embedded, inMainWindow]);
   return findStepRef;
 }

@@ -418,7 +418,7 @@ export function buildKeybindingRows(
 }
 
 // Queries often omit accents and labels can arrive decomposed, so "creer" and "cre\u0301er" match "Créer".
-function matchesSearchQuery(text: string, query: string): boolean {
+export function textMatchesQuery(text: string, query: string): boolean {
   return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
 
@@ -427,7 +427,7 @@ export function commandMatchesQuery(
   query: string,
   resolve: MessageResolver = mSource,
 ): boolean {
-  return matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
+  return textMatchesQuery(`${command} ${commandLabel(command, resolve)}`, query);
 }
 
 const shortcutSearchAliases = new Map([
@@ -440,6 +440,12 @@ const shortcutSearchAliases = new Map([
   ["⌥", "alt"],
   ["⇧", "shift"],
   ["escape", "esc"],
+  ["return", "enter"],
+  ["↩", "enter"],
+  ["↑", "up"],
+  ["↓", "down"],
+  ["←", "left"],
+  ["→", "right"],
 ]);
 
 function shortcutSearchToken(part: string): string {
@@ -447,7 +453,7 @@ function shortcutSearchToken(part: string): string {
   return shortcutSearchAliases.get(token) ?? token;
 }
 
-function shortcutMatchesQuery(
+export function shortcutMatchesQuery(
   shortcut: KeybindingShortcut,
   tokens: ReadonlyArray<string>,
   platform: string,
@@ -458,6 +464,18 @@ function shortcutMatchesQuery(
     ...formatShortcutKeyParts(shortcut, platform),
   ].map(shortcutSearchToken);
   return tokens.every((token) => parts.includes(token));
+}
+
+export function shortcutQueryTokens(query: string): ReadonlyArray<string> {
+  const textQuery = foldSearchText(query.trim());
+  const tokens = textQuery
+    .replace(/[⌘⌃⌥⇧]/g, " $& ")
+    .split(/[+\s]+/)
+    .filter(Boolean)
+    .map(shortcutSearchToken);
+  // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
+  if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) tokens.push("+");
+  return tokens;
 }
 
 export function filterKeybindingRows(
@@ -476,13 +494,7 @@ export function filterKeybindingRows(
     resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
   );
   const matchesAlways = matches(resolve(msg("Always")));
-  const shortcutTokens = textQuery
-    .replace(/[⌘⌃⌥⇧]/g, " $& ")
-    .split(/[+\s]+/)
-    .filter(Boolean)
-    .map(shortcutSearchToken);
-  // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
-  if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
+  const shortcutTokens = shortcutQueryTokens(query);
   return rows.filter((row) => {
     return (
       matches(row.command) ||
