@@ -349,10 +349,14 @@ function VideoFile(
     if (width > 0 && height > 0) setSize((current) => current ?? { width, height });
   }, []);
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
-  const [playing, setPlaying] = useState(props.autoplay ?? false);
+  // The URL the inline player started with, null while the poster shows. A signed URL is renewed
+  // periodically and is lost through a reconnect; a player mounted for the next one autoplays,
+  // restarting a paused video and interrupting other apps' audio.
+  const [startedUrl, setStartedUrl] = useState<string | null>(null);
+  const url = props.inline ? (startedUrl ?? props.url) : props.url;
   const radius = props.cornerRadius ?? 12;
 
-  if (props.url === null) {
+  if (url === null) {
     return (
       <View
         layout={
@@ -381,7 +385,7 @@ function VideoFile(
       lone?.height ?? Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
     return (
       // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
-      <MaybeMediaMenu url={props.url} media={props.media} player={player}>
+      <MaybeMediaMenu url={props.url ?? url} media={props.media} player={player}>
         <View layout={{ width: "100%" }}>
           {error !== null ? (
             <View
@@ -403,6 +407,7 @@ function VideoFile(
                 compact
                 onPress={() => {
                   setError(null);
+                  setStartedUrl(props.url);
                   setAttempt((value) => value + 1);
                 }}
               />
@@ -416,15 +421,15 @@ function VideoFile(
                 overflow: "hidden",
               }}
               style={{
-                background: lone !== null && !playing ? "transparent" : "#000000",
+                background: lone !== null && startedUrl === null ? "transparent" : "#000000",
                 cornerRadius: radius,
               }}
             >
-              {playing ? (
+              {startedUrl !== null ? (
                 <VideoPlayerView
                   playerRef={setPlayer}
-                  key={`${props.url}:${attempt}`}
-                  url={props.url}
+                  key={`${startedUrl}:${attempt}`}
+                  url={startedUrl}
                   autoplay
                   showsControls
                   layout={{ flex: 1 }}
@@ -433,7 +438,7 @@ function VideoFile(
                 />
               ) : (
                 <VideoPoster
-                  url={props.url}
+                  url={url}
                   name={
                     lone !== null && lone.height < NAMED_VIDEO_MIN_HEIGHT
                       ? undefined
@@ -441,7 +446,7 @@ function VideoFile(
                   }
                   picture={lone?.picture}
                   onSize={measured}
-                  onPlay={() => setPlaying(true)}
+                  onPlay={() => setStartedUrl(url)}
                 />
               )}
             </View>
@@ -477,14 +482,14 @@ function VideoFile(
           />
         </View>
       ) : (
-        <MaybeMediaMenu url={props.url} media={props.media} player={player} fill>
+        <MaybeMediaMenu url={url} media={props.media} player={player} fill>
           <VideoPlayerView
             playerRef={(view) => {
               setPlayer(view);
               props.playerRef?.(view);
             }}
-            key={`${props.url}:${attempt}`}
-            url={props.url}
+            key={`${url}:${attempt}`}
+            url={url}
             autoplay={props.autoplay ?? false}
             showsControls
             layout={{ flex: 1 }}
@@ -505,7 +510,7 @@ function VideoFile(
             paddingRight: insets.right + 16,
           }}
         >
-          <VideoActionBar url={props.url} media={props.media} dark={error === null} />
+          <VideoActionBar url={url} media={props.media} dark={error === null} />
         </View>
       ) : null}
     </View>
