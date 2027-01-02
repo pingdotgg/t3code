@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     title: string;
+    pinnedAt?: string;
     worktreePath: string | null;
     lineage: {
       parentThreadId: ThreadId | null;
@@ -393,6 +394,31 @@ describe("thread action permissions", () => {
       ]);
     },
   );
+
+  it("asks separately before settling a thread pinned while the batch prompt is open", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    const pinned = scopeThreadRef(primary, target.threadId);
+    const pinnedAt = "2026-01-01T00:00:00.000Z";
+    state.threads.push({ ...state.threads[0]!, environmentId: primary, title: "First", pinnedAt });
+    const prompt = Promise.withResolvers<boolean>();
+    state.confirm.mockReturnValueOnce(prompt.promise).mockResolvedValue(false);
+    const actions = useThreadActions();
+    const targets = [pinned, target];
+    const confirmation = actions.requestSettleConfirmation(targets);
+    const pending = targets.map((ref) => actions.settleThread(ref, confirmation));
+
+    state.threads[0]!.pinnedAt = pinnedAt;
+    prompt.resolve(true);
+    await Promise.all(pending);
+
+    expect(state.confirm).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('Unpin thread "Thread"?'),
+    );
+    expect(state.requests).toEqual([
+      { action: "settle", environmentId: primary, input: { threadId: pinned.threadId } },
+    ]);
+  });
 
   it("names an archived thread in its delete confirmation and preserves it on cancel", async () => {
     state.threads = [];

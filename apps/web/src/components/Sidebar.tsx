@@ -1086,11 +1086,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
     settleThread,
+    requestSettleConfirmation,
     unsettleThread,
     snoozeThread,
     unsnoozeThread,
     pinThread,
-    unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
     requestThreadsUnpinConfirmation,
@@ -2049,14 +2049,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const attemptSettle = (
     threadRef: ScopedThreadRef,
-    opts: { coSettlingKeys?: ReadonlySet<string> } = {},
+    batch?: {
+      coSettlingKeys: ReadonlySet<string>;
+      confirmation: ReturnType<typeof requestSettleConfirmation>;
+    },
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
       if (isLatestPendingTriage(threadRef, "settle")) return;
-      const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
+      const navigateAfterSettle = planForwardNavigation(threadKey, batch?.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
-      const result = await settleThread(threadRef);
+      const result = await settleThread(threadRef, batch?.confirmation);
       if (result._tag === "Failure") {
         stayOnRouteThread(threadKey);
         if (!isAtomCommandInterrupted(result)) {
@@ -2098,11 +2101,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
-    for (const threadKey of threadKeys) {
+    const targets = threadKeys.flatMap((threadKey) => {
       const thread = threadByKeyRef.current.get(threadKey);
-      if (!thread || thread.settledOverride === "settled") continue;
-      attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
-    }
+      if (!thread || thread.settledOverride === "settled") return [];
+      const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+      return isLatestPendingTriage(threadRef, "settle") ? [] : [threadRef];
+    });
+    const confirmation = requestSettleConfirmation(targets);
+    for (const target of targets) attemptSettle(target, { coSettlingKeys, confirmation });
   };
   const attemptUnsettle = (threadRef: ScopedThreadRef) => {
     void (async () => {
@@ -3077,7 +3083,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         case "move-active":
-          if (plan.unpin && !(await run(unpinThread(threadRef), gt`Failed to unpin thread`)))
+          if (
+            plan.unpin &&
+            !(await run(confirmAndUnpinThread(threadRef), gt`Failed to unpin thread`))
+          )
             return;
           if (
             plan.unsettle &&
