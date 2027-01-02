@@ -1,6 +1,7 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -44,8 +45,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import {
   filterSearchableThreads,
-  groupProjectIdsByEnvironment,
   leadFor,
+  makeThreadListSearchScope,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -105,7 +106,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
   useAtomValueWhileVisible,
   useSyncExternalStoreWhileVisible,
@@ -132,8 +133,8 @@ import {
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
-  environmentOperateScopesAtom,
-  environmentServerConfigsAtom,
+  shownEnvironmentOperateScopesAtom,
+  threadGroupEnvironmentIdsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -147,6 +148,7 @@ import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  quietThreadSyncAtom,
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
@@ -161,6 +163,7 @@ import {
   NavigationBar,
   useSearchField,
 } from "../../ui/NavigationBar.tsx";
+import { useTouchStart } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
@@ -199,6 +202,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
+  requestSearchMatchJump,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -485,11 +489,8 @@ function useThreadListSearchMatches(input: {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const scope = useMemo(
-    () =>
-      projectRefs === null
-        ? {}
-        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
-    [projectRefs],
+    () => makeThreadListSearchScope(input.environmentIds, environmentLabelById, projectRefs),
+    [input.environmentIds, environmentLabelById, projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
   const hasMatches = search.matches.length > 0;
@@ -590,7 +591,7 @@ const STATUS_SHOW_DELAY_MS = 800;
 
 /**
  * apps/mobile's WorkspaceConnectionStatusProvider: the connection status, once it has lasted
- * long enough that a brief reconnect does not flash it.
+ * long enough since the app was opened that a brief reconnect does not flash it.
  */
 function useConnectionStatus() {
   const m = useMessages();
@@ -600,8 +601,9 @@ function useConnectionStatus() {
     useAtomValue(workspaceStateAtom),
     m,
     syncingRows,
+    useAtomValue(quietThreadSyncAtom),
   );
-  const hasStatus = presentation !== null;
+  const hasStatus = useAppForeground() && presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
   if (hasStatus !== (since !== null)) setSince(hasStatus ? Date.now() : null);
@@ -684,8 +686,11 @@ function ChatsContent() {
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
-  const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
-  const serverConfigs = useAtomValueWhileVisible(environmentServerConfigsAtom, focused);
+  const operateScopes = useAtomValueWhileVisible(shownEnvironmentOperateScopesAtom, focused);
+  const threadGroupEnvironmentIds = useAtomValueWhileVisible(
+    threadGroupEnvironmentIdsAtom,
+    focused,
+  );
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();
   const changeQuery = useCallback((text: string) => {
@@ -701,11 +706,14 @@ function ChatsContent() {
   );
   const filterEnvironments = useMemo(
     () =>
-      environments
-        .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
+      orderPinnedEnvironmentsFirst(
+        environments
+          .filter((environment) => environment.isEnabled)
+          .toSorted((left, right) =>
+            labelCollator.compare(left.environmentLabel, right.environmentLabel),
+          ),
+        (environment) => environment.isPinned,
+      ),
     [environments],
   );
   const savedFilters = preferences.threadListFilters;
@@ -775,7 +783,11 @@ function ChatsContent() {
         m(msg({ context: "filter menu heading" })`Project`),
         [
           { value: "all", label: m(msg("All projects")) },
-          ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
+          ...projectOptions.map((scope) => ({
+            value: scope.key,
+            label: scope.title,
+            subtitle: scope.offline ? m(msg({ context: "connection status" })`Offline`) : undefined,
+          })),
         ],
         projectFilter,
         (value) => saveFilters({ projectKey: value === "all" ? null : value }),
@@ -831,7 +843,7 @@ function ChatsContent() {
             project.archivedAt == null &&
             connectedEnvironmentIds.has(environmentId) &&
             operateScopes.get(environmentId)?.canOperate === true &&
-            serverConfigs.get(environmentId)?.settings.threadGroupsEnabled === true
+            threadGroupEnvironmentIds.has(environmentId)
             ? (projectDisplayNameByKey.get(`${environmentId}:${projectId}`) ?? project.title)
             : null;
         },
@@ -844,7 +856,7 @@ function ChatsContent() {
       projectDisplayNameByKey,
       connectedEnvironmentIds,
       operateScopes,
-      serverConfigs,
+      threadGroupEnvironmentIds,
       labelByEnvironmentId,
     ],
   );
@@ -875,6 +887,7 @@ function ChatsContent() {
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   });
+  const touchRecognizers = useTouchStart(threadSearch.holdOrder);
 
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
@@ -1718,8 +1731,6 @@ function ChatsContent() {
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
   const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
-  const searchHistory = preferences.threadSearchHistory;
-  const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
@@ -1744,6 +1755,7 @@ function ChatsContent() {
       );
       return true;
     }
+    requestSearchMatchJump(contextFor(entry).searchMatch);
     rememberActiveThreadSearch();
     openAppLink({
       kind: "thread",
@@ -1857,7 +1869,11 @@ function ChatsContent() {
   };
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+    <View
+      gestureRecognizers={touchRecognizers}
+      layout={{ flex: 1 }}
+      style={{ background: inSidebar ? theme.drawer : theme.screen }}
+    >
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
@@ -1911,19 +1927,14 @@ function ChatsContent() {
             : {})}
         />
       )}
-      {showSearchRecents ? (
-        <View
-          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          style={{ background: inSidebar ? theme.drawer : theme.screen }}
-        >
-          <ThreadSearchRecents
-            searches={searchHistory}
-            sidebarPane={inSidebar}
-            onSelect={searchField.setText}
-            onClear={() => void savePreferences({ threadSearchHistory: [] })}
-          />
-        </View>
-      ) : null}
+      <ThreadSearchRecents
+        active={searchOpen}
+        hasQuery={searchQuery !== ""}
+        searches={preferences.threadSearchHistory}
+        sidebarPane={inSidebar}
+        onSelect={searchField.setText}
+        onClear={() => void savePreferences({ threadSearchHistory: [] })}
+      />
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}

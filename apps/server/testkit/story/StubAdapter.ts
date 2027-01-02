@@ -24,6 +24,7 @@ import type { Calls } from "./Calls.ts";
 import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
+  readonly enabled?: boolean;
   readonly driver?: string;
   readonly capabilities?: Partial<
     Omit<OrchestrationV2ProviderCapabilities, "turns" | "threads" | "sessions">
@@ -38,6 +39,7 @@ export interface StoryProviderConfig {
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
@@ -45,12 +47,16 @@ export interface StoryProviderConfig {
   readonly commands?: ReadonlyArray<string>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
+  readonly backgroundTaskProbeAfterStop?: ProviderAdapter.ProviderAdapterSessionRuntime["backgroundTaskProbeAfterStop"];
+  readonly processExit?: Effect.Effect<void>;
   readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
+  /** Accepts native history injection, as Codex does. */
+  readonly injectsHistory?: boolean;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -192,6 +198,7 @@ export const make = (input: {
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
+        reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
@@ -201,11 +208,20 @@ export const make = (input: {
         ...(input.config.hasRunningDetachedCommand === undefined
           ? {}
           : { hasRunningDetachedCommand: input.config.hasRunningDetachedCommand }),
+        ...(input.config.processExit === undefined
+          ? {}
+          : { processExit: input.config.processExit }),
+        ...(input.config.backgroundTaskProbeAfterStop === undefined
+          ? {}
+          : { backgroundTaskProbeAfterStop: input.config.backgroundTaskProbeAfterStop }),
         ...(input.config.idleTimeoutMs === undefined
           ? {}
           : { idleTimeoutMs: input.config.idleTimeoutMs }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
+        ...(input.config.injectsHistory === true
+          ? { injectHistory: () => Effect.succeed(true) }
           : {}),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({

@@ -1,9 +1,12 @@
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
+  SEPARATED_MENTION_PATTERN,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
+import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
+import { composerModelMentionMatcher } from "../composerModelMentions.ts";
 
 export interface ComposerTriggerSnapshot {
   /** Null when only the active trigger's range is known, before the first tracked edit. */
@@ -19,6 +22,10 @@ const PATH_CONTINUATION_BOUNDARY = /^\s|[\n\r\t\uFFFC@]/u;
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
+}
+
+export function isInlineComposerCommand(command: string): boolean {
+  return command === "model" || command === "secret" || command === "wrapped";
 }
 
 export function sameComposerTrigger(
@@ -95,6 +102,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     isLineReferenceQuery(query) ||
+    SEPARATED_MENTION_PATTERN.test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;
@@ -123,11 +131,18 @@ export function composerSearchQuery(trigger: ComposerTrigger): string {
 /**
  * Tells a name with spaces from prose after an unpicked `@word`. File search is fuzzy enough to
  * match almost any sentence, so past a space only results whose name or path contains the typed text
- * are offered. Results are capped, so one more word is searched before the search ends
- * (`trigger: null`) because none contains the finished words.
+ * are offered, and models by the words that find them. Results are capped, so one more word is
+ * searched before the search ends (`trigger: null`) because none contains the finished words.
  */
 export function settleComposerSearch<
-  T extends { readonly label: string; readonly path?: string },
+  T extends {
+    readonly label: string;
+    readonly path?: string;
+    /** `searchText` from `rankComposerModelMentions`. */
+    readonly modelSearchText?: string;
+    /** From `matchComposerThreadItems`. */
+    readonly matchedByTypo?: boolean;
+  },
 >(input: {
   readonly trigger: ComposerTrigger | null;
   /** Results for `composerSearchQuery(trigger)`, or earlier ones while it is pending. */
@@ -135,13 +150,25 @@ export function settleComposerSearch<
   readonly isPending: boolean;
 }): { readonly trigger: ComposerTrigger | null; readonly items: T[] } {
   const { trigger, results } = input;
-  if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
+  if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
+    // `foldSearchQuery` would trim the space after a finished word, which has to count here.
     const typed = foldSearchText(text);
+    // File search ignores a leading "./", so its results match without it. A space right after it is prose.
+    const unprefixed = typed.replace(PATH_QUERY_PREFIX_PATTERN, "");
+    const pathQuery = /^\s/u.test(unprefixed) ? typed : unprefixed;
+    const matchesModel = composerModelMentionMatcher(text);
     return (item: T) =>
       foldSearchText(item.label).includes(typed) ||
-      (item.path !== undefined && foldSearchText(item.path).includes(typed));
+      (item.path !== undefined && foldSearchText(item.path).includes(pathQuery)) ||
+      (item.modelSearchText !== undefined && matchesModel(item.modelSearchText));
   };
+  if (!/\s/u.test(trigger.query)) {
+    // Threads are ranked apart from the other results, so a typo match has not yet given way to them.
+    if (!results.some((item) => item.matchedByTypo)) return { trigger, items: results };
+    const exact = results.filter((item) => !item.matchedByTypo);
+    return { trigger, items: exact.some(named(trigger.query)) ? exact : results };
+  }
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };
   const finished = finishedWords(trigger.query);

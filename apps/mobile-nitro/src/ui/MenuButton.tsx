@@ -2,12 +2,16 @@ import { MenuButton, type NavigationFilter } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { Icon } from "./Icon.tsx";
+import { useTheme } from "./theme.ts";
+
 const OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0 };
 
 interface NativeProps extends SharedViewProps {
   items?: ReadonlyArray<NavigationFilter>;
   accessibilityTitle?: string;
   opensOnLongPress?: boolean;
+  disabled?: boolean;
 }
 
 declare module "nitro-ui-renderer" {
@@ -26,6 +30,9 @@ const NativeMenuButton = registerView("MenuButton", () => new MenuButton(), {
   },
   opensOnLongPress: (view, value) => {
     view.opensOnLongPress = value ?? false;
+  },
+  disabled: (view, value) => {
+    view.disabled = value ?? false;
   },
 });
 
@@ -63,4 +70,20 @@ export function MenuOverlay(props: {
       ref={ref}
     />
   );
+}
+
+/** In place of a locked row's menu or press: VoiceOver and TalkBack read it as a disabled button. */
+export function DisabledButtonOverlay(props: { readonly accessibilityTitle: string }) {
+  return (
+    <NativeMenuButton
+      disabled
+      accessibilityTitle={props.accessibilityTitle}
+      layout={OVERLAY_LAYOUT}
+    />
+  );
+}
+
+/** Marks a row that opens a menu. A page or sheet has `chevron.right`, a fold `chevron.down`. */
+export function MenuChevron() {
+  return <Icon name="chevron.up.chevron.down" size={12} color={useTheme().chevron} />;
 }

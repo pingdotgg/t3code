@@ -143,7 +143,7 @@ import {
   SettingsSection,
   useSettingsControlLock,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -662,9 +662,10 @@ function CleanupModelRow() {
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  settingLabel={gt`Cleanup model`}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                    setModel(pickModelSelection(selection, instanceId, model, instanceEntries))
                   }
                 />
                 <TraitsPicker
@@ -707,7 +708,11 @@ function CleanupModelRow() {
   );
 }
 
-function useVoiceModels(prepared: PreparedConnection | null) {
+function useVoiceModels(
+  prepared: PreparedConnection | null,
+  /** The chosen environment, known even while it is disconnected. */
+  environmentId: EnvironmentId | null,
+) {
   const m = useMessages();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared?.environmentId ?? null, AuthSettingsWriteScope);
@@ -716,14 +721,20 @@ function useVoiceModels(prepared: PreparedConnection | null) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [requestedDownload, setRequestedDownload] = useState<string | null>(null);
-  const [actionConnection, setActionConnection] = useState(prepared);
-  if (actionConnection !== prepared) {
-    setActionConnection(prepared);
+  const [testedModel, setTestedModel] = useState<string | null>(null);
+  const [connection, setConnection] = useState(prepared);
+  // An open model test may hold a recording, so its catalog outlives the connection.
+  const keepsCatalog = testedModel !== null && connection?.environmentId === environmentId;
+  if (connection !== prepared && (prepared !== null || !keepsCatalog)) {
+    setConnection(prepared);
     setBusy(false);
     setRequestedDownload(null);
-    setModels([]);
-    setStatus(null);
     setLoadFailed(false);
+    if (!keepsCatalog) {
+      setModels([]);
+      setStatus(null);
+      setTestedModel(null);
+    }
   }
   const epoch = useRef(0);
   const refreshRevision = useRef(0);
@@ -816,6 +827,10 @@ function useVoiceModels(prepared: PreparedConnection | null) {
     }
   };
   return {
+    /** The connection the catalog came from; an open model test keeps it while disconnected. */
+    connection,
+    testedModel,
+    setTestedModel,
     models,
     status,
     loading: prepared !== null && status === null && !loadFailed,
@@ -1143,7 +1158,16 @@ function SpeechModelBrowser(props: {
   const locale = useLocale();
   const {
     prepared,
-    catalog: { status, models, run, controlsDisabled, canCancel, requestedDownload },
+    catalog: {
+      status,
+      models,
+      run,
+      controlsDisabled,
+      canCancel,
+      requestedDownload,
+      testedModel,
+      setTestedModel,
+    },
   } = props;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SpeechModelSort>("recommended");
@@ -1264,6 +1288,8 @@ function SpeechModelBrowser(props: {
               key={model.id}
               card={card}
               hidden={!sortedModels.includes(model)}
+              open={testedModel === model.id}
+              onOpenChange={(open) => setTestedModel(open ? model.id : null)}
               environmentId={props.testEnvironmentId}
               projectId={props.projectId}
               projectName={props.projectName}
@@ -1311,6 +1337,8 @@ function SpeechModelBrowser(props: {
 function TranscriptionTest(props: {
   readonly card: ModelCardProps;
   readonly hidden: boolean;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly projectName: string | null;
@@ -1319,7 +1347,6 @@ function TranscriptionTest(props: {
   const gt = useGT();
   const [transcript, setTranscript] = useState<string | null>(null);
   const draft = transcript ?? "";
-  const [showTranscript, setShowTranscript] = useState(false);
   const draftRef = useRef(draft);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft to the asynchronous transcription controller
   useEffect(() => {
@@ -1329,7 +1356,8 @@ function TranscriptionTest(props: {
     environmentId: props.environmentId,
     projectId: props.projectId,
     projectName: props.projectName,
-    ownerKey: JSON.stringify([props.environmentId, props.projectId]),
+    // Not the environment: the settings scope moves off it while it is disconnected.
+    ownerKey: "transcription-test",
     cleanup: false,
     readDraft: () => ({
       text: draftRef.current,
@@ -1341,7 +1369,7 @@ function TranscriptionTest(props: {
     <SettingsSearchTarget {...setting("transcription-test")} hidden={props.hidden}>
       <ModelCard
         {...props.card}
-        stacked={showTranscript}
+        stacked={props.open}
         testControls={
           <div className="order-last flex min-w-0 max-w-full basis-full items-center gap-1 @min-[28rem]/model:order-none @min-[28rem]/model:basis-auto">
             {speech.state.phase === "idle" ? null : (
@@ -1353,7 +1381,7 @@ function TranscriptionTest(props: {
                 onSkipPostProcessing={() => speech.skipPostProcessing()}
               />
             )}
-            {speech.available ? (
+            {speech.available && !speech.destinationDisconnected ? (
               speech.state.phase === "idle" ? (
                 <Button
                   size="sm"
@@ -1361,7 +1389,10 @@ function TranscriptionTest(props: {
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
                   onClick={() => {
-                    setShowTranscript(true);
+                    // Dictation appends to the draft and reads it before the next render.
+                    draftRef.current = "";
+                    setTranscript(null);
+                    props.onOpenChange(true);
                     void speech.start();
                   }}
                 >
@@ -1379,7 +1410,7 @@ function TranscriptionTest(props: {
           </div>
         }
       >
-        {showTranscript ? (
+        {props.open ? (
           <div className="mt-3 flex items-start gap-3 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
             <div className="min-w-0 flex-1 py-1.5">
               {speech.preview || transcript !== null ? null : (
@@ -1412,7 +1443,7 @@ function TranscriptionTest(props: {
               aria-label={gt`Close model test`}
               onClick={() => {
                 speech.cancel();
-                setShowTranscript(false);
+                props.onOpenChange(false);
               }}
             >
               <XIcon />
@@ -1440,6 +1471,7 @@ function TranscriptionTest(props: {
 }
 
 export function VoiceSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -1472,7 +1504,10 @@ export function VoiceSettingsPanel() {
   const prepared = destination.cloudProvider
     ? null
     : (destination.prepared ?? localDefaultPrepared);
-  const catalog = useVoiceModels(prepared);
+  const catalog = useVoiceModels(
+    prepared,
+    destination.cloudProvider ? null : destination.environmentId,
+  );
 
   const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
@@ -1561,6 +1596,7 @@ export function VoiceSettingsPanel() {
     "transcription-test",
     "voice-dictionary",
     "speech-project-dictionary",
+    "speech-cleanup-instructions",
     "speech-post-processing-model",
     "speech-correction-word",
   ];
@@ -1569,7 +1605,7 @@ export function VoiceSettingsPanel() {
     <SettingsPageContainer
       searchTargetFallbacks={{
         "speech-language":
-          model || destination.cloudProvider || destination.device
+          catalog.loading || model || destination.cloudProvider || destination.device
             ? undefined
             : "voice-transcription-destination",
         "speech-translate-to-english":
@@ -1577,19 +1613,22 @@ export function VoiceSettingsPanel() {
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
-        "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
-        "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
+        "speech-hardware":
+          prepared && (catalog.loading || model) ? undefined : "voice-transcription-destination",
+        "speech-streaming":
+          prepared && (catalog.loading || model) ? undefined : "voice-transcription-destination",
         "transcription-test": !prepared
           ? "voice-transcription-destination"
           : !model || model.state === "missing-model"
             ? "speech-models"
             : undefined,
+        "speech-cleanup-instructions": cleanupEnabled ? undefined : "speech-post-processing",
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
-      <SettingsSection id="voice-transcription" title={gt`Transcription`}>
+      <SettingsSection {...subsection("voice-transcription")}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
@@ -2009,14 +2048,16 @@ export function VoiceSettingsPanel() {
             />
             {prepared ? <SpeechEngineRows prepared={prepared} catalog={catalog} /> : null}
           </AdvancedGroup>
-          {prepared && modelStatus ? (
+          {catalog.connection && modelStatus ? (
             <AdvancedGroup title={gt`Models`}>
               <SpeechModelBrowser
-                key={prepared.environmentId}
-                prepared={prepared}
+                key={catalog.connection.environmentId}
+                prepared={catalog.connection}
                 catalog={catalog}
                 testEnvironmentId={
-                  project?.environmentId ?? target?.environmentId ?? prepared.environmentId
+                  project?.environmentId ??
+                  target?.environmentId ??
+                  catalog.connection.environmentId
                 }
                 projectId={project?.id ?? null}
                 projectName={project?.title ?? null}
@@ -2031,6 +2072,8 @@ export function VoiceSettingsPanel() {
           {cleanupEnabled ? (
             <AdvancedGroup title={gt`Cleanup`}>
               <SettingsRow
+                // The model list above can push Cleanup off screen after the initial scroll.
+                id={catalog.loading ? undefined : setting("speech-cleanup-instructions").id}
                 title={gt`Instructions`}
                 devicePreference
                 description={
@@ -2095,7 +2138,7 @@ export function VoiceSettingsPanel() {
               </SettingsRow>
               {settingsScope !== null ? <CleanupModelRow /> : null}
               <SettingsRow
-                {...setting("speech-correction-word")}
+                id={catalog.loading ? undefined : setting("speech-correction-word").id}
                 title={gt`Correction cue`}
                 devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}

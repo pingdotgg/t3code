@@ -58,6 +58,7 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
 export interface IndexMetadata {
   readonly flagged: boolean;
   readonly hasGitlinks: boolean;
+  readonly newestMtimeSeconds: number;
 }
 
 /**
@@ -68,7 +69,9 @@ export interface IndexMetadata {
  */
 export function inspectIndex(bytes: Uint8Array): IndexMetadata | null {
   const scan = scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS);
-  return scan === null ? null : { flagged: scan.flagged, hasGitlinks: scan.hasGitlinks };
+  if (scan === null) return null;
+  const { flagged, hasGitlinks, newestMtimeSeconds } = scan;
+  return { flagged, hasGitlinks, newestMtimeSeconds };
 }
 
 /**
@@ -97,8 +100,8 @@ export function indexHasAdditionalEntries(
   if (base !== null && baseCursor === null) return null;
 
   const prefix = options?.prefix ?? "";
-  const prefixBytes =
-    prefix !== "" && options?.ignoreCase !== true ? encoder.encode(prefix) : undefined;
+  const prefixBytes = prefix !== "" ? encoder.encode(prefix) : undefined;
+  const ignoreCase = options?.ignoreCase === true;
   const ignorePaths = options?.ignorePaths;
 
   let baseLoaded = false;
@@ -157,6 +160,7 @@ export function indexHasAdditionalEntries(
         candidateCursor.nameStart,
         candidateCursor.nameEnd,
         prefixBytes,
+        ignoreCase,
       )
     ) {
       continue;
@@ -320,15 +324,25 @@ function compareByteRange(
   return leftLen - rightLen;
 }
 
+// Git's core.ignorecase folds ASCII letters only.
+function foldAsciiByte(byte: number): number {
+  return byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte;
+}
+
 function startsWithByteRange(
   bytes: Uint8Array,
   start: number,
   end: number,
   prefix: Uint8Array,
+  ignoreCase: boolean,
 ): boolean {
   if (end - start < prefix.length) return false;
   for (let index = 0; index < prefix.length; index++) {
-    if (bytes[start + index] !== prefix[index]) return false;
+    const byte = bytes[start + index]!;
+    const expected = prefix[index]!;
+    if (ignoreCase ? foldAsciiByte(byte) !== foldAsciiByte(expected) : byte !== expected) {
+      return false;
+    }
   }
   return true;
 }
@@ -341,8 +355,11 @@ function scanIndex(
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
   const entries: Array<{ offset: number; path: string }> = [];
+  let newestMtimeSeconds = 0;
   while (cursor.index < cursor.count) {
     if (!advanceIndexEntry(cursor, false)) return null;
+    const mtimeSeconds = cursor.view.getUint32(cursor.entryOffset + 8);
+    newestMtimeSeconds = Math.max(newestMtimeSeconds, mtimeSeconds);
     if (withPaths) {
       entries.push({
         offset: cursor.entryOffset,
@@ -350,9 +367,9 @@ function scanIndex(
       });
     }
   }
-  return validateIndexExtensions(cursor, unsafeExtensions)
-    ? { bytes, entries, flagged: cursor.flagged, hasGitlinks: cursor.hasGitlinks }
-    : null;
+  if (!validateIndexExtensions(cursor, unsafeExtensions)) return null;
+  const { flagged, hasGitlinks } = cursor;
+  return { bytes, entries, flagged, hasGitlinks, newestMtimeSeconds };
 }
 
 function kindForMode(mode: number): IndexEntryStat["kind"] {
