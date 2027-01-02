@@ -23,7 +23,7 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 import { act, fakeTimers, render } from "../../../test/render";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { threadContextReference } from "../../lib/composerContextRecords";
+import { fileContextReference, threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
@@ -452,3 +452,51 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
     threadContexts: [reference],
   });
 });
+
+it.each(["the same file", "a same-size edit", "a same-size edit without a chip"] as const)(
+  "an option that sets aside an answer with %s as the composer keeps every file and chip, until undo",
+  async (kind) => {
+    using _timers = fakeTimers();
+    const environmentId = EnvironmentId.make(`shared-file-environment-${kind}`);
+    const projection = questionProjection(threadRef.threadId, ["shared"]);
+    const threadDraft = { environmentId, threadId: projection.thread.id };
+    const notes = (id: string, text: string) => ({
+      type: "file" as const,
+      id,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File([text], "notes.txt", { type: "text/plain" }),
+    });
+    const chip = (file: ReturnType<typeof notes>) =>
+      formatInlineContextReference(fileContextReference(file));
+    const held = notes("held", "notes");
+    const attached =
+      kind === "the same file"
+        ? { ...held, id: "attached-to-answer" }
+        : notes("attached-to-answer", "edits");
+    const kept = kind === "the same file" ? [held] : [held, attached];
+    const suffix = (file: ReturnType<typeof notes>) =>
+      kind === "a same-size edit without a chip" ? "this" : chip(file);
+    const answer = `Also ${suffix(attached)}`;
+    await using _screen = await render(
+      <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+    );
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadDraft, `See ${chip(held)}`);
+    store.addFiles(threadDraft, [held]);
+    await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+    store.addFiles(
+      questionAttachmentDraftId(environmentId, projection.thread.id, "shared", "question-0"),
+      [attached],
+    );
+
+    await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+    const draft = store.getComposerDraft(threadDraft);
+    expect(draft?.files.map(({ id }) => id)).toEqual(kept.map(({ id }) => id));
+    expect(draft?.prompt).toBe(`See ${chip(held)}\n\nAlso ${suffix(kept.at(-1)!)}`);
+
+    await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+    expect(store.getComposerDraft(threadDraft)?.prompt).toBe(`See ${chip(held)}`);
+  },
+);
