@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   canImportAcpSession,
@@ -438,24 +439,36 @@ function InstanceSessionManagement(
                       </code>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost-muted"
-                        disabled={
-                          !canOperate ||
-                          !canImport ||
-                          !needsAcpSessionImport(session) ||
-                          importingId !== null
-                        }
-                        onClick={() => void importNativeSession(session)}
-                      >
-                        {!needsAcpSessionImport(session)
-                          ? gt`Imported`
-                          : importingId === session.sessionId
+                      {session.importedThreadId !== null && !needsAcpSessionImport(session) ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          render={
+                            <Link
+                              to="/$environmentId/$threadId"
+                              params={{
+                                environmentId: props.environmentId,
+                                threadId: session.importedThreadId,
+                              }}
+                              disabled={!canRead}
+                            />
+                          }
+                        >
+                          {gt`Open thread`}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={!canOperate || !canImport || importingId !== null}
+                          onClick={() => void importNativeSession(session)}
+                        >
+                          {importingId === session.sessionId
                             ? gt`Importing`
                             : gt({ context: "verb" })`Import`}
-                      </Button>
+                        </Button>
+                      )}
                       {canDelete ? (
                         <Button
                           type="button"
