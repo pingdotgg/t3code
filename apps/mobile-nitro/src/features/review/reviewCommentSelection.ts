@@ -10,7 +10,7 @@ export type ThreadReviewCommentTarget = ReviewCommentTarget<ReviewRenderableLine
 /** The first line of a range picked with a long press, waiting for its other end. */
 export interface PendingReviewCommentRange extends Pick<
   ThreadReviewCommentTarget,
-  "sectionId" | "sectionTitle" | "filePath" | "lines"
+  "sectionId" | "sectionTitle" | "filePath" | "lines" | "baseFileId"
 > {
   readonly lineIndex: number;
   readonly rowId: string;

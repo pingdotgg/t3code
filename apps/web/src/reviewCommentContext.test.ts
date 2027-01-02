@@ -371,6 +371,20 @@ describe("review comment context parsing", () => {
         at(line + 1),
       );
     }
+
+    // Unrelated lines leave the block for an earlier one; the copies keep their new lines.
+    const copies = ["+dup", "+A", "+dup", "+B"];
+    const together = patch("together", ["@@ -80,0 +81,6 @@", "+one", "+two", ...copies]);
+    const apart = patch("apart", [
+      "@@ -10,0 +11,2 @@",
+      "+one",
+      "+two",
+      "@@ -80,0 +83,4 @@",
+      ...copies,
+    ]);
+    for (const line of [83, 85]) {
+      expect(restoreDiffReviewCommentRange(apart, commentOn(line, together))).toEqual(at(line));
+    }
   });
 
   it("keeps a queued diff comment on its new line when the base file changes", () => {

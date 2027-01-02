@@ -248,6 +248,7 @@ export function relocateReviewComments(
   sectionId: string,
   files: ReadonlyArray<{
     readonly path: string;
+    readonly baseFileId?: string | undefined;
     readonly rows: Parameters<typeof relocateReviewComment>[1];
   }>,
 ): void {
@@ -259,7 +260,7 @@ export function relocateReviewComments(
       return comment;
     }
     const file = files.find((candidate) => candidate.path === comment.record.filePath);
-    const record = file && relocateReviewComment(comment.record, file.rows);
+    const record = file && relocateReviewComment(comment.record, file.rows, file.baseFileId);
     if (!record) return comment;
     moved = true;
     return { reference: formatComposerContextReference(record), record };

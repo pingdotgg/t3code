@@ -25,6 +25,7 @@ import {
   useReviewCommentSelection,
 } from "./reviewCommentSelection";
 import type { NativeReviewDiffData } from "./nativeReviewDiffAdapter";
+import type { ReviewRenderableFile } from "./reviewModel";
 
 export interface ReviewSelectionActionState {
   readonly title: string;
@@ -46,11 +47,14 @@ export function useReviewCommentSelectionController(input: {
     NativeReviewDiffData,
     "commentTargetsByRowId" | "rowIdByCommentLineId"
   >;
+  /** The diff's files, whose base each new comment stores. */
+  readonly files?: ReadonlyArray<ReviewRenderableFile>;
   readonly selectionMode?: "diff" | "file";
   readonly onQuoted?: () => void;
 }) {
   const {
     environmentId,
+    files,
     nativeReviewDiffData,
     onQuoted,
     selectedSection,
@@ -163,13 +167,17 @@ export function useReviewCommentSelectionController(input: {
     if (!target) {
       return;
     }
+    const base = {
+      sectionId: selectedSection.id,
+      sectionTitle: selectedSection.title,
+      filePath: target.filePath,
+      lines: target.lines,
+      baseFileId: files?.find((file) => file.path === target.filePath)?.baseFileId,
+    };
 
     if (selectionMode === "file") {
       const anchor = {
-        sectionId: selectedSection.id,
-        sectionTitle: selectedSection.title,
-        filePath: target.filePath,
-        lines: target.lines,
+        ...base,
         lineIndex: target.lineIndex,
         rowId,
       };
@@ -200,10 +208,7 @@ export function useReviewCommentSelectionController(input: {
 
     if (gesture === "longPress") {
       startReviewCommentRange(scope, {
-        sectionId: selectedSection.id,
-        sectionTitle: selectedSection.title,
-        filePath: target.filePath,
-        lines: target.lines,
+        ...base,
         lineIndex: target.lineIndex,
         rowId,
       });
@@ -219,10 +224,7 @@ export function useReviewCommentSelectionController(input: {
     }
 
     setReviewCommentTarget(scope, {
-      sectionTitle: selectedSection.title,
-      sectionId: selectedSection.id,
-      filePath: target.filePath,
-      lines: target.lines,
+      ...base,
       startIndex: target.lineIndex,
       endIndex: target.lineIndex,
     });

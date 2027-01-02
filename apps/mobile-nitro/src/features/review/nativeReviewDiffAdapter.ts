@@ -170,6 +170,7 @@ interface PreparedNativeReviewFileRows {
   readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
   /** The whole file, so comment matches are shared with draft relocation. */
   readonly sourceRows: ReviewRenderableFile["rows"];
+  readonly baseFileId: string | undefined;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -481,6 +482,7 @@ function prepareFileRows(
     changeMarkers: lineRows.map((line) => diffChangeMarker(line.change)).join(""),
     lines: lineRows,
     sourceRows: file.rows,
+    baseFileId: file.baseFileId,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -514,6 +516,7 @@ function insertFileComments(
         comment.startIndex,
         comment.endIndex - comment.startIndex + 1,
         comment.anchor,
+        file.baseFileId,
       ).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);

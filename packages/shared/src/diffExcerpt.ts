@@ -7,26 +7,63 @@ export interface DiffExcerptLine {
   /** Where the row sits on each side, including the side it does not consume. */
   readonly oldPosition: number;
   readonly newPosition: number;
-  /** Added lines above this one in its run, which all share its `oldPosition`. */
-  readonly insertionOffset?: number | undefined;
-  /** Git's id of the file the old line numbers belong to. */
-  readonly baseFileId?: string | undefined;
   readonly content: string;
 }
 
-/** What a comment starting on `line` keeps to find it again. */
+type AddedLineCopies = Required<Pick<ReviewCommentAnchor, "copyIndex" | "copyCount">>;
+
+/** Numbers the line at `index` among those that read the same from `start` up to `end`. */
+export function countAddedLineCopies(
+  start: number,
+  end: number,
+  index: number,
+  contentAt: (index: number) => string,
+): AddedLineCopies {
+  const content = contentAt(index);
+  let copyIndex = 0;
+  let copyCount = 0;
+  for (let candidate = start; candidate < end; candidate += 1) {
+    if (contentAt(candidate) !== content) continue;
+    if (candidate < index) copyIndex += 1;
+    copyCount += 1;
+  }
+  return { copyIndex, copyCount };
+}
+
+export function addedLineCopies(
+  lines: ReadonlyArray<DiffExcerptLine>,
+  index: number,
+): AddedLineCopies | undefined {
+  const line = lines[index];
+  if (line?.change !== "add") return undefined;
+  const inBlock = (at: number) =>
+    lines[at]?.change === "add" && lines[at].oldPosition === line.oldPosition;
+  let start = index;
+  while (inBlock(start - 1)) start -= 1;
+  let end = index + 1;
+  while (inBlock(end)) end += 1;
+  return countAddedLineCopies(start, end, index, (at) => lines[at]!.content);
+}
+
+/** What a comment keeps to find its first line again. */
 export function diffExcerptAnchor(
-  line: DiffExcerptLine | undefined,
+  copies: AddedLineCopies | undefined,
+  baseFileId: string | undefined,
 ): ReviewCommentAnchor | undefined {
-  if (line?.insertionOffset === undefined && line?.baseFileId === undefined) return undefined;
-  return {
-    ...(line.baseFileId !== undefined ? { baseFileId: line.baseFileId } : {}),
-    ...(line.insertionOffset !== undefined ? { insertionOffset: line.insertionOffset } : {}),
-  };
+  if (copies === undefined && baseFileId === undefined) return undefined;
+  return { ...(baseFileId !== undefined ? { baseFileId } : {}), ...copies };
+}
+
+/** Whether both anchors number the same copies but name different ones. */
+export function isOtherAddedLineCopy(
+  previous: ReviewCommentAnchor | undefined,
+  next: ReviewCommentAnchor | undefined,
+): boolean {
+  return previous?.copyCount === next?.copyCount && previous?.copyIndex !== next?.copyIndex;
 }
 
 /** Git abbreviates ids to different lengths, so one may be a prefix of the other. */
-function baseFileChanged(previous: string | undefined, next: string | undefined): boolean {
+export function baseFileChanged(previous: string | undefined, next: string | undefined): boolean {
   return (
     previous !== undefined &&
     next !== undefined &&
@@ -42,7 +79,8 @@ export function diffExcerptAnchorChanged(
 ): boolean {
   if (next === undefined) return false;
   return (
-    previous?.insertionOffset !== next.insertionOffset ||
+    previous?.copyIndex !== next.copyIndex ||
+    previous?.copyCount !== next.copyCount ||
     (previous?.baseFileId === undefined && next.baseFileId !== undefined) ||
     baseFileChanged(previous?.baseFileId, next.baseFileId)
   );
@@ -65,16 +103,14 @@ export function findDiffExcerpt(
   lines: ReadonlyArray<
     Pick<DiffExcerptLine, "change" | "content"> &
       Partial<
-        Pick<
-          DiffExcerptLine,
-          "oldLineNumber" | "newLineNumber" | "oldPosition" | "insertionOffset" | "baseFileId"
-        >
+        Pick<DiffExcerptLine, "oldLineNumber" | "newLineNumber" | "oldPosition" | "newPosition">
       >
   >,
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
   anchor?: ReviewCommentAnchor,
+  baseFileId?: string,
 ): { startIndex: number; endIndex: number } | null {
   const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
@@ -105,31 +141,48 @@ export function findDiffExcerpt(
     const header = /^@@ -(\d+),(\d+) \+(\d+),\d+ @@\n([-+ ])/.exec(excerpt);
     if (!header) return null;
     const [, oldStart, oldCount, newStart, marker] = header;
-    const atLine = (side: "oldLineNumber" | "newLineNumber", number: number) => {
-      const index =
-        lines[nearIndex]?.[side] === number
-          ? nearIndex
-          : lines.findIndex((line) => line[side] === number);
-      return index >= 0 && fitsSpan(index) && matchesAt(index) ? index : null;
+    // Rows are in file order on both sides, so a position needs no scan.
+    const firstAfter = (side: "oldPosition" | "newPosition", position: number) => {
+      let low = 0;
+      let high = lines.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if ((lines[middle]![side] ?? 0) > position) high = middle;
+        else low = middle + 1;
+      }
+      return low;
     };
-    const baseChanged = baseFileChanged(anchor?.baseFileId, lines[0]?.baseFileId);
-    if (marker === "-") return baseChanged ? null : atLine("oldLineNumber", Number(oldStart));
-    const atNewLine = atLine("newLineNumber", Number(newStart));
+    const atLine = (side: "old" | "new", number: number) => {
+      // The line itself is the last row at its position.
+      const index = firstAfter(`${side}Position`, number) - 1;
+      const found = lines[index]?.[`${side}LineNumber`] === number;
+      return found && fitsSpan(index) && matchesAt(index) ? index : null;
+    };
+    const baseChanged = baseFileChanged(anchor?.baseFileId, baseFileId);
+    if (marker === "-") return baseChanged ? null : atLine("old", Number(oldStart));
+    const atNewLine = atLine("new", Number(newStart));
     if (baseChanged) return atNewLine;
-    if (marker === " ") return atLine("oldLineNumber", Number(oldStart)) ?? atNewLine;
+    if (marker === " ") return atLine("old", Number(oldStart)) ?? atNewLine;
 
     // A zero-length old range names the line before the insertion.
     const position = Number(oldStart) + (oldCount === "0" ? 1 : 0);
+    let copyCount = 0;
+    let sameCopy: number | null = null;
     let nearest: number | null = null;
-    for (let index = 0; fitsSpan(index); index += 1) {
+    for (let index = firstAfter("oldPosition", position - 1); index < lines.length; index += 1) {
       const line = lines[index]!;
-      if (line.oldPosition !== position || !matchesAt(index)) continue;
-      if (anchor?.insertionOffset !== undefined && line.insertionOffset === anchor.insertionOffset)
-        return index;
+      if (line.change !== "add" || line.oldPosition !== position) break;
+      const matches = fitsSpan(index) && matchesAt(index);
+      if (line.content === contents[0]) {
+        if (matches && copyCount === anchor?.copyIndex) sameCopy = index;
+        copyCount += 1;
+      }
+      if (!matches) continue;
       if (nearest === null || Math.abs(index - nearIndex) < Math.abs(nearest - nearIndex)) {
         nearest = index;
       }
     }
+    if (sameCopy !== null && copyCount === anchor?.copyCount) return sameCopy;
     // Without a match at the insertion point, the base may have changed and only the new line can hold.
     return atNewLine !== null && (nearest === null || lines[atNewLine]!.oldPosition === position)
       ? atNewLine
@@ -153,9 +206,15 @@ interface DiffExcerptMatch {
   readonly endIndex: number;
 }
 
+interface RowsExcerptResult {
+  readonly found: DiffExcerptMatch | null;
+  /** Set when the match starts on an added line. */
+  readonly copies: AddedLineCopies | undefined;
+}
+
 const rowsExcerptCache = new WeakMap<
   ReadonlyArray<object>,
-  { readonly lines: ReadonlyArray<object>; readonly found: Map<string, DiffExcerptMatch | null> }
+  { readonly lines: ReadonlyArray<object>; readonly results: Map<string, RowsExcerptResult> }
 >();
 
 /**
@@ -168,20 +227,22 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   nearIndex: number,
   expectedLineCount?: number,
   anchor?: ReviewCommentAnchor,
-): { readonly lines: ReadonlyArray<Line>; readonly found: DiffExcerptMatch | null } {
+  baseFileId?: string,
+): RowsExcerptResult & { readonly lines: ReadonlyArray<Line> } {
   let entry = rowsExcerptCache.get(rows);
   if (!entry) {
-    entry = { lines: rows.filter((row): row is Line => row.kind === "line"), found: new Map() };
+    entry = { lines: rows.filter((row): row is Line => row.kind === "line"), results: new Map() };
     rowsExcerptCache.set(rows, entry);
   }
   const lines = entry.lines as ReadonlyArray<Line>;
-  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${anchor?.baseFileId ?? ""}:${anchor?.insertionOffset ?? ""}\n${excerpt}`;
-  let found = entry.found.get(key);
-  if (found === undefined) {
-    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, anchor);
-    entry.found.set(key, found);
+  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${anchor?.baseFileId ?? ""}:${anchor?.copyIndex ?? ""}:${anchor?.copyCount ?? ""}\n${excerpt}`;
+  let result = entry.results.get(key);
+  if (result === undefined) {
+    const found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, anchor, baseFileId);
+    result = { found, copies: found ? addedLineCopies(lines, found.startIndex) : undefined };
+    entry.results.set(key, result);
   }
-  return { lines, found };
+  return { lines, ...result };
 }
 
 function diffRange(

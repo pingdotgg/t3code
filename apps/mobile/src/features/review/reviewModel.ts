@@ -64,8 +64,6 @@ export interface ReviewRenderableLineRow {
   /** Where the row sits on each side, including the side it does not consume. */
   readonly oldPosition: number;
   readonly newPosition: number;
-  readonly insertionOffset?: number;
-  readonly baseFileId?: string | undefined;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -92,6 +90,8 @@ export interface ReviewRenderableFile {
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
+  /** Git's id of the old file. */
+  readonly baseFileId?: string | undefined;
   readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
@@ -394,7 +394,6 @@ function buildRenderableRows(
             newLineNumber: additionLineNumber,
             oldPosition: deletionLineNumber,
             newPosition: additionLineNumber,
-            baseFileId: file.prevObjectId,
             content: stripTrailingNewline(
               file.additionLines[additionTokenIndex] ??
                 file.deletionLines[deletionTokenIndex] ??
@@ -425,7 +424,6 @@ function buildRenderableRows(
           newLineNumber: null,
           oldPosition: deletionLineNumber,
           newPosition: additionLineNumber,
-          baseFileId: file.prevObjectId,
           content: stripTrailingNewline(file.deletionLines[deletionTokenIndex] ?? ""),
           additionTokenIndex: null,
           deletionTokenIndex,
@@ -450,8 +448,6 @@ function buildRenderableRows(
           newLineNumber: additionLineNumber,
           oldPosition: deletionLineNumber,
           newPosition: additionLineNumber,
-          baseFileId: file.prevObjectId,
-          insertionOffset: index,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,
           deletionTokenIndex: null,
@@ -562,6 +558,7 @@ function mapRenderableFile(
     additions,
     deletions,
     languageHint: file.lang ?? null,
+    baseFileId: file.prevObjectId,
     hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,

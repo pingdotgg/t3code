@@ -10,6 +10,7 @@ import {
 import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   DIFF_EXCERPT_TRUNCATION_MARKER,
+  addedLineCopies,
   diffChangeMarker,
   diffExcerptAnchor,
   diffExcerptAnchorChanged,
@@ -63,6 +64,8 @@ export interface ReviewCommentTarget<Line extends ReviewCommentLine = ReviewComm
   readonly lines: ReadonlyArray<Line>;
   readonly startIndex: number;
   readonly endIndex: number;
+  /** Git's id of the old file in the diff. */
+  readonly baseFileId?: string | undefined;
 }
 
 export function getSelectedReviewCommentLines<Line extends ReviewCommentLine>(
@@ -76,7 +79,10 @@ export function getReviewUnifiedLineNumber(line: ReviewCommentLine): number | nu
 }
 
 export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
-  target: Pick<ReviewCommentTarget<Line>, "sectionId" | "sectionTitle" | "filePath" | "lines">,
+  target: Pick<
+    ReviewCommentTarget<Line>,
+    "sectionId" | "sectionTitle" | "filePath" | "lines" | "baseFileId"
+  >,
   anchorIndex: number,
   lineIndex: number,
 ): ReviewCommentTarget<Line> {
@@ -85,6 +91,7 @@ export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
     sectionTitle: target.sectionTitle,
     filePath: target.filePath,
     lines: target.lines,
+    baseFileId: target.baseFileId,
     startIndex: Math.min(anchorIndex, lineIndex),
     endIndex: Math.max(anchorIndex, lineIndex),
   };
@@ -177,13 +184,15 @@ export function relocateReviewComment<
 >(
   comment: Comment,
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
+  baseFileId?: string,
 ): Comment | null {
-  const { lines, found } = findDiffExcerptInRows(
+  const { lines, found, copies } = findDiffExcerptInRows(
     rows,
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
     comment.anchor,
+    baseFileId,
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -191,7 +200,7 @@ export function relocateReviewComment<
     formatDiffExcerpt(getSelectedReviewCommentLines(target)),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
-  const anchor = diffExcerptAnchor(lines[found.startIndex]);
+  const anchor = diffExcerptAnchor(copies, baseFileId);
   if (
     !diffExcerptAnchorChanged(comment.anchor, anchor) &&
     diff === comment.diff &&
@@ -273,7 +282,9 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
-    anchor: diffExcerptAnchor(selectedLines[0]),
+    anchor: isFile
+      ? undefined
+      : diffExcerptAnchor(addedLineCopies(target.lines, startIndex), target.baseFileId),
     rangeLabel,
     text,
     diff,

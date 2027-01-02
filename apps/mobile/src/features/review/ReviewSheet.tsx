@@ -665,6 +665,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     selectedSection,
     nativeReviewDiffData,
+    files: reviewFiles,
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
   const selectionBottomInset =
