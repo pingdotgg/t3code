@@ -60,7 +60,7 @@ let sliceEndsAt = 0;
  * come up together need about this long. Fibers earn one millisecond back for each one the host
  * runs.
  */
-const FIBER_CREDIT_MS = 250;
+const FIBER_CREDIT_MS = 400;
 /** When fibers have earned back all their credit. Infinity until they may go first. */
 let creditFullAt = Infinity;
 let waitingFibers: Array<() => void> = [];

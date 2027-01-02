@@ -144,7 +144,7 @@ describe("yields on React Native", () => {
     let ran = 0;
     const fiber = (wakes: number) => () => {
       ran += 1;
-      now += 50;
+      now += 80;
       if (wakes > 0) scheduleFiberTask(fiber(wakes - 1));
     };
     letFibersGoFirst();
