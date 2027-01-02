@@ -1800,6 +1800,93 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   expect(messages()).toEqual([sent]);
 });
 
+it("editing a waiting message shows the provider picked for it, and saving text does not pin it", async () => {
+  const history = threadWithHistory("edit-after-provider-pick", 1);
+  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  const queuedRun = {
+    ...history.runs[0]!,
+    id: RunId.make("queued-run"),
+    ordinal: 2,
+    userMessageId: MessageId.make("queued-user"),
+    status: "queued" as const,
+    startedAt: null,
+    completedAt: null,
+    pickedModelSelection: { instanceId: CLAUDE, model: "claude-opus-4-6" },
+  };
+  const thread = { ...history, runs: [...history.runs, queuedRun] };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const edit = page.getByLabelText("Edit queued message");
+  await expect.element(edit).toBeVisible();
+  const event = { threadId: thread.id, runId: queuedRun.id, occurredAt: at };
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("follower"),
+    type: "message.updated",
+    payload: {
+      createdBy: "user",
+      creationSource: "web",
+      id: queuedRun.userMessageId,
+      threadId: thread.id,
+      runId: queuedRun.id,
+      nodeId: null,
+      role: "user",
+      text: "Waiting prompt",
+      attachments: [],
+      streaming: false,
+      followsThreadSelection: true,
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+  await expect.element(page.getByText("Waiting prompt")).toBeVisible();
+
+  const shownModel = (name: string) => page.getByRole("button", { name, exact: true });
+  const edits = () => dispatchedCommands().filter((command) => command.type === "queued-run.edit");
+  const editor = page.getByTestId("composer-editor");
+  await edit.click();
+  await expect.element(shownModel("Claude Opus 4.6")).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{End} changed{Enter}");
+  await vi.waitFor(() => expect(edits()).toHaveLength(1));
+  expect(edits()[0]).not.toHaveProperty("modelSelection");
+
+  // The message still follows the thread, so a later pick reaches the editor while it is open.
+  await expect.element(shownModel("GPT-5.4")).toBeVisible();
+  await edit.click();
+  await expect.element(shownModel("Claude Opus 4.6")).toBeVisible();
+  const { pickedModelSelection: _, ...unpicked } = queuedRun;
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("pick-undone"),
+    type: "run.updated",
+    payload: unpicked,
+  });
+  await expect.element(shownModel("GPT-5.4")).toBeVisible();
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("picked-again"),
+    type: "run.updated",
+    payload: queuedRun,
+  });
+
+  // The thread's own model is a real choice here, not a re-pick of what the editor shows.
+  await shownModel("Claude Opus 4.6").click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
+  await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
+  await expect.element(shownModel("GPT-5.4")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(edits()).toHaveLength(2));
+  expect(edits()[1]).toMatchObject({
+    modelSelection: { instanceId: CODEX_PROVIDER.instanceId, model: "gpt-5.4" },
+  });
+});
+
 it("the context meter drops Claude's limit when Codex is picked, before any message is sent", async () => {
   const thread = coldClaudeThread("thread-context-meter");
   using _environment = installFakeEnvironment([thread], {

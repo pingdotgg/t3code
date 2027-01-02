@@ -84,6 +84,7 @@ function Picker(props: {
     composerDraftTarget: props.draftTarget ?? scopeThreadRef(environmentId, props.thread.id),
     draftThread: null,
     activeThread: props.thread,
+    queuedPick: null,
     activeRuntime: props.runtime,
     activeProjectSettings: { settings: { newWorktreesStartFromOrigin: false } },
     settings: props.settings ?? DEFAULT_UNIFIED_SETTINGS,

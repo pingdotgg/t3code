@@ -1,4 +1,5 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
@@ -47,6 +48,23 @@ describe("makeQueuedRunEditStore", () => {
     registry.set(runs, queued("running"));
     registry.set(runs, []);
     expect(exits).toEqual([{ threadKey: "env:thread", text: "changed" }]);
+  });
+
+  it("reports the model the thread's picker gives the edited message while it stays open", () => {
+    const { registry, runs, store, begin } = setup();
+    const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
+    const cursor = { instanceId: ProviderInstanceId.make("cursor"), model: "composer" };
+    const pick = store.queuedPickAtom("env:thread");
+    const stop = registry.mount(pick);
+    registry.set(runs, [{ ...queued()[0]!, pickedModelSelection: claude }]);
+    expect(registry.get(pick)).toBeNull();
+    begin();
+    expect(registry.get(pick)).toEqual(claude);
+    registry.set(runs, [{ ...queued()[0]!, pickedModelSelection: cursor }]);
+    expect(registry.get(pick)).toEqual(cursor);
+    registry.set(runs, queued());
+    expect(registry.get(pick)).toBeNull();
+    stop();
   });
 
   it("waits while the runs are unknown and treats a vanished run as left", () => {

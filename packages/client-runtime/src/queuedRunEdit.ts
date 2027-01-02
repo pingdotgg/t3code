@@ -15,6 +15,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 export interface QueuedRunStatus {
   readonly id: RunId;
   readonly status: string;
+  readonly pickedModelSelection?: ModelSelection | undefined;
 }
 
 /** The thread's runs, or null while they are unknown (detail not loaded yet). */
@@ -145,6 +146,14 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
   );
   // Each begin creates a new watch, so the watch is the edit's identity.
   const watches = new Map<string, ExitWatch<E>>();
+  const queuedPickAtom = Atom.family((threadKey: string) =>
+    Atom.make((get) => {
+      const edit = get(atom)[threadKey];
+      const watch = watches.get(threadKey);
+      if (edit === undefined || watch === undefined) return null;
+      return get(watch.runs)?.find((run) => run.id === edit.runId)?.pickedModelSelection ?? null;
+    }).pipe(Atom.withLabel(`${options.label}-queued-pick:${threadKey}`)),
+  );
 
   const isSaving = (threadKey: string) => threadKey in registry.get(savingAtom);
 
@@ -203,6 +212,11 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     atom,
     /** Thread keys whose edit has a save in flight. */
     savingAtom,
+    /**
+     * The model the thread's picker last gave the edited message, which still follows the thread.
+     * The editor shows it, but a save must not send it, since that would pin the message.
+     */
+    queuedPickAtom,
     get,
     /**
      * Starts an edit, replacing any edit already open on the thread. Returns
@@ -220,9 +234,10 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     ): boolean {
       if (isSaving(threadKey)) return false;
       stopWatch(threadKey);
-      write(threadKey, edit);
       const next: ExitWatch<E> = { ...watch, runId: edit.runId, cancel: null };
+      // `queuedPickAtom` reads the watch when the edit is written.
       watches.set(threadKey, next);
+      write(threadKey, edit);
       subscribe(threadKey, next);
       return true;
     },

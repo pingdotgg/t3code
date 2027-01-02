@@ -31,8 +31,8 @@ export function composerModelSelectionOverride(
   pick: ModelSelection | undefined,
   threadSelection: ModelSelection,
   ahead?: Pick<OrchestrationV2ThreadProjection, "runs" | "messages"> & {
-    /** Picks of earlier messages the server does not have yet. */
-    readonly undelivered?: ReadonlyArray<ModelSelection | undefined>;
+    /** Earlier messages the server does not have yet. */
+    readonly undelivered?: ReadonlyArray<{ readonly modelSelection?: ModelSelection }>;
   },
 ): ModelSelection | undefined {
   if (pick === undefined || !draftModelPickMatchesThread(pick, threadSelection)) return pick;
@@ -40,7 +40,7 @@ export function composerModelSelectionOverride(
   const movesThread = (selection: ModelSelection | undefined) =>
     selection !== undefined && !draftModelPickMatchesThread(selection, threadSelection);
   const pinnedElsewhere =
-    ahead.undelivered?.some(movesThread) === true ||
+    ahead.undelivered?.some((message) => movesThread(message.modelSelection)) === true ||
     ahead.runs.some(
       (run) =>
         run.status === "queued" &&

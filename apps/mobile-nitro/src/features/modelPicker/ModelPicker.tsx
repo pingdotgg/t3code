@@ -74,6 +74,7 @@ import {
   isQueuedRunEditSaving,
   selectComposerModel,
   useQueuedRunEdit,
+  useQueuedRunEditPick,
 } from "../../state/threadRun.ts";
 import {
   type ComposerSettings,
@@ -153,6 +154,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const queuedEdit = useQueuedRunEdit(ref);
+  const queuedPick = useQueuedRunEditPick(ref);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
@@ -167,7 +169,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
   );
   const selection: ModelSelection | null =
     (queuedEdit
-      ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
+      ? (pinnedQueuedEditModel(queuedEdit) ??
+        queuedPick ??
+        shell?.modelSelection ??
+        queuedEdit.modelSelection)
       : settings.modelSelection) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>

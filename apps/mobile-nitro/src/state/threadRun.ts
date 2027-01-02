@@ -312,6 +312,13 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+const NO_PICK = Atom.make<ModelSelection | null>(null);
+
+/** The thread pick the edited message waits to run on, unless the edit picks its own. */
+export function useQueuedRunEditPick(ref: ThreadRef | null): ModelSelection | null {
+  return useAtomValue(ref === null ? NO_PICK : queuedRunEdits.queuedPickAtom(threadKey(ref)));
+}
+
 export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }

@@ -1525,16 +1525,14 @@ function queuedRunModelSelection(
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): ModelSelection {
-  return (
-    queuedRunsInDeliveryOrder(projection)
-      .map((run) =>
-        queuedRunPick(
-          run,
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
-      )
-      .findLast((pick) => pick !== undefined) ?? projection.thread.modelSelection
-  );
+  for (const run of queuedRunsInDeliveryOrder(projection).toReversed()) {
+    const pick = queuedRunPick(
+      run,
+      projection.messages.find((message) => message.id === run.userMessageId),
+    );
+    if (pick !== undefined) return pick;
+  }
+  return projection.thread.modelSelection;
 }
 
 function instanceDisabledForProject(

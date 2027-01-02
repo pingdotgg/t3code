@@ -267,6 +267,7 @@ export function useQueuedRunEdit(input: {
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
+  const queuedPick = useAtomValue(queuedRunEdits.queuedPickAtom(editKey));
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
@@ -720,6 +721,8 @@ export function useQueuedRunEdit(input: {
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
     isSaving,
+    /** The thread pick the edited message waits to run on; its own pick is in the edit's draft. */
+    queuedPick: editing === null ? null : queuedPick,
     draftTarget,
     editingAttachments,
     removedEditingAttachments,

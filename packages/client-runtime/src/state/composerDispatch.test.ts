@@ -137,7 +137,7 @@ it("names a follow-up's model only when the thread would not be on it", () => {
     composerModelSelectionOverride(thread, thread, {
       runs: [],
       messages: [],
-      undelivered: [undefined, other],
+      undelivered: [{}, { modelSelection: other }],
     }),
   ).toEqual(thread);
 });

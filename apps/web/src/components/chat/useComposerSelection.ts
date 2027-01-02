@@ -38,6 +38,7 @@ interface ComposerSelectionInput {
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly draftThread: DraftSessionState | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
+  readonly queuedPick: ModelSelection | null;
   readonly activeRuntime: ReturnType<typeof deriveThreadStructureRuntime>;
   readonly activeProjectSettings: {
     readonly settings: { readonly newWorktreesStartFromOrigin: boolean };
@@ -74,6 +75,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     composerDraftTarget,
     draftThread,
     activeThread,
+    queuedPick,
     activeRuntime,
     activeProjectSettings,
     settings,
@@ -190,10 +192,11 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       : null;
     const shownInstanceId =
       draft?.activeProvider ??
+      queuedPick?.instanceId ??
       activeRuntime?.providerInstanceId ??
       activeThread.modelSelection.instanceId;
     const shownSelection =
-      draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
+      draft?.modelSelectionByProvider[shownInstanceId] ?? queuedPick ?? activeThread.modelSelection;
     if (
       !resolvedModel ||
       (instanceId === shownInstanceId &&

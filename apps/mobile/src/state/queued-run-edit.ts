@@ -5,6 +5,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react-native";
 import {
   replaceComposerContextReferences,
@@ -94,6 +95,13 @@ export function activeComposerDraftKey(
 export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null {
   const edits = useAtomValue(queuedRunEdits.atom);
   return threadKey === null ? null : (edits[threadKey] ?? null);
+}
+
+const NO_PICK = Atom.make<ModelSelection | null>(null);
+
+/** The thread pick the edited message waits to run on; its own pick is in the edit's draft. */
+export function useQueuedRunEditPick(threadKey: string | null): ModelSelection | null {
+  return useAtomValue(threadKey === null ? NO_PICK : queuedRunEdits.queuedPickAtom(threadKey));
 }
 
 export function useQueuedRunEditSaving(threadKey: string | null): boolean {

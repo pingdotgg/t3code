@@ -1606,15 +1606,18 @@ export default function ChatView(props: ChatViewProps) {
     { modelSelectionExplicit: composerModelSelectionExplicit },
     threadHasStarted(activeThread),
   );
-  const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
+  const selectedProviderByThreadId = composerModelSelectionApplies
+    ? composerActiveProvider
+    : (queuedRunEdit.queuedPick?.instanceId ?? null);
   // A handoff can start in the detail projection before the shell catches up.
   const composerThreadModelSelection =
-    serverProjection &&
+    queuedRunEdit.queuedPick ??
+    (serverProjection &&
     serverProjection.thread.modelSelection.instanceId !== activeThread?.modelSelection.instanceId &&
     serverLatestRun?.requestedAt &&
     serverLatestRun.requestedAt > (activeThread?.latestRun?.requestedAt ?? "")
       ? serverProjection.thread.modelSelection
-      : activeThread?.modelSelection;
+      : activeThread?.modelSelection);
   const threadProvider =
     composerThreadModelSelection?.instanceId ??
     activeProjectDefaultModelSelection?.instanceId ??
@@ -3777,6 +3780,7 @@ export default function ChatView(props: ChatViewProps) {
     composerDraftTarget,
     draftThread,
     activeThread,
+    queuedPick: queuedRunEdit.queuedPick,
     activeRuntime,
     activeProjectSettings,
     settings,

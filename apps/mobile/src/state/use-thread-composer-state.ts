@@ -141,6 +141,7 @@ import {
   resolveQueuedEditPayload,
   startQueuedRunEditSave,
   useQueuedRunEdit,
+  useQueuedRunEditPick,
   useQueuedRunEditSaving,
 } from "./queued-run-edit";
 import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
@@ -393,7 +394,8 @@ export function useThreadComposerState(input: {
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const queuedPick = useQueuedRunEditPick(selectedThreadKey);
+  const modelSelection = selectedDraft.modelSelection ?? queuedPick ?? threadModelSelection;
   const providers = serverConfig?.providers;
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
@@ -999,7 +1001,7 @@ export function useThreadComposerState(input: {
         ? composerModelSelectionOverride(modelSelection, thread.modelSelection, {
             runs: selectedThreadProjection?.projection.runs ?? [],
             messages: selectedThreadProjection?.projection.messages ?? [],
-            undelivered: selectedThreadQueuedMessages.map((message) => message.modelSelection),
+            undelivered: selectedThreadQueuedMessages,
           })
         : modelSelection;
     const messageId = MessageId.make(metadata.messageId);
