@@ -1,9 +1,14 @@
-import type { ContentMatch, NodeType, Schema } from "@tiptap/pm/model";
+import type { ContentMatch, Node as ProseMirrorNode, NodeType, Schema } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
-import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
+import {
+  isClosingFence,
+  nextCodeFence,
+  parseInteractiveOpeningFence,
+  parseOpeningFence,
+} from "@t3tools/shared/composerCodeFence";
 import { serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
@@ -193,6 +198,137 @@ export function indentCodeBlock(
   return true;
 }
 
+function plainUnmarkedParagraph(node: ProseMirrorNode): boolean {
+  if (node.type.name !== "paragraph") return false;
+  let plain = true;
+  node.forEach((child) => {
+    if (!child.isText || child.marks.length > 0) plain = false;
+  });
+  return plain;
+}
+
+export function isInsideUnclosedCodeBlock(
+  doc: ProseMirrorNode,
+  blockIndex: number,
+  lineBefore: string,
+): boolean {
+  let openFence: string | undefined;
+  for (let i = 0; i < blockIndex; i += 1) {
+    const child = doc.child(i);
+    if (child.type.name === "paragraph") {
+      openFence = nextCodeFence(child.textContent, openFence);
+    }
+  }
+  return openFence !== undefined && !isClosingFence(lineBefore, openFence);
+}
+
+function openingCodeFenceAtRange(
+  doc: ProseMirrorNode,
+  range: { readonly from: number; readonly to: number },
+): {
+  readonly blockStart: number;
+  readonly nodeSize: number;
+  readonly fence: string;
+  readonly language: string;
+  readonly closeFence: string;
+} | null {
+  const $from = doc.resolve(range.from);
+  const $to = doc.resolve(range.to);
+  if ($from.depth !== 1 || !$from.sameParent($to) || !plainUnmarkedParagraph($from.parent)) {
+    return null;
+  }
+  const lineBefore = $from.parent.textBetween(0, $from.parentOffset);
+  if (isInsideUnclosedCodeBlock(doc, $from.index(0), lineBefore)) return null;
+  const lineAfter = $from.parent.textBetween($to.parentOffset, $from.parent.content.size);
+  const opening = parseInteractiveOpeningFence(lineBefore);
+  if (!opening) return null;
+  const afterEmpty = /^\r?$/.test(lineAfter);
+  if (!afterEmpty && !isClosingFence(lineAfter, opening.fence)) return null;
+  return {
+    blockStart: $from.before(),
+    nodeSize: $from.parent.nodeSize,
+    fence: opening.fence,
+    language: opening.language,
+    closeFence: afterEmpty ? opening.fence : lineAfter.replace(/\r$/, ""),
+  };
+}
+
+/** Serialized draft length if rich-text paste converts an opening fence paragraph into a codeBlock. */
+export function richTextOpeningCodeFencePasteLength(input: {
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}): number | null {
+  if (!/[\r\n]/.test(input.text)) return null;
+  const boundedStart = Math.max(0, Math.min(input.value.length, input.start));
+  const boundedEnd = Math.max(boundedStart, Math.min(input.value.length, input.end));
+  if (input.value.slice(boundedStart, boundedEnd).includes("\n")) return null;
+  const lineStart = input.value.lastIndexOf("\n", boundedStart - 1) + 1;
+  const nextNewline = input.value.indexOf("\n", boundedEnd);
+  const lineEnd = nextNewline === -1 ? input.value.length : nextNewline;
+  const lineBefore = input.value.slice(lineStart, boundedStart);
+  if (lineStart > 0) {
+    let openFence: string | undefined;
+    for (const line of input.value.slice(0, lineStart - 1).split("\n")) {
+      openFence = nextCodeFence(line, openFence);
+    }
+    if (openFence !== undefined && !isClosingFence(lineBefore, openFence)) return null;
+  }
+  const opening = parseInteractiveOpeningFence(lineBefore);
+  if (!opening) return null;
+  const lineAfter = input.value.slice(boundedEnd, lineEnd);
+  const afterEmpty = /^\r?$/.test(lineAfter);
+  if (!afterEmpty && !isClosingFence(lineAfter, opening.fence)) return null;
+  const body = input.text.replace(/\r\n?/g, "\n").replace(/^\n/, "").replace(/\n$/, "");
+  let fence = opening.fence;
+  let closeFence = afterEmpty ? opening.fence : lineAfter.replace(/\r$/, "");
+  const longest = Math.max(
+    0,
+    ...body
+      .split("\n")
+      .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
+      .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
+  );
+  if (longest > 0) {
+    fence = fence[0]!.repeat(longest + 1);
+    closeFence = fence;
+  }
+  const serializedBlock = `${fence}${opening.language}${body ? `\n${body}` : ""}\n${closeFence}`;
+  return input.value.length - (lineEnd - lineStart) + serializedBlock.length;
+}
+
+export function isSelectionAtOpeningCodeFence(
+  state: Pick<EditorState, "doc" | "selection">,
+): boolean {
+  return openingCodeFenceAtRange(state.doc, state.selection) !== null;
+}
+
+export function pasteIntoOpeningCodeFence(
+  state: EditorState,
+  plainText: string,
+  range: { readonly from: number; readonly to: number } = state.selection,
+): Transaction | null {
+  const codeBlock = state.schema.nodes.codeBlock;
+  if (!codeBlock || !/[\r\n]/.test(plainText)) return null;
+  const target = openingCodeFenceAtRange(state.doc, range);
+  if (!target) return null;
+  const body = plainText.replace(/\r\n?/g, "\n").replace(/^\n/, "").replace(/\n$/, "");
+  const node = codeBlock.create(
+    { fence: target.fence, language: target.language, close: `\n${target.closeFence}` },
+    body ? state.schema.text(body) : null,
+  );
+  const transaction = state.tr.replaceWith(
+    target.blockStart,
+    target.blockStart + target.nodeSize,
+    node,
+  );
+  transaction.setSelection(
+    TextSelection.create(transaction.doc, target.blockStart + 1 + body.length),
+  );
+  return transaction;
+}
+
 /** Tiptap's input rules only fire on a space, leaving a fence followed by Enter literal. */
 export function convertCodeFenceOnEnter(
   state: EditorState,
@@ -202,19 +338,26 @@ export function convertCodeFenceOnEnter(
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
   if (!empty || $from.parent.type.name !== "paragraph" || $from.depth !== 1) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
+  const line = serializeSelection(state.doc, $from.start(), $from.end());
+  const opening = parseOpeningFence(line);
   const codeBlock = state.schema.nodes.codeBlock;
   if (!opening || !codeBlock) return false;
 
   if (dispatch) {
     const blockStart = $from.before();
-    const { fence, language } = opening;
+    const interactive = parseInteractiveOpeningFence(line);
+    const { fence } = opening;
+    const language = interactive ? interactive.language : "";
+    const body = interactive ? "" : `${opening.language.replace(/\r$/, "")}\n`;
     const transaction = state.tr.replaceWith(
       blockStart,
       blockStart + $from.parent.nodeSize,
-      codeBlock.create({ language, fence, close: `\n${fence}` }),
+      codeBlock.create(
+        { language, fence, close: `\n${fence}` },
+        body ? state.schema.text(body) : null,
+      ),
     );
-    transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1));
+    transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1 + body.length));
     dispatch(transaction.scrollIntoView());
   }
   return true;

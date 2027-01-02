@@ -264,6 +264,7 @@ import {
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { padMultilinePasteInText } from "@t3tools/shared/composerCodeFence";
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
@@ -3815,10 +3816,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? "\n"
         : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
+    const fencePadded =
+      options?.clipboardPaste && !isLiteralPendingAnswer
+        ? padMultilinePasteInText({ value: prompt, start: cursor, end: rangeEnd, text })
+        : null;
+    const insertedText = fencePadded?.text ?? text;
     return applyPromptReplacement(
       cursor,
       rangeEnd,
-      `${boundary}${text}`,
+      `${boundary}${insertedText}`,
       options?.citationComment
         ? {
             citationComment: {
@@ -3828,9 +3834,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             },
             focusEditorAfterReplace: false,
           }
-        : options?.focus === false
-          ? { focusEditorAfterReplace: false }
-          : undefined,
+        : fencePadded
+          ? {
+              expandedCursorAfterReplace: cursor + boundary.length + fencePadded.cursorOffset,
+              ...(options?.focus === false ? { focusEditorAfterReplace: false } : {}),
+            }
+          : options?.focus === false
+            ? { focusEditorAfterReplace: false }
+            : undefined,
     );
   };
   const insertComposerTextStable = useStableCallback(insertComposerText);
@@ -4052,6 +4063,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs,
       supportsQuestionAttachments,
       isLiteralPendingAnswer,
+      composerRichTextEnabled: settings.composerRichTextEnabled,
       projectSelectionRequired,
       questionAttachmentTarget,
       attachmentTargetKey,
@@ -4269,7 +4281,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (selection && (remaining || selection.start !== selection.end)) {
       applyPromptReplacement(selection.start, selection.end, remaining);
     } else if (remaining) {
-      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(remaining))
+      if (
+        !composerEditorRef.current?.pasteAtCodeBlockEnd(remaining, {
+          allowOpeningFence: !isLiteralPendingAnswer,
+        })
+      )
         insertComposerTextAtEnd(remaining);
     } else {
       focusComposer();
@@ -4835,8 +4851,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
-          return true;
+        const plainClipboardText = readPastedPlainText(clipboardData);
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(plainClipboardText)) return true;
         const promptLength = promptRef.current.length;
         if (
           !paste.hasCopiedContext &&
@@ -4846,6 +4862,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           })
         ) {
           focusComposer();
+          return true;
+        }
+        if (
+          !isLiteralPendingAnswer &&
+          !paste.hasCopiedContext &&
+          composerEditorRef.current?.pasteAtCodeBlockEnd(plainClipboardText, {
+            allowOpeningFence: true,
+          })
+        ) {
           return true;
         }
         return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });

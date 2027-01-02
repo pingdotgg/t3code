@@ -133,8 +133,12 @@ import {
   exitCodeBlockOnTrailingBlankLines,
   indentCodeBlock,
   indentedNewlineInCodeBlock,
+  isInsideUnclosedCodeBlock,
+  isSelectionAtOpeningCodeFence,
+  pasteIntoOpeningCodeFence,
   selectionInOneCodeBlock,
 } from "@t3tools/client-runtime/composer-editor/code-block";
+import { padMultilinePasteAtOpeningFence } from "@t3tools/shared/composerCodeFence";
 import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
@@ -210,7 +214,7 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   /** Focuses where this draft's caret or selection was last, or its end. */
   focusWhereLeft: () => void;
-  pasteAtCodeBlockEnd: (text: string) => boolean;
+  pasteAtCodeBlockEnd: (text: string, options?: { allowOpeningFence?: boolean }) => boolean;
   readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
@@ -1009,8 +1013,14 @@ function isSelectionInInlineCode(view: EditorView): boolean {
 }
 
 /** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
-function pastesIntoCode(view: EditorView): boolean {
-  return isInCode(view) || isSelectionInInlineCode(view);
+function pastesIntoCode(view: EditorView, clipboardData: Pick<DataTransfer, "getData">): boolean {
+  return (
+    isInCode(view) ||
+    isSelectionInInlineCode(view) ||
+    (Boolean(view.state.schema.nodes.codeBlock) &&
+      isSelectionAtOpeningCodeFence(view.state) &&
+      readPastedPlainText(clipboardData).includes("\n"))
+  );
 }
 
 /**
@@ -1669,6 +1679,13 @@ function ComposerPromptEditorTiptapInner(
       );
       return true;
     }
+    if (!onNewLine && !literalText) {
+      const fencePaste = pasteIntoOpeningCodeFence(view.state, pastedText);
+      if (fencePaste) {
+        view.dispatch(markAsClipboardEdit(fencePaste, "paste").scrollIntoView());
+        return true;
+      }
+    }
     if (!onNewLine && !pastedText.includes("`") && isSelectionInInlineCode(view)) {
       const text = pastedText.replace(/\r\n?|\n/g, " ");
       const { from, to } = view.state.selection;
@@ -1711,13 +1728,29 @@ function ComposerPromptEditorTiptapInner(
       const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
       if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
     }
-    const { $from } = view.state.selection;
+    const { $from, $to } = view.state.selection;
     const lineBefore = onNewLine
       ? ""
       : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
-    const literalLength = literalText
-      ? 0
-      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+    const lineAfter =
+      onNewLine || !$from.sameParent($to)
+        ? ""
+        : $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\uFFFC");
+    const inEnclosingCodeBlock =
+      !onNewLine &&
+      $from.depth === 1 &&
+      isInsideUnclosedCodeBlock(view.state.doc, $from.index(0), lineBefore);
+    const fencePadding =
+      onNewLine || literalText || inEnclosingCodeBlock
+        ? null
+        : padMultilinePasteAtOpeningFence({ lineBefore, lineAfter, text });
+    if (fencePadding) {
+      text = fencePadding.paddedText;
+    }
+    const literalLength =
+      literalText || fencePadding
+        ? 0
+        : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;
@@ -1790,6 +1823,12 @@ function ComposerPromptEditorTiptapInner(
               tr.replaceSelection(
                 new Slice(Fragment.from(nodes), open(nodes[0]!), open(nodes.at(-1)!)),
               );
+              if (fencePadding?.suffix && tr.selection.empty && tr.selection.from >= 2) {
+                const beforeClose = Selection.near(tr.doc.resolve(tr.selection.from - 1), -1);
+                if (beforeClose instanceof TextSelection && beforeClose.from < tr.selection.from) {
+                  tr.setSelection(beforeClose);
+                }
+              }
               return true;
             })
             .command(({ tr }) => {
@@ -2224,7 +2263,10 @@ function ComposerPromptEditorTiptapInner(
           capturedPastes.current.delete(event);
           const paste =
             captured ??
-            readPastedComposerClipboard(clipboardData, literalText || pastesIntoCode(view));
+            readPastedComposerClipboard(
+              clipboardData,
+              literalText || pastesIntoCode(view, clipboardData),
+            );
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
           if (!insertClipboardText(view, paste)) return false;
@@ -2260,7 +2302,7 @@ function ComposerPromptEditorTiptapInner(
           view.focus();
           return insertClipboardText(
             view,
-            readPastedComposerClipboard(data, literalText || isInCode(view)),
+            readPastedComposerClipboard(data, literalText || pastesIntoCode(view, data)),
           );
         },
       },
@@ -2290,7 +2332,9 @@ function ComposerPromptEditorTiptapInner(
     onPaste(event, (plainTextOnly) => {
       const paste = readPastedComposerClipboard(
         event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && pastesIntoCode(editor.view)),
+        plainTextOnly ||
+          literalText ||
+          (editor !== null && pastesIntoCode(editor.view, event.clipboardData)),
       );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
@@ -2734,19 +2778,18 @@ function ComposerPromptEditorTiptapInner(
         };
         focusAt(collapseExpandedComposerCursor(value, start, literalText), start, end);
       },
-      pasteAtCodeBlockEnd: (text) => {
-        if (!editor?.isEditable) return false;
+      pasteAtCodeBlockEnd: (text, options) => {
+        if (!editor?.isEditable || !text) return false;
         const { view } = editor;
         const end = Selection.atEnd(view.state.doc);
-        if (!end.$from.parent.type.spec.code) return false;
-        if (!text) return false;
+        const tr = end.$from.parent.type.spec.code
+          ? view.state.tr.setSelection(end).insertText(text)
+          : options?.allowOpeningFence
+            ? pasteIntoOpeningCodeFence(view.state, text, end)
+            : null;
+        if (!tr) return false;
         view.focus();
-        view.dispatch(
-          markAsClipboardEdit(
-            view.state.tr.setSelection(end).insertText(text),
-            "paste",
-          ).scrollIntoView(),
-        );
+        view.dispatch(markAsClipboardEdit(tr, "paste").scrollIntoView());
         return true;
       },
       readSelectionRange: (purpose) => {

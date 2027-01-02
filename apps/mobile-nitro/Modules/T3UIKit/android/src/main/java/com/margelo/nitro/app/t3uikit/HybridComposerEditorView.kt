@@ -42,6 +42,72 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private val openingFenceLine = Regex("^(`{3,}|~{3,})[ \\t]*[^\\s`~]*[ \\t]*\\r?$")
+private val codeFenceLine = Regex("^(`{3,}|~{3,})([^\\n]*)$")
+private val closingFenceLine = Regex("^(`{3,}|~{3,})[ \\t]*\\r?$")
+
+private fun hasLineBreak(text: String): Boolean = text.contains('\n') || text.contains('\r')
+
+private fun openingFencePrefix(line: String): String? {
+  val match = codeFenceLine.matchEntire(line)
+  val fence = match?.groupValues?.get(1)
+  val info = match?.groupValues?.get(2).orEmpty()
+  return if (fence == null || (fence.startsWith("`") && info.contains('`'))) null else fence
+}
+
+private fun isClosingFenceLine(lineAfter: String, fence: String): Boolean {
+  val closingFence = closingFenceLine.matchEntire(lineAfter)?.groupValues?.get(1)
+  return closingFence != null &&
+    closingFence[0] == fence[0] &&
+    closingFence.length >= fence.length
+}
+
+private fun isInsideUnclosedCodeBlock(
+  current: String,
+  lineStart: Int,
+  lineBefore: String,
+): Boolean {
+  var openFence: String? = null
+  if (lineStart > 0) {
+    for (line in current.substring(0, lineStart - 1).split('\n')) {
+      openFence =
+        when {
+          openFence == null -> openingFencePrefix(line)
+          isClosingFenceLine(line, openFence) -> null
+          else -> openFence
+        }
+    }
+  }
+  return openFence != null && !isClosingFenceLine(lineBefore, openFence)
+}
+
+private fun leadingFencePadding(pasted: String): String =
+  if (pasted.startsWith("\n") || pasted.startsWith("\r")) "" else "\n"
+
+private fun trailingFencePadding(pasted: String, closesAfter: Boolean): String {
+  val endsWithBreak = pasted.endsWith("\n") || pasted.endsWith("\r")
+  return if (closesAfter && !endsWithBreak) "\n" else ""
+}
+
+private fun padOpeningFencePaste(
+  lineBefore: String,
+  lineAfter: String,
+  pasted: String,
+): Pair<String, Int>? {
+  val fence = openingFenceLine.matchEntire(lineBefore)?.groupValues?.get(1)
+  if (!hasLineBreak(pasted) || fence == null) return null
+  val afterEmpty = lineAfter.isEmpty() || lineAfter == "\r"
+  val closesAfter = !afterEmpty && isClosingFenceLine(lineAfter, fence)
+  return if (!afterEmpty && !closesAfter) {
+    null
+  } else {
+    val prefix = leadingFencePadding(pasted)
+    val suffix = trailingFencePadding(pasted, closesAfter)
+    val offset = prefix.length + pasted.length
+    "$prefix$pasted$suffix" to offset
+  }
+}
+
 class HybridComposerEditorView
 private constructor(
   override val nativeState: ViewState,
@@ -502,14 +568,13 @@ class ComposerEditText(context: Context) : EditText(context) {
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
       val clip = payload.clip
       if (pasteImages(clip)) return@setOnReceiveContentListener null
-      if (hasTextPasteHandler) {
-        val text = (0 until clip.itemCount)
-          .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
-          .joinToString("\n")
-        if (shouldInterceptLargeTextPaste(text)) {
-          onLargeTextPaste?.invoke(text)
-          return@setOnReceiveContentListener null
-        }
+      val text = clip.plainText()
+      if (hasTextPasteHandler && text != null && shouldInterceptLargeTextPaste(text)) {
+        onLargeTextPaste?.invoke(text)
+        return@setOnReceiveContentListener null
+      }
+      if (text != null && pasteIntoOpeningFence(text)) {
+        return@setOnReceiveContentListener null
       }
       payload
     }
@@ -659,34 +724,78 @@ class ComposerEditText(context: Context) : EditText(context) {
   override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
 
   override fun onTextContextMenuItem(id: Int): Boolean {
+    var handled = false
     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
-        if (pasteImages(clip)) return true
-        if (hasTextPasteHandler) {
-          val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
-          if (shouldInterceptLargeTextPaste(pasted)) {
-            onLargeTextPaste?.invoke(pasted)
-            return true
+        val plain = clip.plainText()
+        handled =
+          when {
+            pasteImages(clip) -> true
+            hasTextPasteHandler && plain != null && shouldInterceptLargeTextPaste(plain) -> {
+              onLargeTextPaste?.invoke(plain)
+              true
+            }
+            plain != null -> pasteIntoOpeningFence(plain)
+            else -> false
           }
-        }
       }
     }
-    return super.onTextContextMenuItem(id)
+    return handled || super.onTextContextMenuItem(id)
+  }
+
+  private fun ClipData.plainText(): String? {
+    val items = (0 until itemCount).map { getItemAt(it) }
+    if (items.any { it.uri != null }) return null
+    return items
+      .mapNotNull { it.coerceToText(context)?.toString() }
+      .joinToString("\n")
+      .takeIf(String::isNotEmpty)
+  }
+
+  private fun pasteIntoOpeningFence(pasted: String): Boolean {
+    val content = editableText ?: return false
+    val start = minOf(selectionStart, selectionEnd).coerceIn(0, content.length)
+    val end = maxOf(selectionStart, selectionEnd).coerceIn(start, content.length)
+    val current = content.toString()
+    val lineStart = current.lastIndexOf('\n', start - 1) + 1
+    val nextNewline = current.indexOf('\n', end)
+    val lineEnd = if (nextNewline == -1) content.length else nextNewline
+    val lineBefore = current.substring(lineStart, start)
+    val hasChips = content.getSpans(lineStart, lineEnd, ComposerChipSpan::class.java).isNotEmpty()
+    val padded =
+      if (hasChips || isInsideUnclosedCodeBlock(current, lineStart, lineBefore)) {
+        null
+      } else {
+        padOpeningFencePaste(lineBefore, current.substring(end, lineEnd), pasted)
+      }
+    if (padded != null) {
+      val shouldRedirect =
+        hasTextPasteHandler && onLargeTextPaste != null && exceedsInputLimit(padded.first)
+      if (shouldRedirect) {
+        onLargeTextPaste?.invoke(pasted)
+      } else {
+        content.replace(start, end, padded.first)
+        setSelection(start + padded.second)
+      }
+    }
+    return padded != null
+  }
+
+  private fun exceedsInputLimit(pasted: String): Boolean {
+    if (maxInputChars <= 0) return false
+    val currentLen = text?.length ?: 0
+    val selectedLen = abs(selectionEnd - selectionStart)
+    return currentLen.toLong() - selectedLen + pasted.length > maxInputChars
   }
 
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {
     if (pasted.isEmpty()) return false
-    if (textPasteThresholdBytes > 0 && pasted.toByteArray(Charsets.UTF_8).size >= textPasteThresholdBytes) {
-      return true
-    }
-    if (maxInputChars > 0) {
-      val currentLen = text?.length ?: 0
-      val selectedLen = abs(selectionEnd - selectionStart)
-      if (currentLen - selectedLen + pasted.length > maxInputChars) return true
-    }
-    return false
+    val overThreshold =
+      textPasteThresholdBytes > 0 &&
+        pasted.toByteArray(Charsets.UTF_8).size >= textPasteThresholdBytes
+    return overThreshold || exceedsInputLimit(pasted)
   }
 
   private fun pasteImages(clip: ClipData): Boolean {

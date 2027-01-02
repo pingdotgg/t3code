@@ -36,7 +36,6 @@ import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads
 import {
   pastedTextDisposition,
   replaceTextSelection,
-  wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
@@ -1826,16 +1825,11 @@ export const Composer = memo(function Composer(props: {
   const pasteText = async (text: string, state: ComposerEditorState) => {
     if (!editable) return;
     const range = { start: state.selectionStart, end: state.selectionEnd };
+    const insertion = replaceTextSelection({ value: state.text, selection: range, text });
     const insert = () => {
-      const insertion = replaceTextSelection({ value: state.text, selection: range, text });
       replaceDraft(insertion.value, insertion.cursor);
     };
-    const wouldExceedInputLimit = wouldTextPasteExceedLimit({
-      valueLength: state.text.length,
-      selection: range,
-      textLength: text.length,
-      maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-    });
+    const wouldExceedInputLimit = insertion.value.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
     if (pastedTextDisposition({ text, canAttach: true, wouldExceedInputLimit }) === "inline") {
       insert();
       return;

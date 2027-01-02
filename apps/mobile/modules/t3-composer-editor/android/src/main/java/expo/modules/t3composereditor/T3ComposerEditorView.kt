@@ -49,6 +49,72 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 
+private val openingFenceLine = Regex("^(`{3,}|~{3,})[ \\t]*[^\\s`~]*[ \\t]*\\r?$")
+private val codeFenceLine = Regex("^(`{3,}|~{3,})([^\\n]*)$")
+private val closingFenceLine = Regex("^(`{3,}|~{3,})[ \\t]*\\r?$")
+
+private fun hasLineBreak(text: String): Boolean = text.contains('\n') || text.contains('\r')
+
+private fun openingFencePrefix(line: String): String? {
+  val match = codeFenceLine.matchEntire(line)
+  val fence = match?.groupValues?.get(1)
+  val info = match?.groupValues?.get(2).orEmpty()
+  return if (fence == null || (fence.startsWith("`") && info.contains('`'))) null else fence
+}
+
+private fun isClosingFenceLine(lineAfter: String, fence: String): Boolean {
+  val closingFence = closingFenceLine.matchEntire(lineAfter)?.groupValues?.get(1)
+  return closingFence != null &&
+    closingFence[0] == fence[0] &&
+    closingFence.length >= fence.length
+}
+
+private fun isInsideUnclosedCodeBlock(
+  current: String,
+  lineStart: Int,
+  lineBefore: String
+): Boolean {
+  var openFence: String? = null
+  if (lineStart > 0) {
+    for (line in current.substring(0, lineStart - 1).split('\n')) {
+      openFence =
+        when {
+          openFence == null -> openingFencePrefix(line)
+          isClosingFenceLine(line, openFence) -> null
+          else -> openFence
+        }
+    }
+  }
+  return openFence != null && !isClosingFenceLine(lineBefore, openFence)
+}
+
+private fun leadingFencePadding(pasted: String): String =
+  if (pasted.startsWith("\n") || pasted.startsWith("\r")) "" else "\n"
+
+private fun trailingFencePadding(pasted: String, closesAfter: Boolean): String {
+  val endsWithBreak = pasted.endsWith("\n") || pasted.endsWith("\r")
+  return if (closesAfter && !endsWithBreak) "\n" else ""
+}
+
+private fun padOpeningFencePaste(
+  lineBefore: String,
+  lineAfter: String,
+  pasted: String
+): Pair<String, Int>? {
+  val fence = openingFenceLine.matchEntire(lineBefore)?.groupValues?.get(1)
+  if (!hasLineBreak(pasted) || fence == null) return null
+  val afterEmpty = lineAfter.isEmpty() || lineAfter == "\r"
+  val closesAfter = !afterEmpty && isClosingFenceLine(lineAfter, fence)
+  return if (!afterEmpty && !closesAfter) {
+    null
+  } else {
+    val prefix = leadingFencePadding(pasted)
+    val suffix = trailingFencePadding(pasted, closesAfter)
+    val offset = prefix.length + pasted.length
+    "$prefix$pasted$suffix" to offset
+  }
+}
+
 class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   context,
   appContext
@@ -866,7 +932,7 @@ internal class SelectionAwareEditText(
       }
 
       private fun commitUnlessPasted(text: CharSequence?, commit: () -> Boolean): Boolean =
-        if (interceptKeyboardPaste(text)) {
+        if (interceptKeyboardPaste(text) || pasteKeyboardIntoOpeningFence(text)) {
           // The keyboard now treats its composing text as replaced; a span left behind would
           // let its next word overwrite text the paste did not remove.
           finishComposingText()
@@ -899,6 +965,18 @@ internal class SelectionAwareEditText(
         }
         !keepTyping && interceptPaste(value, start = composingStart, end = composingEnd)
       }
+    }
+  }
+
+  private fun pasteKeyboardIntoOpeningFence(text: CharSequence?): Boolean {
+    if (readOnly || text == null || text.length < 2) return false
+    val value = text.toString()
+    val composingStart = BaseInputConnection.getComposingSpanStart(editableText)
+    val composingEnd = BaseInputConnection.getComposingSpanEnd(editableText)
+    return if (composingStart >= 0 && composingEnd >= composingStart) {
+      pasteIntoOpeningFence(value, rangeStart = composingStart, rangeEnd = composingEnd)
+    } else {
+      pasteIntoOpeningFence(value)
     }
   }
 
@@ -1055,9 +1133,45 @@ internal class SelectionAwareEditText(
   }
 
   private fun pasteInterceptedText(clip: ClipData?, foldLargeText: Boolean = true): Boolean {
-    val text = if (textPasteThresholdBytes > 0) clip?.plainText() else null
+    val text = clip?.plainText()
     if (text.isNullOrEmpty()) return false
-    return interceptPaste(text, foldLargeText)
+    return (textPasteThresholdBytes > 0 && interceptPaste(text, foldLargeText)) ||
+      pasteIntoOpeningFence(text)
+  }
+
+  private fun pasteIntoOpeningFence(
+    pasted: String,
+    rangeStart: Int = minOf(selectionStart, selectionEnd),
+    rangeEnd: Int = maxOf(selectionStart, selectionEnd)
+  ): Boolean {
+    val content = editableText ?: return false
+    val start = rangeStart.coerceIn(0, content.length)
+    val end = rangeEnd.coerceIn(start, content.length)
+    val current = content.toString()
+    val lineStart = current.lastIndexOf('\n', start - 1) + 1
+    val nextNewline = current.indexOf('\n', end)
+    val lineEnd = if (nextNewline == -1) content.length else nextNewline
+    val lineBefore = current.substring(lineStart, start)
+    val hasChips = content.getSpans(lineStart, lineEnd, ComposerChipSpan::class.java).isNotEmpty()
+    val padded =
+      if (hasChips || isInsideUnclosedCodeBlock(current, lineStart, lineBefore)) {
+        null
+      } else {
+        padOpeningFencePaste(lineBefore, current.substring(end, lineEnd), pasted)
+      }
+    if (padded != null) {
+      val shouldRedirect =
+        textPasteThresholdBytes > 0 &&
+          pasteTextListener != null &&
+          length().toLong() - (end - start) + padded.first.length > maxInputChars
+      if (shouldRedirect) {
+        pasteTextListener?.invoke(pasted, start, end)
+      } else {
+        content.replace(start, end, padded.first)
+        setSelection(start + padded.second)
+      }
+    }
+    return padded != null
   }
 
   private fun interceptPaste(

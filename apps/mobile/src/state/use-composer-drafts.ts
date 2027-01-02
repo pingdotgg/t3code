@@ -1,5 +1,6 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { padMultilinePasteInText } from "@t3tools/shared/composerCodeFence";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
@@ -282,13 +283,14 @@ function caretAfterInsertion(
   previousText: string,
   range: { start: number; end: number },
   inserted: number,
+  cursorOffset = inserted,
 ): { start: number; end: number } {
   const caret = readComposerDraftSelection(draftKey, previousText);
   if (caret && caret.start > range.end) {
     const delta = range.start + inserted - range.end;
     return { start: caret.start + delta, end: caret.end + delta };
   }
-  return { start: range.start + inserted, end: range.start + inserted };
+  return { start: range.start + cursorOffset, end: range.start + cursorOffset };
 }
 
 function contextInsertionRange(
@@ -505,7 +507,16 @@ function draftWithInsertedContext(
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const before = draft.text.slice(0, start);
   const after = draft.text.slice(end);
-  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(before + after, start)}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
+  const fencePadding = padMultilinePasteInText({
+    value: draft.text,
+    start,
+    end,
+    text: content.text,
+  });
+  const insertion = fencePadding
+    ? fencePadding.text
+    : `${/^\s/.test(content.text) ? "" : leadingBoundary(before + after, start)}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
+  const cursorLength = fencePadding ? fencePadding.cursorOffset : insertion.length;
   const text = before + insertion + after;
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
@@ -514,7 +525,7 @@ function draftWithInsertedContext(
   rememberComposerDraftSelection(
     draftKey,
     text,
-    caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length),
+    caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length, cursorLength),
   );
   return withReferencedContextFiles(draft, text, context);
 }
@@ -1674,8 +1685,16 @@ export function insertComposerDraftText(
 ): void {
   const draft = getComposerDraftSnapshot(draftKey);
   const { start, end } = contextInsertionRange(draftKey, draft, target);
-  const text = draft.text.slice(0, start) + value + draft.text.slice(end);
-  const caret = caretAfterInsertion(draftKey, draft.text, { start, end }, value.length);
+  const padded = padMultilinePasteInText({ value: draft.text, start, end, text: value });
+  const insertedText = padded?.text ?? value;
+  const text = draft.text.slice(0, start) + insertedText + draft.text.slice(end);
+  const caret = caretAfterInsertion(
+    draftKey,
+    draft.text,
+    { start, end },
+    insertedText.length,
+    padded?.cursorOffset ?? value.length,
+  );
   setComposerDraftText(draftKey, text);
   rememberComposerDraftSelection(draftKey, text, caret);
 }

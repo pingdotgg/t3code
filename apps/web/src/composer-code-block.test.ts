@@ -177,4 +177,15 @@ describe("convertCodeFenceOnEnter", () => {
     const caret = flatToMarkdown(map, pmToFlat(map, editor.state.selection.from));
     expect(caret).toBe(`${text}\n`.length);
   });
+
+  it("moves multi-word text after an opening fence into the code block body instead of hiding it as the language", () => {
+    const prose = "Now, given that we are using DivPen to update pages.";
+    const editor = paragraphEditor(`\`\`\`${prose}`);
+    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
+    const block = editor.state.doc.firstChild!;
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.attrs).toMatchObject({ fence: "```", language: "", close: "\n```" });
+    expect(block.textContent).toBe(`${prose}\n`);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`\`\`\`\n${prose}\n\n\`\`\``);
+  });
 });
