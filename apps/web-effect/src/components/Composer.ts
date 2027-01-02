@@ -1574,7 +1574,8 @@ class StopRawVoice extends Command.Service<StopRawVoice>()("t3/ComposerStopRawVo
                     : attachRecordingToDraft(owners, api, uploads, key, environmentId, left),
                 ),
                 Effect.ignore,
-                Effect.forkDetach,
+                // Started here, not on the leaving composer's dispatcher, which may never run it.
+                Effect.forkDetach({ startImmediately: true }),
               ),
             ),
           );
