@@ -65,6 +65,7 @@ export interface ReviewRenderableLineRow {
   readonly oldPosition: number;
   readonly newPosition: number;
   readonly insertionOffset?: number;
+  readonly baseFileId?: string | undefined;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -393,6 +394,7 @@ function buildRenderableRows(
             newLineNumber: additionLineNumber,
             oldPosition: deletionLineNumber,
             newPosition: additionLineNumber,
+            baseFileId: file.prevObjectId,
             content: stripTrailingNewline(
               file.additionLines[additionTokenIndex] ??
                 file.deletionLines[deletionTokenIndex] ??
@@ -423,6 +425,7 @@ function buildRenderableRows(
           newLineNumber: null,
           oldPosition: deletionLineNumber,
           newPosition: additionLineNumber,
+          baseFileId: file.prevObjectId,
           content: stripTrailingNewline(file.deletionLines[deletionTokenIndex] ?? ""),
           additionTokenIndex: null,
           deletionTokenIndex,
@@ -447,6 +450,7 @@ function buildRenderableRows(
           newLineNumber: additionLineNumber,
           oldPosition: deletionLineNumber,
           newPosition: additionLineNumber,
+          baseFileId: file.prevObjectId,
           insertionOffset: index,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,

@@ -373,6 +373,37 @@ describe("review comment context parsing", () => {
     }
   });
 
+  it("keeps a queued diff comment on its new line when the base file changes", () => {
+    const patch = (base: string, oldStart: number) =>
+      parsePatchFiles(
+        [
+          "diff --git a/src/app.ts b/src/app.ts",
+          `index ${base}..3333333 100644`,
+          "--- a/src/app.ts",
+          "+++ b/src/app.ts",
+          `@@ -${oldStart},4 +78,4 @@`,
+          " dup",
+          "-before",
+          "+after",
+          " dup",
+          " tail",
+        ].join("\n"),
+        { cacheKeyPrefix: `review-base-${base}` },
+      )[0]!.files[0]!;
+    const queued = buildDiffReviewComment({
+      id: "comment",
+      sectionId: "diff",
+      sectionTitle: "Diff",
+      filePath: "src/app.ts",
+      fileDiff: patch("1111111", 76),
+      range: { start: 80, side: "additions", end: 80 },
+      text: "check this",
+    })!;
+    // In the new base the first copy has the second's old line number.
+    const range = restoreDiffReviewCommentRange(patch("2222222", 78), queued);
+    expect(range).toMatchObject({ start: 80, end: 80 });
+  });
+
   it("relocates a patch comment onto CRLF working-tree lines", () => {
     const patchAt = (start: number) =>
       [

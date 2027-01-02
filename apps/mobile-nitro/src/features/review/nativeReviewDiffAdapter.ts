@@ -1,4 +1,5 @@
 import { wordDiffCannotStayWithinCoverage } from "@t3tools/client-runtime/word-diff-coverage";
+import type { ReviewCommentAnchor } from "@t3tools/contracts/composerContext";
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
 import type {
@@ -33,7 +34,7 @@ export interface ReviewInlineComment {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
-  readonly insertionOffset?: number;
+  readonly anchor?: ReviewCommentAnchor;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -198,7 +199,7 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
       comment.filePath,
       comment.startIndex,
       comment.endIndex,
-      comment.insertionOffset,
+      comment.anchor,
       comment.rangeLabel,
       comment.text,
       comment.diff,
@@ -512,7 +513,7 @@ function insertFileComments(
         comment.diff,
         comment.startIndex,
         comment.endIndex - comment.startIndex + 1,
-        comment.insertionOffset,
+        comment.anchor,
       ).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);

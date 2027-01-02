@@ -17,7 +17,13 @@ describe("findDiffExcerpt", () => {
       insertionOffset,
     }));
     const find = (newLine: number, offset?: number) =>
-      findDiffExcerpt(lines, `@@ -80,0 +${newLine},1 @@\n+dup`, 9, 1, offset)?.startIndex;
+      findDiffExcerpt(
+        lines,
+        `@@ -80,0 +${newLine},1 @@\n+dup`,
+        9,
+        1,
+        offset === undefined ? undefined : { insertionOffset: offset },
+      )?.startIndex;
     expect(find(79, 0)).toBe(0);
     expect(find(80, 1)).toBe(1);
     // Older comments have no offset, so the new line decides.

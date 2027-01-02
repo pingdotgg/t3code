@@ -60,7 +60,7 @@ export function inlineReviewComment({ record }: PendingReviewComment): ReviewInl
     filePath: record.filePath,
     startIndex: record.startIndex,
     endIndex: record.endIndex,
-    ...(record.insertionOffset !== undefined ? { insertionOffset: record.insertionOffset } : {}),
+    ...(record.anchor !== undefined ? { anchor: record.anchor } : {}),
     rangeLabel: record.rangeLabel,
     text: record.text,
     diff: record.diff,

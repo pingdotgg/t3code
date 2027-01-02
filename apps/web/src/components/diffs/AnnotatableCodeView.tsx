@@ -9,6 +9,7 @@ import type {
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { diffExcerptAnchorChanged } from "@t3tools/shared/diffExcerpt";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
@@ -295,7 +296,13 @@ export function AnnotatableCodeView({
       const file = filesByPath.get(comment.filePath);
       if (!file) return comment;
       const relocated = relocateDiffReviewComment(file.fileDiff, comment);
-      if (!relocated || relocated.diff === comment.diff) return comment;
+      if (
+        !relocated ||
+        (relocated.diff === comment.diff &&
+          !diffExcerptAnchorChanged(comment.anchor, relocated.anchor))
+      ) {
+        return comment;
+      }
       moved = true;
       return { ...comment, ...relocated };
     });

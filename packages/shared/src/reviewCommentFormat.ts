@@ -3,6 +3,7 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   type ComposerContextId,
+  type ReviewCommentAnchor,
   type ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
 
@@ -10,6 +11,8 @@ import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   DIFF_EXCERPT_TRUNCATION_MARKER,
   diffChangeMarker,
+  diffExcerptAnchor,
+  diffExcerptAnchorChanged,
   findDiffExcerptInRows,
   formatDiffExcerpt,
   type DiffExcerptLine,
@@ -160,7 +163,7 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
 
 /**
  * A queued comment moved onto the lines it quotes in a refreshed file's rows, with its range, excerpt and
- * label rewritten. Null when the quote is gone or did not move.
+ * label rewritten. Null when the quote is gone or nothing changed.
  */
 export function relocateReviewComment<
   Comment extends {
@@ -168,7 +171,7 @@ export function relocateReviewComment<
     readonly endIndex: number;
     readonly rangeLabel: string;
     readonly diff: string;
-    readonly insertionOffset?: number;
+    readonly anchor?: ReviewCommentAnchor;
     readonly label?: string;
   },
 >(
@@ -180,7 +183,7 @@ export function relocateReviewComment<
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
-    comment.insertionOffset,
+    comment.anchor,
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -188,7 +191,9 @@ export function relocateReviewComment<
     formatDiffExcerpt(getSelectedReviewCommentLines(target)),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
+  const anchor = diffExcerptAnchor(lines[found.startIndex]);
   if (
+    !diffExcerptAnchorChanged(comment.anchor, anchor) &&
     diff === comment.diff &&
     found.startIndex === comment.startIndex &&
     found.endIndex === comment.endIndex
@@ -196,14 +201,13 @@ export function relocateReviewComment<
     return null;
   }
   const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
-  const insertionOffset = lines[found.startIndex]!.insertionOffset;
   const suffix = ` ${comment.rangeLabel}`;
   return {
     ...comment,
     ...found,
     rangeLabel,
     diff,
-    ...(insertionOffset !== undefined ? { insertionOffset } : {}),
+    ...(anchor !== undefined ? { anchor } : {}),
     ...(comment.label?.endsWith(suffix)
       ? {
           label: sanitizeComposerContextLabel(
@@ -269,7 +273,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
-    insertionOffset: selectedLines[0]?.insertionOffset,
+    anchor: diffExcerptAnchor(selectedLines[0]),
     rangeLabel,
     text,
     diff,
@@ -297,7 +301,7 @@ export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
     filePath: fields.filePath,
     startIndex: fields.startIndex,
     endIndex: fields.endIndex,
-    ...(fields.insertionOffset !== undefined ? { insertionOffset: fields.insertionOffset } : {}),
+    ...(fields.anchor !== undefined ? { anchor: fields.anchor } : {}),
     rangeLabel,
     text: fields.text,
     diff: fields.diff,

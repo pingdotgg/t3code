@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import {
   type OrchestrationMessageContext,
+  type ReviewCommentAnchor,
   ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
@@ -43,7 +44,7 @@ export interface ReviewInlineComment {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
-  readonly insertionOffset?: number;
+  readonly anchor?: ReviewCommentAnchor;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -357,7 +358,7 @@ export function parseReviewInlineComments(
       filePath: record.filePath,
       startIndex: record.startIndex,
       endIndex: record.endIndex,
-      ...(record.insertionOffset !== undefined ? { insertionOffset: record.insertionOffset } : {}),
+      ...(record.anchor !== undefined ? { anchor: record.anchor } : {}),
       rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
       text: record.text,
       diff: record.diff,
