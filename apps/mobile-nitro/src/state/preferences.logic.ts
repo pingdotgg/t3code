@@ -251,6 +251,11 @@ const NavigationTabSchema = Schema.Literals(NAVIGATION_TAB_ORDER);
 
 const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
+const ConnectDevicesKnown = Schema.Record(
+  Schema.String,
+  Schema.Record(Schema.String, Schema.Boolean),
+);
+
 const Preferences = Schema.Struct({
   /** The client `language` setting: a locale code or "system", as apps/mobile saves it. */
   language: Schema.String,
@@ -323,6 +328,8 @@ const Preferences = Schema.Struct({
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
+  /** Per host, the T3 Connect device keys it has listed; true once acknowledged there. */
+  connectDevicesKnown: ConnectDevicesKnown,
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
   dictationEnabled: Schema.Boolean,
@@ -406,6 +413,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openedWrapped2026: false,
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
+  connectDevicesKnown: {},
   microphones: [],
   dictationEnabled: true,
   rawAudioEnabled: null,
@@ -676,6 +684,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Object.values(record.connectDevicesSeenThrough).every((v) => typeof v === "number")
         ? (record.connectDevicesSeenThrough as Record<string, number>)
         : DEFAULT_PREFERENCES.connectDevicesSeenThrough,
+    connectDevicesKnown: cachedSchemaIs(ConnectDevicesKnown)(record.connectDevicesKnown)
+      ? record.connectDevicesKnown
+      : DEFAULT_PREFERENCES.connectDevicesKnown,
     microphones:
       Array.isArray(record.microphones) && record.microphones.length > 0
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))

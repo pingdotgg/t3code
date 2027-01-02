@@ -10,6 +10,7 @@ import { useState } from "react";
 
 import { authEnvironment } from "~/state/auth";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { recordManualConnectDeviceApproval } from "../ConnectDeviceApprovalCoordinator";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { describeConnectDeviceClient } from "./ConnectionsSettings.logic";
@@ -103,11 +104,17 @@ export function ConnectDeviceApprovalSettings({
                   disabled={!canWrite || busy}
                   onClick={() =>
                     void run(request.id, async () => {
-                      return reportFailure(
-                        gt`Could not approve the device`,
-                        await approve({ environmentId, input: { pairingLinkId: request.id } }),
-                        resolve,
-                      );
+                      const result = await approve({
+                        environmentId,
+                        input: { pairingLinkId: request.id },
+                      });
+                      if (result._tag === "Success" && result.value.approved) {
+                        recordManualConnectDeviceApproval(
+                          environmentId,
+                          connectRequest.verificationCode,
+                        );
+                      }
+                      return reportFailure(gt`Could not approve the device`, result, resolve);
                     })
                   }
                 >

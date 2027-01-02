@@ -5,6 +5,7 @@ import { m } from "../../i18n/messages.ts";
 
 export interface ConnectDeviceApprovalPrompt {
   readonly pairingLinkId: string;
+  readonly verificationCode: string;
   readonly title: string;
   readonly message: string;
 }
@@ -34,6 +35,7 @@ export function connectDeviceApprovalPrompts(input: {
     )
     .map(({ link, verificationCode, client: device }) => ({
       pairingLinkId: link.id,
+      verificationCode,
       title: m(msg("Approve this device?")),
       message: m(
         msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,

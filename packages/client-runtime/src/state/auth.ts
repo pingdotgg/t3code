@@ -155,6 +155,16 @@ export function createAuthEnvironmentAtoms<R, E>(
     readonly beforeWatchedAccess?: Effect.Effect<void>;
   },
 ) {
+  const deviceKeyResultAtom = runtime.atom(
+    Effect.serviceOption(ManagedRelayDpopSigner).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(null),
+          onSome: (signer) => signer.thumbprint,
+        }),
+      ),
+    ),
+  );
   const createList = (
     beforeSubscribe: (environmentId: EnvironmentId) => Effect.Effect<void>,
     idleTtlMs?: number,
@@ -172,20 +182,12 @@ export function createAuthEnvironmentAtoms<R, E>(
     beforeWatched === undefined ? undefined : createWatchedAccessAtoms(createList, beforeWatched);
   const accessChanges = access?.read ?? createList(() => Effect.void);
   return {
+    /** Tells a key that is still loading from one this client does not have. */
+    deviceKeyResultAtom,
     /** This client's device key, which an environment knows it by; null while unknown. */
-    deviceKeyAtom: runtime
-      .atom(
-        Effect.serviceOption(ManagedRelayDpopSigner).pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.succeed(null),
-              onSome: (signer): Effect.Effect<string | null, unknown> => signer.thumbprint,
-            }),
-          ),
-          Effect.orElseSucceed(() => null),
-        ),
-      )
-      .pipe(Atom.map((result) => AsyncResult.getOrElse(result, () => null))),
+    deviceKeyAtom: deviceKeyResultAtom.pipe(
+      Atom.map((result) => AsyncResult.getOrElse(result, () => null)),
+    ),
     createPairingCredential: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-create-pairing-credential",
       execute: (input: AuthCreatePairingCredentialInput) =>

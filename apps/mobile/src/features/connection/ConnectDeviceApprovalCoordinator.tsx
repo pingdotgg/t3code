@@ -1,8 +1,13 @@
 import { useMessages, getMessages, msg, plural, part, type M } from "gt-react-native";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
+  acknowledgeApprovedConnectDevices,
+  acknowledgeConnectDevices,
+  connectDeviceArrivals,
+  type ConnectDevicesSeen,
+  mergeConnectDeviceArrivals,
+  OWN_DEVICE_KEY_RETRY_DELAYS_MS,
+  settleConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -11,11 +16,16 @@ import {
   type AuthPairingLink,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { Fragment, useEffect, useEffectEvent } from "react";
+import { AppState } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
-import { loadPreferences, updatePreferences } from "../../persistence/imperative";
+import { loadPreferences, type Preferences, updatePreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
@@ -40,6 +50,18 @@ export function ConnectDeviceApprovalCoordinator() {
       environment.connection.phase === "connected" && environment.serverConfig !== undefined,
   );
   const managed = useEnvironmentsWithScope(connected, AuthAccessWriteScope);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries a deferred own-device key lookup when the app returns to the foreground
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active" || !ownKeyDeferred || watchedHosts.size === 0) return;
+      clearOwnKeyRetry();
+      ownKeyRetryAttempts = 0;
+      newDeviceNotices.offer([]);
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
   return (
     <>
       {connected
@@ -58,7 +80,7 @@ export function ConnectDeviceApprovalCoordinator() {
               <NewConnectDeviceWatcher
                 environmentId={environment.environmentId}
                 environmentLabel={environment.label}
-                announce={!approvalRequired}
+                approvalRequired={approvalRequired}
               />
             </Fragment>
           );
@@ -74,34 +96,133 @@ interface NewDeviceNotice {
 }
 
 /** The latest device list per watched host, read when a notice shows so it names only unseen devices. */
-const announcedHosts = new Map<
+const watchedHosts = new Map<
   EnvironmentId,
   {
     readonly label: string;
-    readonly announce: boolean;
+    readonly environmentId: EnvironmentId;
+    readonly approvalRequired: boolean;
     readonly devices: ReadonlyArray<AuthConnectDevice>;
   }
 >();
 
-const loadSeenThrough = async () => {
-  const preferences = await loadPreferences().catch(() => null);
-  return preferences === null ? null : (preferences.connectDevicesSeenThrough ?? {});
+const seenIn = (preferences: Preferences): ConnectDevicesSeen => ({
+  seenThrough: preferences.connectDevicesSeenThrough ?? {},
+  known: preferences.connectDevicesKnown ?? {},
+});
+
+const loadSeen = () => loadPreferences().then(seenIn, () => null);
+
+const updateSeen = (update: (seen: ConnectDevicesSeen) => ConnectDevicesSeen) =>
+  updatePreferences((current) => {
+    const { seenThrough, known } = update(seenIn(current));
+    return { connectDevicesSeenThrough: seenThrough, connectDevicesKnown: known };
+  }).catch(() => undefined);
+
+const pendingManualApprovals = new Map<EnvironmentId, Set<string>>();
+
+const applyPendingManualApprovals = async (
+  hosts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly devices: ReadonlyArray<AuthConnectDevice>;
+  }>,
+  seen: ConnectDevicesSeen,
+): Promise<ConnectDevicesSeen> => {
+  let next = seen;
+  const matchedByHost: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly devices: ReadonlyArray<AuthConnectDevice>;
+    readonly codes: ReadonlySet<string>;
+  }> = [];
+  for (const host of hosts) {
+    const codes = pendingManualApprovals.get(host.environmentId);
+    if (!codes || codes.size === 0) continue;
+    const applied = acknowledgeApprovedConnectDevices(
+      next,
+      host.environmentId,
+      host.devices,
+      codes,
+    );
+    if (applied.matchedCodes.length === 0) continue;
+    for (const code of applied.matchedCodes) codes.delete(code);
+    if (codes.size === 0) pendingManualApprovals.delete(host.environmentId);
+    if (applied.seen !== next) {
+      next = applied.seen;
+      matchedByHost.push({
+        environmentId: host.environmentId,
+        devices: host.devices,
+        codes: new Set(applied.matchedCodes),
+      });
+    }
+  }
+  if (matchedByHost.length > 0) {
+    await updateSeen((latest) =>
+      matchedByHost.reduce(
+        (current, entry) =>
+          acknowledgeApprovedConnectDevices(
+            current,
+            entry.environmentId,
+            entry.devices,
+            entry.codes,
+          ).seen,
+        latest,
+      ),
+    );
+  }
+  return next;
 };
 
-const markConnectDevicesSeen = (
-  hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
-) =>
-  updatePreferences((current) => ({
-    connectDevicesSeenThrough: {
-      ...current.connectDevicesSeenThrough,
-      ...Object.fromEntries(
-        hosts.map(({ environmentId, newest }) => [
-          environmentId,
-          Math.max(current.connectDevicesSeenThrough?.[environmentId] ?? 0, newest),
-        ]),
-      ),
-    },
-  })).catch(() => undefined);
+const recordManualApproval = async (
+  environmentId: EnvironmentId,
+  verificationCode: string,
+): Promise<void> => {
+  const codes = pendingManualApprovals.get(environmentId) ?? new Set<string>();
+  codes.add(verificationCode);
+  pendingManualApprovals.set(environmentId, codes);
+  const current = watchedHosts.get(environmentId);
+  if (!current) return;
+  const seen = await loadSeen();
+  if (seen === null) return;
+  await applyPendingManualApprovals([current], seen);
+};
+
+let ownKeyRetryAttempts = 0;
+let ownKeyRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let ownKeyDeferred = false;
+
+const clearOwnKeyRetry = () => {
+  if (ownKeyRetryTimer !== null) {
+    clearTimeout(ownKeyRetryTimer);
+    ownKeyRetryTimer = null;
+  }
+};
+
+const scheduleOwnKeyRetry = () => {
+  ownKeyDeferred = true;
+  if (ownKeyRetryTimer !== null) return;
+  const delay = OWN_DEVICE_KEY_RETRY_DELAYS_MS[ownKeyRetryAttempts];
+  if (delay === undefined) return;
+  ownKeyRetryAttempts += 1;
+  ownKeyRetryTimer = setTimeout(() => {
+    ownKeyRetryTimer = null;
+    if (watchedHosts.size > 0) newDeviceNotices.offer([]);
+  }, delay);
+};
+
+/** Loading the key can create it, so only a device about to be announced asks for it. */
+const loadOwnDeviceKey = (): Promise<Option.Option<string | null>> => {
+  if (AsyncResult.isFailure(appAtomRegistry.get(authEnvironment.deviceKeyResultAtom))) {
+    appAtomRegistry.refresh(authEnvironment.deviceKeyResultAtom);
+  }
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, authEnvironment.deviceKeyResultAtom, {
+      suspendOnWaiting: true,
+    }).pipe(
+      Effect.asSome,
+      Effect.catchCause(() => Effect.succeed(Option.none<string | null>())),
+    ),
+  );
+};
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
   const [device, ...others] = devices;
@@ -120,26 +241,34 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
     const m = await getMessages();
-    const seen = await loadSeenThrough();
-    if (seen === null) return answer("done");
-    const notice = mergeUnseenConnectDevices(
-      [...announcedHosts].flatMap(([environmentId, host]) =>
-        host.announce
-          ? [
-              {
-                environmentId,
-                label: host.label,
-                ...unseenConnectDevices(host.devices, seen[environmentId]),
-              },
-            ]
-          : [],
-      ),
+    const ownDeviceKey = await loadOwnDeviceKey();
+    if (Option.isNone(ownDeviceKey)) {
+      answer("later");
+      scheduleOwnKeyRetry();
+      return;
+    }
+    ownKeyDeferred = false;
+    ownKeyRetryAttempts = 0;
+    clearOwnKeyRetry();
+    const loadedSeen = await loadSeen();
+    if (loadedSeen === null) return answer("done");
+    const watched = [...watchedHosts.values()];
+    const seen = await applyPendingManualApprovals(watched, loadedSeen);
+    const notice = mergeConnectDeviceArrivals(
+      watched.map((host) => connectDeviceArrivals(host, seen)),
+      seen,
+      ownDeviceKey.value,
     );
+    if (notice.quiet.length > 0) {
+      await updateSeen((current) => settleConnectDevices(current, notice.quiet));
+    }
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) =>
       describeConnectDevice(device, m),
     );
     if (!firstHost || firstDevice === undefined) return answer("done");
+    const acknowledge = () =>
+      updateSeen((current) => acknowledgeConnectDevices(current, notice.hosts, watchedHosts));
     Dialog.alert(
       notice.hosts.length === 1
         ? m(msg`New device signed in to ${{ environment: firstHost.label }}`)
@@ -169,14 +298,14 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
         {
           text: m(msg({ context: "button, look at a device before deciding about it" })`Review`),
           onPress: () => {
-            void markConnectDevicesSeen(notice.hosts).then(() => answer("done"));
+            void acknowledge().then(() => answer("done"));
             reviewDevices(notice.devices);
           },
         },
         {
           text: m(msg("OK")),
           onPress: () => {
-            void markConnectDevicesSeen(notice.hosts).then(() => answer("done"));
+            void acknowledge().then(() => answer("done"));
           },
         },
       ],
@@ -186,11 +315,11 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
   })();
 });
 
-/** Devices approved by hand are already known, so only `announce` hosts that skip approval. */
+/** Devices approved by hand are already known, so only hosts that skip approval are announced. */
 function NewConnectDeviceWatcher(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly announce: boolean;
+  readonly approvalRequired: boolean;
 }) {
   const access = useEnvironmentQuery(
     authEnvironment.watchedAccessChanges({ environmentId: props.environmentId, input: null }),
@@ -198,37 +327,43 @@ function NewConnectDeviceWatcher(props: {
   // Older servers omit the list.
   const devices = access.data?.type === "snapshot" ? access.data.payload.connectDevices : undefined;
 
-  const check = useEffectEvent(async (current: ReadonlyArray<AuthConnectDevice>) => {
-    announcedHosts.set(props.environmentId, {
-      label: props.environmentLabel,
-      announce: props.announce,
-      devices: current,
-    });
-    const seen = await loadSeenThrough();
-    // The host went away while preferences loaded.
-    if (seen === null || announcedHosts.get(props.environmentId)?.devices !== current) return;
-    const seenThrough = seen[props.environmentId];
-    const { unseen, newest } = unseenConnectDevices(current, seenThrough);
-    if (!props.announce || unseen.length === 0) {
-      if (seenThrough !== newest) {
-        await markConnectDevicesSeen([{ environmentId: props.environmentId, newest }]);
+  const check = useEffectEvent(
+    async (current: ReadonlyArray<AuthConnectDevice>, approvalRequired: boolean) => {
+      const { environmentId, environmentLabel: label } = props;
+      const watched = { environmentId, label, approvalRequired, devices: current };
+      watchedHosts.set(environmentId, watched);
+      const loadedSeen = await loadSeen();
+      // The host went away while preferences loaded.
+      if (loadedSeen === null || watchedHosts.get(environmentId) !== watched) return;
+      const seen = await applyPendingManualApprovals([watched], loadedSeen);
+      if (watchedHosts.get(environmentId) !== watched) return;
+      const host = connectDeviceArrivals(watched, seen);
+      if (approvalRequired || host.unseen.length === 0) {
+        const { quiet } = mergeConnectDeviceArrivals([host], seen, null);
+        if (quiet.length > 0) await updateSeen((latest) => settleConnectDevices(latest, quiet));
+        return;
       }
-      return;
-    }
-    newDeviceNotices.offer([
-      { pairingLinkId: `${props.environmentId}:${newest}`, environmentId: props.environmentId },
-    ]);
-  });
+      ownKeyRetryAttempts = 0;
+      clearOwnKeyRetry();
+      newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${host.newest}`, environmentId }]);
+    },
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a device this phone has not announced opens a native alert
   useEffect(() => {
-    if (devices !== undefined) void check(devices);
-  }, [devices]);
+    if (devices !== undefined) void check(devices, props.approvalRequired);
+  }, [devices, props.approvalRequired]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets this host and drops its queued notice when it goes away
   useEffect(() => {
     const environmentId = props.environmentId;
     return () => {
-      announcedHosts.delete(environmentId);
+      watchedHosts.delete(environmentId);
+      pendingManualApprovals.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
+      if (watchedHosts.size === 0) {
+        ownKeyDeferred = false;
+        ownKeyRetryAttempts = 0;
+        clearOwnKeyRetry();
+      }
     };
   }, [props.environmentId]);
 
@@ -306,9 +441,12 @@ const queuedApprovalPrompt = (
       authEnvironment.approveConnectDevice,
       { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
       { reportFailure: false },
-    ).then((result) =>
-      result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
-    ),
+    ).then(async (result) => {
+      if (result._tag !== "Success") return "failed";
+      if (!result.value.approved) return "gone";
+      await recordManualApproval(environmentId, prompt.verificationCode);
+      return "done";
+    }),
   deny: () =>
     runAtomCommand(
       appAtomRegistry,
