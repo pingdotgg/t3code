@@ -270,33 +270,8 @@ export function restoreDiffReviewCommentRange(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
-  // A refresh can move the quoted lines; follow them before trusting the stored line numbers.
-  const moved = relocateDiffReviewComment(fileDiff, comment)?.selection;
-  if (moved) return moved;
-  if (comment.selection) return comment.selection;
-
-  const includeExpandedContext = !fileDiff.isPartial;
-  const startLine = buildDiffReviewLines(fileDiff, includeExpandedContext, {
-    startIndex: comment.startIndex,
-    endIndex: comment.startIndex,
-  })[0];
-  const endLine =
-    comment.endIndex === comment.startIndex
-      ? startLine
-      : buildDiffReviewLines(fileDiff, includeExpandedContext, {
-          startIndex: comment.endIndex,
-          endIndex: comment.endIndex,
-        })[0];
-  if (!startLine || !endLine) return null;
-  const start = getDiffReviewSelectionPoint(startLine);
-  const end = getDiffReviewSelectionPoint(endLine);
-  if (!start || !end) return null;
-  return {
-    start: start.lineNumber,
-    side: start.side,
-    end: end.lineNumber,
-    endSide: end.side,
-  };
+  // A different line can occupy the saved position after a refresh.
+  return relocateDiffReviewComment(fileDiff, comment)?.selection ?? null;
 }
 
 function findDiffReviewLineIndex(

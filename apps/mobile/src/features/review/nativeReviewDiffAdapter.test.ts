@@ -32,7 +32,7 @@ function makeComment(text: string): ReviewInlineComment {
     endIndex: 0,
     rangeLabel: "-1",
     text,
-    diff: "@@ -1,1 +1,0 @@\n-const before = 1;",
+    diff: '@@ -1,1 +0,0 @@\n-const first = renderPanel({ label: "before", enabled: true });',
   };
 }
 
@@ -225,6 +225,7 @@ describe("getCachedNativeReviewDiffData", () => {
       "line 4: THREE",
       "comment: On THREE",
     ]);
+    expect(rowsAfter(["one", "two", "other"])).not.toContain("comment: On THREE");
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
 
     // The queued record itself follows, so its chip and the sent message name the new line.
