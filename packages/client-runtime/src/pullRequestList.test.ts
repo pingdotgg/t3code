@@ -6,6 +6,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  pullRequestListKey,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -84,5 +85,23 @@ describe("filterPullRequestList", () => {
     expect(filtered("review:approved")).toEqual([2]);
     expect(filtered("review:changes-requested")).toEqual([]);
     expect(filtered("review:none")).toEqual([1]);
+  });
+});
+
+describe("pullRequestListKey", () => {
+  const azure = (url: string, repository = "web") =>
+    pullRequestListKey({
+      provider: SourceControlProviderKind.make("azure-devops"),
+      host: new URL(url).host,
+      repository,
+      number: 7,
+      url,
+    });
+
+  it("keeps same-named Azure DevOps repositories of two organizations apart", () => {
+    const row = azure("https://dev.azure.com/org-a/project/_git/web/pullrequest/7");
+    expect(azure("https://dev.azure.com/org-b/project/_git/web/pullrequest/7")).not.toBe(row);
+    expect(azure("https://dev.azure.com/Org-A/Project/_git/Web/pullrequest/7", "Web")).toBe(row);
+    expect(azure("https://org-a.visualstudio.com/project/_git/web/pullrequest/7")).toBe(row);
   });
 });

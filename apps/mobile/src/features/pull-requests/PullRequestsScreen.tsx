@@ -50,6 +50,7 @@ import {
   withoutScratchProjectScope,
   pullRequestProjectChoices,
 } from "./pullRequestList";
+import { pullRequestSelectionKey } from "./pullRequestSelection";
 import { useDebouncedValue } from "../../state/queries";
 import {
   useWorkspaceTabControls,
@@ -298,7 +299,7 @@ export function PullRequestsScreen(
       getActions={actions}
       onAction={select}
       busy={busyKey === pullRequestKey(item)}
-      selected={selectedKey === pullRequestKey(item)}
+      selected={selectedKey === pullRequestSelectionKey(item)}
       sidebar={sidebar}
     />
   );

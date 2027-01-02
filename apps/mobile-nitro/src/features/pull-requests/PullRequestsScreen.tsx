@@ -191,7 +191,7 @@ export function PullRequestsScreen() {
     typeof selectedSplitDetail.params.environmentId === "string" &&
     typeof selectedSplitDetail.params.repository === "string" &&
     typeof selectedSplitDetail.params.number === "number"
-      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
+      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository.toLowerCase()}:${selectedSplitDetail.params.number}`
       : null;
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
@@ -414,7 +414,8 @@ export function PullRequestsScreen() {
             data: {
               entry,
               selected:
-                selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
+                selectedPrKey ===
+                `${entry.environmentId}:${entry.repository.toLowerCase()}:${entry.number}`,
             },
           }))),
       // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
