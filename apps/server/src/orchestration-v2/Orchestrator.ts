@@ -3676,13 +3676,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isAutomaticNotificationPrompt(queuedMessage)
       ) {
         const cooldownUntil = poolCooldownBackoffUntil(
-          failedRun,
           projection,
           queuedRun.providerInstanceId,
           yield* DateTime.now,
         );
         if (cooldownUntil !== undefined) {
           yield* startQueueAfterCooldown(threadId, cooldownUntil);
+          // Buffered provider continuations drain frames already in memory; never stall them behind a cooldown.
+          const bufferedRun = queuedRunsInDeliveryOrder(projection).find((run) => {
+            if (run.id === queuedRun.id || run.queueHeld === true) return false;
+            const message = projection.messages.find(
+              (candidate) => candidate.id === run.userMessageId,
+            );
+            return message !== undefined && isBufferedProviderNotification(message);
+          });
+          if (bufferedRun !== undefined) {
+            return bufferedRun.id;
+          }
           return;
         }
       }
@@ -4549,12 +4559,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A second pass starts the first run exempt from the provider failure hold.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((runLeftUnheld) =>
-        runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
-      ),
-    );
+  const startNextQueuedRun = Effect.fnUntraced(function* (
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    let next = yield* startNextQueuedRunOnce(...args);
+    if (next === true) {
+      next = yield* startNextQueuedRunOnce(args[0]);
+    }
+    if (typeof next === "string") {
+      yield* startNextQueuedRunOnce(args[0], { queuedRunId: next });
+    }
+  });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -11043,12 +11058,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
       pendingMergeBackTransfers.length === 0 &&
       isAutomaticNotificationPrompt(incomingMessage)
-        ? poolCooldownBackoffUntil(
-            latestRun,
-            projection,
-            modelSelection.instanceId,
-            yield* DateTime.now,
-          )
+        ? poolCooldownBackoffUntil(projection, modelSelection.instanceId, yield* DateTime.now)
         : undefined;
     const cooldownRun = cooldownUntil === undefined ? undefined : (latestRun ?? undefined);
     const queueBehindRun = priorQueueRun ?? cooldownRun;

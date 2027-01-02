@@ -4,8 +4,16 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
   ProjectId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { GitCommandError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -13,6 +21,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as DateTime from "effect/DateTime";
@@ -56,6 +65,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import { ClaudeProviderCapabilities } from "./orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "./orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
@@ -204,9 +214,14 @@ const layerStartupDependencies = (options: {
   readonly launchThread?: ThreadLaunch.ThreadLaunchService["Service"]["launch"];
   readonly launcherClient?: ServiceLauncherClient.ServiceLauncherClient["Service"];
   readonly providers?: ReadonlyArray<ServerProvider>;
+  readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly startMilestones?: OrchestrationMilestones.OrchestrationMilestones["Service"]["start"];
+  readonly sqlite?: Layer.Layer<
+    Layer.Success<typeof Sqlite.layerMemory>,
+    Layer.Error<typeof Sqlite.layerMemory>
+  >;
 }) => {
-  const layerDatabase = Sqlite.layerMemory;
+  const layerDatabase = options.sqlite ?? Sqlite.layerMemory;
   const layerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -277,7 +292,7 @@ const layerStartupDependencies = (options: {
     Layer.provideMerge(
       Layer.mergeAll(
         ProjectionStore.layer,
-        ProviderAdapterRegistry.layerFromAdapters([]),
+        ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? []),
         ProviderContinuationRequests.layer,
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
@@ -1000,9 +1015,278 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
 it.effect("resumes unheld queued runs after startup recovery before accepting commands", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-startup-resume-queued-" });
+    const dbPath = path.join(cwd, "state.sqlite");
+    const db = Sqlite.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
+    const projectId = ProjectId.make("project:startup-cooldown");
+    const threadId = ThreadId.make("thread:startup-cooldown");
+    const claudeInstanceId = ProviderInstanceId.make("claude");
+    const claudeModel = { instanceId: claudeInstanceId, model: "claude-sonnet-4-6" };
+    const providerThreadId = ProviderThreadId.make("pt:startup-cooldown");
+    const failedRunId = RunId.make("run:startup-cooldown:1");
+    const queuedRunId = RunId.make("run:startup-cooldown:2");
+    const failedAttemptId = RunAttemptId.make("attempt:startup-cooldown:1");
+    const queuedAttemptId = RunAttemptId.make("attempt:startup-cooldown:2");
+    const failedNodeId = NodeId.make("node:startup-cooldown:1");
+    const queuedNodeId = NodeId.make("node:startup-cooldown:2");
+    const failedMessageId = MessageId.make("message:startup-cooldown:1");
+    const queuedMessageId = MessageId.make("message:startup-cooldown:2");
+    const settings = {
+      continueThreadsAfterServerUpdate: true,
+      providerInstances: {
+        [claudeInstanceId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+
+    // Scope 1: persist a thread whose latest run failed with a 503 pool cooldown and has an
+    // unheld durable monitor wake queued, then close this scope so no in-memory timer survives.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const t0 = yield* DateTime.now;
+        const t1 = DateTime.add(t0, { seconds: 1 });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:1"),
+          type: "thread.created",
+          threadId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t0,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId,
+            title: "Startup cooldown",
+            providerInstanceId: claudeInstanceId,
+            modelSelection: claudeModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThreadId,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:2"),
+          type: "provider-thread.updated",
+          threadId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: providerThreadId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: claudeInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:3"),
+          type: "run.created",
+          threadId,
+          runId: failedRunId,
+          nodeId: failedNodeId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: failedRunId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: claudeInstanceId,
+            modelSelection: claudeModel,
+            providerThreadId,
+            userMessageId: failedMessageId,
+            rootNodeId: failedNodeId,
+            activeAttemptId: failedAttemptId,
+            status: "failed",
+            queuePosition: null,
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:4"),
+          type: "turn-item.updated",
+          threadId,
+          runId: failedRunId,
+          nodeId: failedNodeId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make("item:startup-cooldown:error"),
+            threadId,
+            runId: failedRunId,
+            nodeId: failedNodeId,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            type: "error",
+            status: "failed",
+            title: "Provider error",
+            failure: {
+              message: "API Error: 503 All credentials for model claude-opus-4.6 are cooling down",
+              class: "provider_error",
+              code: "api_error_503",
+              retryable: true,
+            },
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:5"),
+          type: "run.created",
+          threadId,
+          runId: queuedRunId,
+          nodeId: queuedNodeId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t1,
+          payload: {
+            id: queuedRunId,
+            threadId,
+            ordinal: 2,
+            providerInstanceId: claudeInstanceId,
+            modelSelection: claudeModel,
+            providerThreadId,
+            userMessageId: queuedMessageId,
+            rootNodeId: queuedNodeId,
+            activeAttemptId: queuedAttemptId,
+            status: "queued",
+            queuePosition: 1,
+            requestedAt: t1,
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:6"),
+          type: "run-attempt.created",
+          threadId,
+          runId: queuedRunId,
+          nodeId: queuedNodeId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t1,
+          payload: {
+            id: queuedAttemptId,
+            runId: queuedRunId,
+            attemptOrdinal: 1,
+            rootNodeId: queuedNodeId,
+            providerInstanceId: claudeInstanceId,
+            providerThreadId,
+            providerTurnId: null,
+            reason: "initial",
+            status: "pending",
+            startedAt: null,
+            completedAt: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:7"),
+          type: "node.updated",
+          threadId,
+          runId: queuedRunId,
+          nodeId: queuedNodeId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t1,
+          payload: {
+            id: queuedNodeId,
+            threadId,
+            runId: queuedRunId,
+            parentNodeId: null,
+            rootNodeId: queuedNodeId,
+            kind: "root_turn",
+            status: "pending",
+            countsForRun: true,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: null,
+            completedAt: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("ev:startup-cooldown:8"),
+          type: "message.updated",
+          threadId,
+          runId: queuedRunId,
+          nodeId: queuedNodeId,
+          providerInstanceId: claudeInstanceId,
+          occurredAt: t1,
+          payload: {
+            id: queuedMessageId,
+            threadId,
+            runId: queuedRunId,
+            nodeId: queuedNodeId,
+            role: "user",
+            text: "Checks failed",
+            attachments: [],
+            streaming: false,
+            createdAt: t1,
+            updatedAt: t1,
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "monitor" },
+              outcome: "updated",
+              summary: "Checks failed",
+            },
+          },
+        });
+      }).pipe(Effect.provide(layerStartupDependencies({ cwd, sqlite: db, settings }))),
+    );
+
+    // Five seconds pass while the server is down; ten seconds of the 15 s cooldown remain.
+    yield* TestClock.adjust("5 seconds");
+
+    // Scope 2: boot a fresh ServerRuntimeStartup + OrchestratorV2 against the same SQLite DB.
     const phases: Array<string> = [];
-    const baseDependencies = layerStartupDependencies({ cwd });
+    const stubClaudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+      instanceId: claudeInstanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: () => Effect.never,
+    };
+    const baseDependencies = layerStartupDependencies({
+      cwd,
+      sqlite: db,
+      settings,
+      adapters: [stubClaudeAdapter],
+    });
     const dependencies = Layer.merge(
       Layer.effect(
         ProviderRuntimeRecovery.ProviderRuntimeRecoveryService,
@@ -1029,16 +1313,45 @@ it.effect("resumes unheld queued runs after startup recovery before accepting co
       ),
     ).pipe(Layer.provideMerge(baseDependencies));
 
-    yield* Effect.gen(function* () {
-      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-      yield* startup.markHttpListening;
-      yield* startup.awaitCommandReady;
-      assert.deepStrictEqual(phases, ["recover", "recoverDelegatedTasks", "resumeQueuedRuns"]);
-    }).pipe(
-      Effect.provide(
-        ServerRuntimeStartup.layerWithOptions().pipe(Layer.provideMerge(dependencies)),
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const wakeStarted = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.runId === queuedRunId &&
+              event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* startup.markHttpListening;
+        yield* startup.awaitCommandReady;
+        assert.deepStrictEqual(phases, ["recover", "recoverDelegatedTasks", "resumeQueuedRuns"]);
+
+        const afterStartup = yield* projections.getThreadProjection(threadId);
+        const wakeAtStartup = afterStartup.runs.find((run) => run.id === queuedRunId);
+        assert.equal(wakeAtStartup?.status, "queued");
+        assert.notEqual(wakeAtStartup?.queueHeld, true);
+
+        // Nine seconds later (14 s total), the fresh orchestrator's timer has not fired yet.
+        yield* TestClock.adjust("9 seconds");
+        const beforeDue = yield* projections.getThreadProjection(threadId);
+        assert.equal(beforeDue.runs.find((run) => run.id === queuedRunId)?.status, "queued");
+
+        // At 15 s total, the fresh orchestrator starts the queued wake.
+        yield* TestClock.adjust("1 second");
+        const started = yield* Fiber.join(wakeStarted);
+        assert.isTrue(Option.isSome(started));
+      }).pipe(
+        Effect.provide(
+          ServerRuntimeStartup.layerWithOptions().pipe(Layer.provideMerge(dependencies)),
+        ),
+        Effect.provideService(ServerActivation, Effect.never),
       ),
-      Effect.provideService(ServerActivation, Effect.never),
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

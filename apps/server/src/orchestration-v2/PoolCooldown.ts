@@ -14,7 +14,7 @@ import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 const POOL_COOLDOWN_BACKOFF_SECONDS = [15, 30, 60] as const;
 const POOL_COOLDOWN_EXHAUSTED =
-  /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b[^.\r\n]*\bcooling down)\b/i;
+  /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b(?:[^.\r\n]|\.\d)*\bcooling down)\b/i;
 const POOL_COOLDOWN_REASON =
   /(?:^|[^a-z0-9])(?:cool(?:ing)?[-_ ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)(?:$|[^a-z0-9])/i;
 
@@ -53,15 +53,21 @@ export function isAutomaticNotificationPrompt(
 }
 
 /**
- * Short, bounded backoff for automatic notifications when the thread's latest consecutive runs
- * failed on this provider with an explicit 503 pool cooldown and no reset deadline.
+ * Short, bounded backoff for automatic notifications when the thread's latest consecutive
+ * prompt-sending runs failed on this provider with an explicit 503 pool cooldown and no reset
+ * deadline. Buffered provider continuations are neutral because they drain in-memory output
+ * without making a new gateway request.
  */
 export function poolCooldownBackoffUntil(
-  latest: OrchestrationV2Run | null,
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
   providerInstanceId: ProviderInstanceId,
   now: DateTime.Utc,
 ): DateTime.Utc | undefined {
+  const bufferedMessageIds = new Set(
+    projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
+  );
+  const promptRuns = projection.runs.filter((run) => !bufferedMessageIds.has(run.userMessageId));
+  const latest = latestExecutedRun(promptRuns);
   const cooledDown = (run: OrchestrationV2Run) =>
     run.providerInstanceId === providerInstanceId &&
     isExplicitPoolCooldownFailure(latestRootProviderFailure(run, projection.turnItems));
@@ -70,7 +76,7 @@ export function poolCooldownBackoffUntil(
   let oldest = latest;
   while (consecutive < POOL_COOLDOWN_BACKOFF_SECONDS.length) {
     const newer = oldest;
-    const previous = latestExecutedRun(projection.runs.filter((run) => runRanAfter(newer, run)));
+    const previous = latestExecutedRun(promptRuns.filter((run) => runRanAfter(newer, run)));
     if (previous === null || !cooledDown(previous)) break;
     oldest = previous;
     consecutive += 1;

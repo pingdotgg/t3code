@@ -8322,6 +8322,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return sql`
                 SELECT thread_id FROM (${recoveryRuns}) AS queued
                 WHERE status = 'queued'
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
+                    ELSE 1 END
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS active
                     WHERE active.thread_id = queued.thread_id

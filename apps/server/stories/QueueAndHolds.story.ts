@@ -740,15 +740,15 @@ describe("Spec: Queue and Holds", () => {
         Story.runs(t1, ["failed", "failed", "queued"]),
         Story.advance("1 second"),
         Story.turnStarts(t1, "wake-2"),
+        // Third consecutive 503 (with a versioned model name containing a dot) caps at 60 s,
+        // also for a lone wake arriving during the cooldown.
         Story.emit(
           Provider.turnFailed(t1, {
             ...poolCooldownCode503,
-            message:
-              'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available (insufficient_quota)"}}',
+            message: "API Error: 503 All credentials for model claude-opus-4.6 are cooling down",
           }),
         ),
 
-        // Third consecutive 503 caps at 60 s, also for a lone wake arriving during the cooldown.
         Story.advance("1 second"),
         Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
         Story.advance("58 seconds"),
@@ -762,6 +762,35 @@ describe("Spec: Queue and Holds", () => {
       );
 
       yield* edgeStory(
+        // Mixed queues: a buffered provider continuation neither waits behind a durable cooldown
+        // wake nor resets the remaining cooldown when it completes (tested in both queue orders).
+        Story.runningTurn(buffered, "active"),
+        Story.when(Thread.queue(buffered, "durable-first", monitorWake)),
+        Story.when(Thread.queue(buffered, "buffered-second", bufferedProviderWake)),
+        Story.emit(Provider.turnFailed(buffered, poolCooldown503)),
+        Story.turnStarts(buffered, "buffered-second"),
+        Story.advance("1 second"),
+        Story.emit(Provider.turnCompleted(buffered)),
+        Story.advance("13 seconds"),
+        Story.runs(buffered, ["failed", "queued", "completed"]),
+        Story.advance("1 second"),
+        Story.turnStarts(buffered, "durable-first"),
+        Story.emit(Provider.turnCompleted(buffered)),
+
+        // Reverse order: buffered continuation first, durable wake second.
+        Story.runningTurn(plain, "active-mixed"),
+        Story.when(Thread.queue(plain, "buffered-first", bufferedProviderWake)),
+        Story.when(Thread.queue(plain, "durable-second", monitorWake)),
+        Story.emit(Provider.turnFailed(plain, poolCooldown503)),
+        Story.turnStarts(plain, "buffered-first"),
+        Story.advance("1 second"),
+        Story.emit(Provider.turnCompleted(plain)),
+        Story.advance("13 seconds"),
+        Story.runs(plain, ["failed", "completed", "queued"]),
+        Story.advance("1 second"),
+        Story.turnStarts(plain, "durable-second"),
+        Story.emit(Provider.turnCompleted(plain)),
+
         // Check notice arriving during cooldown must not merge into an already-held failure notice.
         Story.runningTurn(prHeld, "active"),
         Story.when(Thread.watchPr(prHeld, 7)),
@@ -878,19 +907,18 @@ describe("Spec: Queue and Holds", () => {
         Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
 
         // A durable wake queued before the 503 survives a restart, while an in-memory buffered
-        // provider wake is still cancelled so it never completes empty after restart.
+        // provider wake queued on an active turn is still cancelled so it never completes empty.
         Story.runningTurn(preQueued, "active"),
         Story.when(Thread.queue(preQueued, "pre-wake", backgroundWake)),
-        Story.when(Thread.queue(preQueued, "buffered-wake", bufferedProviderWake)),
         Story.emit(Provider.turnFailed(preQueued, poolCooldown503)),
         Story.advance("5 seconds"),
-        Story.runs(preQueued, ["failed", "queued", "queued"]),
+        Story.runs(preQueued, ["failed", "queued"]),
 
         Story.reconcile("shutdown"),
         Story.reconcile("startup"),
         Story.resumeQueuedRuns(),
         Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
-        Story.runs(preQueued, ["failed", "queued", "cancelled"]),
+        Story.runs(preQueued, ["failed", "queued"]),
         Story.advance("10 seconds"),
         Story.turnStarts(preQueued, "pre-wake"),
         Story.emit(Provider.turnCompleted(preQueued)),
