@@ -1370,6 +1370,12 @@ export const make = Effect.gen(function* () {
         });
       }
       for (const [providerThreadId, work] of cancelledBackgroundWork) {
+        // A lost connection ends local tracking, but the provider may still deliver the result.
+        if (
+          projection.providerThreads.find((thread) => thread.id === providerThreadId)
+            ?.backgroundTasksMaySurviveRestart
+        )
+          continue;
         const noteRun = latestStartedRun(projection.runs, providerThreadId);
         if (noteRun === undefined) continue;
         // Use a separate event; stale run snapshots can overwrite intervening lifecycle changes.

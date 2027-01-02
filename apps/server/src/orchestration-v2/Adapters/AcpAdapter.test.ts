@@ -337,6 +337,7 @@ interface OpenAcpOptions {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
+  readonly resumeFromSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["resumeFromSession"];
   readonly initialNativeThreadId?: string;
   readonly requireExistingSession?: boolean;
   readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
@@ -416,6 +417,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
+    ...(options.resumeFromSession ? { resumeFromSession: options.resumeFromSession } : {}),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -3771,6 +3773,157 @@ describe("AcpAdapter", () => {
         flavor: { backgroundTasksEndWithProcess: true },
       });
       assert.isUndefined(processBound.harness.session.processExit);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("quits after receiving a permission but before its handler can open the card", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      let closed = false;
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: SESSION_ID,
+        runtime: {
+          onCloseSession: () =>
+            Effect.sync(() => {
+              closed = true;
+              return {};
+            }),
+        },
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const transport = acp.controller().attachedInput();
+      const receive = (toolCallId: string) =>
+        transport.onIncomingRequest!(toolCallId, "session/request_permission", {
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId },
+        });
+      yield* receive("approval");
+      yield* acp.harness.session.leaveApprovalsOpen!;
+      yield* receive("during-quit");
+      yield* Scope.close(scope, Exit.void);
+      assert.isFalse(closed);
+      assert.deepEqual(acp.harness.session.providerSession.unansweredAcpApprovals, {
+        sessionId: SESSION_ID,
+        toolCallIds: ["approval", "during-quit"],
+      });
+      assert.isTrue(transport.withholdInterruptedReply!("approval"));
+      assert.isFalse(transport.withholdInterruptedReply!("another-request"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["before", "after"] as const)(
+    "holds an approval reissued %s the resumed turn starts even in full access",
+    (timing) =>
+      Effect.gen(function* () {
+        const runtime = {
+          initializeResult: acpInit({ protocolVersion: 1 }),
+          onPrompt: () => Effect.never,
+        };
+        const ask = (agent: FakeAcpRuntimeController, toolCallId: string, sessionId = SESSION_ID) =>
+          agent.requestPermission({
+            sessionId,
+            toolCall: { toolCallId, title: "build", kind: "execute" },
+            options: [
+              { optionId: "yes", name: "Allow", kind: "allow_once" },
+              { optionId: "no", name: "Reject", kind: "reject_once" },
+            ],
+          });
+        const scope = yield* Scope.make();
+        const original = yield* openAcpHarness({ runtimeMode: "approval-required", runtime }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        const first = yield* original.thread.startTurn("build");
+        yield* ask(original.controller(), "reissued").pipe(Effect.forkScoped);
+        yield* first.awaitRequest();
+        yield* original.harness.session.leaveApprovalsOpen!;
+        yield* Scope.close(scope, Exit.void);
+
+        const acp = yield* openAcpHarness({
+          initialNativeThreadId: SESSION_ID,
+          requireExistingSession: true,
+          runtimeMode: "full-access",
+          resumeFromSession: original.harness.session.providerSession,
+          runtime,
+        });
+        assert.isTrue(acp.thread.currentProviderThread().backgroundTasksMaySurviveRestart);
+        assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "reissued", "other-session")));
+        // As on a new session, an unrelated call without a turn has no approval context.
+        assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "new-before-prompt")));
+        const repeat = ask(acp.controller(), "reissued").pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const early = timing === "before" ? yield* repeat : undefined;
+        const turn = yield* acp.thread.startTurn("continue");
+        const reply = early ?? (yield* repeat);
+        const request = yield* turn
+          .awaitRequest()
+          .pipe(
+            Effect.raceFirst(
+              Fiber.join(reply).pipe(
+                Effect.flatMap(({ outcome }) =>
+                  Effect.die(
+                    new Error(
+                      `Permission answered before the user chose: ${JSON.stringify(outcome)}`,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        yield* turn.respond({ requestId: request.id, decision: "decline" });
+        assert.deepEqual((yield* Fiber.join(reply)).outcome, {
+          outcome: "selected",
+          optionId: "no",
+        });
+        assert.deepEqual((yield* ask(acp.controller(), "fresh")).outcome, {
+          outcome: "selected",
+          optionId: "yes",
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { label: "stays unanswered when T3 quits", quit: true, flavor: {}, reply: undefined },
+    {
+      label: "is cancelled when the quit ends the agent's work",
+      quit: true,
+      flavor: { backgroundTasksEndWithProcess: true as const },
+      reply: "cancelled",
+    },
+    {
+      label: "is cancelled when T3 closes only the session",
+      quit: false,
+      flavor: {},
+      reply: "cancelled",
+    },
+  ])("[#71139] an open approval $label", ({ quit, flavor, reply }) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        flavor,
+        runtime: { onPrompt: () => Effect.never },
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const turn = yield* acp.thread.startTurn("go");
+      yield* turn.awaitStarted();
+      const replies: Array<string> = [];
+      yield* acp
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "open-approval", title: "touch x", kind: "execute" },
+          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        })
+        .pipe(
+          Effect.tap(({ outcome }) => Effect.sync(() => void replies.push(outcome.outcome))),
+          Effect.forkScoped,
+        );
+      yield* turn.awaitRequest((request) => request.status === "pending");
+
+      if (quit) yield* acp.harness.session.leaveApprovalsOpen ?? Effect.void;
+      yield* Scope.close(scope, Exit.void);
+
+      assert.equal(acp.closedRuntimes(), 1);
+      assert.deepEqual(replies, reply === undefined ? [] : [reply]);
     }).pipe(Effect.provide(layerTest)),
   );
 

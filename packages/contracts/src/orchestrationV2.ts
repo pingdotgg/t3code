@@ -1395,6 +1395,13 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 
 export const OrchestrationV2ProviderSession = Schema.Struct({
+  // Transport request ids change on reconnect. Match reissued permissions by native tool call.
+  unansweredAcpApprovals: Schema.optionalKey(
+    Schema.Struct({
+      sessionId: Schema.String,
+      toolCallIds: Schema.Array(Schema.String),
+    }),
+  ),
   id: ProviderSessionId,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
@@ -1586,6 +1593,8 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
       checkpointId: Schema.optional(CheckpointId),
     }),
   ),
+  /** Losing the connection does not establish that the provider stopped its workers. */
+  backgroundTasksMaySurviveRestart: Schema.optionalKey(Schema.Boolean),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

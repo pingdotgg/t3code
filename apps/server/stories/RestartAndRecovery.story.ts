@@ -29,6 +29,57 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  const externalWorkStory = Story.make({
+    name: "external-work",
+    continueThreadsAfterServerUpdate: true,
+    providers: { codex: { backgroundTasksMaySurviveRestart: true } },
+  });
+
+  it.effect(
+    "recovers an interrupted foreground turn without restarting its external workers",
+    () => {
+      const thread = Thread.ref("foreground");
+      return externalWorkStory(
+        Story.runningTurn(thread, "audit"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [
+            { taskId: "external-review", kind: "subagent", awaited: true },
+          ]),
+        ),
+        Story.reconcile("startup"),
+        Story.turnStarts(thread),
+        Story.projection(thread, (p) => {
+          assert.notInclude(p.messages.at(-1)?.text ?? "", "external-review");
+          assert.isUndefined(p.runs[0]?.restartCancelledBackgroundWork);
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["cancelled", "completed"]),
+      );
+    },
+  );
+
+  it.effect.each(["startup", "shutdown"] as const)(
+    "does not redispatch external background work after %s",
+    (trigger) => {
+      const thread = Thread.ref("external-work");
+      return externalWorkStory(
+        Story.runningTurn(thread, "audit"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [
+            { taskId: "external-review", kind: "subagent", awaited: true },
+          ]),
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.reconcile(trigger),
+        Story.reconcile("startup"),
+        Story.runs(thread, ["completed"]),
+        Story.when(Thread.send(thread, "next")),
+        Story.turnStarts(thread, "next"),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
+
   it.effect.each([true, false])(
     "retains restart reminders when the interrupted request was kept=%s",
     (kept) => {

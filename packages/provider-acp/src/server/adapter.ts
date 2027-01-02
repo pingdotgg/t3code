@@ -330,6 +330,7 @@ export interface AcpAdapterRuntimeInput {
   readonly onOutgoingResponse?: AcpSessionRuntime.AcpSessionRuntimeOptions["onOutgoingResponse"];
   readonly onIncomingRequest?: AcpSessionRuntime.AcpSessionRuntimeOptions["onIncomingRequest"];
   readonly onUndecodableNotification?: AcpSessionRuntime.AcpSessionRuntimeOptions["onUndecodableNotification"];
+  readonly withholdInterruptedReply?: AcpSessionRuntime.AcpSessionRuntimeOptions["withholdInterruptedReply"];
 }
 
 export type AcpAdapterNativeLogging = Pick<
@@ -1450,6 +1451,7 @@ function nativeThreadId(
 }
 
 function makeProviderThread(input: {
+  readonly backgroundTasksMaySurviveRestart?: boolean;
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId: ProviderInstanceId;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -1462,6 +1464,7 @@ function makeProviderThread(input: {
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
+    ...(input.backgroundTasksMaySurviveRestart && { backgroundTasksMaySurviveRestart: true }),
     id: input.idAllocator.derive.providerThread({
       driver: input.driver,
       providerInstanceId: input.providerInstanceId,
@@ -3254,7 +3257,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
-        let turnAttached = yield* Deferred.make<boolean>();
+        let turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
+        const firstAttachment = turnAttached;
+        const backgroundTasksMaySurviveRestart = flavor.backgroundTasksEndWithProcess !== true;
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
         const resumedSessionAwaitingFirstPrompt = yield* Ref.make<string | null>(null);
@@ -4190,7 +4195,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : Duration.toMillis(flavor.unsettledReplyVerifyGrace);
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
-        let openAgentRequests = new Set<string>();
+        const previous = input.resumeFromSession;
+        const unanswered = new Set(
+          backgroundTasksMaySurviveRestart &&
+            previous?.driver === driver &&
+            previous.providerInstanceId === options.instanceId &&
+            previous.unansweredAcpApprovals?.sessionId === input.initialNativeThreadId
+            ? previous.unansweredAcpApprovals?.toolCallIds
+            : undefined,
+        );
+        type Permission = { readonly sessionId: unknown; readonly toolCallId: unknown };
+        type AgentRequests = Map<string, Permission | null>;
+        let quittingSessionId: string | null = null;
+        const rememberPermission = (permission: Permission | null) => {
+          if (
+            quittingSessionId !== null &&
+            permission?.sessionId === quittingSessionId &&
+            typeof permission.toolCallId === "string"
+          ) {
+            unanswered.add(permission.toolCallId);
+          }
+        };
+        let openAgentRequests: AgentRequests = new Map();
         // Where a continuation's usage starts, for sessions whose last turn left work running.
         const continuationUsageStarts = new Map<string, object>();
         const notePromptProgress =
@@ -4213,7 +4239,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
-        const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
+        const closeAgentRequest = (agentRequests: AgentRequests, requestId: string) =>
           Effect.suspend(() =>
             agentRequests.delete(requestId) && agentRequests === openAgentRequests
               ? notePromptProgress()
@@ -4397,9 +4423,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           },
         );
+        let serverShuttingDown = false;
         const makeRuntimeInput = (
           runtimeGeneration: number,
-          agentRequests: Set<string>,
+          agentRequests: AgentRequests,
           mcpContext: AcpMcpContext,
           resumeSessionId?: string,
           onTermination: AcpAdapterRuntimeInput["onTermination"] = () =>
@@ -4437,15 +4464,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             clientInfo: { name: "t3-code", version: "0.0.0" },
             onTermination: (error) =>
               Effect.sync(() => agentRequests.clear()).pipe(Effect.andThen(onTermination(error))),
-            ...(promptInactivityTimeoutMillis === undefined
-              ? {}
-              : {
-                  onIncomingRequest: (requestId: string) =>
-                    Effect.sync(() => {
-                      agentRequests.add(requestId);
-                    }),
-                }),
+            // Shutdown can interrupt a permission between decoding it and creating its card.
+            onIncomingRequest: (requestId, method, payload) =>
+              promptInactivityTimeoutMillis === undefined &&
+              !(backgroundTasksMaySurviveRestart && method === "session/request_permission")
+                ? Effect.void
+                : Effect.sync(() => {
+                    if (method !== "session/request_permission") {
+                      agentRequests.set(requestId, null);
+                      return;
+                    }
+                    const request = unknownRecord(payload);
+                    const subject = unknownRecord(request?.subject);
+                    const permission = {
+                      sessionId: request?.sessionId,
+                      toolCallId:
+                        unknownRecord(request?.toolCall ?? subject?.toolCall)?.toolCallId ??
+                        subject?.toolCallId,
+                    };
+                    agentRequests.set(requestId, permission);
+                    if (serverShuttingDown && agentRequests === openAgentRequests)
+                      rememberPermission(permission);
+                  }),
             onUndecodableNotification: noteUndecodableNotification,
+            withholdInterruptedReply: (requestId) =>
+              serverShuttingDown && agentRequests.get(requestId) != null,
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -4461,6 +4504,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }).pipe(Effect.flatten, Effect.andThen(closeAgentRequest(agentRequests, requestId))),
             onOutgoingResponse: (requestId) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
+                const permission = agentRequests.get(requestId);
+                if (
+                  agentRequests === openAgentRequests &&
+                  permission?.sessionId === (quittingSessionId ?? input.initialNativeThreadId) &&
+                  typeof permission?.toolCallId === "string"
+                ) {
+                  unanswered.delete(permission.toolCallId);
+                }
                 const entry = current.get(requestId);
                 if (entry === undefined || entry.generation !== runtimeGeneration) {
                   return [Effect.void, current] as const;
@@ -8376,7 +8427,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (Option.isNone(waiting)) return yield* Effect.never;
             if (waiting.value === false) return false;
             if (waiting.value === null) return true;
-            if (!(yield* Deferred.await(waiting.value))) return false;
+            if ((yield* Deferred.await(waiting.value)) === null) return false;
           }
         });
 
@@ -9310,8 +9361,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
           const waiting = turnAttached;
-          turnAttached = yield* Deferred.make<boolean>();
-          yield* Deferred.succeed(waiting, false);
+          turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
+          yield* Deferred.succeed(waiting, null);
           // session/cancel does not end the agent's MCP calls; T3 runs them, so it stops them.
           if (options.stopMcpCalls && runtimeMcpBridge !== undefined) {
             yield* runtimeMcpBridge.stopCalls;
@@ -10038,6 +10089,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
+              // A daemon can repeat a permission as soon as session/load returns, before
+              // the resumed turn has somewhere to show it. Bind it only to that first turn.
+              const reissued =
+                params.sessionId === input.initialNativeThreadId &&
+                unanswered.has(params.toolCall.toolCallId);
+              let resumedTurn: ActiveAcpTurn["providerTurnId"] | undefined;
+              if (
+                trackedTurn === null &&
+                firstAttachment === turnAttached &&
+                reissued &&
+                !followsAgentWorkState &&
+                !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest) &&
+                params.sessionId ===
+                  ((yield* Ref.get(loadingSessionId)) ?? (yield* Ref.get(activeSessionId)))
+              ) {
+                const attached = yield* Deferred.await(firstAttachment);
+                if (attached === null) return { outcome: { outcome: "cancelled" } } as const;
+                resumedTurn = attached;
+              }
               if (
                 (followsAgentWorkState &&
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
@@ -10052,7 +10122,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
-                  const disposition = dispositionFor(
+                  if (
+                    resumedTurn !== undefined &&
+                    (context?.providerTurnId !== resumedTurn ||
+                      context.nativeThreadId !== params.sessionId)
+                  ) {
+                    return {
+                      _tag: "Immediate" as const,
+                      response: { outcome: { outcome: "cancelled" as const } },
+                    };
+                  }
+                  const currentDisposition = dispositionFor(
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
                     policyRequest(
                       params.sessionId === (yield* Ref.get(activeSessionId))
@@ -10060,6 +10140,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         : undefined,
                     ),
                   );
+                  // An approval from an earlier prompt must not inherit a later turn's grants.
+                  const disposition =
+                    reissued && currentDisposition === "allow" ? "ask" : currentDisposition;
                   if (disposition !== "ask") {
                     const optionId =
                       disposition === "allow"
@@ -10360,7 +10443,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const mcpContext = yield* readSessionMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
-          openAgentRequests = new Set();
+          openAgentRequests = new Map();
           runtime = yield* flavor
             .makeRuntime(
               makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
@@ -10402,7 +10485,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const replacementGeneration = yield* allocateRuntimeCallbackGeneration;
           const replacementScope = yield* Scope.make();
           const replacementStartedAt = yield* Clock.currentTimeMillis;
-          const replacementAgentRequests = new Set<string>();
+          const replacementAgentRequests: AgentRequests = new Map();
           type CandidateLifecycle =
             | { readonly _tag: "Starting" }
             | { readonly _tag: "Terminated"; readonly error: EffectAcpErrors.AcpError }
@@ -13525,8 +13608,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
             }
             const attached = turnAttached;
-            turnAttached = yield* Deferred.make<boolean>();
-            yield* Deferred.succeed(attached, true);
+            turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
+            yield* Deferred.succeed(attached, context.providerTurnId);
             // Every attach ends the deferred-terminal contract, but only the
             // queued provider continuation owns wake traffic. A user turn may
             // start before that continuation and must leave its buffer intact.
@@ -14055,10 +14138,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const requests = [...(yield* Ref.get(pendingRuntimeRequests)).values()];
             yield* Effect.forEach(
               requests,
-              (request) =>
-                request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel").pipe(Effect.ignore)
-                  : Deferred.succeed(request.answers, null).pipe(Effect.ignore),
+              (request) => {
+                if (request.type === "user_input") {
+                  return Deferred.succeed(request.answers, null).pipe(Effect.ignore);
+                }
+                if (serverShuttingDown) return Effect.void;
+                return Deferred.succeed(request.decision, "cancel").pipe(Effect.ignore);
+              },
               { discard: true },
             );
             const closingError = new EffectAcpErrors.AcpTransportError({
@@ -14073,7 +14159,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const transportHadOutstandingResponses = yield* closeNativeTransport;
             const sessionCapabilities =
               started.initializeResult.agentCapabilities?.sessionCapabilities;
-            if (sessionCapabilities?.close != null) {
+            const leaveSessionOpen =
+              serverShuttingDown &&
+              (openTurn !== null ||
+                unanswered.size > 0 ||
+                openAgentRequests.size > 0 ||
+                (yield* sessionHasPendingBackgroundWork));
+            if (sessionCapabilities?.close != null && !leaveSessionOpen) {
               yield* runtimeTransitionPermit.withPermitsIfAvailable(1)(
                 Effect.gen(function* () {
                   const restartRequired = yield* Ref.get(runtimeRestartRequired);
@@ -14161,6 +14253,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           driver,
           providerSessionId: input.providerSessionId,
           get providerSession() {
+            // The transport can receive permissions until its scope closes. Snapshot them
+            // when the manager reads the released session, after that close.
+            if (quittingSessionId !== null && unanswered.size > 0) {
+              return {
+                ...providerSession,
+                unansweredAcpApprovals: {
+                  sessionId: quittingSessionId,
+                  toolCallIds: [...unanswered],
+                },
+              };
+            }
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
@@ -14182,7 +14285,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A process-bound flavor's release settles its work, and its process can be shared.
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
-            : { processExit: Deferred.await(runtimeClosed) }),
+            : {
+                processExit: Deferred.await(runtimeClosed),
+                leaveApprovalsOpen: Effect.gen(function* () {
+                  serverShuttingDown = true;
+                  quittingSessionId =
+                    (yield* Ref.get(activeSessionId)) ??
+                    (yield* Ref.get(loadingSessionId)) ??
+                    input.initialNativeThreadId ??
+                    null;
+                  if (quittingSessionId !== input.initialNativeThreadId) unanswered.clear();
+                  for (const permission of openAgentRequests.values())
+                    rememberPermission(permission);
+                }),
+              }),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
@@ -14233,6 +14349,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                   }
                   const created = makeProviderThread({
+                    backgroundTasksMaySurviveRestart,
                     driver,
                     providerInstanceId: options.instanceId,
                     idAllocator,
@@ -14318,6 +14435,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // The load itself can report a compaction, so the record may already be lost.
                   resumedProviderThread = withDeliveredInstructions({
                     ...threadInput.providerThread,
+                    backgroundTasksMaySurviveRestart,
                     ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
@@ -15154,6 +15272,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
                   const providerThread = makeProviderThread({
+                    backgroundTasksMaySurviveRestart,
                     driver,
                     providerInstanceId: options.instanceId,
                     idAllocator,

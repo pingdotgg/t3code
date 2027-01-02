@@ -2497,6 +2497,38 @@ it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shu
   }),
 );
 
+it.effect.each([
+  { path: "shutdown", closesSeen: [0] },
+  { path: "close", closesSeen: [] },
+] as const)(
+  "[#71139] a session $path leaves approvals open only when the server quits",
+  ({ path, closesSeen }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const seen: Array<number> = [];
+      const leaveApprovalsOpen = Ref.get(state).pipe(
+        Effect.map(({ closeCount }) => void seen.push(closeCount)),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-session-open-approval");
+        const providerSessionId = ProviderSessionId.make("session-open-approval");
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        yield* path === "shutdown" ? manager.shutdown : manager.close(providerSessionId);
+
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.deepEqual(seen, [...closesSeen]);
+      }).pipe(Effect.provide(layerTest({ state, runtime: { leaveApprovalsOpen } })));
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

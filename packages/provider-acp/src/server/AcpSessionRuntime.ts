@@ -145,6 +145,7 @@ export interface AcpSessionRuntimeOptions {
     readonly logger?: (event: EffectAcpProtocol.AcpProtocolLogEvent) => Effect.Effect<void, never>;
   };
   readonly interruptCancelledRequests?: EffectAcpClient.AcpClientOptions["interruptCancelledRequests"];
+  readonly withholdInterruptedReply?: EffectAcpClient.AcpClientOptions["withholdInterruptedReply"];
   readonly onIncomingRequest?: EffectAcpClient.AcpClientOptions["onIncomingRequest"];
   readonly onTermination?: (error: EffectAcpErrors.AcpError) => Effect.Effect<void>;
   readonly onOutgoingResponseFailure?: EffectAcpClient.AcpClientOptions["onOutgoingResponseFailure"];
@@ -631,6 +632,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         : {}),
       ...(options.protocolLogging?.logger ? { logger: options.protocolLogging.logger } : {}),
       ...(options.interruptCancelledRequests ? { interruptCancelledRequests: true } : {}),
+      ...(options.withholdInterruptedReply
+        ? { withholdInterruptedReply: options.withholdInterruptedReply }
+        : {}),
       ...(options.onIncomingRequest ? { onIncomingRequest: options.onIncomingRequest } : {}),
       onTermination: (error) =>
         recordTermination(error).pipe(

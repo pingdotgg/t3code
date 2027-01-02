@@ -332,7 +332,8 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
         return Effect.die(`FakeAcpRuntime: adapter did not register ${name}`);
       }
       const requestId = `fake-req-${++nextRpcRequestId}`;
-      return handler(request, { method, requestId }).pipe(
+      return (attachment.onIncomingRequest?.(requestId, method, request) ?? Effect.void).pipe(
+        Effect.andThen(handler(request, { method, requestId })),
         Effect.tap(() => attachment.onOutgoingResponse?.(requestId) ?? Effect.void),
       );
     });
