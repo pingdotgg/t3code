@@ -333,7 +333,6 @@
   "774325636ca6ed11": "Tråden har ingen aktiv arbetsytesökväg.",
   "2bf8727fc8b84460": "Öppnar filen...",
   "3ca50086601d8df1": "Kopiera sökväg",
-  "d3fb0919525e849b": "Filen innehåller binärdata och kan inte visas som text.",
   "aba618e6a2fb5f83": "Förhandsvisningen är begränsad till den första 1 MB av en avkortad fil.",
   "2f88c222a37f8bb1": "Tryck på en annan rad för att välja ett intervall",
   "96d0a9d0e6ec43e4": [["count", "plural", { "one": [["count"], " rad"], "other": [["count"], " rader"] }]],
@@ -8394,5 +8393,7 @@
   "57dc123a383c3d0f": [["count"], " arbetar"],
   "2489aef3d8315cca": "Visar dess begäran i kaptenens chatt",
   "883a983b7d95bde8": "Leder den här tråden",
-  "62231e7cc643ba4d": "Starta en vanlig tråd"
+  "62231e7cc643ba4d": "Starta en vanlig tråd",
+  "117a43fce988a601": "Den här filtypen kan inte visas på mobilen. Spara eller dela filen för att öppna den i en annan app.",
+  "194297f5a3784c22": "Förbereder fil…"
 }

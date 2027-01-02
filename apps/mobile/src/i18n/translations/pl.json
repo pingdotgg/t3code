@@ -333,7 +333,6 @@
   "774325636ca6ed11": "Ten wątek nie ma aktywnej ścieżki obszaru roboczego.",
   "2bf8727fc8b84460": "Otwieranie pliku...",
   "3ca50086601d8df1": "Skopiuj ścieżkę",
-  "d3fb0919525e849b": "Ten plik zawiera dane binarne i nie można go wyświetlić jako tekstu.",
   "aba618e6a2fb5f83": "Podgląd ograniczony do pierwszego 1 MB obciętego pliku.",
   "2f88c222a37f8bb1": "Stuknij inny wiersz, aby zaznaczyć zakres",
   "96d0a9d0e6ec43e4": [["count", "plural", { "one": [["count"], " wiersz"], "few": [["count"], " wiersze"], "many": [["count"], " wierszy"], "other": [["count"], " wierszy"] }]],
@@ -9295,5 +9294,7 @@
   "57dc123a383c3d0f": [["count"], " w toku"],
   "2489aef3d8315cca": "Pokazuje prośbę na czacie kapitana",
   "883a983b7d95bde8": "Prowadzi ten wątek",
-  "62231e7cc643ba4d": "Rozpocznij zwykły wątek"
+  "62231e7cc643ba4d": "Rozpocznij zwykły wątek",
+  "117a43fce988a601": "Tego typu pliku nie można wyświetlić na urządzeniu mobilnym. Zapisz go lub udostępnij, aby otworzyć go w innej aplikacji.",
+  "194297f5a3784c22": "Przygotowywanie pliku…"
 }

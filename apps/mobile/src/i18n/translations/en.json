@@ -333,7 +333,6 @@
   "774325636ca6ed11": "This thread does not have an active workspace path.",
   "2bf8727fc8b84460": "Opening file...",
   "3ca50086601d8df1": "Copy path",
-  "d3fb0919525e849b": "This file contains binary data and cannot be shown as text.",
   "aba618e6a2fb5f83": "Preview limited to the first 1 MB of a truncated file.",
   "2f88c222a37f8bb1": "Tap another line to select a range",
   "96d0a9d0e6ec43e4": [["count", "plural", { "one": [["count"], " line"], "other": [["count"], " lines"] }]],
@@ -8142,5 +8141,7 @@
   "57dc123a383c3d0f": [["count"], " working"],
   "2489aef3d8315cca": "Shows its request in the captain's chat",
   "883a983b7d95bde8": "Runs this thread",
-  "62231e7cc643ba4d": "Start an ordinary thread"
+  "62231e7cc643ba4d": "Start an ordinary thread",
+  "117a43fce988a601": "This file type can't be shown on mobile. Save or share it to open it in another app.",
+  "194297f5a3784c22": "Preparing file…"
 }

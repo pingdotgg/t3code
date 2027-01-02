@@ -333,7 +333,6 @@
   "774325636ca6ed11": "Esta thread não tem um caminho de workspace ativo.",
   "2bf8727fc8b84460": "Abrindo arquivo...",
   "3ca50086601d8df1": "Copiar caminho",
-  "d3fb0919525e849b": "Este arquivo contém dados binários e não pode ser exibido como texto.",
   "aba618e6a2fb5f83": "Pré-visualização limitada ao primeiro 1 MB de um arquivo truncado.",
   "2f88c222a37f8bb1": "Toque em outra linha para selecionar um intervalo",
   "96d0a9d0e6ec43e4": [["count", "plural", { "one": [["count"], " linha"], "other": [["count"], " linhas"] }]],
@@ -8606,5 +8605,7 @@
   "57dc123a383c3d0f": [["count"], " em andamento"],
   "2489aef3d8315cca": "Mostra a solicitação no chat do capitão",
   "883a983b7d95bde8": "Conduz esta thread",
-  "62231e7cc643ba4d": "Iniciar uma thread comum"
+  "62231e7cc643ba4d": "Iniciar uma thread comum",
+  "117a43fce988a601": "Este tipo de arquivo não pode ser exibido no celular. Salve ou compartilhe para abri-lo em outro aplicativo.",
+  "194297f5a3784c22": "Preparando arquivo…"
 }

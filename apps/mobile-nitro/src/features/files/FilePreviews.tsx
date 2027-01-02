@@ -414,6 +414,52 @@ export async function shareMediaUrl(
   }
 }
 
+export async function shareWorkspaceFile(
+  url: string,
+  name: string,
+  resolve: MessageResolver,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) return;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const response = await platformFetch(url, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    if (!response.ok)
+      throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
+    const contentLength = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES) {
+      controller.abort();
+      void response.body?.cancel?.().catch(() => {});
+      shareUrl(url);
+      return;
+    }
+    const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
+      controller.abort(),
+    );
+    if (signal?.aborted) return;
+    if (bytes === null) {
+      shareUrl(url);
+      return;
+    }
+    const fileName = name.split(/[\\/]/).at(-1)?.trim() || "file";
+    const shared = await shareFile(bytes, shareFileNameForPlatform(fileName));
+    if (!shared && Platform.OS === "android") {
+      throw new Error(resolve(msg("Try again.")));
+    }
+  } catch (error: unknown) {
+    if (signal?.aborted) return;
+    alert(
+      resolve(msg("Could not save file")),
+      error instanceof Error ? error.message : resolve(msg("Try again.")),
+    );
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
 async function copyVideoFrame(player: NativeVideoPlayerView, resolve: MessageResolver) {
   notifyClipboardWriteStart();
   let superseded = false;
