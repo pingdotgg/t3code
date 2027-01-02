@@ -4008,7 +4008,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...(read === "only later"
               ? [
                   ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
-                  ...activeSeq(),
                   ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
                   ...activeSeq(),
                 ]
@@ -4995,7 +4994,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect.each([
     { history: "answers 500" },
     { history: "never answers" },
-    { history: "takes 6 seconds" },
+    { history: "takes 45 seconds a page" },
     { history: "takes 6 seconds and its run goes on" },
   ])(
     "[#70636] ends other threads' turns after a reconnect while one thread's history $history",
@@ -5017,20 +5016,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           content: [{ type: "text", text }],
           finish: "stop",
         });
-        const refused = history === "answers 500";
         const goesOn = history.endsWith("goes on");
-        const gap = [answer("msg_other_gap", "Sent while down."), userMsg(OTHER_PROMPT, "hi")];
         const running = { [OTHER]: { type: "running" } };
-        const whole = [
-          ...activeSeq(goesOn ? running : {}),
-          ...list(OTHER, {
-            data: goesOn
-              ? gap
-              : [idleMsg("msg_idle", "succeeded", 4), answer("msg_other_last", "Last."), ...gap],
-            cursor: {},
-          }),
+        const pages = [
+          [idleMsg("msg_idle", "succeeded", 4), answer("msg_other_last", "Last.")],
+          [answer("msg_other_gap", "Sent while down.")],
+          [userMsg(OTHER_PROMPT, "hi")],
         ];
+        const whole = list(OTHER, { data: pages.flat(), cursor: {} });
+        const nextPage = (index: number) =>
+          req(
+            "message.list",
+            { sessionID: OTHER, limit: "50", cursor: `page-${index}` },
+            { data: pages[index], cursor: index === 2 ? {} : { next: `page-${index + 1}` } },
+          );
         const lastOfOther = [textEnded("msg_other_last", "Last.", OTHER), execOk(OTHER)];
+        // Any event keeps the replayed stream open; a model change shows when it was handled.
+        const beat = (n: number) => modelSel(SESSION, `beat-${n}`, undefined, `beat-${n}`);
+        const { first, later, beats, reply } = {
+          "answers 500": {
+            first: list(OTHER, failure),
+            later: [...list(OTHER, failure), ...lastOfOther, ...activeSeq(), ...whole],
+            beats: 0,
+            reply: () => Effect.void,
+          },
+          "never answers": {
+            first: whole,
+            later: [beat(1), beat(2), beat(3), ...activeSeq(), ...whole],
+            beats: 3,
+            reply: (read: number) => (read === 1 ? Effect.never : Effect.void),
+          },
+          "takes 45 seconds a page": {
+            first: list(OTHER, { data: pages[0], cursor: { next: "page-1" } }),
+            later: [beat(1), ...nextPage(1), beat(2), ...nextPage(2), beat(3), beat(4)],
+            beats: 4,
+            reply: () => Effect.sleep("45 seconds"),
+          },
+          "takes 6 seconds and its run goes on": {
+            first: list(OTHER, { data: [...pages[1]!, ...pages[2]!], cursor: {} }),
+            later: lastOfOther,
+            beats: 0,
+            reply: () => Effect.sleep("6 seconds"),
+          },
+        }[history]!;
+        const gate = makeProviderReplayGate(
+          Array.from({ length: beats }, (_, index) => `beat-${index + 1}`),
+        );
         const harness = yield* openHarness(
           [
             ...opening,
@@ -5043,31 +5074,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...promptSeq("<any>", PROMPT_ID),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
-            ...activeSeq({ ...running, [SESSION]: { type: "running" } }),
-            ...list(OTHER, failure),
+            ...activeSeq({ ...(goesOn ? running : {}), [SESSION]: { type: "running" } }),
+            ...first,
             ...list(SESSION, { data: [userMsg(PROMPT_ID, "hi")], cursor: {} }),
-            ...openRequests([], [], OTHER),
+            ...(goesOn ? openRequests([], [], OTHER) : []),
             ...openRequests(),
-            ...(refused ? [...activeSeq(running), ...list(OTHER, failure)] : whole),
-            ...(refused || goesOn ? lastOfOther : []),
             textEnded(ASSISTANT, "Hello"),
             execOk(),
-            ...(refused ? whole : []),
+            ...later,
           ],
           {
-            beforeResponse: (path) => {
-              if (!path.endsWith(`${OTHER}/message`)) return Effect.void;
-              reads += 1;
-              return Deferred.succeed(reading, undefined).pipe(
-                Effect.andThen(
-                  history.startsWith("takes")
-                    ? Effect.sleep("6 seconds")
-                    : history === "never answers" && reads === 1
-                      ? Effect.never
-                      : Effect.void,
-                ),
-              );
-            },
+            replayGate: gate,
+            beforeResponse: (path) =>
+              path.endsWith(`${OTHER}/message`)
+                ? Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Effect.suspend(() => reply(++reads))),
+                  )
+                : Effect.void,
           },
         );
         const ensure = (id: ThreadId) =>
@@ -5087,7 +5110,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* Fiber.join(ended)).status, "completed");
         assert.equal(asstTexts(harness)[0], "Hello");
         const recovered = yield* stuck.awaitTerminal().pipe(Effect.forkScoped);
-        yield* TestClock.adjust("25 seconds");
+        for (let n = 1; n <= beats; n += 1) {
+          yield* TestClock.adjust("30 seconds");
+          const handled = yield* harness
+            .awaitEventOf(
+              "provider_thread.updated",
+              (e) =>
+                e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/beat-${n}`,
+            )
+            .pipe(Effect.forkScoped);
+          gate.release(`beat-${n}`);
+          yield* Fiber.join(handled);
+        }
+        yield* TestClock.adjust("30 seconds");
         assert.equal((yield* Fiber.join(recovered)).status, "completed");
         assert.deepEqual(asstTexts(harness), ["Hello", "Sent while down.", "Last."]);
         assert.lengthOf(harness.terminals(), 2);
@@ -5098,7 +5133,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const offer =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const running = activeSeq({ [SESSION]: { type: "running" } });
       const resume = yield* Deferred.make<void>();
       let reads = 0;
       const { harness, thread } = yield* openResumed(
@@ -5106,10 +5140,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...promptSeq("<any>", PROMPT_ID),
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
-          ...running,
+          ...activeSeq({ [SESSION]: { type: "running" } }),
           ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
           ...openRequests(),
-          ...running,
           ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
           textEnded(ASSISTANT, "First."),
           execOk(),
@@ -5150,7 +5183,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...activeSeq({ [SESSION]: { type: "running" } }),
             ...failed,
             ...openRequests(),
-            ...activeSeq({ [SESSION]: { type: "running" } }),
             ...failed,
             ...(over
               ? [
@@ -5193,7 +5225,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...resubscribed,
           ...read(500),
           ...openRequests(),
-          ...activeSeq({ [SESSION]: { type: "running" } }),
           ...read(401),
           ...resubscribed,
           ...read(401),
@@ -5235,7 +5266,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...activeSeq(ended === "after" ? { [CHILD]: { type: "running" } } : {}),
             ...list(CHILD, broken),
             ...(ended === "after" ? openRequests([], [], CHILD) : []),
-            ...activeSeq(ended === "after" ? { [CHILD]: { type: "running" } } : {}),
             ...list(CHILD, broken),
             ...(ended === "after"
               ? [subagentReport("msg_report", "Subagent failed", { state: "error" })]
@@ -5312,7 +5342,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...list(CHILD, broken),
         ...openRequests(),
         ...openRequests([], [], CHILD),
-        ...activeSeq(running),
         ...list(CHILD, broken),
         execOk(CHILD),
         ev(
