@@ -301,16 +301,16 @@ const cloneInTemporaryDirectory = (
     }).pipe(Effect.provide(layer({ git }).pipe(Layer.orDie)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
-  Effect.gen(function* () {
-    const urls: Array<string> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), {
-      remoteUrl: CLONE_URLS.sshUrl,
-    });
+it.effect.each([CLONE_URLS.sshUrl, "git+ssh://git@github.com/octocat/t3code.git"])(
+  "retries %s over HTTPS when the SSH login is refused",
+  (remoteUrl) =>
+    Effect.gen(function* () {
+      const urls: Array<string> = [];
+      const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), { remoteUrl });
 
-    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl, "https://github.com/octocat/t3code.git"]);
-    assert.strictEqual(result.remoteUrl, "https://github.com/octocat/t3code.git");
-  }),
+      assert.deepStrictEqual(urls, [remoteUrl, "https://github.com/octocat/t3code.git"]);
+      assert.strictEqual(result.remoteUrl, "https://github.com/octocat/t3code.git");
+    }),
 );
 
 it.effect("retries an Azure SSH URL using its HTTPS host and repository path", () =>
@@ -329,17 +329,18 @@ it.effect("retries an Azure SSH URL using its HTTPS host and repository path", (
   }),
 );
 
-it.effect("does not retry over HTTPS when the caller asked for SSH", () =>
+it.effect.each([
+  ["the caller asked for SSH", { remoteUrl: CLONE_URLS.sshUrl, protocol: "ssh" }],
+  [
+    "a Git SSH alias has a password",
+    { remoteUrl: "ssh+git://git:secret@github.com/octocat/t3code.git" },
+  ],
+] as const)("does not retry over HTTPS when %s", ([, input]) =>
   Effect.gen(function* () {
     const urls: Array<string> = [];
-    yield* Effect.flip(
-      cloneInTemporaryDirectory(rejectingSsh(urls), {
-        remoteUrl: CLONE_URLS.sshUrl,
-        protocol: "ssh",
-      }),
-    );
+    yield* Effect.flip(cloneInTemporaryDirectory(rejectingSsh(urls), input));
 
-    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl]);
+    assert.deepStrictEqual(urls, [input.remoteUrl]);
   }),
 );
 

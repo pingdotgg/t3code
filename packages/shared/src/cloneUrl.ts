@@ -21,7 +21,9 @@ function parseCloneUrl(url: string): {
   customPort: boolean;
   scp: boolean;
 } | null {
-  const trimmed = decodeGitRemotePathSeparators(url.trim());
+  const trimmed = decodeGitRemotePathSeparators(
+    url.trim().replace(/^(?:git\+ssh|ssh\+git):\/\//, "ssh://"),
+  );
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
   if (ssh)
