@@ -2370,12 +2370,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   );
 
   // regression: #71908 the new watch starts at its whole second, so it saw the told remark as new
-  it.effect("tells a remark once when its watch is turned off and on in the same second", () =>
+  it.effect.each([
+    { stamp: "in that second", aheadMs: 0 },
+    { stamp: "by a host clock ahead", aheadMs: 1_000 },
+  ])("tells a remark stamped $stamp once when its watch is turned off and on", ({ aheadMs }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const millis = (yield* DateTime.now).epochMilliseconds % 1_000;
       yield* TestClock.adjust(`${1_200 - millis} millis`);
-      const { threadId, key, watch } = yield* createWatchedThread("same-second-rewatch");
+      const { threadId, key, watch } = yield* createWatchedThread(`same-second-rewatch-${aheadMs}`);
       const projectId = ProjectId.make(`${threadId}-project`);
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
@@ -2393,7 +2396,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                     {
                       id: "told",
                       body: "One more thing.",
-                      createdAt: `${watch.startedAt.slice(0, 19)}Z`,
+                      createdAt: DateTime.formatIso(
+                        DateTime.makeUnsafe(
+                          Date.parse(`${watch.startedAt.slice(0, 19)}Z`) + aheadMs,
+                        ),
+                      ),
                       kind: "issue-comment" as const,
                       author: { login: "reviewer", name: null, avatarUrl: null },
                       url: null,

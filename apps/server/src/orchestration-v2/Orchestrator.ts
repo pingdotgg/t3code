@@ -7715,6 +7715,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       // carry an earlier time than the start itself.
                       remarksThrough: DateTime.formatIso(DateTime.startOf(now, "second")),
                       remarkIds: [],
+                      // That second, or a host clock ahead of ours, can hold remarks already told.
+                      ...(existing.endedWatch &&
+                        Date.parse(existing.endedWatch.remarksThrough) >=
+                          DateTime.startOf(now, "second").epochMilliseconds && {
+                          remarksThrough: existing.endedWatch.remarksThrough,
+                          remarkIds: existing.endedWatch.remarkIds,
+                        }),
                       wakes: 0,
                     },
                     command.until,
