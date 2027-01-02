@@ -35,6 +35,7 @@ const FILES = {
     "export function clamp(value: number, min: number, max: number) {\n  return Math.min(Math.max(value, min), max);\n}\n",
   "apps/web-effect/src/components/UsageView.ts": "export const UsageView = null;\n",
   "assets/logo.png": "\u0089PNG",
+  "assets/clip.wav": "RIFF",
 };
 
 const panelApp = Layer.mergeAll(
@@ -889,4 +890,30 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "Refresh workspace files reloads an open image or audio file that is unchanged, as apps/web (#70017)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
+      const image = HtmlLocator.role("img", { name: "assets/logo.png" });
+      yield* play.expect(image).toHaveAttribute("src", /^(?!.*refresh=)/);
+
+      // The same file at the same revision gets a new address, so the browser loads it again.
+      yield* play.click(HtmlLocator.role("button", { name: "Refresh workspace files" }));
+      yield* play.expect(image).toHaveAttribute("src", /[?&]refresh=1$/);
+      yield* play.click(HtmlLocator.role("button", { name: "Refresh workspace files" }));
+      yield* play.expect(image).toHaveAttribute("src", /[?&]refresh=2$/);
+
+      // Audio and video mint their address the same way.
+      yield* play.click(HtmlLocator.role("treeitem", { name: "clip.wav" }));
+      const audio = HtmlLocator.label("assets/clip.wav");
+      yield* play.expect(audio).toHaveAttribute("src", /^(?!.*refresh=)/);
+      yield* play.click(HtmlLocator.role("button", { name: "Refresh workspace files" }));
+      yield* play.expect(audio).toHaveAttribute("src", /[?&]refresh=1$/);
+    }).pipe(Effect.provide(panelApp)),
 );

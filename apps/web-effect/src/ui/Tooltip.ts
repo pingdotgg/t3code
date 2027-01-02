@@ -418,6 +418,7 @@ const SelfMessage = UiSchema.TaggedEnum({
   ReachedPopup: {},
   LeftSafePolygon: {},
   Dismissed: {},
+  ScrolledAway: {},
   EnteredTrigger: { id: Schema.String },
   HoveredTrigger: { hovered: Schema.Boolean, id: Schema.String },
   FocusedTrigger: { visible: Schema.Boolean, id: Schema.String },
@@ -449,6 +450,13 @@ const WaitBeforeClosingSelf = Command.make(
 );
 
 const changedSelfHover = (view: HoverGroupView) => SelfMessage.ChangedHover(view);
+
+/**
+ * Marks a scrolling area whose scroll closes the tooltips inside it, as apps/web's
+ * `TooltipScrollDismissArea`: `.attr(Tooltip.scrollDismissArea, "")`.
+ */
+export const scrollDismissArea = "data-tooltip-scroll-dismiss";
+const SCROLL_DISMISS_AREA = `[${scrollDismissArea}]`;
 
 const flagAttr = (value: boolean | undefined) => (value === true ? "" : undefined);
 
@@ -503,6 +511,13 @@ const TrackSelfTooltip = Mount.makeStream(
                 event.clientY <= box.bottom
               );
             };
+            // apps/web's TooltipScrollDismissArea: a scroll inside the trigger's area closes it.
+            const onScroll = (event: Event) => {
+              const area = doc.querySelector(triggerSelector)?.closest(SCROLL_DISMISS_AREA);
+              if (area != null && event.target instanceof Node && area.contains(event.target)) {
+                Queue.offerUnsafe(queue, SelfMessage.ScrolledAway());
+              }
+            };
             const onPointerMove = (event: PointerEvent) => {
               if (event.pointerType === "touch") return;
               const target = event.target instanceof Element ? event.target : null;
@@ -518,6 +533,7 @@ const TrackSelfTooltip = Mount.makeStream(
             };
             doc.addEventListener("mousedown", onMouseDown, { capture: true, signal });
             doc.addEventListener("keydown", onKeyDown, { capture: true, signal });
+            doc.addEventListener("scroll", onScroll, { capture: true, passive: true, signal });
             win.addEventListener("pointermove", onPointerMove, { passive: true, signal });
             if (initial.clickThrough) {
               doc.addEventListener("pointerout", onPointerOut, { passive: true, signal });
@@ -689,6 +705,14 @@ export const Self = Html.component({
         : $.model,
     Dismissed: ($) =>
       $.model.open
+        ? $.evolve({ open: false, traveling: false, inArea: false, instant: "dismiss" }).run(
+            Command.interrupt(WaitBeforeClosingSelf),
+            Command.interrupt(ClaimHover),
+          )
+        : $.model,
+    // A tooltip shown for keyboard focus stays, as apps/web's dismissUnfocused.
+    ScrolledAway: ($) =>
+      $.model.open && $.model.focused !== true
         ? $.evolve({ open: false, traveling: false, inArea: false, instant: "dismiss" }).run(
             Command.interrupt(WaitBeforeClosingSelf),
             Command.interrupt(ClaimHover),

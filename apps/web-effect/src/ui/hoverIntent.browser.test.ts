@@ -287,3 +287,41 @@ it.live(
       });
     }),
 );
+
+// apps/web's sidebar: a scrolling list marked as a scroll-dismiss area.
+const DismissingList = Html.component({
+  name: "DismissingList",
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.div
+      .attr("data-testid", "list")
+      .attr(Tooltip.scrollDismissArea, "")
+      .class("h-48 w-64 overflow-y-auto")
+      .children(
+        Tooltip.Trigger(h, {
+          key: "row",
+          side: "right",
+          label: "Thread details",
+          render: (trigger) => trigger(h.button.attr("type", "button")).children("Thread"),
+        }),
+        h.div.class("h-96"),
+      ),
+});
+
+it.live("closes a sidebar row's tooltip as soon as the sidebar scrolls, as apps/web (#70568)", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(DismissingList, {}, container));
+    yield* step(async () => {
+      const row = page.getByRole("button", { name: "Thread" });
+      await row.hover();
+      await expect.element(row).toHaveAttribute("data-popup-open");
+      // One pixel keeps the pointer over the row, so only the scroll can close it.
+      page.getByTestId("list").element().scrollTop = 1;
+      await expect.element(row).not.toHaveAttribute("data-popup-open");
+    });
+  }),
+);

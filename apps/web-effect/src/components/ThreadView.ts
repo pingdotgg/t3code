@@ -5119,6 +5119,7 @@ const ThreadViewBase = Html.component({
                     runtimeErrorBanner(h, m, meta?.runtimeError ?? null, model, h.props.threadId),
                     h.div
                       .attr("data-thread-timeline", h.props.threadId)
+                      .attr(Tooltip.scrollDismissArea, "")
                       .onMount(
                         KeepReadingPosition({
                           enabled:

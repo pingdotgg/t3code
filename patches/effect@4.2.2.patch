@@ -3031,6 +3031,19 @@ index 8c40073..5bf3943 100644
        if (target !== null && inOtherLayer(stack, node, target)) return;
        event.preventDefault();
        send(DialogMessage.PressedEscape());
+diff --git a/dist/ui/kit/Menu.js b/dist/ui/kit/Menu.js
+index c3cffec..6f90410 100644
+--- a/dist/ui/kit/Menu.js
++++ b/dist/ui/kit/Menu.js
+@@ -2751,7 +2751,7 @@ export const Menu = /*#__PURE__*/Html.component({
+       role: "menu",
+       "aria-orientation": orientation === "horizontal" ? "horizontal" : undefined
+     });
+-    const keyMessage = action => event => event.composing || event.key === "Enter" && action?.kind === "link" ? undefined : !event.alt && !event.ctrl && !event.meta && (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End" || event.key === "Enter" || event.key === "Escape" || Typeahead.isPrintable(event)) ? MenuMessage.PressedKey({
++    const keyMessage = action => event => event.composing || event.key === "Enter" && action?.kind === "link" || event.repeat && (event.key === "Enter" || event.key === " ") ? undefined : !event.alt && !event.ctrl && !event.meta && (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End" || event.key === "Enter" || event.key === "Escape" || Typeahead.isPrintable(event)) ? MenuMessage.PressedKey({
+       key: event.key,
+       action
+     }) : undefined;
 diff --git a/dist/ui/kit/Switch.d.ts b/dist/ui/kit/Switch.d.ts
 index 904e558..579bd8f 100644
 --- a/dist/ui/kit/Switch.d.ts
@@ -6952,6 +6965,20 @@ index 7aa5d89..14459cb 100644
            if (target !== null && inOtherLayer(stack, node, target)) return
            event.preventDefault()
            send(DialogMessage.PressedEscape())
+diff --git a/src/ui/kit/Menu.ts b/src/ui/kit/Menu.ts
+index 7cb5bc5..e0bcc6a 100644
+--- a/src/ui/kit/Menu.ts
++++ b/src/ui/kit/Menu.ts
+@@ -3463,7 +3463,8 @@ export const Menu = Html.component({
+       })
+ 
+     const keyMessage = (action: ItemAction | null) => (event: Html.KeyPayload) =>
+-      event.composing || (event.key === "Enter" && action?.kind === "link")
++      event.composing || (event.key === "Enter" && action?.kind === "link") ||
++        (event.repeat && (event.key === "Enter" || event.key === " "))
+         ? undefined
+         : !event.alt && !event.ctrl && !event.meta &&
+             (event.key.startsWith("Arrow") || event.key === "Home" ||
 diff --git a/src/ui/kit/Switch.ts b/src/ui/kit/Switch.ts
 index 980d1d0..669f6b4 100644
 --- a/src/ui/kit/Switch.ts
