@@ -3,7 +3,7 @@ import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
-import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
+import { PullRequestRoutingPermission, unsavedSshHosts } from "@t3tools/client-runtime/connection";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
@@ -1509,19 +1509,15 @@ const emptyAddDraft = (routeTarget: (typeof SavedDraft.Type)["routeTarget"]) => 
   routeTarget,
 });
 
-/** apps/web's unsavedDiscoveredSshHosts: an SSH route's address is its host alias. */
-function unsavedSshHosts(
+/** apps/web's unsavedDiscoveredSshHosts: another port of a saved alias is another host. */
+const unsavedDiscoveredSshHosts = (
   hosts: ReadonlyArray<DesktopDiscoveredSshHost>,
   environments: ReadonlyArray<Environments.EnvironmentEntry>,
-): ReadonlyArray<DesktopDiscoveredSshHost> {
-  const saved = new Set(
-    environments.flatMap((env) => (env.routes ?? []).flatMap((route) => route.address ?? [])),
+) =>
+  unsavedSshHosts(
+    hosts,
+    environments.flatMap((env) => (env.routes ?? []).flatMap((route) => route.sshTarget ?? [])),
   );
-  return hosts.filter(
-    (host) =>
-      !saved.has(host.alias) && (host.source === "ssh-config" || !saved.has(formatSshTarget(host))),
-  );
-}
 
 const toggled = (list: ReadonlyArray<string>, id: string) =>
   list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
@@ -3421,7 +3417,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 hosts:
                   model.sshHosts === null
                     ? null
-                    : unsavedSshHosts(model.sshHosts, model.environments),
+                    : unsavedDiscoveredSshHosts(model.sshHosts, model.environments),
                 error: model.sshHostsError,
               },
               primaryKeybindings,

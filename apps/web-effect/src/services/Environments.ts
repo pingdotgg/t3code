@@ -68,6 +68,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { DesktopSshEnvironmentTargetSchema } from "@t3tools/contracts/ipc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -127,6 +128,8 @@ export const EnvironmentRoute = Schema.Struct({
   kind: Schema.optional(
     Schema.Literals(["relay", "loopback", "lan", "tailnet", "vpn", "ssh", "public"]),
   ),
+  /** The SSH host an SSH route reaches, with its port, so discovery leaves out only that one. */
+  sshTarget: Schema.optional(DesktopSshEnvironmentTargetSchema),
   /** A Tailscale route over https, which the map names by its own label. */
   tailnetHttps: Schema.optional(Schema.Boolean),
 });
@@ -496,6 +499,12 @@ const sshTargetText = (target: {
   return target.port ? `${authority}:${target.port}` : authority;
 };
 
+const sshTargetOf = (route: ReturnType<typeof connectionRoutes>[number]) => {
+  const profile =
+    route.target._tag === "SshConnectionTarget" ? Option.getOrNull(route.profile) : null;
+  return profile?._tag === "SshConnectionProfile" ? { sshTarget: profile.target } : {};
+};
+
 function transportOf(
   entry: ConnectionCatalogEntry,
   routes: ReturnType<typeof connectionRoutes>,
@@ -606,6 +615,7 @@ export function presentEntry(
         pairedDirectly: isPairedOverConnect(route),
         directPairable: activeSignsInThroughConnect && isRelayLearnedRoute(route),
         kind: connectionRouteKind(route),
+        ...sshTargetOf(route),
         tailnetHttps:
           connectionRouteKind(route) === "tailnet" &&
           routeHttpBaseUrl(route)?.startsWith("https:") === true,
