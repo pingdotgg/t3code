@@ -25,6 +25,12 @@ describe("sanitizeLinkedPrompt", () => {
       text: "a\nb\nc",
       hiddenCharacters: 0,
     });
+    // Persian and Sinhala spelling needs one joiner after a letter; Latin text and runs do not.
+    expect(
+      sanitizeLinkedPrompt(
+        "a\u200Cb\u200Dc \u06CC\u200C\u200D\u200C\u062E \u0DC1\u0DCA\u200D\u0DBB",
+      ),
+    ).toEqual({ text: "abc \u06CC\u200C\u062E \u0DC1\u0DCA\u200D\u0DBB", hiddenCharacters: 4 });
   });
 
   it("keeps the first line's indentation of a multiline prompt", () => {
