@@ -1835,22 +1835,23 @@ const make = Effect.gen(function* () {
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
-        const wakes = own.flatMap((message) => {
-          if (message.delegatedCompletion !== undefined) {
-            return [message.delegatedCompletion.parentRunId];
-          }
-          const sourceRunId = message.notification?.sourceRunId;
-          if (sourceRunId !== undefined) return [sourceRunId];
-          const answeredRunId = answeredRunByMessageId.get(message.id);
-          return answeredRunId === undefined ? [] : [answeredRunId];
+        const sourceRunIdOf = (message: (typeof own)[number]) =>
+          message.delegatedCompletion?.parentRunId ??
+          message.notification?.sourceRunId ??
+          answeredRunByMessageId.get(message.id);
+        const isForKeptWork = own.some((message) => {
+          const sourceRunId = sourceRunIdOf(message);
+          return sourceRunId !== undefined && !dropped.has(sourceRunId);
         });
-        if (wakes.some((parentRunId) => !dropped.has(parentRunId))) {
+        if (isForKeptWork) {
           wakesAreOthers = false;
           continue;
         }
+        // Messages steered into a wake do not change whose work it reports.
+        const starter = own.find((message) => message.id === run.userMessageId);
         if (
-          wakes.length > 0 ||
-          own.some((message) => message.notification === undefined) ||
+          (starter !== undefined &&
+            (starter.notification === undefined || sourceRunIdOf(starter) !== undefined)) ||
           (wakesAreOthers && own.some(reportsBackgroundWork))
         )
           dropped.add(run.id);
