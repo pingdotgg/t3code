@@ -53,6 +53,8 @@ import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { isShortcutBlockedByOpenLayer } from "./composer/promptEditor/typeToFocus.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { VoiceOwners } from "./composer/voiceOwners.ts";
 import * as DesktopPreviewHost from "../services/desktop/DesktopPreviewHost.ts";
 import * as Environments from "../services/Environments.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
@@ -535,7 +537,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedOpenLinkedThread: { target: LinkedThreadTarget },
   LoadedLinkedThreadTitle: { id: Schema.String, title: Schema.String },
   ConnectedLinkedThread: { id: Schema.String, stayed: Schema.Boolean },
-  FinishedTabClose: { closePanel: Schema.Boolean },
+  FinishedTabClose: { closePanel: Schema.Boolean, kept: Schema.Array(ClosedView) },
   ChangedFilePendingSave: { id: Schema.String, pending: Schema.Boolean },
   SettledFileReveal: { id: Schema.String, line: Schema.Number },
   ReceivedOpenPreviewTab: { tabId: Schema.String },
@@ -945,20 +947,37 @@ class StartSideChat extends Command.Service<StartSideChat>()("t3/panel/StartSide
  * did), detached so it outlives the panel.
  */
 class FinishTabClose extends Command.Service<FinishTabClose>()("t3/panel/FinishTabClose", {
-  args: { discardSideChats: Schema.Array(ThreadId), closePanel: Schema.Boolean },
+  args: {
+    environmentId: EnvironmentId,
+    discardSideChats: Schema.Array(Schema.Struct({ threadId: ThreadId, view: ClosedView })),
+    closePanel: Schema.Boolean,
+  },
   success: DiffViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const context = yield* Effect.context<T3Rpc.T3Rpc>();
-      return ({ discardSideChats, closePanel }) =>
-        Effect.forEach(discardSideChats, (threadId) =>
-          discardUnusedSideChat(threadId).pipe(
-            Effect.ignore,
-            Effect.provideContext(context),
-            Effect.forkDetach,
-          ),
-        ).pipe(Effect.as(DiffViewMessage.FinishedTabClose({ closePanel })));
+      const composer = yield* ComposerApi.ComposerApi;
+      const voice = yield* VoiceOwners;
+      return ({ environmentId, discardSideChats, closePanel }) =>
+        Effect.gen(function* () {
+          const kept: Array<ClosedView> = [];
+          for (const { threadId, view } of discardSideChats) {
+            // apps/web's draftHasUnsentWork: the server cannot see a draft or a dictation into
+            // it, so that side chat's tab stays reopenable instead.
+            const key = threadKey({ environmentId, threadId });
+            if ((yield* composer.holdsUnsentWork(key)) || (yield* voice.busy(key))) {
+              kept.push(view);
+              continue;
+            }
+            yield* discardUnusedSideChat(threadId).pipe(
+              Effect.ignore,
+              Effect.provideContext(context),
+              Effect.forkDetach,
+            );
+          }
+          return DiffViewMessage.FinishedTabClose({ closePanel, kept });
+        });
     }),
   );
 }
@@ -1242,7 +1261,17 @@ function closeSurfaces(
   const closePanel = surfaces.length === 0 && previews.length === 0;
   return discardSideChats.length === 0 && !closePanel
     ? withPreviews
-    : withPreviews.run(FinishTabClose.make({ discardSideChats, closePanel }));
+    : withPreviews.run(
+        FinishTabClose.make({
+          environmentId: $.props.environmentId,
+          discardSideChats: closing.flatMap((surface) =>
+            surface.kind === "thread" && discardSideChats.includes(surface.path)
+              ? [{ threadId: ThreadId.make(surface.path), view: closedTab($.props, surface) }]
+              : [],
+          ),
+          closePanel,
+        }),
+      );
 }
 
 /** Puts a reopened view back into the panel, or defers it when the panel cannot show it now. */
@@ -1938,8 +1967,12 @@ export const DiffViewNoDeps = Html.component({
         : $.model,
     PaintedAfterMissedFocus: ($, { id, attempt }) =>
       id === $.model.activeId ? $.run(focusSurface(id, attempt)) : $.model,
-    FinishedTabClose: ($, { closePanel }) =>
-      closePanel && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
+    FinishedTabClose: ($, { closePanel, kept }) => {
+      const step = kept.length === 0 ? $ : $.run(RememberClosedViews.make({ views: kept }));
+      return closePanel && $.model.surfaces.length === 0
+        ? step.emit(DiffViewEvents.RequestedClose())
+        : step;
+    },
     RightClickedTab: ($, { id, x, y }) => {
       const items = tabMenuItems(
         $.model,
