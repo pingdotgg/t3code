@@ -521,6 +521,146 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
   );
 });
 
+it("keeps a model test recording when the environment disconnects and reconnects", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-reconnect"),
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const connect = (): PreparedConnection => ({
+    ...target,
+    target,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: null,
+  });
+  let prepared: PreparedConnection | null = connect();
+  const model: EnvironmentSpeechModel = {
+    id: "tiny",
+    name: "Tiny",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    accuracy: 1,
+    speed: 1,
+    recommended: false,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: true,
+    state: "installed",
+  };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  let statusReads = 0;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") {
+      statusReads += 1;
+      return Promise.resolve(Response.json(status));
+    }
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    return fetch(input, init);
+  });
+  using _permission = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  // The scope targets connected environments only, so it moves to another one meanwhile.
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    const environmentId = prepared?.environmentId ?? EnvironmentId.make("voice-other");
+    return { ...context, target: { environmentId } as NonNullable<typeof context.target> };
+  });
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared,
+  }));
+  const owners = new Set<string>();
+  using _speech = vi.mocked(useEnvironmentSpeechInput).mockImplementation((input) => {
+    owners.add(input.ownerKey);
+    const [state, setState] = useState<VoiceInputState>({
+      phase: "idle",
+      error: null,
+      errorAction: null,
+    });
+    return {
+      available: true,
+      rawAudio: false,
+      status,
+      transcriptionEnvironmentId: target.environmentId,
+      transcriptionEnvironmentLabel: target.label,
+      setup: {
+        open: false,
+        step: 0,
+        model: null,
+        language: null,
+        downloading: false,
+        catalogFailed: false,
+        retryCatalog: null,
+        error: null,
+        setOpen: () => {},
+        download: async () => {},
+        cancelDownload: async () => {},
+        startRecording: async () => {},
+      },
+      state,
+      preview: null,
+      level: 0,
+      recordingStartedAt: null,
+      draftHadText: false,
+      preparing: false,
+      busyElsewhere: false,
+      blocksSubmission: false,
+      freezesEditor: false,
+      start: async () => setState({ phase: "recording", error: null, errorAction: null }),
+      submitAfterDictation: () => {},
+      stop: async () => {
+        input.commitDraft("Kept.", { start: 5, end: 5 });
+        setState({ phase: "idle", error: null, errorAction: null });
+      },
+      prewarm: () => {},
+      bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
+      cancel: () => {},
+      skipPostProcessing: () => {},
+    };
+  });
+  const panel = () => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>
+  );
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
+  const stop = screen.getByRole("button", { name: "Stop voice input" });
+  await expect.element(stop).toBeVisible();
+  prepared = null;
+  await screen.rerender(panel());
+  await expect.element(stop).toBeVisible();
+  const readsBefore = statusReads;
+  prepared = connect();
+  await screen.rerender(panel());
+  await vi.waitFor(() => expect(statusReads).toBeGreaterThan(readsBefore));
+  await userEvent.click(stop);
+  await expect
+    .element(screen.getByRole("status", { name: "Test transcript" }))
+    .toHaveTextContent("Kept.");
+  expect(owners.size).toBe(1);
+});
+
 it("loads relay models using the server tier", async () => {
   const target = new RelayConnectionTarget({
     environmentId: EnvironmentId.make("voice-relay"),

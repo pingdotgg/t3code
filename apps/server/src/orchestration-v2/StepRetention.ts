@@ -117,7 +117,8 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
             AND thread.updated_at <= CASE
               WHEN CASE WHEN json_valid(thread.payload_json)
                 THEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                  OR json_type(thread.payload_json, '$.delegatedFrom') = 'object' END
+                  OR (json_type(thread.payload_json, '$.delegatedFrom') = 'object'
+                    AND json_type(thread.payload_json, '$.takenOver') IS NOT 'object') END
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
             AND NOT ${protectedThread} AND NOT ${working}
