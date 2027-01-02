@@ -113,10 +113,10 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
 }
 
 /**
- * Whether a composer's draft model pick is what the thread already runs. Web sends
+ * Whether two selections run the same model with the same settings. Web sends
  * `fastMode: false` for models with a fast toggle while mobile omits it, so off counts as unset.
  */
-export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
+export function modelSelectionsEquivalent(left: ModelSelection, right: ModelSelection): boolean {
   const withoutFastModeOff = (selection: ModelSelection) => {
     const fastMode = selection.options?.find((option) => option.id === "fastMode");
     return createModelSelection(selection.instanceId, selection.model, [
@@ -124,7 +124,7 @@ export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelS
       ...(fastMode !== undefined && fastMode.value !== false ? [fastMode] : []),
     ]);
   };
-  return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
+  return modelSelectionsEqual(withoutFastModeOff(left), withoutFastModeOff(right));
 }
 
 /** Cursor ACP can default Fast to true; T3 requires a user selection. */

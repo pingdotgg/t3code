@@ -124,7 +124,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual, modelSelectionsEquivalent } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -12108,7 +12108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sideChatWithoutSource &&
       sourceProjection !== null &&
       forkCapabilities.threads.canForkRunningTurn === true &&
-      modelSelectionsEqual(sourceProjection.thread.modelSelection, modelSelection)
+      modelSelectionsEquivalent(sourceProjection.thread.modelSelection, modelSelection)
         ? sourceProjection.runs.filter(
             (run) => run.status !== "queued" && !cancelledBeforeStart(run),
           )

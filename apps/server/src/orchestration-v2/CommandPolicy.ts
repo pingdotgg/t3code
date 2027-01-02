@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual, modelSelectionsEquivalent } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -182,8 +182,8 @@ export function canForkLiveConversation(
     capabilities.threads.canForkRunningTurn === true &&
     // Another model or context window setting may be too small for the whole conversation.
     // A steer can change it mid-turn, which only the thread records.
-    modelSelectionsEqual(run.modelSelection, target) &&
-    modelSelectionsEqual(thread.modelSelection, target) &&
+    modelSelectionsEquivalent(run.modelSelection, target) &&
+    modelSelectionsEquivalent(thread.modelSelection, target) &&
     // Until a restarted turn is running, the conversation is still the replaced attempt's.
     (run.status === "running" || run.status === "waiting" || run.status === "completed") &&
     run.providerThreadId === providerThread.id &&

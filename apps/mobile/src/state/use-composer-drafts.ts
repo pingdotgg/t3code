@@ -59,7 +59,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { modelSelectionsEquivalent } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import {
@@ -1967,7 +1967,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection))
+      if (!thread || !modelSelectionsEquivalent(draft.modelSelection, thread.modelSelection))
         continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
@@ -1979,7 +1979,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection)
+        modelSelectionsEquivalent(draft.modelSelection, authoritativeThread.modelSelection)
       ) {
         matches.push([key, draft]);
       }

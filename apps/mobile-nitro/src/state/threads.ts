@@ -42,7 +42,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEquivalent, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -392,7 +392,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     )
       return "pending";
     const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+    return saved && modelSelectionsEquivalent(pick, saved) ? "saved" : "unused";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);

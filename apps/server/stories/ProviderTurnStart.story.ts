@@ -172,7 +172,12 @@ describe("Spec: Provider turn startup", () => {
       const side = Thread.ref("first-turn-side");
       return story(
         ...parentWorks(parent),
-        ...askSide(parent, side),
+        // Web spells out a fast mode that is off; the parent's client left it out.
+        ...askSide(parent, side, {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "test-model",
+          options: [{ id: "fastMode", value: false }],
+        }),
         Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinal: undefined }),
         outcome === "succeeds"
           ? Story.succeed(Provider.forkThread)
