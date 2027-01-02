@@ -584,6 +584,28 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("[#71822] an answered voice note is not an empty message to the new provider", () => {
+    const t1 = Thread.ref("answered-voice-note");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "", { attachments: [recording] })),
+      Story.turnStarts(t1, "", { provider: codex }),
+      Story.emit(Provider.assistantMessage(t1, "Understood")),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "what is my project called?")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(
+        t1,
+        /\[Historical user; user_message;[^\]]*\]\n(?!\n)[\s\S]*Understood[\s\S]*what is my project called\?$/,
+        { provider: claude },
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("a merge-back with a switch does not resend a voice note a provider answered", () => {
     const parent = Thread.ref("merge-voice-parent");
     const child = Thread.ref("merge-voice-child");
