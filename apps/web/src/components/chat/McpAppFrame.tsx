@@ -30,14 +30,14 @@ import { flushSync } from "react-dom";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
-import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
+import { confirmDialogsFor, requestConfirmDialog } from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -68,16 +68,22 @@ const PAGE_ACTIVATION_MS = 5_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
-let lastPageInputAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") {
+const pageInputs = new WeakMap<Window, { at: number }>();
+function trackPageInput(view: Window) {
+  const tracked = pageInputs.get(view);
+  if (tracked !== undefined) return tracked;
+  const input = { at: Number.NEGATIVE_INFINITY };
+  pageInputs.set(view, input);
   const note = () => {
-    lastPageInputAt = performance.now();
+    input.at = performance.now();
   };
-  if (navigator.userActivation?.isActive) note();
+  if (view.navigator.userActivation?.isActive) note();
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-    window.addEventListener(type, note, true);
+    view.addEventListener(type, note, true);
   }
+  return input;
 }
+if (typeof window !== "undefined") trackPageInput(window);
 
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -227,7 +233,7 @@ export function McpAppFrame(props: {
     const next = event.relatedTarget;
     if (
       displayMode === "fullscreen" &&
-      next instanceof Node &&
+      isElementOfAnyWindow(next) &&
       !event.currentTarget.contains(next)
     ) {
       setDisplayMode("inline");
@@ -237,6 +243,10 @@ export function McpAppFrame(props: {
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
+    const pageInput = trackPageInput(view);
+    const frameActivated = () =>
+      view.document.activeElement === frameRef.current &&
+      view.navigator.userActivation?.isActive === true;
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -247,8 +257,8 @@ export function McpAppFrame(props: {
         containerDimensions:
           current.displayMode === "fullscreen"
             ? {
-                width: frameRef.current?.clientWidth || window.innerWidth,
-                height: frameRef.current?.clientHeight || window.innerHeight,
+                width: frameRef.current?.clientWidth || view.innerWidth,
+                height: frameRef.current?.clientHeight || view.innerHeight,
               }
             : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
@@ -268,7 +278,7 @@ export function McpAppFrame(props: {
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved = await requestConfirmDialog(message, undefined, view);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -331,7 +341,7 @@ export function McpAppFrame(props: {
         return result.value;
       },
       openLink: async (url) => {
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+        if (!frameActivated()) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
         const { environmentId } = readLive().props;
@@ -374,15 +384,14 @@ export function McpAppFrame(props: {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const otherFullscreen = view.document.querySelector("[data-mcp-app-fullscreen]");
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            document.activeElement !== frameRef.current ||
-            !navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+            !frameActivated() ||
+            performance.now() - pageInput.at < PAGE_ACTIVATION_MS ||
             readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
+            confirmDialogsFor(view).read().status !== "idle" ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;

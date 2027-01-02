@@ -115,8 +115,4 @@ export function requestConfirmDialog(
   return confirmDialogsFor(view).request(message, options);
 }
 
-export function isConfirmDialogActive(): boolean {
-  return confirmDialogsFor(workingWindow()).read().status !== "idle";
-}
-
 export const resetConfirmDialogForTests = mainQueue.reset;

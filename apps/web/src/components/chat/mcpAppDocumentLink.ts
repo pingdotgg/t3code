@@ -8,6 +8,8 @@ export function attachMcpAppDocumentLink(
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
 ) {
+  // The app posts to its parent, which is a pop-out's window when the thread is popped out.
+  const view = frame.ownerDocument.defaultView ?? window;
   let port: MessagePort | undefined;
   let disposed = false;
   let loaded = false;
@@ -18,7 +20,7 @@ export function attachMcpAppDocumentLink(
   const dispose = () => {
     disposed = true;
     clearTimeout(handshakeTimeout);
-    window.removeEventListener("message", receive);
+    view.removeEventListener("message", receive);
     frame.removeEventListener("load", onLoad);
     if (port !== undefined) {
       port.onmessage = null;
@@ -75,11 +77,12 @@ export function attachMcpAppDocumentLink(
     loaded = true;
   };
 
-  window.addEventListener("message", receive);
+  view.addEventListener("message", receive);
   frame.addEventListener("load", onLoad);
   return {
     dispose,
     post: (message: unknown) => {
+      // A pop-out is about:blank, so only this page has the host's origin.
       port?.postMessage({ message, origin: window.location.origin });
     },
   };
