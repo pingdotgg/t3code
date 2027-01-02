@@ -135,6 +135,7 @@ import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
+import { closeMobileSidebar, closeMobileSidebarOnNavigation } from "../mobileSidebar";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -540,8 +541,18 @@ function OpenCommandPaletteDialog(props: {
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
-  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
-    useHandleNewThread();
+  const {
+    activeDraftThread,
+    activeThread,
+    defaultProjectRef,
+    handleNewThread: openNewThread,
+  } = useHandleNewThread();
+  const handleNewThread: typeof openNewThread = async (...args) => {
+    const opened = await openNewThread(...args);
+    // An empty draft that is already open is reused without a navigation.
+    if (opened) closeMobileSidebar();
+    return opened;
+  };
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
@@ -689,6 +700,7 @@ function OpenCommandPaletteDialog(props: {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {
+      closeMobileSidebar();
       await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
     }
     return true;
@@ -1283,6 +1295,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openSourceControlSettings = () => {
     setOpen(false);
+    closeMobileSidebar();
     void navigate({ to: "/settings/source-control" });
   };
 
@@ -1473,6 +1486,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openConnectionSettings = () => {
     setOpen(false);
+    closeMobileSidebar();
     void navigate({ to: "/settings/connections" });
   };
   const addProjectEntry = resolveAddProjectEntry(
@@ -1687,6 +1701,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.find",
       run: async () => {
+        closeMobileSidebar();
         openThreadFind(activeThreadKey);
       },
     });
@@ -1702,6 +1717,7 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "preview.find",
       shortcutContext: { previewFocus: true },
       run: async () => {
+        closeMobileSidebar();
         dispatchPreviewAction("find");
       },
     });
@@ -1817,6 +1833,7 @@ function OpenCommandPaletteDialog(props: {
         !activeThread.issues?.length,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
+        closeMobileSidebar();
         useRightPanelStore.getState().open(threadRef, "pull-requests");
       },
     });
@@ -1836,6 +1853,7 @@ function OpenCommandPaletteDialog(props: {
       disabled: !hasSubagents,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        closeMobileSidebar();
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
@@ -2452,6 +2470,7 @@ function OpenCommandPaletteDialog(props: {
         clientSettings.sidebarThreadSortOrder,
       );
       if (latestThread && latestThread.settledOverride !== "settled") {
+        closeMobileSidebar();
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(
@@ -3329,8 +3348,10 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      if (supportsThreadFind) openThreadFind(activeThreadKey);
-      else
+      if (supportsThreadFind) {
+        closeMobileSidebar();
+        openThreadFind(activeThreadKey);
+      } else
         toastManager.add({
           id: "thread-find-unavailable",
           title: gt`Thread search is unavailable on this server.`,
@@ -3448,15 +3469,20 @@ function OpenCommandPaletteDialog(props: {
       setOpen(false);
     }
 
-    void item.run().catch((error: unknown) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Unable to run command`,
-          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
-        }),
-      );
-    });
+    // Not closed right away: a command like Unpin stays on the page and shows Undo in the sidebar.
+    const stopClosingSidebar = closeMobileSidebarOnNavigation(router);
+    void item
+      .run()
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Unable to run command`,
+            description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
+          }),
+        );
+      })
+      .finally(stopClosingSidebar);
   }
 
   const handleOpenProjectFromFileManager = async () => {
