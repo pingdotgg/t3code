@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { type ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -13,6 +13,7 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { ChatMarkdownImage } from "./chat/ChatMarkdownMedia";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { getSyntaxHighlighterPromise } from "../lib/syntaxHighlighting";
 import { markdownTree } from "../markdown/wordsHast";
@@ -621,6 +622,39 @@ it("loads a host image through the page's own route when there is no environment
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),
   );
+});
+
+it("loads a failed image once more, then calls it unavailable", async () => {
+  setup();
+  const retried: string[] = [];
+  function Images() {
+    const [signing, setSigning] = useState(0);
+    const unreadable = `data:image/png;base64,AAAA#${signing}`;
+    const readable =
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+    return ["Dropped", "Broken"].map((alt) => {
+      const src = alt === "Dropped" && signing > 0 ? readable : unreadable;
+      return (
+        <ChatMarkdownImage
+          key={alt}
+          src={src}
+          alt={alt}
+          copyMarkdown={undefined}
+          standalone
+          actionsSource={{ kind: "image", name: alt, src }}
+          onRetry={async () => {
+            retried.push(alt);
+            setSigning((current) => current + 1);
+          }}
+        />
+      );
+    });
+  }
+  await using screen = await render(<Images />);
+  await expect.element(screen.getByAltText("Dropped")).toBeVisible();
+  // Each retry signs a new URL, which must not earn an unreadable image another one.
+  await expect.element(screen.getByText("Image unavailable · Broken")).toBeVisible();
+  expect(retried.toSorted()).toEqual(["Broken", "Dropped"]);
 });
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {

@@ -98,7 +98,10 @@ vi.mock("../../components/ui/NativePresentation", () => ({
   },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
+vi.mock("../../state/assets", () => ({
+  useImageAssetUrlState: vi.fn(),
+  useRefreshAssetUrl: vi.fn(),
+}));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
 
@@ -147,7 +150,7 @@ it("keeps the frame size when the same image reports a different decoded width",
   }
 });
 
-it("retries a failed image once its URI comes back through null", async () => {
+it("retries a failed image once, and again once its URI comes back through null", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -162,6 +165,8 @@ it("retries a failed image once its URI comes back through null", async () => {
   );
   try {
     await act(async () => root.render(view("https://example.test/a.png")));
+    await act(async () => harness.failImage());
+    expect(container.textContent).not.toContain("Image unavailable");
     await act(async () => harness.failImage());
     expect(container.textContent).toContain("Image unavailable");
 

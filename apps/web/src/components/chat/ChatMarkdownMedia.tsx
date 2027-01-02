@@ -1,5 +1,6 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   AssetImageDimensions,
   AssetResource,
@@ -230,6 +231,11 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME,
 );
 
+interface ImageRetry {
+  readonly attempt: number;
+  readonly state: "ready" | "pending" | "spent";
+}
+
 /**
  * Callers key this on the file's identity, not its URL: a re-signed URL for
  * the same file keeps the decoded image on screen while the new bytes arrive,
@@ -252,14 +258,32 @@ export function ChatMarkdownImage(props: {
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  /** The file's revision, which a re-signed URL keeps while the file is unchanged. */
+  readonly revision?: string | undefined;
+  /** Runs before a failed image loads again, to sign its URL anew. */
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  // One retry per file revision, not per URL: copies of an unreadable image share a URL, so each
+  // copy's re-signing would grant the others another retry without end.
+  const [retry, setRetry] = useState<ImageRetry>({ attempt: 0, state: "ready" });
+  const source = props.src === null ? null : (props.revision ?? "");
+  const [retrySource, setRetrySource] = useState(source);
+  if (source !== retrySource) {
+    setRetrySource(source);
+    setFailedSrc(null);
+    setRetry({ attempt: retry.attempt, state: "ready" });
+  }
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
-  const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
+  const settled =
+    src !== null &&
+    !failed &&
+    retry.state !== "pending" &&
+    (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
@@ -272,14 +296,24 @@ export function ChatMarkdownImage(props: {
     });
     return cancelDetachedImage(image);
   };
+  const retryLoad = async () => {
+    // The URL can come back unchanged, so only a new element loads it again.
+    const pending: ImageRetry = { attempt: retry.attempt + 1, state: "pending" };
+    setRetry(pending);
+    await settlePromise(async () => props.onRetry?.());
+    // A source that changed or returned meanwhile has its own retry.
+    setRetry((current) => (current === pending ? { ...pending, state: "spent" } : current));
+  };
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
       setFailedSrc(null);
+      if (settled && retry.state === "spent") setRetry({ attempt: retry.attempt, state: "ready" });
     },
     onError: () => {
-      setFailedSrc(loadingSrc);
       setLoadedSrc(null);
+      if (retry.state === "ready") void retryLoad();
+      else setFailedSrc(loadingSrc);
     },
   });
 
@@ -287,6 +321,7 @@ export function ChatMarkdownImage(props: {
     return (
       <MediaActions source={props.actionsSource}>
         <img
+          key={retry.attempt}
           {...props.imageProps}
           ref={markLoadedIfComplete}
           src={src}
@@ -343,8 +378,9 @@ export function ChatMarkdownImage(props: {
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
             <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
           </span>
-        ) : src !== null ? (
+        ) : src !== null && retry.state !== "pending" ? (
           <img
+            key={retry.attempt}
             ref={markLoadedIfComplete}
             src={src}
             alt={props.alt}
@@ -608,6 +644,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
       onImageExpand={props.onImageExpand}
+      revision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
+      onRetry={assetUrl._tag === "Success" ? refreshAssetUrl : undefined}
     />
   );
 });

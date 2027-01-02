@@ -21,7 +21,7 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useImageAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -95,24 +95,38 @@ const svgDocumentAtom = Atom.family((uri: string) =>
     const cached = get(parsed);
     if (cached !== null) return Effect.succeed(cached);
     return Effect.tryPromise({
-      try: async (signal): Promise<SvgDocument> => {
-        const xml = await readSvgXml(uri, signal);
-        // parse() ignores <style> without this middleware, which is loaded on demand because
-        // its CSS parser is too large to evaluate at launch.
-        const applyStylesheet = xml.includes("<style")
-          ? (await import("react-native-svg/css")).inlineStyles
-          : undefined;
-        signal.throwIfAborted();
-        const ast = parseSvgXml(xml, applyStylesheet);
-        if (!ast) throw new Error("SVG has no root element");
-        return { ast, size: resolveSvgImageSize(ast.props) };
-      },
+      try: (signal) => readSvgXml(uri, signal),
       catch: (cause) => new SvgLoadError({ cause }),
-    }).pipe(Effect.tap((document) => Effect.sync(() => get.set(parsed, document))));
+    }).pipe(
+      // Copies share this load. An expired URL is signed again by its own query, as a new URI.
+      Effect.retry({ times: 1 }),
+      Effect.flatMap((xml) =>
+        Effect.tryPromise({
+          try: async (signal): Promise<SvgDocument> => {
+            // parse() ignores <style> without this middleware, which is loaded on demand because
+            // its CSS parser is too large to evaluate at launch.
+            const applyStylesheet = xml.includes("<style")
+              ? (await import("react-native-svg/css")).inlineStyles
+              : undefined;
+            signal.throwIfAborted();
+            const ast = parseSvgXml(xml, applyStylesheet);
+            if (!ast) throw new Error("SVG has no root element");
+            return { ast, size: resolveSvgImageSize(ast.props) };
+          },
+          catch: (cause) => new SvgLoadError({ cause }),
+        }),
+      ),
+      Effect.tap((document) => Effect.sync(() => get.set(parsed, document))),
+    );
   }).pipe(Atom.withLabel("mobile:thread-markdown-svg")),
 );
 
 const noSvgDocumentAtom = Atom.make(AsyncResult.initial<SvgDocument, SvgLoadError>());
+
+interface ImageRetry {
+  readonly attempt: number;
+  readonly state: "ready" | "pending" | "spent";
+}
 
 export function ThreadMarkdownImageView(props: {
   readonly uri: string | null;
@@ -127,6 +141,8 @@ export function ThreadMarkdownImageView(props: {
   readonly format?: "svg";
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+  /** Runs before a failed image loads again, to sign its URL anew. */
+  readonly onRetry?: () => Promise<unknown>;
 }) {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
@@ -149,9 +165,26 @@ export function ThreadMarkdownImageView(props: {
   const [decoded, setDecoded] = useState<{ sourceKey: string; size: ImageSize } | null>(null);
   const decodedSize =
     svgDocument?.size ?? (decoded?.sourceKey === props.sourceKey ? decoded.size : null);
-  // A failure belongs to one URI; any URI change, including through null, retries.
+  // A failure belongs to one URI; any URI change, including through null, loads again.
   const [failure, setFailure] = useState({ uri: props.uri, failed: false });
   if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
+  // One retry per source, not per URI: copies of an unreadable image share a URI, so each copy's
+  // re-signing would grant the others another retry without end.
+  const [retry, setRetry] = useState<ImageRetry>({ attempt: 0, state: "ready" });
+  const source = props.uri === null ? null : props.sourceKey;
+  const [retrySource, setRetrySource] = useState(source);
+  if (source !== retrySource) {
+    setRetrySource(source);
+    setRetry({ attempt: retry.attempt, state: "ready" });
+  }
+  const retryLoad = async () => {
+    // The URI can come back unchanged, so only a new element loads it again.
+    const pending: ImageRetry = { attempt: retry.attempt + 1, state: "pending" };
+    setRetry(pending);
+    await props.onRetry?.();
+    // A source that changed or returned meanwhile has its own retry.
+    setRetry((current) => (current === pending ? { ...pending, state: "spent" } : current));
+  };
 
   const sourceSize = decodedSize ?? props.knownSize ?? null;
   const displaySize: MarkdownImageDisplaySize | null =
@@ -224,11 +257,16 @@ export function ThreadMarkdownImageView(props: {
               >
                 {props.format === "svg" ? (
                   <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
+                ) : retry.state === "pending" ? (
+                  <ThreadMarkdownImageLoading />
                 ) : (
                   <ThreadMarkdownImageRequest
+                    key={retry.attempt}
                     uri={props.uri}
                     cacheKey={props.cacheKey}
-                    onLoad={(size) =>
+                    onLoad={(size) => {
+                      if (retry.state === "spent")
+                        setRetry({ attempt: retry.attempt, state: "ready" });
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -236,9 +274,12 @@ export function ThreadMarkdownImageView(props: {
                         current?.sourceKey === props.sourceKey
                           ? current
                           : { sourceKey: props.sourceKey, size },
-                      )
-                    }
-                    onError={() => setFailure({ uri: props.uri, failed: true })}
+                      );
+                    }}
+                    onError={() => {
+                      if (retry.state === "ready") void retryLoad();
+                      else setFailure({ uri: props.uri, failed: true });
+                    }}
                   />
                 )}
               </ZoomableImagePressable>
@@ -339,6 +380,7 @@ export function ThreadMarkdownImage(props: {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
+  const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, props.resource);
   const assetUrl = useImageAssetUrlState(
     props.environmentId,
     props.resource,
@@ -388,6 +430,7 @@ export function ThreadMarkdownImage(props: {
       }
       alt={props.alt}
       actionsSource={props.actionsSource}
+      onRetry={refreshAssetUrl}
       onPressPreview={(source) => {
         const { uri: _uri, ...rest } = source as FilePreviewSource & { uri?: string };
         props.onPressPreview(
