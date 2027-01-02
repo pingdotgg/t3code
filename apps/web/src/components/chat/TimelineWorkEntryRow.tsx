@@ -795,7 +795,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 selectableLabel && "select-text!",
                 headingClass,
               )}
-              dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
+              dir={
+                questionHeading
+                  ? (textDirection(questionHeading) ?? "auto")
+                  : thoughtPreview === null
+                    ? undefined
+                    : thoughtPreviewDirection(thoughtPreview)
+              }
             >
               {thoughtPreview !== null ? (
                 <ChatMarkdown
@@ -826,7 +832,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </span>
             {answerPreview ? (
               <span
-                dir="auto"
+                dir={textDirection(answerPreview) ?? "auto"}
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -1016,15 +1022,24 @@ function QuestionAnswerHistory({
       data-thread-find-text="true"
     >
       {entries.map((entry) => {
+        const question = answer.questionTextById?.[entry.id];
         return (
           <div key={entry.id} className="space-y-1">
-            {answer.questionTextById?.[entry.id] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[entry.id]}
+            {question ? (
+              <p
+                dir={textDirection(question)}
+                className="whitespace-pre-wrap text-start text-sm text-muted-foreground"
+              >
+                {question}
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p
+                dir={textDirection(entry.text)}
+                className="ms-3 whitespace-pre-wrap text-start text-sm text-muted-foreground"
+              >
+                {entry.text}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2" data-thread-find-ignore>
               {entry.attachments.map((attachment) => {
