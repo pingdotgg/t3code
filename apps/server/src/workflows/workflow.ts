@@ -398,18 +398,20 @@ const awaitBeside = <S extends Schema.Top>(
   ) => Effect.Effect<S["Type"], never, WorkflowEngine.WorkflowInstance>,
 ) =>
   Effect.flatMap(WorkflowEngine.WorkflowInstance, (pass) => {
-    const quiet = () => pass.activityState.count <= run.parked.count;
+    const nothingRuns = () => pass.activityState.count <= run.parked.count;
+    const quiet = Effect.gen(function* () {
+      // A branch between two steps has nothing running for a moment.
+      if (nothingRuns()) yield* Effect.yieldNow;
+      return nothingRuns();
+    });
     const untilQuiet = Effect.gen(function* () {
-      while (true) {
-        // A branch between two steps has nothing running for a moment.
-        if (quiet()) yield* Effect.yieldNow;
-        if (quiet()) return;
+      while (!(yield* quiet)) {
         // A step says when it is over. Only what is short, as storing its result, is looked for.
         if (run.inFlight.busy(run.runId)) yield* run.inFlight.settled(run.runId);
         else yield* Effect.sleep(QUIET_LOOK);
       }
     });
-    const beside = Activity.make({
+    return Activity.make({
       name: `${deferred.name}/woken`,
       success: deferred.successSchema,
       execute: Effect.gen(function* () {
@@ -425,21 +427,19 @@ const awaitBeside = <S extends Schema.Top>(
         if (Option.isSome(before)) return before.value;
         const leave = Effect.sync(() => void run.parked.count--);
         run.parked.count++;
-        const woken = yield* Effect.raceFirst(
-          Effect.asSome(told(stored)),
-          Effect.as(untilQuiet, Option.none<S["Type"]>()),
+        const woken = yield* Effect.flatMap(quiet, (alone) =>
+          alone
+            ? Effect.succeed(Option.none<S["Type"]>())
+            : Effect.raceFirst(
+                Effect.asSome(told(stored)),
+                Effect.as(untilQuiet, Option.none<S["Type"]>()),
+              ),
         ).pipe(Effect.onInterrupt(() => leave));
         // Still counted as parked when it suspends, so the waits beside it suspend with it.
         if (Option.isNone(woken)) return yield* Workflow.suspend(instance);
         yield* leave;
         return woken.value;
       }),
-    });
-    // With nothing beside it there is no step to disturb, and the body's own await stores less.
-    const alone = () => pass.activityState.count === 0;
-    return Effect.gen(function* () {
-      if (alone()) yield* Effect.yieldNow;
-      return yield* alone() ? DurableDeferred.await(deferred) : beside;
     });
   });
 
@@ -501,7 +501,12 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
     const engine = yield* WorkflowEngine.WorkflowEngine;
     const { workflow, executionId } = yield* WorkflowEngine.WorkflowInstance;
     // The first schedule is the one that stays. It wakes the run once that is suspended.
-    yield* engine.scheduleClock(workflow, { executionId, clock });
+    // Counted as running: a wait beside it must not suspend the run before this sleep listens, or
+    // the clock could go off with nobody to wake.
+    yield* Workflow.wrapActivityResult(
+      engine.scheduleClock(workflow, { executionId, clock }),
+      () => false,
+    );
     yield* awaitBeside(run, clock.deferred, () =>
       Effect.gen(function* () {
         const steps = yield* run.store.steps(run.runId);
