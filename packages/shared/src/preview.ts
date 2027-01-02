@@ -176,8 +176,17 @@ export function resolveAddressBarInput(
   searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES.duckduckgo,
 ): string {
   const trimmed = rawInput.trim();
-  if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)
-    return normalizePreviewUrl(trimmed);
+  if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0) {
+    try {
+      return normalizePreviewUrl(trimmed);
+    } catch (error) {
+      // "http://localhost:3000 is not responding" is a valid URL followed by text. Anything else is
+      // a mistyped URL that may hold a password, which must not reach the search engine.
+      if (!/^https?:/i.test(trimmed) || trimmed.includes("@")) throw error;
+      normalizePreviewUrl(trimmed.split(/\s/, 1)[0] ?? "");
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+    }
+  }
   const protocolRelative = PROTOCOL_RELATIVE_AUTHORITY_PATTERN.test(trimmed);
   const address = protocolRelative ? trimmed.slice(2) : trimmed;
   if (/\s/.test(address)) {

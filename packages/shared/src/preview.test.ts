@@ -118,6 +118,13 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
 
+  it.each(["https://alice:pa/ss word@example.com", "https://alice:secret example.com"])(
+    "does not send the password of a mistyped address to the search engine: %s",
+    (input) => {
+      expect(() => resolveAddressBarInput(input)).toThrow(PreviewUrlNormalizationError);
+    },
+  );
+
   it.each(["alice@example.com", "first.last+tag@mail.example.co.uk", "alice@127.1.example.com"])(
     "searches for a bare email address: %s",
     (input) => {
