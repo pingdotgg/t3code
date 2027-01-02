@@ -753,17 +753,10 @@ export const Thread = {
     threadId: ThreadId,
     number: number,
     text: string,
-    options: {
-      readonly outcome: "failed" | "completed" | "updated";
-      readonly checksPending?: boolean;
-      readonly headSha?: string;
-      readonly includesRemarks?: true;
-      /** The read ends the watch, as a merge does. */
-      readonly ended?: true;
-    },
+    options: { readonly outcome: "failed" | "updated"; readonly checksPending: boolean },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `prNews (#${number}: ${quote(text)})`,
+    label: `prNews (#${number}: ${text})`,
     threadId,
     build: (ctx, tid) =>
       projectionOf(ctx.orchestrator, tid).pipe(
@@ -779,38 +772,18 @@ export const Thread = {
           repository: "pingdotgg/t3code",
           number,
           startedAt: watch.startedAt,
-          watch: options.ended
-            ? null
-            : {
-                ...watch,
-                headSha: options.headSha ?? watch.headSha,
-                checksPending: options.checksPending ?? false,
-              },
+          watch: { ...watch, checksPending: options.checksPending },
           wake: {
             messageId: ctx.nextMessageId("pr-news"),
             text,
-            ...(options.includesRemarks && { includesRemarks: true }),
             notification: {
               source: { kind: "monitor" as const },
               outcome: options.outcome,
-              summary: text.slice(0, 100),
+              summary: text,
             },
           },
         })),
       ),
-  }),
-
-  /** What a push by the agent records before the watch reads the new head. */
-  pushPr: (threadId: ThreadId): CommandBuilder => ({
-    _tag: "CommandBuilder",
-    label: "pushPr",
-    threadId,
-    build: (ctx, tid) =>
-      Effect.succeed({
-        type: "thread.pull-request-watch.checks-reopen",
-        commandId: ctx.nextCommandId("push-pr"),
-        threadId: tid,
-      }),
   }),
 
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({

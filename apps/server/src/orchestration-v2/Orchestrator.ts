@@ -140,7 +140,6 @@ import {
   combinePullRequestWatchWakes,
   pullRequestWatchChecksRunning,
   combineQueuedCheckNotice,
-  foldIntoQueuedWake,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
@@ -1698,7 +1697,7 @@ function isStalePullRequestWatchWake(
 }
 
 /**
- * A queued wake covering several updates, rebuilt from the ones still current, or
+ * A queued wake covering several pull requests, rebuilt from the ones still current, or
  * undefined when it needs no change.
  */
 function currentPullRequestWatchWake(
@@ -11008,14 +11007,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (notification?.source.kind === "monitor") {
-        const wake = { text: dispatchText, notification };
-        const combined =
-          combineQueuedCheckNotice(projection, wake) ??
-          // A declined steer has its own message and place. A delegated thread's parent follows
-          // each wake's own run.
-          (steerFollowUpSource === undefined && !isDelegatedAppThread(projection.thread)
-            ? foldIntoQueuedWake(projection, wake)
-            : undefined);
+        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
         if (
           combined &&
           expandAssistantCitationsForProvider(combined.text).length <=
