@@ -51,7 +51,7 @@ export const encodeServiceTask = (taskXml: string): Uint8Array =>
 export const decodeServiceUnit = (bytes: Uint8Array): string =>
   bytes[0] === 0xff && bytes[1] === 0xfe
     ? Buffer.from(bytes.buffer, bytes.byteOffset + 2, bytes.byteLength - 2).toString("utf16le")
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
+    : new TextDecoder().decode(bytes);
 
 /** A task as Task Scheduler should hold it while its service must stay stopped. */
 export const disabledServiceTask = (taskXml: string): string =>
