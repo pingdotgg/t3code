@@ -1,5 +1,5 @@
-// HTTP routes relay bytes verbatim, except Antigravity's quoted argument keys, and add the upstream
-// token on the last hop.
+// HTTP routes relay bytes verbatim, except Antigravity's quoted argument keys and the tool schemas
+// Gemini refuses, and add the upstream token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -21,6 +21,7 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { mayHoldQuotedKeys, unwrapQuotedArgumentKeys } from "./antigravityToolCall.ts";
+import { mayListTools, withoutEmptyEnumValues } from "./antigravityToolSchema.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -166,6 +167,7 @@ const makeHandler = Effect.gen(function* () {
     }
 
     let body: Uint8Array | undefined;
+    let relay = (response: HttpServerResponse.HttpServerResponse) => response;
     if (method === "POST") {
       const declared = Number(request.headers["content-length"] ?? "0");
       if (declared > MAX_REQUEST_BYTES) return HttpServerResponse.empty({ status: 413 });
@@ -175,10 +177,12 @@ const makeHandler = Effect.gen(function* () {
       );
       if (Option.isNone(read)) return HttpServerResponse.empty({ status: 413 });
       body = read.value;
-      if (mayHoldQuotedKeys(body)) {
+      const listsTools = mayListTools(body);
+      if (listsTools || mayHoldQuotedKeys(body)) {
         const instances = deriveProviderInstanceConfigMap(yield* settings.getSettings);
         if (instances[scope.thread.providerInstanceId]?.driver === "antigravity") {
           body = unwrapQuotedArgumentKeys(body);
+          if (listsTools) relay = withoutEmptyEnumValues;
         }
       }
     }
@@ -192,7 +196,7 @@ const makeHandler = Effect.gen(function* () {
         !(yield* stillAllowed(threadId, route))
       )
         return HttpServerResponse.empty({ status: 404 });
-      return yield* route.handle(method, sessionId, body);
+      return relay(yield* route.handle(method, sessionId, body));
     }
     const { upstream } = route;
     const forwarded: Record<string, string> = {};
@@ -310,14 +314,16 @@ const makeHandler = Effect.gen(function* () {
     for (const [header, value] of Object.entries(response.headers)) {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
     }
-    return HttpServerResponse.stream(
-      // Revoking the credential or changing settings ends a stream already open.
-      response.stream.pipe(Stream.interruptWhen(route.ended)),
-      {
-        status: response.status,
-        headers,
-        ...(headers["content-type"] ? { contentType: headers["content-type"] } : {}),
-      },
+    return relay(
+      HttpServerResponse.stream(
+        // Revoking the credential or changing settings ends a stream already open.
+        response.stream.pipe(Stream.interruptWhen(route.ended)),
+        {
+          status: response.status,
+          headers,
+          ...(headers["content-type"] ? { contentType: headers["content-type"] } : {}),
+        },
+      ),
     );
   }).pipe(
     Effect.catch((cause) =>
