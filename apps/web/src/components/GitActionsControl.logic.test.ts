@@ -1,4 +1,6 @@
 import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import * as DateTime from "effect/DateTime";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
@@ -246,5 +248,37 @@ describe("resolveChangesTotals", () => {
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
+  });
+
+  const gitStatus = status({
+    branchChanges: { baseRef: "main", insertions: 3506, deletions: 1044 },
+  });
+  const preview = (additions: number, incomplete: boolean): ReviewDiffPreviewResult => ({
+    cwd: "/repo",
+    generatedAt: DateTime.makeUnsafe(0),
+    sources: [
+      {
+        id: "branch-range",
+        kind: "branch-range",
+        title: "Changes",
+        baseRef: "main",
+        headRef: "feature/test",
+        diff: "",
+        diffHash: "hash",
+        truncated: false,
+        files: [{ path: "a.ts", previousPath: null, additions, deletions: 968 }],
+      },
+    ],
+    ...(incomplete ? { incomplete } : {}),
+  });
+
+  it.each([
+    ["waits for the first answer", null, null, null],
+    ["waits while only tracked files are listed", preview(2244, true), null, null],
+    ["keeps the last complete preview while it refreshes", preview(3430, false), null, 3430],
+    ["uses the status totals once the preview fails", preview(2244, true), "failed", 3506],
+  ])("%s", (_name, data, error, insertions) => {
+    const totals = resolveChangesTotals(gitStatus, { data, error, isPending: error === null });
+    assert.strictEqual(totals?.insertions ?? null, insertions);
   });
 });

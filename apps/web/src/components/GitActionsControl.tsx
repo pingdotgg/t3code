@@ -1103,7 +1103,10 @@ function CheckoutGitActionsControl({
   const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
   const ignoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
-  const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
+  const { canReadFiles, isPending: isFileAccessPending } = useFilesystemReadAccess(
+    activeEnvironmentId,
+    messages,
+  );
   // Same input and workspace revision as the Diff panel's branch query, so both read one
   // cached result, under the same status detail.
   const changesBaseRef = useDiffPanelStore((state) =>
@@ -1135,10 +1138,12 @@ function CheckoutGitActionsControl({
         )
       : null,
   );
-  const resolvedChangesTotals = resolveChangesTotals(
-    gitStatusForActions,
-    changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
-  );
+  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, {
+    data: changesPreview.data,
+    error: changesPreview.error,
+    // The preview cannot start before file access is known.
+    isPending: isFileAccessPending || changesPreview.isPending,
+  });
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const baseRef = resolvedChangesTotals?.baseRef;
@@ -1233,14 +1238,16 @@ function CheckoutGitActionsControl({
       ? (quickAction.hint ?? gt`This action is currently unavailable.`)
       : null;
   const gitActionProgress = resolveGitActionProgressPresentation(vcsActionState, messages);
+  // Status alone tells whether there is work, so the rows need not wait for the preview.
+  const knownChangesTotals = resolvedChangesTotals ?? resolveChangesTotals(gitStatusForActions);
   // A fresh draft or a thread with no turns hides commit, push, and diff rows until there is work.
   const quietEmptyDraft =
     quietUntilWork &&
     gitActionProgress === null &&
     !gitStatusError &&
     quickAction.disabled &&
-    !changesTotals.insertions &&
-    !changesTotals.deletions;
+    !knownChangesTotals?.insertions &&
+    !knownChangesTotals?.deletions;
   const pendingDefaultBranchActionCopy = pendingDefaultBranchAction
     ? resolveDefaultBranchActionDialogCopy(
         {
