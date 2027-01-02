@@ -312,7 +312,7 @@ function scheduledFreshRunAfterConversation(
 function makeIdleCompactionRuntime(input: {
   readonly settings: Partial<Parameters<typeof ServerSettings.layerTest>[0]>;
   readonly tasks?: ReadonlyMap<ScheduledTaskId, ScheduledTask>;
-  readonly onHistoryRead?: () => void;
+  readonly onHistoryRead?: Effect.Effect<unknown>;
   readonly onDispatch?: (commandId: CommandId) => void;
 }) {
   const databaseLayer = SqlitePersistence.layerMemory;
@@ -325,8 +325,9 @@ function makeIdleCompactionRuntime(input: {
       settings: input.settings,
     },
   );
+  const { onHistoryRead } = input;
   const layerProjectionStore =
-    input.onHistoryRead === undefined
+    onHistoryRead === undefined
       ? Layer.empty
       : Layer.effect(
           ProjectionStore.ProjectionStoreV2,
@@ -334,10 +335,11 @@ function makeIdleCompactionRuntime(input: {
             const store = yield* ProjectionStore.ProjectionStoreV2;
             return ProjectionStore.ProjectionStoreV2.of({
               ...store,
-              getThreadRecords: (targetThreadId, fields, options) => {
-                input.onHistoryRead?.();
-                return store.getThreadRecords(targetThreadId, fields, options);
-              },
+              getThreadRecords: (targetThreadId, fields, options) =>
+                Effect.andThen(
+                  onHistoryRead,
+                  store.getThreadRecords(targetThreadId, fields, options),
+                ),
             });
           }),
         ).pipe(Layer.provide(baseRuntime));
@@ -427,9 +429,10 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
     { mode: "beforeCacheExpires", compactSnoozed: true, reads: 1 },
-    { mode: "beforeCacheExpires", compactSnoozed: true, turnedOnLater: true, reads: 2 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, turnedOn: "duringRead", reads: 2 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, turnedOn: "afterRead", reads: 2 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$compactSnoozed/$turnedOnLater",
+    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$compactSnoozed/$turnedOn",
     (scenario) => {
       const test = {
         override: "default",
@@ -464,6 +467,7 @@ describe("IdleCompactionService", () => {
         };
         let historyReads = 0;
         let dispatches = 0;
+        let duringRead: Effect.Effect<unknown> = Effect.void;
         const historyRead = yield* Deferred.make<void>();
         const done = yield* Deferred.make<void>();
         const tracer = Tracer.make({
@@ -482,7 +486,7 @@ describe("IdleCompactionService", () => {
         const runtimeLayer = makeIdleCompactionRuntime({
           settings: {
             idleCompaction: test.mode,
-            compactSnoozedThreads: "compactSnoozed" in test && !("turnedOnLater" in test),
+            compactSnoozedThreads: "compactSnoozed" in test && !("turnedOn" in test),
             providerInstances:
               "unconfigured" in test
                 ? {}
@@ -501,10 +505,10 @@ describe("IdleCompactionService", () => {
                 }
               : {},
           },
-          onHistoryRead: () => {
+          onHistoryRead: Effect.suspend(() => {
             historyReads++;
-            Deferred.doneUnsafe(historyRead, Effect.void);
-          },
+            return Effect.andThen(duringRead, Deferred.succeed(historyRead, undefined));
+          }),
           onDispatch: () => {
             dispatches++;
           },
@@ -512,6 +516,9 @@ describe("IdleCompactionService", () => {
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
           yield* sink.write({ events: seedEventsFromRecords(data, "eligible") });
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const turnOn = Effect.orDie(settings.updateSettings({ compactSnoozedThreads: true }));
+          if ("turnedOn" in test && test.turnedOn === "duringRead") duringRead = turnOn;
           const service = yield* IdleCompactionService.make;
           yield* service.start();
           yield* Effect.yieldNow;
@@ -527,11 +534,10 @@ describe("IdleCompactionService", () => {
               },
             ],
           });
-          if ("turnedOnLater" in test) {
+          if ("turnedOn" in test && test.turnedOn === "afterRead") {
             yield* Deferred.await(historyRead);
             expect(dispatches).toBe(0);
-            const settings = yield* ServerSettings.ServerSettingsService;
-            yield* settings.updateSettings({ compactSnoozedThreads: true });
+            yield* turnOn;
           }
           yield* Deferred.await(done);
         }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
