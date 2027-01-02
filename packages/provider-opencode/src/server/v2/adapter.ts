@@ -361,8 +361,6 @@ interface ThreadState {
   stoppedEndAhead: boolean;
   /** User Stop set `stoppedEndAhead`, so launches seen before its end must also be stopped. */
   stopChildrenAhead: boolean;
-  /** Incremented when User Stop runs while reconnecting; stop work this reconnect discovers. */
-  stopDuringReconnect: number;
   /** App thread behind the latest user Stop; an import must not inherit what that Stop still owes. */
   stoppedBy?: OrchestrationV2ProviderThread["appThreadId"];
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
@@ -1267,6 +1265,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
+    /** Root threads the user stopped while the stream was down, with how often; empty otherwise. */
+    const reconnectStops = new Map<ThreadState, number>();
     /** Stopped untracked strays remembered briefly so late child/shell events after `strays.delete` still stop. */
     const retiredStrays = new Map<string, ThreadState>();
     /** Unknown stopped children whose Code Mode script inventory failed transiently; retried with a bound. */
@@ -1377,7 +1377,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       lateStart: false,
       stoppedEndAhead: false,
       stopChildrenAhead: false,
-      stopDuringReconnect: 0,
       starts: 0,
       abortedSends: new Map(),
       directory,
@@ -2947,7 +2946,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               output: "",
               cursor: 0,
               // The running turn's history, read next, names the call.
-              ...(owner.active === undefined && rootOf(owner).stopDuringReconnect === 0
+              ...(owner.active === undefined && !reconnectStops.has(rootOf(owner))
                 ? {}
                 : { unplaced: true }),
             });
@@ -3021,7 +3020,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   )
                     yield* emitShell(id, "running");
                 }
-                if (rootOf(state).stopDuringReconnect === 0) yield* syncRosterAncestors(state);
+                if (!reconnectStops.has(rootOf(state))) yield* syncRosterAncestors(state);
               }),
             ),
           ),
@@ -5135,7 +5134,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             strays.set(childId, caller);
             if (stops) {
               caller.stoppedChildren.add(childId);
-              yield* Effect.forkIn(stopStrays(root), sessionScope);
+              // An interrupt leaves the child's own scripts running.
+              yield* stopStrays(root).pipe(
+                Effect.andThen(retryChildScripts(childId, root, caller)),
+                Effect.forkIn(sessionScope),
+              );
             }
             return;
           }
@@ -5414,8 +5417,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* finishTurn(state, { status: "failed", failure }, "broken");
       }
       pendingChildScripts.clear();
+      reconnectStops.clear();
       for (const state of threads.values()) {
-        state.stopDuringReconnect = 0;
         for (const call of runningCalls(state)) yield* settleCall(call, "failed");
         state.scriptJobs.clear();
         state.scriptJobSessions.clear();
@@ -5517,7 +5520,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
           if (state.active !== turn) {
             const root = rootOf(state);
-            if (discovered !== undefined && root.stopDuringReconnect > 0) {
+            if (discovered !== undefined && reconnectStops.has(root)) {
               for (const message of recent) {
                 if (message.type !== "assistant") continue;
                 for (const part of message.content) {
@@ -5866,10 +5869,82 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    /** Cancels the scripts a stopped, untracked child left running. False if they could not be listed. */
+    const stopChildScripts = Effect.fn("OpenCode2Adapter.stopChildScripts")(function* (
+      childId: string,
+      root: ThreadState,
+      caller: ThreadState,
+    ) {
+      if (
+        compareSemverVersions(connection.version, "2.3.1") < 0 ||
+        threads.has(childId) ||
+        !stopStillOwned(root)
+      ) {
+        pendingChildScripts.delete(childId);
+        return true;
+      }
+      const inventory = yield* listRunningScripts(
+        childId,
+        "Could not list OpenCode scripts for a stopped child.",
+      );
+      if (inventory._tag === "Transient" && stopStillOwned(root)) {
+        pendingChildScripts.set(childId, {
+          root,
+          caller,
+          owner: root.providerThread.appThreadId,
+        });
+        return false;
+      }
+      pendingChildScripts.delete(childId);
+      if (inventory._tag !== "Found") return true;
+      for (const job of inventory.jobs) {
+        if (job.sessionID !== childId || !stopStillOwned(root)) continue;
+        const result = yield* connection
+          .cancelScript(job.id)
+          .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.exit);
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (Exit.isSuccess(result)) {
+              caller.scriptJobs.delete(job.id);
+              caller.scriptJobSessions.delete(job.id);
+            } else {
+              yield* Effect.logWarning(
+                "Could not cancel a Code Mode script for a stopped child.",
+                result.cause,
+              );
+              caller.scriptJobs.add(job.id);
+              caller.scriptJobSessions.set(job.id, childId);
+              if (root.active === undefined && root.publishedBackgroundWork === undefined) {
+                root.sessionScopedBackground = true;
+              }
+            }
+            yield* syncRosterAncestors(caller);
+          }),
+        );
+      }
+      return true;
+    });
+
+    // Forked, so its retries hold up no events.
+    const retryChildScripts = (childId: string, root: ThreadState, caller: ThreadState) =>
+      stopChildScripts(childId, root, caller).pipe(
+        Effect.repeat({
+          until: (done) => done,
+          times: RECONNECT_ATTEMPTS - 1,
+          schedule: Schedule.spaced(RECONNECT_DELAY),
+        }),
+        Effect.andThen(
+          lock.withPermit(
+            Effect.suspend(() => {
+              pendingChildScripts.delete(childId);
+              return syncRosterAncestors(caller);
+            }),
+          ),
+        ),
+      );
+
     const owesStop = (state: ThreadState, handledStops: ReadonlyMap<ThreadState, number>) =>
-      state.subagent === undefined &&
-      state.stopDuringReconnect > (handledStops.get(state) ?? 0) &&
-      stopStillOwned(state);
+      (reconnectStops.get(state) ?? 0) > (handledStops.get(state) ?? 0) && stopStillOwned(state);
 
     const stopRecoveredBackground = Effect.fn("OpenCode2Adapter.stopRecoveredBackground")(
       function* (
@@ -5880,10 +5955,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           readonly shells: ReadonlySet<ThreadState>;
         },
       ) {
-        const stoppedRoots = [...threads.values()].filter((state) => owesStop(state, handledStops));
+        const stoppedRoots = [...reconnectStops.keys()].filter((state) =>
+          owesStop(state, handledStops),
+        );
         if (stoppedRoots.length === 0) return true;
         const stopSeqs = new Map<ThreadState, number>();
-        for (const root of stoppedRoots) stopSeqs.set(root, root.stopDuringReconnect);
+        for (const root of stoppedRoots) stopSeqs.set(root, reconnectStops.get(root) ?? 0);
         const stoppedSet = new Set(stoppedRoots);
         if (discovered !== undefined) {
           for (const state of discovered.shells) {
@@ -6047,8 +6124,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               reached.add(childId);
               strays.delete(childId);
               if (!threads.has(childId)) rememberBounded(retiredStrays, childId, caller);
-            } else {
+            } else if (stopStillOwned(root)) {
               strays.set(childId, caller);
+            } else {
+              // Imported meanwhile: the child runs on, so its report must reach the new owner.
+              caller.stoppedChildren.delete(childId);
             }
           }),
           { concurrency: "unbounded", discard: true },
@@ -6076,57 +6156,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           }
           for (const [childId, { root, caller }] of scriptTargets) {
-            if (threads.has(childId) || !stopStillOwned(root)) {
-              pendingChildScripts.delete(childId);
-              continue;
-            }
-            const inventory = yield* listRunningScripts(
-              childId,
-              "Could not list OpenCode scripts for a stopped child.",
-            );
-            if (inventory._tag === "Permanent") {
-              pendingChildScripts.delete(childId);
-              continue;
-            }
-            if (inventory._tag === "Transient") {
-              if (stopStillOwned(root)) {
-                pendingChildScripts.set(childId, {
-                  root,
-                  caller,
-                  owner: root.providerThread.appThreadId,
-                });
-                incompleteRoots.add(root);
-              }
-              continue;
-            }
-            pendingChildScripts.delete(childId);
-            for (const job of inventory.jobs) {
-              if (job.sessionID !== childId || !stopStillOwned(root)) continue;
-              yield* lock.withPermit(
-                Effect.gen(function* () {
-                  if (!stopStillOwned(root)) return;
-                  const result = yield* connection
-                    .cancelScript(job.id)
-                    .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.exit);
-                  if (Exit.isSuccess(result)) {
-                    caller.scriptJobs.delete(job.id);
-                    caller.scriptJobSessions.delete(job.id);
-                    yield* syncRosterAncestors(caller);
-                    return;
-                  }
-                  yield* Effect.logWarning(
-                    "Could not cancel a Code Mode script for a stopped child.",
-                    result.cause,
-                  );
-                  caller.scriptJobs.add(job.id);
-                  caller.scriptJobSessions.set(job.id, childId);
-                  if (root.active === undefined && root.publishedBackgroundWork === undefined) {
-                    root.sessionScopedBackground = true;
-                  }
-                  yield* syncRosterAncestors(caller);
-                }),
-              );
-            }
+            if (!(yield* stopChildScripts(childId, root, caller))) incompleteRoots.add(root);
           }
         }
         yield* lock.withPermit(
@@ -6170,9 +6200,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (state) =>
           state.subagent === undefined && (hasBackground(state) || state.lostTasks.length > 0),
       );
-      const marked = [...threads.values()].some(
-        (state) => state.unsettled || state.stopDuringReconnect > 0,
-      );
+      const marked =
+        reconnectStops.size > 0 || [...threads.values()].some((state) => state.unsettled);
       if (
         running.length === 0 &&
         background.length === 0 &&
@@ -6242,7 +6271,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (turn === undefined) continue;
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state, sessionId in active, discovered);
-        if (rootOf(state).stopDuringReconnect === 0) yield* placeRemainingShells([state]);
+        if (!reconnectStops.has(rootOf(state))) yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
           busy.delete(sessionId);
@@ -6532,32 +6561,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const resumeEvents = (giveUp: boolean) =>
               lock.withPermit(
                 Effect.gen(function* () {
-                  const owing = [...threads.values()].filter((state) =>
+                  const owing = [...reconnectStops.keys()].filter((state) =>
                     owesStop(state, handledStops),
                   );
                   if (owing.length > 0 && !giveUp) return false;
                   streamFailure = undefined;
+                  reconnectStops.clear();
                   for (const state of threads.values()) {
-                    state.stopDuringReconnect = 0;
                     const turn = state.active;
                     if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
                   }
-                  for (const [childId, entry] of pendingChildScripts) {
-                    if (owing.includes(entry.root)) pendingChildScripts.delete(childId);
-                  }
                   for (const state of owing) {
                     yield* Effect.logWarning(
-                      "Gave up looking for OpenCode background work to stop after a reconnect.",
+                      "Could not find all OpenCode background work to stop after a reconnect.",
                     );
+                    for (const [childId, { root, caller }] of pendingChildScripts) {
+                      if (root !== state) continue;
+                      yield* Effect.forkIn(retryChildScripts(childId, root, caller), sessionScope);
+                    }
                     yield* syncRosterAncestors(state);
                   }
                   return true;
                 }),
               );
-            // The stream is not read meanwhile, so the passes are bounded.
-            let failedPasses = 0;
-            while (!(yield* resumeEvents(failedPasses >= RECONNECT_ATTEMPTS))) {
-              if (failedPasses > 0) yield* Effect.sleep(RECONNECT_DELAY);
+            // Every thread's events wait for this, so one failed pass ends it.
+            let failed = false;
+            while (!(yield* resumeEvents(failed))) {
               const active = yield* client.session.active().pipe(
                 Effect.timeout(ACTIVE_CHECK_TIMEOUT),
                 Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
@@ -6573,7 +6602,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 active._tag === "Some" &&
                 (yield* stopRecoveredBackground({ ...active.value }, handledStops));
               yield* placeRemainingShells([...threads.values()]);
-              failedPasses = stopped ? 0 : failedPasses + 1;
+              failed = !stopped;
             }
             const done = reconnected;
             reconnected = yield* Deferred.make<void>();
@@ -6765,6 +6794,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string,
     ) => {
       providerThread = withReportedModel(providerThread, native.model);
+      // What the last owner still had to stop is the importing thread's work now.
+      for (const [childId, caller] of strays) {
+        const root = rootOf(caller);
+        if (
+          root.sessionId !== native.id ||
+          root.providerThread.appThreadId === providerThread.appThreadId
+        )
+          continue;
+        strays.delete(childId);
+        for (const session of sessionsOf(root)) session.stoppedChildren.delete(childId);
+      }
       const existing = threads.get(native.id);
       if (existing !== undefined) {
         // The caller's roster can list work whose end is still queued behind the last run's events.
@@ -7579,33 +7619,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     // Stop strays serially outside lock; an unresponsive child must not block all events.
-    const stopStrays = Effect.fnUntraced(function* (thread: ThreadState) {
-      const owner = thread.providerThread.appThreadId;
-      yield* Effect.forEach(
+    const stopStrays = (thread: ThreadState) =>
+      Effect.forEach(
         [...strays].flatMap(([childId, caller]) => (rootOf(caller) === thread ? [childId] : [])),
         (childId) =>
           Effect.suspend(() =>
-            (threads.get(thread.sessionId) ?? thread).providerThread.appThreadId === owner
-              ? client.session.interrupt({ sessionID: Session.ID.make(childId) }).pipe(
-                  Effect.asVoid,
-                  Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
-                  Effect.timeout(INTERRUPT_TIMEOUT),
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      const caller = strays.get(childId);
-                      strays.delete(childId);
-                      if (caller !== undefined && !threads.has(childId)) {
-                        rememberBounded(retiredStrays, childId, caller);
-                      }
-                    }),
-                  ),
-                  Effect.ignore({ log: true }),
-                )
+            // An import takes its session's strays off the list while this waits.
+            strays.has(childId)
+              ? client.session.interrupt({ sessionID: Session.ID.make(childId) })
               : Effect.void,
+          ).pipe(
+            Effect.asVoid,
+            Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+            Effect.timeout(INTERRUPT_TIMEOUT),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                const caller = strays.get(childId);
+                strays.delete(childId);
+                if (caller !== undefined && !threads.has(childId)) {
+                  rememberBounded(retiredStrays, childId, caller);
+                }
+              }),
+            ),
+            Effect.ignore({ log: true }),
           ),
         { discard: true },
       );
-    });
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
@@ -8614,7 +8653,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ownedBy(sessionId, interruptInput.providerThread.appThreadId)
             ) {
               state.stoppedBy = interruptInput.providerThread.appThreadId;
-              if (streamFailure !== undefined) state.stopDuringReconnect += 1;
+              if (streamFailure !== undefined) {
+                reconnectStops.set(state, (reconnectStops.get(state) ?? 0) + 1);
+              }
             }
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
               turn.stoppedJobs ??= new Set();
@@ -8875,7 +8916,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           nativeId == null ||
           state === undefined ||
           state.active !== undefined ||
-          state.stopDuringReconnect > 0 ||
+          reconnectStops.has(state) ||
           hasBackground(state) ||
           state.lostTasks.length > 0
         ) {
@@ -8890,7 +8931,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
         if (
           state.active !== undefined ||
-          state.stopDuringReconnect > 0 ||
+          reconnectStops.has(state) ||
           hasBackground(state) ||
           !ownedBy(nativeId, providerThread.appThreadId)
         ) {

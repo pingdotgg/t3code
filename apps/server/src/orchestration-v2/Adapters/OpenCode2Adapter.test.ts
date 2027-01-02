@@ -8850,6 +8850,131 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70640] an import during a recovered child's interrupt ends its retries", () =>
+    Effect.gen(function* () {
+      const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const [stopping, imported] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let subscriptions = 0;
+      const { harness, session, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...interruptSeq(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...req(
+            "job.list",
+            { sessionID: SESSION, kind: "shell", descendants: "true" },
+            { data: [] },
+          ),
+          ...activeSeq({ [CHILD]: { type: "running" } }),
+          ...reqData(
+            "session.get",
+            { sessionID: CHILD },
+            sessionInfo({ id: CHILD, parentID: SESSION }),
+          ),
+          ...req("session.interrupt", { sessionID: CHILD }, { status: 503, body: {} }),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+          ...req("session.update", "<any>"),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          version: "2.2.6",
+          beforeResponse: (path) => {
+            if (path.endsWith("/event")) {
+              subscriptions += 1;
+              if (subscriptions === 2) {
+                return Deferred.succeed(reached, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                );
+              }
+            }
+            return path.endsWith(`/${CHILD}/interrupt`)
+              ? Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Deferred.await(imported)))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reached);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* Deferred.succeed(resume, undefined);
+      yield* Deferred.await(stopping);
+      yield* session.resumeThread({
+        providerThread: {
+          ...thread.currentProviderThread(),
+          appThreadId: ThreadId.make("thread-importer"),
+        },
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      yield* Deferred.succeed(imported, undefined);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+    }),
+  );
+
+  it.effect("[#70640] cancels the script of a child first seen in buffered events", () =>
+    Effect.gen(function* () {
+      const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const cancelled = yield* Deferred.make<void>();
+      let activeCalls = 0;
+      const scripts = (sessionID: string, ids: ReadonlyArray<string> = []) =>
+        reqData(
+          "job.list",
+          { sessionID, kind: "codemode", status: "running" },
+          ids.map((id) => ({ id, kind: "codemode", sessionID, status: "running" })),
+        );
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...req(
+            "job.list",
+            { sessionID: SESSION, kind: "shell", descendants: "true" },
+            { data: [] },
+          ),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...interruptSeq(),
+          ...scripts(SESSION),
+          ...openRequests(),
+          ev("session.created", childCreated(CHILD)),
+          ...interruptSeq(CHILD),
+          ...scripts(CHILD, ["cm_buffered"]),
+          ...req("job.cancel", { id: "cm_buffered" }),
+          execInt(),
+        ],
+        {
+          version: "2.3.1",
+          shellRecovery: [
+            ...req("rpc.call", "<any>", { output: null }),
+            ...reqData("job.list", { kind: "shell" }, []),
+            ...scripts(SESSION),
+          ],
+          beforeResponse: (path) => {
+            if (path.includes("cm_buffered")) return Deferred.succeed(cancelled, undefined);
+            if (!path.endsWith("/session/active")) return Effect.void;
+            activeCalls += 1;
+            return activeCalls === 2
+              ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reached);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* Deferred.succeed(resume, undefined);
+      yield* Deferred.await(cancelled);
+    }),
+  );
+
   it.effect(
     "[#70640] stops nested children discovered on reconnect without touching unrelated active sessions",
     () =>
