@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  formatUnsentPendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
   type PendingUserInputDraftAnswer,
   type PendingUserInputQuestion,
@@ -397,8 +398,12 @@ function returnUnsentAnswersToThreadDraft(
   const threadContexts: ThreadContextRecord[] = [];
   for (const requestId of unansweredRequestIds) {
     const drafts = answers[userInputDraftKey(environmentId, threadId, requestId)] ?? {};
-    for (const [questionId, { customAnswer }] of Object.entries(drafts)) {
-      const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(prompt, customAnswer);
+    for (const [questionId, draft] of Object.entries(drafts)) {
+      const { customAnswer } = draft;
+      const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(
+        prompt,
+        formatUnsentPendingUserInputAnswer(draft) ?? undefined,
+      );
       if (nextPrompt === prompt) continue;
       prompt = nextPrompt;
       const questionDraft = store.getComposerDraft(
