@@ -232,6 +232,24 @@ function antigravityPlanLabel(plan: string | undefined): string | undefined {
   return plan?.trim();
 }
 
+function antigravityWindowLabel(
+  rawLabel: string | null | undefined,
+  kind: "session" | "weekly" | "other",
+  fallbackId: string,
+): string {
+  const trimmed = rawLabel?.trim();
+  const suffix = kind === "session" ? "5-hour" : kind === "weekly" ? "Weekly" : undefined;
+  if (!trimmed) return suffix ?? fallbackId;
+  if (suffix) {
+    // Normalize t3code-proxy labels like "Gemini Models 5h" / "Gemini Models weekly"
+    // to match native `agy usage` ("Gemini Models · 5-hour" / "Gemini Models · Weekly")
+    // so T3 Code groups pooled accounts into the same combined rows.
+    const stripped = trimmed.replace(/\s+(?:5h|5-hour|weekly)$/i, "").trim();
+    if (stripped) return `${stripped} · ${suffix}`;
+  }
+  return trimmed;
+}
+
 function antigravityQuotaHistoryToLimits(
   windows: Readonly<Record<string, typeof QuotaHistoryWindow.Type>> | undefined,
   checkedAt: string,
@@ -262,9 +280,7 @@ function antigravityQuotaHistoryToLimits(
     parsed.push({
       id,
       kind,
-      label:
-        window.label?.trim() ||
-        (kind === "session" ? "5-hour" : kind === "weekly" ? "Weekly" : id),
+      label: antigravityWindowLabel(window.label, kind, id),
       usedPercent: clampPercent(used),
       ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
       ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),

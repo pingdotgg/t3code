@@ -524,14 +524,14 @@ describe("CLIProxyAPI built-in management API", () => {
             {
               id: "group_gemini_models_gemini_5h",
               kind: "session",
-              label: "Gemini Models 5h",
+              label: "Gemini Models · 5-hour",
               usedPercent: 34,
               windowDurationMins: 300,
             },
             {
               id: "group_gemini_models_gemini_weekly",
               kind: "weekly",
-              label: "Gemini Models weekly",
+              label: "Gemini Models · Weekly",
               usedPercent: 10,
               windowDurationMins: 10080,
             },
