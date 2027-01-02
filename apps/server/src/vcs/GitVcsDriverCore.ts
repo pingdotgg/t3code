@@ -8283,11 +8283,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (!isolated) {
       const indexPath = knownIndexPath ?? path.resolve(cwd, indexValue.replace(/\n$/, ""));
       const exists = yield* fileSystem.exists(indexPath);
-      if (exists && forReview) {
+      if (exists && forReview && hostPlatform === "linux") {
         const indexStamp = yield* readIndexStamp(cwd, indexPath).pipe(
           Effect.orElseSucceed(() => null),
         );
-        if (indexStamp !== null && staleReviewIndexes.get(indexPath) !== indexStamp) {
+        // Finding stale entries below lets `git diff` take optional locks. It runs `git status` in
+        // submodules and nested repositories, which would then lock and write their own indexes.
+        if (
+          indexStamp !== null &&
+          staleReviewIndexes.get(indexPath) !== indexStamp &&
+          !pathsToAdd.some((relativePath) => relativePath.endsWith("/")) &&
+          (yield* Cache.get(indexWithoutGitlinks, {
+            root: cwd,
+            stamp: indexStamp,
+            modesOnly: yield* gitAtLeast(cwd, 38),
+          }).pipe(Effect.orElseSucceed(() => false)))
+        ) {
           unchecked = { indexPath, indexStamp };
         }
       }
@@ -8345,7 +8356,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (added.exitCode !== 0) {
       return { unavailable: "Untracked files changed while they were being counted." };
     }
-    if (unchecked !== undefined) {
+    // An index that changed since may have gained a submodule.
+    if (
+      unchecked !== undefined &&
+      (yield* readIndexStamp(cwd, unchecked.indexPath).pipe(Effect.orElseSucceed(() => null))) ===
+        unchecked.indexStamp
+    ) {
       const { indexPath, indexStamp } = unchecked;
       const readTempStamp = readIndexStamp(cwd, tempIndexPath).pipe(
         Effect.orElseSucceed(() => null),
@@ -8355,6 +8371,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       finish = Effect.map(readTempStamp, (afterDiff) => {
         if (afterDiff !== beforeDiff) staleReviewIndexes.set(indexPath, indexStamp);
       });
+      // Newer Git skips that rewrite without optional locks.
+      return { env: { ...env, GIT_OPTIONAL_LOCKS: "1" }, omitted, finish };
     }
     return { env, omitted, finish };
   });

@@ -6712,15 +6712,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["commit", "-m", "stale"]);
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const commands: Array<ReadonlyArray<string>> = [];
+          let locks: unknown;
           const driver = yield* makeGitVcsDriverCore().pipe(
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) =>
                 Effect.gen(function* () {
-                  const args = ChildProcess.isStandardCommand(command)
-                    ? command.args.map(String)
-                    : [];
-                  commands.push(args);
+                  if (ChildProcess.isStandardCommand(command)) {
+                    const args = command.args.map(String);
+                    commands.push(args);
+                    if (args.includes("--numstat")) locks = command.options.env?.GIT_OPTIONAL_LOCKS;
+                  }
                   return yield* delegate.spawn(command);
                 }),
               ),
@@ -6753,6 +6755,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           yield* git(cwd, ["add", "README.md"]);
           assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+          // Newer Git reveals stale entries only with optional locks. Git status in a submodule
+          // would inherit them and write its index, so there the check runs on every read.
+          assert.equal(locks, "1");
+          const head = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+          yield* git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${head},module`]);
+          assert.isTrue((yield* read).checked);
+          assert.equal(locks, "0");
         }).pipe(Effect.provide(TestClock.layer())),
     );
 
