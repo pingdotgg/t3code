@@ -556,10 +556,13 @@ const GITLAB_API_REPLY = /\b([45]\d\d) \{message: (.{1,300}?)\}(?=\.?(?: |$))/;
 const UNSAFE_REPLY = /:\/\/|@|authorization|bearer|glpat-|token|password|secret/i;
 
 const glabFailureDetail = (stderr: string): string | null => {
+  // A not-found failure keeps its own sentence (notFoundDetail).
+  if (classifyGlabFailure(stderr) === "not-found") return null;
   const match = GITLAB_API_REPLY.exec(stderr.replace(/\s+/g, " ").trim());
   const [, status, reply] = match ?? [];
   if (status === undefined || reply === undefined || UNSAFE_REPLY.test(reply)) return null;
-  return `${GITLAB_API_DETAIL_PREFIX}${status}: ${reply}`;
+  const repeatsStatus = reply === status || reply.startsWith(`${status} `);
+  return `${GITLAB_API_DETAIL_PREFIX}${repeatsStatus ? reply : `${status}: ${reply}`}`;
 };
 
 /**
