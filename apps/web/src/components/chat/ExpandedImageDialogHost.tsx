@@ -1,14 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import { lazy, Suspense } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { expandedImageKey, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { LazyExpandedImageDialog } from "./LazyExpandedImageDialog";
 import { registerChatOverlay } from "./threadOverlayRetention";
-
-const LazyExpandedImageDialog = lazy(() =>
-  import("./ExpandedImageDialog").then((module) => ({ default: module.ExpandedImageDialog })),
-);
 
 // Keep preview state outside ChatView to isolate dialog renders.
 type ExpandedImagePreviewState = {
@@ -63,13 +59,11 @@ export function ExpandedImageDialogHost({
   if (state?.threadKey !== threadKey) return null;
   const { preview, fromTimeline } = state;
   return (
-    <Suspense fallback={null}>
-      <LazyExpandedImageDialog
-        key={expandedImageKey(preview)}
-        preview={preview}
-        onClose={closeExpandedImagePreview}
-        onAttachFile={fromTimeline ? onAttachFile : undefined}
-      />
-    </Suspense>
+    <LazyExpandedImageDialog
+      key={expandedImageKey(preview)}
+      preview={preview}
+      onClose={closeExpandedImagePreview}
+      onAttachFile={fromTimeline ? onAttachFile : undefined}
+    />
   );
 }

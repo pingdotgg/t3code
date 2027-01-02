@@ -61,7 +61,7 @@ import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
+import { LazyExpandedImageDialog } from "~/components/chat/LazyExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
@@ -696,7 +696,7 @@ export function HtmlRenderDocument(props: {
         />
       ) : null}
       {expandedImage !== null ? (
-        <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
+        <LazyExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}
     </>
   );

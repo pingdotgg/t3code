@@ -111,6 +111,7 @@ import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
 } from "./chat/ExpandedImagePreview";
+import { LazyExpandedImageDialog } from "./chat/LazyExpandedImageDialog";
 import { markdownImageGallery, resolveMarkdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
@@ -273,10 +274,6 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
-
-const LazyExpandedImageDialog = React.lazy(() =>
-  import("./chat/ExpandedImageDialog").then((module) => ({ default: module.ExpandedImageDialog })),
-);
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -2817,9 +2814,7 @@ function ChatMarkdown({
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (
-        <Suspense fallback={null}>
-          <LazyExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
-        </Suspense>
+        <LazyExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
       ) : null}
     </Root>
   );
