@@ -55,6 +55,8 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; freeSwapKb: number };
+    /** A second server of the same user. */
+    readonly startAnother: Effect.Effect<Effect.Success<typeof make>>;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -89,6 +91,7 @@ const withFakeSystemd = <A, E>(
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
     const oomdKills = new Set<string>();
+    let memoryHighDropIn = "";
     const memory = { total: 16 * GiB, freeSwapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
@@ -118,6 +121,9 @@ const withFakeSystemd = <A, E>(
           if (failingVerbs.has(verb!)) return output("", 1);
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
+          }
+          if (verb === "set-property" && args[3] === "app-t3code-agents.slice") {
+            memoryHighDropIn = `[Slice]\n${args[4]}\n`;
           }
           if (verb === "reset-failed" && manager === "--user") units.delete(unit);
           if (verb !== "show") return output("");
@@ -161,6 +167,9 @@ const withFakeSystemd = <A, E>(
             if (path === "/proc/meminfo") {
               return `MemTotal:       16384 kB\nSwapTotal:      2097152 kB\nSwapFree:       ${memory.freeSwapKb} kB\n`;
             }
+            if (path.endsWith("/app-t3code-agents.slice.d/50-MemoryHigh.conf")) {
+              return memoryHighDropIn;
+            }
             const target = path.replace("/sys/fs/cgroup", cgroupRoot);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
@@ -169,6 +178,9 @@ const withFakeSystemd = <A, E>(
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
+    );
+    const startAnother = acquire.pipe(
+      Effect.provideContext(yield* Effect.context<Effect.Services<typeof acquire>>()),
     );
     const running = acquire.pipe(
       Effect.flatMap((scope) =>
@@ -184,6 +196,7 @@ const withFakeSystemd = <A, E>(
           stateDir,
           cgroupRoot,
           memory,
+          startAnother,
         }),
       ),
       // The layer closes after the test clock has stopped advancing.
@@ -527,13 +540,43 @@ describe("AgentScope service", () => {
         ]);
 
         // Without free swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
-        memory.freeSwapKb = 0;
+        memory.freeSwapKb = 124;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
 
-        memory.freeSwapKb = 1;
+        memory.freeSwapKb = 1024 ** 2;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(grown);
+      }),
+    ),
+  );
+
+  it.effect("corrects a limit another server set on the shared slice", () =>
+    withFakeSystemd(({ scope, calls, memory, startAnother }) =>
+      Effect.gen(function* () {
+        const launch = { command: "agent", args: [], name: "t", threadId: "a" };
+        const lastHigh = () =>
+          calls
+            .findLast(
+              ([, verb, , slice]) => verb === "set-property" && slice === "app-t3code-agents.slice",
+            )
+            ?.at(4);
+        const other = yield* startAnother;
+        yield* other.wrap(launch);
+
+        memory.freeSwapKb = 0;
+        yield* scope.wrap(launch);
+        expect(lastHigh()).toBe("MemoryHigh=infinity");
+
+        // The other server saw free swap before and sees it again now.
+        memory.freeSwapKb = 1024 ** 2;
+        yield* other.wrap(launch);
+        expect(lastHigh()).toBe(`MemoryHigh=${10 * GiB}`);
+
+        // This server last saw full swap and sees it again now.
+        memory.freeSwapKb = 0;
+        yield* scope.wrap(launch);
+        expect(lastHigh()).toBe("MemoryHigh=infinity");
       }),
     ),
   );

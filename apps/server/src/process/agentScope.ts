@@ -40,6 +40,7 @@ export function ownedAgentSlice(stateDir: string): string {
 }
 
 const GiB = 1024 ** 3;
+const MIN_FREE_SWAP_SHARE = 0.05;
 
 /**
  * Agents leave about 6 GB free before throttling and 4 GB before an OOM kill (at
@@ -517,11 +518,33 @@ export const make = Effect.gen(function* () {
     // VMs and containers can resize RAM live, so each launch re-checks the total
     // the limits came from. A failed update is retried by the next launch.
     // An unreadable meminfo keeps the throttle, as before swap was checked.
-    // SwapFree is also 0 on a host without swap.
+    // Full swap rarely reads exactly 0: the kernel keeps a few pages free.
     const readHasFreeSwap = fileSystem.readFileString("/proc/meminfo").pipe(
-      Effect.map((text) => /^SwapFree:\s*0 kB$/m.exec(text) === null),
+      Effect.map((text) => {
+        const total = /^SwapTotal:\s*(\d+) kB$/m.exec(text)?.[1];
+        const free = /^SwapFree:\s*(\d+) kB$/m.exec(text)?.[1];
+        return (
+          total === undefined ||
+          free === undefined ||
+          Number(free) > Number(total) * MIN_FREE_SWAP_SHARE
+        );
+      }),
       Effect.orElseSucceed(() => true),
     );
+    // Every server of this user sets the same slice, so another one may have changed the
+    // limit since this one did. systemd keeps the last value set in this drop-in.
+    const sliceHasHigh = (high: number | string) =>
+      fileSystem
+        .readFileString(
+          path.join(runtimeDir, "systemd/user.control", `${AGENT_SLICE}.d`, "50-MemoryHigh.conf"),
+        )
+        .pipe(
+          Effect.map((text) => {
+            const current = /^MemoryHigh=(.+)$/m.exec(text)?.[1];
+            return current === undefined || current === String(high);
+          }),
+          Effect.orElseSucceed(() => true),
+        );
     let appliedTotal: number | undefined;
     let appliedHasFreeSwap: boolean | undefined;
     const memoryLimitsLock = yield* Semaphore.make(1);
@@ -529,8 +552,14 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const total = totalMemoryBytes();
         const hasFreeSwap = yield* readHasFreeSwap;
-        if (total === appliedTotal && hasFreeSwap === appliedHasFreeSwap) return;
         const limits = agentSliceMemoryLimits(total, hasFreeSwap);
+        if (
+          total === appliedTotal &&
+          hasFreeSwap === appliedHasFreeSwap &&
+          (yield* sliceHasHigh(limits.high))
+        ) {
+          return;
+        }
         const applied = yield* setProperties(AGENT_SLICE, [
           `MemoryHigh=${limits.high}`,
           `MemoryMax=${limits.max}`,
@@ -563,7 +592,10 @@ export const make = Effect.gen(function* () {
       runtimeDir,
       supportsOomPolicy,
       canSetManagedOomPreference,
-      applyMemoryLimits,
+      // Launches don't wait: a new limit also reaches agents that already run in the slice.
+      refreshMemoryLimits: applyMemoryLimits.pipe(
+        Effect.forkIn(layerScope, { startImmediately: true }),
+      ),
     };
   });
 
@@ -937,7 +969,7 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
-      yield* scope.applyMemoryLimits;
+      yield* scope.refreshMemoryLimits;
       const unit = unitName(name, "scope");
       if (survivesRestart !== true) launchedUnits.add(unit);
       // An agent outlives a tool's OOM kill. Terminals and preview browsers have no agent to spare.
