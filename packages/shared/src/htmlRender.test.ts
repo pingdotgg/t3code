@@ -150,6 +150,90 @@ describe("htmlRenderHeightFollower", () => {
     report(1950, 400);
     expect(applied).toEqual([400]);
   });
+
+  it("applies the final held height after quiet without another report", () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const follow = htmlRenderHeightFollower();
+      const applied: number[] = [];
+      const report = (height: number, width = 728) =>
+        follow(height, width, (next) => applied.push(next));
+
+      // Final taller measurement lands inside the hold and nothing follows.
+      for (const height of [150, 250, 185, 330, 155, 230, 400]) {
+        report(height);
+        if (height !== 400) vi.advanceTimersByTime(100);
+      }
+      expect(applied.splice(0)).toEqual([150, 250, 185, 330, 155, 230, 230]);
+      vi.advanceTimersByTime(899);
+      expect(applied).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(applied.splice(0)).toEqual([400]);
+
+      // Final shorter measurement lands on the flip that triggers the hold.
+      const shrinkFollow = htmlRenderHeightFollower();
+      const shrinkApplied: number[] = [];
+      for (const height of [600, 200, 600, 200, 600, 200]) {
+        shrinkFollow(height, 728, (next) => shrinkApplied.push(next));
+        if (shrinkApplied.length < 6) vi.advanceTimersByTime(100);
+      }
+      expect(shrinkApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
+      vi.advanceTimersByTime(999);
+      expect(shrinkApplied).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(shrinkApplied).toEqual([200]);
+
+      // A newer flipping report during the hold replaces the pending height and resets the timer.
+      const flipFollow = htmlRenderHeightFollower();
+      const flipApplied: number[] = [];
+      for (const height of [150, 250, 185, 330, 155, 230, 400]) {
+        flipFollow(height, 728, (next) => flipApplied.push(next));
+        vi.advanceTimersByTime(100);
+      }
+      flipFollow(180, 728, (next) => flipApplied.push(next));
+      expect(flipApplied.splice(0)).toEqual([150, 250, 185, 330, 155, 230, 230, 230]);
+      vi.advanceTimersByTime(999);
+      expect(flipApplied).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(flipApplied).toEqual([180]);
+
+      // A width change cancels a pending trailing release.
+      const resizeFollow = htmlRenderHeightFollower();
+      const resizeApplied: number[] = [];
+      for (const height of [150, 250, 185, 330, 155, 230, 400]) {
+        resizeFollow(height, 728, (next) => resizeApplied.push(next));
+        vi.advanceTimersByTime(100);
+      }
+      resizeFollow(350, 600, (next) => resizeApplied.push(next));
+      expect(resizeApplied.splice(0)).toEqual([150, 250, 185, 330, 155, 230, 230, 350]);
+      vi.advanceTimersByTime(5000);
+      expect(resizeApplied).toEqual([]);
+
+      // A feedback loop that resumes right after the trailing release backs off to 2 s.
+      const loopFollow = htmlRenderHeightFollower();
+      const loopApplied: number[] = [];
+      for (const height of [600, 200, 600, 200, 600, 200]) {
+        loopFollow(height, 728, (next) => loopApplied.push(next));
+        if (loopApplied.length < 6) vi.advanceTimersByTime(100);
+      }
+      expect(loopApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
+      vi.advanceTimersByTime(1000);
+      expect(loopApplied.splice(0)).toEqual([200]);
+      for (const height of [600, 200, 600, 200, 600]) {
+        vi.advanceTimersByTime(50);
+        loopFollow(height, 728, (next) => loopApplied.push(next));
+      }
+      vi.advanceTimersByTime(50);
+      loopFollow(320, 728, (next) => loopApplied.push(next));
+      expect(loopApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
+      vi.advanceTimersByTime(1999);
+      expect(loopApplied).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(loopApplied).toEqual([320]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("injectHtmlRenderBootstrap", () => {

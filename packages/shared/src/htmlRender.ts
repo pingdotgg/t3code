@@ -350,6 +350,12 @@ export function htmlRenderHeightFollower() {
   let chases = 0;
   let resumedAt = -Infinity;
   let pause: ReturnType<typeof setTimeout> | undefined;
+  const resetFlip = () => {
+    flipHeld = false;
+    flips = [];
+    direction = 0;
+    lastReported = undefined;
+  };
   return (reported: number, width: number, apply: (height: number) => void) => {
     const now = performance.now();
     const paused = pause !== undefined;
@@ -359,12 +365,9 @@ export function htmlRenderHeightFollower() {
     const height = clampHtmlRenderFitHeight(reported);
     if (width !== previousWidth) {
       previousWidth = width;
-      direction = 0;
-      flips = [];
-      flipHeld = false;
+      resetFlip();
       flipCooldownMs = FLIP_WINDOW_MS;
       lastFlipAt = -Infinity;
-      lastReported = undefined;
       flipReleasedAt = -Infinity;
       grows = [];
       chases = 0;
@@ -372,19 +375,27 @@ export function htmlRenderHeightFollower() {
       previous = height;
       return apply(height);
     }
+    const scheduleFlipRelease = (ms: number) =>
+      schedule(ms, () => {
+        const settled = lastReported;
+        resetFlip();
+        flipReleasedAt = performance.now();
+        if (settled !== undefined && settled !== previous) {
+          previous = settled;
+          apply(settled);
+        }
+      });
     if (flipHeld) {
       if (now - lastFlipAt < flipCooldownMs) {
         const nextReported = Math.sign(height - (lastReported ?? height));
         if (nextReported !== 0 && nextReported === -direction) lastFlipAt = now;
         if (nextReported !== 0) direction = nextReported;
         lastReported = height;
+        scheduleFlipRelease(flipCooldownMs - (now - lastFlipAt));
         return apply(previous!);
       }
-      flipHeld = false;
+      resetFlip();
       flipReleasedAt = now;
-      flips = [];
-      direction = 0;
-      lastReported = undefined;
     }
     const shown = previous ?? height;
     const next = Math.sign(height - shown);
@@ -404,6 +415,7 @@ export function htmlRenderHeightFollower() {
       chases = 0;
       resumedAt = -Infinity;
       previous = Math.max(height, shown);
+      scheduleFlipRelease(flipCooldownMs);
       return apply(previous);
     }
     if (next < 0 || paused) {
@@ -415,23 +427,25 @@ export function htmlRenderHeightFollower() {
       chases = now - resumedAt <= GROWTH_PAUSE_MS ? chases + 1 : 0;
       if (chases > 0 || grows.length >= 8) {
         if (chases < 2) {
-          // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
-          pause = setTimeout(
-            () => {
-              pause = undefined;
-              grows = [];
-              resumedAt = performance.now();
-              previous = height;
-              apply(height);
-            },
-            GROWTH_PAUSE_MS * (chases + 1),
-          );
+          schedule(GROWTH_PAUSE_MS * (chases + 1), () => {
+            grows = [];
+            resumedAt = performance.now();
+            previous = height;
+            apply(height);
+          });
         }
         return apply(shown);
       }
     }
     previous = height;
     apply(height);
+    function schedule(ms: number, run: () => void) {
+      // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
+      pause = setTimeout(() => {
+        pause = undefined;
+        run();
+      }, ms);
+    }
   };
 }
 
