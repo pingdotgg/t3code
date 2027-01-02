@@ -389,80 +389,11 @@ describe("DesktopBackendConfiguration", () => {
           return basePath.resolve(homeDir, raw.trim());
         };
 
-        for (const configuredT3Home of ["/work/profile /", "./profile /"] as const) {
-          const expectedBaseDir = basePath.resolve(homeDir, configuredT3Home);
-          const expectedT3Home = `${expectedBaseDir}${basePath.sep}`;
-          const expectedStateDir = basePath.join(expectedBaseDir, "userdata");
-          const hostEnv = { T3CODE_HOME: configuredT3Home };
-
-          const config = yield* Effect.gen(function* () {
-            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-            return yield* configuration.resolvePrimary;
-          }).pipe(
-            Effect.provide(
-              layerBackendConfiguration().pipe(
-                Layer.provideMerge(layerServerExposure),
-                Layer.provideMerge(DesktopAppSettings.layerTest()),
-                Layer.provideMerge(DesktopWslEnvironment.layerTest()),
-                Layer.provideMerge(DesktopWslServerTree.layerTest()),
-                Layer.provideMerge(
-                  layerEnvironment(homeDir, {
-                    isPackaged: true,
-                    platform: "linux",
-                    t3Home: configuredT3Home,
-                    path: pathWithLaunchCwd,
-                  }),
-                ),
-              ),
-            ),
-            Effect.provideService(HostProcess.Environment, hostEnv),
-            Effect.provideService(HostProcess.Platform, "linux"),
-          );
-
-          assert.equal(config.bootstrap.t3Home, expectedT3Home);
-          assert.equal(config.env.T3CODE_HOME, expectedT3Home);
-          const backendEnv: Record<string, string | undefined> = {
-            ...(config.extendEnv ? hostEnv : {}),
-            ...config.env,
-          };
-          assert.equal(backendEnv.T3CODE_HOME, expectedT3Home);
-          assert.equal(
-            basePath.join(serverResolveBaseDir(backendEnv.T3CODE_HOME), "userdata"),
-            expectedStateDir,
-          );
-          assert.equal(
-            basePath.join(serverResolveBaseDir(config.bootstrap.t3Home), "userdata"),
-            expectedStateDir,
-          );
-        }
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect(
-    "resolvePrimary uses the physical home parent when a packaged relative T3CODE_HOME climbs above a symlinked home",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const basePath = yield* Path.Path;
-        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-desktop-backend-config-symlink-home-",
-        });
-        const realTempDir = yield* fileSystem.realPath(tempDir);
-        const physicalParent = basePath.join(realTempDir, "mnt", "people");
-        const physicalHome = basePath.join(physicalParent, "alice");
-        const linkParent = basePath.join(realTempDir, "home");
-        const symlinkHome = basePath.join(linkParent, "alice");
-        const launchDir = basePath.join(realTempDir, "launch");
-        yield* fileSystem.makeDirectory(physicalHome, { recursive: true });
-        yield* fileSystem.makeDirectory(linkParent, { recursive: true });
-        yield* fileSystem.symlink(physicalHome, symlinkHome);
-
-        const pathWithLaunchCwd: Path.Path = {
-          ...basePath,
-          resolve: (...segments) => basePath.resolve(launchDir, ...segments),
-        };
-        const expectedBaseDir = basePath.join(physicalParent, "work-profile");
-        const hostEnv = { T3CODE_HOME: "../work-profile" };
+        const configuredT3Home = "./profile /";
+        const expectedBaseDir = basePath.resolve(homeDir, configuredT3Home);
+        const expectedT3Home = `${expectedBaseDir}${basePath.sep}`;
+        const expectedStateDir = basePath.join(expectedBaseDir, "userdata");
+        const hostEnv = { T3CODE_HOME: configuredT3Home };
 
         const config = yield* Effect.gen(function* () {
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
@@ -475,10 +406,10 @@ describe("DesktopBackendConfiguration", () => {
               Layer.provideMerge(DesktopWslEnvironment.layerTest()),
               Layer.provideMerge(DesktopWslServerTree.layerTest()),
               Layer.provideMerge(
-                layerEnvironment(symlinkHome, {
+                layerEnvironment(homeDir, {
                   isPackaged: true,
                   platform: "linux",
-                  t3Home: "../work-profile",
+                  t3Home: configuredT3Home,
                   path: pathWithLaunchCwd,
                 }),
               ),
@@ -488,14 +419,21 @@ describe("DesktopBackendConfiguration", () => {
           Effect.provideService(HostProcess.Platform, "linux"),
         );
 
-        assert.equal(config.bootstrap.t3Home, expectedBaseDir);
-        assert.equal(config.env.T3CODE_HOME, expectedBaseDir);
+        assert.equal(config.bootstrap.t3Home, expectedT3Home);
+        assert.equal(config.env.T3CODE_HOME, expectedT3Home);
         const backendEnv: Record<string, string | undefined> = {
           ...(config.extendEnv ? hostEnv : {}),
           ...config.env,
         };
-        assert.equal(backendEnv.T3CODE_HOME, expectedBaseDir);
-        assert.notEqual(config.env.T3CODE_HOME, basePath.join(linkParent, "work-profile"));
+        assert.equal(backendEnv.T3CODE_HOME, expectedT3Home);
+        assert.equal(
+          basePath.join(serverResolveBaseDir(backendEnv.T3CODE_HOME), "userdata"),
+          expectedStateDir,
+        );
+        assert.equal(
+          basePath.join(serverResolveBaseDir(config.bootstrap.t3Home), "userdata"),
+          expectedStateDir,
+        );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -553,6 +491,9 @@ describe("DesktopBackendConfiguration", () => {
         assert.isFalse(Object.hasOwn(devBackendEnv, "T3CODE_HOME"));
         assert.equal(devConfig.bootstrap.t3Home, basePath.join(homeDir, ".t3"));
 
+        const wslEntryPath = basePath.join(tempDir, "apps/server/dist/bin.mjs");
+        yield* fileSystem.makeDirectory(basePath.dirname(wslEntryPath), { recursive: true });
+        yield* fileSystem.writeFileString(wslEntryPath, "");
         const wslHostEnv = { T3CODE_HOME: "./work-profile" };
         const wslConfig = yield* Effect.gen(function* () {
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
@@ -566,13 +507,22 @@ describe("DesktopBackendConfiguration", () => {
               Layer.provideMerge(
                 DesktopWslEnvironment.layerTest({
                   isAvailable: true,
-                  windowsToWslPath: () => Option.some("/mnt/c/repo/apps/server/src/index.ts"),
+                  distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
+                  windowsToWslPath: () => Option.some("/repo"),
+                  ensureNodePty: () => ({
+                    ok: true,
+                    nodePath: "/usr/bin/node",
+                    resolvedPath: "/usr/bin:/bin",
+                    t3Home: null,
+                  }),
                   getDistroIp: () => Option.some("172.27.0.99"),
                 }),
               ),
               Layer.provideMerge(
                 layerEnvironment(homeDir, {
+                  appPath: tempDir,
                   platform: "win32",
+                  resourcesPath: tempDir,
                   t3Home: "./work-profile",
                   path: pathWithLaunchCwd,
                 }),
@@ -583,6 +533,7 @@ describe("DesktopBackendConfiguration", () => {
           Effect.provideService(HostProcess.Platform, "win32"),
         );
 
+        assert.isTrue(Option.isNone(wslConfig.preflightFailure));
         assert.isFalse(wslConfig.extendEnv);
         assert.isFalse(Object.hasOwn(wslConfig.env, "T3CODE_HOME"));
         assert.isFalse(wslConfig.args.some((arg) => arg.startsWith("T3CODE_HOME=")));

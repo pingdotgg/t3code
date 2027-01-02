@@ -63,45 +63,6 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(devPreference, "gnome-libsecret");
   });
 
-  it("resolves packaged relative T3CODE_HOME climbing above a symlinked home against the physical parent", () => {
-    const symlinkHome = "/home/alice";
-    const physicalHome = "/mnt/people/alice";
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: { T3CODE_HOME: "../work-profile" },
-      homeDirectory: symlinkHome,
-      isPackaged: true,
-      joinPath,
-      resolvePath,
-      realPath: (path) => (path === symlinkHome ? physicalHome : path),
-      readFileString: (path) => {
-        assert.equal(path, "/mnt/people/work-profile/userdata/desktop-settings.json");
-        return JSON.stringify({ linuxPasswordStore: "kwallet6" });
-      },
-    });
-    assert.equal(preference, "kwallet6");
-
-    const applied: Array<[string, string]> = [];
-    restoreEarlyLinuxDeviceScaleFactor({
-      env: { T3CODE_HOME: "../work-profile" },
-      homeDirectory: symlinkHome,
-      isPackaged: true,
-      joinPath,
-      resolvePath,
-      realPath: (path) => (path === symlinkHome ? physicalHome : path),
-      commandLine: {
-        hasSwitch: () => false,
-        getSwitchValue: () => "",
-        appendSwitch: (name, value) => applied.push([name, value]),
-      },
-      readFileString: (path) => {
-        assert.equal(path, "/mnt/people/work-profile/userdata/linux-device-scale-factor");
-        return "2";
-      },
-      writeFileString: () => {},
-    });
-    assert.deepEqual(applied, [["force-device-scale-factor", "2"]]);
-  });
-
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},

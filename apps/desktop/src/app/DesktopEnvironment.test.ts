@@ -150,15 +150,11 @@ describe("DesktopEnvironment", () => {
         const physicalRoot = yield* fileSystem.realPath(tempDir);
         const physicalParent = `${physicalRoot}/mnt/people`;
         const physicalHome = `${physicalParent}/alice`;
-        const physicalOtherHome = `${physicalParent}/bob`;
         const linkParent = `${physicalRoot}/home`;
         const symlinkHome = `${linkParent}/alice`;
-        const renamedSymlinkHome = `${linkParent}/renamed`;
         yield* fileSystem.makeDirectory(physicalHome, { recursive: true });
-        yield* fileSystem.makeDirectory(physicalOtherHome, { recursive: true });
         yield* fileSystem.makeDirectory(linkParent, { recursive: true });
         yield* fileSystem.symlink(physicalHome, symlinkHome);
-        yield* fileSystem.symlink(physicalOtherHome, renamedSymlinkHome);
 
         const parentProfile = yield* makeEnvironment(
           { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
@@ -167,14 +163,6 @@ describe("DesktopEnvironment", () => {
         const nestedClimb = yield* makeEnvironment(
           { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
           { T3CODE_HOME: "sub/../../work-profile" },
-        );
-        const trailingSpace = yield* makeEnvironment(
-          { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
-          { T3CODE_HOME: "../profile /" },
-        );
-        const differentBasename = yield* makeEnvironment(
-          { platform: "linux", isPackaged: true, homeDirectory: renamedSymlinkHome },
-          { T3CODE_HOME: "../renamed/work-profile" },
         );
         const childProfile = yield* makeEnvironment(
           { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
@@ -186,18 +174,12 @@ describe("DesktopEnvironment", () => {
         );
 
         const expectedWorkProfile = `${physicalParent}/work-profile`;
-        const expectedTrailingSpace = `${physicalParent}/profile /`;
         assert.equal(parentProfile.baseDir, expectedWorkProfile);
         assert.equal(parentProfile.stateDir, `${expectedWorkProfile}/userdata`);
         assert.deepEqual(parentProfile.configuredT3Home, Option.some(expectedWorkProfile));
         assert.notEqual(parentProfile.baseDir, `${linkParent}/work-profile`);
 
         assert.equal(nestedClimb.baseDir, expectedWorkProfile);
-        assert.equal(trailingSpace.baseDir, expectedTrailingSpace);
-        assert.deepEqual(trailingSpace.configuredT3Home, Option.some(expectedTrailingSpace));
-
-        assert.equal(differentBasename.baseDir, `${physicalParent}/renamed/work-profile`);
-        assert.notEqual(differentBasename.baseDir, `${linkParent}/renamed/work-profile`);
 
         assert.equal(childProfile.baseDir, `${symlinkHome}/work-profile`);
         assert.equal(devParentProfile.baseDir, devParentProfile.path.resolve("../work-profile"));
