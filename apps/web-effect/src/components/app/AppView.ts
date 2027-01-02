@@ -1194,6 +1194,7 @@ export function AppView(
             .key("sidebar-backdrop")
             .attr("aria-hidden", "true")
             .attr("data-slot", "sheet-backdrop")
+            .attr("data-phone-sidebar-backdrop", "")
             .class("fixed inset-0 z-40 bg-background/60 backdrop-blur-xs md:hidden")
             .on("click", () => AppMessage.RequestedToggleSidebar()),
         h.main

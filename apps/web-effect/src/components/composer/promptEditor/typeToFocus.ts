@@ -94,6 +94,8 @@ const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "threadPanel.toggle",
 ]);
 
+const LAUNCHER_BLOCKING_LAYER = `${FLOATING_LAYER},[data-phone-sidebar-backdrop]`;
+
 /** An open confirmation on screen: apps/web's `blockConfirmationShortcut` holds keys for it. */
 export const openConfirmation = (document?: Document) =>
   queryOnScreen('[role="alertdialog"]:is([data-open],[data-ending-style])', document);
@@ -104,6 +106,8 @@ export const openConfirmation = (document?: Document) =>
  */
 export const isShortcutBlockedByOpenLayer = (command: string, document?: Document) =>
   (LAYER_BLOCKED_COMMANDS.has(command) && openFloatingLayer(document) !== null) ||
+  // apps/web's RightPanelTabs: the "+" menu stays shut behind a layer or the open phone sidebar.
+  (command === "rightPanel.new" && queryOnScreen(LAUNCHER_BLOCKING_LAYER, document) !== null) ||
   (command === "view.reopenClosed" && openConfirmation(document) !== null);
 
 /** The part of a key press type-to-focus reads: the document listener's payload. */
