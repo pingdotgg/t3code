@@ -523,19 +523,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       onRelayAnswer: (answer: RelayAnswer) => Effect.Effect<void>,
     ) {
       const bootstrap = yield* obtainBootstrap(environmentId, identity, onRelayAnswer);
-      // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
-      const descriptor = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
+      const reading = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
         Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.descriptor"),
+        Effect.filterOrFail(
+          (descriptor) => descriptor.environmentId === environmentId,
+          (descriptor) =>
+            environmentMismatchError({ expected: environmentId, actual: descriptor.environmentId }),
+        ),
+        Effect.forkChild,
       );
-      if (descriptor.environmentId !== environmentId) {
-        return yield* environmentMismatchError({
-          expected: environmentId,
-          actual: descriptor.environmentId,
-        });
+      // The relay verified the tunnel's host, so its descriptor read can overlap the exchange.
+      // A LAN address can change hosts during the cloud call. Check it again before signing.
+      if (directHttpBaseUrl !== undefined) {
+        yield* Fiber.join(reading);
       }
       const bootstrapProof = yield* signer
         .createProof({
@@ -551,27 +555,31 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               }),
           ),
         );
-      const signIn =
-        descriptor.capabilities.connectSessionRenewal === true
-          ? yield* cloudSession.signIn ?? Effect.succeedNone
-          : Option.none();
+      // Sent without waiting for the descriptor's capabilities: older hosts ignore the field.
+      const signIn = yield* cloudSession.signIn ?? Effect.succeedNone;
       yield* assertSession(identity);
-      const access = yield* exchangeRemoteDpopAccessToken({
+      const exchanged = yield* exchangeRemoteDpopAccessToken({
         httpBaseUrl,
         credential: bootstrap.credential,
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
         ...(Option.isSome(signIn) ? { accountSession: signIn.value.id } : {}),
       }).pipe(
-        Effect.mapError((error) =>
-          error._tag === "EnvironmentConnectApprovalPendingError"
-            ? approvalPendingError(descriptor.label, thumbprint, error.traceId, connectionMethod)
-            : mapRemoteDpopEnvironmentError(error, connectionMethod),
-        ),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.accessToken.exchange"),
+        Effect.result,
       );
       const issuedAt = yield* Clock.currentTimeMillis;
+      // A descriptor failure or mismatch wins over an exchange failure: it decides
+      // whether the attempt retries or blocks.
+      const descriptor = yield* Fiber.join(reading);
+      if (Result.isFailure(exchanged)) {
+        const error = exchanged.failure;
+        return yield* error._tag === "EnvironmentConnectApprovalPendingError"
+          ? approvalPendingError(descriptor.label, thumbprint, error.traceId, connectionMethod)
+          : mapRemoteDpopEnvironmentError(error, connectionMethod);
+      }
+      const access = exchanged.success;
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,

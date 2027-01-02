@@ -139,6 +139,15 @@ export const Host = {
     );
   },
 
+  setDescriptorDelay(ref: HostRef, delay: Duration.Input): StoryStep {
+    return doStep(`host ${ref.environmentId} descriptor delay -> ${String(delay)}`, (state) => {
+      const host = state.host(ref);
+      host.setHttpHandler("/.well-known/t3/environment", () =>
+        Effect.sleep(delay).pipe(Effect.map(() => Response.json(host.descriptor))),
+      );
+    });
+  },
+
   setProbeBehavior(
     ref: HostRef,
     behavior:
