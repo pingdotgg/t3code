@@ -346,6 +346,11 @@ import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
+import { readWatchStart } from "./pullRequest/PullRequestWatchService.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "./sourceControl/threadPullRequests.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
@@ -3277,6 +3282,39 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const pullRequests = yield* PullRequestService.PullRequestService;
+      const prepareClientCommand = Effect.fn("ws.prepareClientCommand")(function* (
+        command: OrchestrationV2Command,
+      ) {
+        if (command.type !== "thread.pull-request.watch" || !command.watching) return command;
+        if (yield* threads.hasReceipt(command.commandId)) return command;
+        const thread = yield* threads.getThreadShell(command.threadId);
+        if (!thread || thread.deletedAt !== null) return command;
+        const link = threadPullRequestsOf(thread).find(
+          (item) => item.source !== "stack-dismissed" && threadPullRequestKeysEqual(item, command),
+        );
+        if (link?.watch || (!link && !command.link)) return command;
+        const start = yield* readWatchStart(
+          pullRequests,
+          {
+            projectId: thread.projectId,
+            host: command.host,
+            repository: command.repository,
+            number: command.number,
+            allowStale: false,
+          },
+          link?.endedWatch?.passed === true,
+        ).pipe(Effect.catchTags({ PullRequestUnavailableError: () => Effect.undefined }));
+        return {
+          ...command,
+          ...start?.seed,
+          expectedEndedWatch:
+            command.expectedEndedWatch === undefined
+              ? (link?.endedWatch?.startedAt ?? null)
+              : command.expectedEndedWatch,
+        };
+      });
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3318,17 +3356,22 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
+                    : prepareClientCommand(command).pipe(
+                        Effect.flatMap((prepared) =>
+                          ThreadMessageIntake.dispatchCommand(
+                            ThreadManagementService.withCreationProvenance(prepared, {
+                              createdBy: "user",
+                              creationSource:
+                                ("creationSource" in command
+                                  ? command.creationSource
+                                  : undefined) ?? "web",
+                            }),
+                            {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            },
+                          ),
+                        ),
                       )
                   ).pipe(
                     Effect.provide(intakeContext),

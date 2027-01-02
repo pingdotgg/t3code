@@ -1,6 +1,7 @@
 import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestChecksState,
+  PullRequestRef,
   PullRequestUnavailableError,
 } from "@t3tools/contracts/pullRequest";
 import type { PullRequestWatchUntil } from "@t3tools/contracts/threadPullRequest";
@@ -87,6 +88,61 @@ export class PullRequestWatchService extends Context.Service<
     >;
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
+
+export const readWatchStart = Effect.fn("PullRequestWatchService.readWatchStart")(function* (
+  pullRequests: PullRequestService.PullRequestService["Service"],
+  reference: PullRequestRef,
+  previouslyPassed: boolean,
+) {
+  const read = yield* pullRequests
+    .summary(reference, { recoverTransientFailure: false, bypassCache: true })
+    .pipe(Effect.catchTags({ PullRequestOperationError: () => Effect.undefined }));
+  let checksState = read?.checksState ?? undefined;
+  let pendingGateChecksAtStart: ReadonlyArray<string> = [];
+  if (
+    read?.state === "open" &&
+    (checksState === "passing" || checksState === "pending" || previouslyPassed)
+  ) {
+    const checks = yield* pullRequests.checks(reference, { bypassCache: true }).pipe(
+      Effect.catchTags({
+        PullRequestOperationError: () => Effect.succeed(null),
+        PullRequestUnavailableError: () => Effect.succeed(null),
+      }),
+    );
+    const current = (checks?.checks ?? []).filter((check) => check.placeholder !== true);
+    const hasRequired = current.some((check) => check.required === true);
+    const pending = current.filter(
+      (check) =>
+        check.status === "pending" ||
+        check.status === "action-required" ||
+        (check.required === true && (check.status === "skipped" || check.status === "neutral")),
+    );
+    // GitLab can finish between reads. Without required flags the whole pipeline is the gate.
+    // A pending rollup with a green required gate, however, may just be an advisory job.
+    const finishedBetweenReads =
+      checksState === "pending" &&
+      !hasRequired &&
+      checks?.checks.every((check) => !check.placeholder && check.status === "success");
+    pendingGateChecksAtStart = (finishedBetweenReads ? current : pending)
+      .filter((check) => !hasRequired || check.required === true)
+      .map((check) => check.name);
+    if (checksState === "passing") {
+      if (current.some((check) => check.status === "failure" || check.status === "cancelled")) {
+        checksState = "failing";
+      } else if (pending.length > 0) {
+        checksState = "pending";
+      }
+    }
+  }
+  return {
+    state: read?.state,
+    checksState,
+    seed: {
+      ...(read !== undefined && { checksPending: checksState === "pending" }),
+      ...(pendingGateChecksAtStart.length > 0 && { pendingGateChecksAtStart }),
+    },
+  };
+});
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
@@ -189,32 +245,22 @@ const make = Effect.gen(function* () {
     });
     // A closed snapshot still gets a read below, since the PR may have reopened.
     if (watching && before?.snapshot?.state === "merged") return alreadyEnded("merged");
-    // A pending rollup has no failure yet, so any failure the first read finds is news.
-    let checksPendingAtStart: boolean | undefined;
-    let checksStateAtStart: PullRequestChecksState | undefined;
-    if (watching && !wasWatching) {
-      const read = yield* pullRequests
-        .summary(
-          {
-            projectId: thread.projectId,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            allowStale: false,
-          },
-          { recoverTransientFailure: false, bypassCache: true },
-        )
-        .pipe(
-          Effect.catchTags({
-            // Host and transport errors can recover while the watch is active.
-            // A failed read leaves the seed to the link's last sync.
-            PullRequestOperationError: () => Effect.undefined,
-          }),
-        );
-      if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
-      checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
-      checksStateAtStart = read?.checksState ?? undefined;
-    }
+    const start =
+      watching && !wasWatching
+        ? yield* readWatchStart(
+            pullRequests,
+            {
+              projectId: thread.projectId,
+              host: target.host,
+              repository: target.repository,
+              number: target.number,
+              allowStale: false,
+            },
+            before?.endedWatch?.passed === true,
+          )
+        : undefined;
+    if (start?.state === "merged" || start?.state === "closed") return alreadyEnded(start.state);
+    let checksStateAtStart = start?.checksState;
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
       if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
@@ -242,9 +288,7 @@ const make = Effect.gen(function* () {
           ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
           ...(watching && input.until !== undefined && { until: input.until }),
           ...(watching && { expectedEndedWatch }),
-          ...(watching && checksPendingAtStart !== undefined
-            ? { checksPending: checksPendingAtStart }
-            : {}),
+          ...start?.seed,
         })
         .pipe(
           Effect.catchCause((cause) =>

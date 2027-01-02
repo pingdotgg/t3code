@@ -253,6 +253,7 @@ export function evaluatePullRequestWatch(
   const headSha = detail.headSha ?? watch.headSha;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
+  const pendingGateChecksAtStart = headMoved ? undefined : watch.pendingGateChecksAtStart;
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
@@ -347,11 +348,31 @@ export function evaluatePullRequestWatch(
   const passedNow =
     gate.length > 0 &&
     awaitingApproval.every((key) => apart.includes(key)) &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    gate.every((check) =>
+      check.required === true
+        ? check.status === "success"
+        : check.status !== "pending" && !isFailedCheck(check),
+    );
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
-    // A pass told on this head stays told through reruns until a gate check fails.
-    const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    // A pass told on this head stays told through reruns until a gate check fails. A new watch's
+    // first read (no merge queue answer yet) forgets it for gate checks running again: a run
+    // restarted after the last watch ended, like draft -> ready, is news that watch never told.
+    const toldBefore = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    const gatePendingAtStart = gateNames.some((name) => pendingGateChecksAtStart?.includes(name));
+    const told = toldBefore.filter(
+      (name) =>
+        !pendingGateChecksAtStart?.includes(name) &&
+        !(
+          watch.mergeQueueRemovalId === undefined &&
+          gate.some(
+            (check) =>
+              check.name === name &&
+              (check.status === "pending" ||
+                (check.required === true && check.status !== "success")),
+          )
+        ),
+    );
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
@@ -373,9 +394,13 @@ export function evaluatePullRequestWatch(
       // CI running at the start that has since settled green is news. The start rollup can be
       // pending only on optional checks, so a passed gate alone is not.
       const ranBefore = watch.checksPending === true || failedBefore.length > 0;
-      const news = checksBaseline
-        ? watch.checksPending === true && (required.length === 0 || settled)
-        : required.length > 0 || ranBefore || !passedEarlier;
+      // A gate check already running when this watch started (a restarted run) settling green
+      // is news even on a baseline read, like CI that was pending at the start.
+      const news =
+        gatePendingAtStart ||
+        (checksBaseline
+          ? watch.checksPending === true && (required.length === 0 || settled)
+          : required.length > 0 || ranBefore || !passedEarlier);
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
       }
@@ -383,7 +408,7 @@ export function evaluatePullRequestWatch(
         required.length > 0
           ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
+    } else if (passedNow && settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
@@ -541,6 +566,8 @@ export function evaluatePullRequestWatch(
         (unread || (detail.headSha === undefined && checks.length === 0)) && {
           awaitingBaseline: "checks" as const,
         }),
+      ...(pendingGateChecksAtStart !== undefined &&
+        (checks.length === 0 || unread) && { pendingGateChecksAtStart }),
       checksAwaitedSince,
       checksPending,
       ...(checksExpected && { checksExpected }),

@@ -1328,9 +1328,14 @@ const withoutChecksAnswer = (
   watch: ThreadPullRequestWatch,
   pushedAt?: string,
 ): ThreadPullRequestWatch => {
-  const { checksPending: _answer, ...rest } = watch;
+  const { checksPending: _answer, pendingGateChecksAtStart: _pending, ...rest } = watch;
   return {
     ...rest,
+    // A rerun on the same head still owes the checks seen at registration; a push is a new head.
+    ...(pushedAt === undefined &&
+      watch.pendingGateChecksAtStart !== undefined && {
+        pendingGateChecksAtStart: watch.pendingGateChecksAtStart,
+      }),
     ...(pullRequestWatchChecksRunning(watch) && { checksExpected: true }),
     ...(pushedAt !== undefined && { pushedAt }),
   };
@@ -7665,6 +7670,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? command.checksPending
                         : existing.snapshot?.checksState === "pending" ||
                           existing.endedWatch?.checksPending === true) && { checksPending: true }),
+                      ...(command.type === "thread.pull-request.watch" &&
+                        command.pendingGateChecksAtStart !== undefined && {
+                          pendingGateChecksAtStart: command.pendingGateChecksAtStart,
+                        }),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
