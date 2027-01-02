@@ -1404,6 +1404,25 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     });
     yield* sentItem("item:later-image");
     assert.equal((yield* Effect.flip(guestShares.media(session, later))).reason, "unavailable");
+
+    // A share keeps a bounded number of image replies: the newest, not the ones sent longest ago.
+    const last = GuestShareService.SENT_IMAGE_REPLIES_LIMIT - 1;
+    yield* eventSink.write({
+      events: Array.from({ length: GuestShareService.SENT_IMAGE_REPLIES_LIMIT }, (_, index) =>
+        item(
+          `item:flood-${index}`,
+          index + 700,
+          { type: "assistant_message", text: `![Later](${later})` },
+          inFork,
+        ),
+      ),
+    });
+    yield* sentItem(`item:flood-${last}`);
+    assert.deepStrictEqual(yield* guestShares.media(session, later), {
+      path: later,
+      mimeType: "image/png",
+    });
+    assert.equal((yield* Effect.flip(guestShares.media(session, shot))).reason, "unavailable");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

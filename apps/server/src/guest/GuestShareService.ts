@@ -95,6 +95,9 @@ const SHARE_ID_BYTES = 16;
 const INVITE_SIGNATURE_BYTES = 16;
 // Shares with no open guest stream whose sent image replies are still kept.
 const SHARED_THREAD_REPLIES_LIMIT = 64;
+// Image replies kept per share, so a long or busy share holds a bounded amount of reply text. Past
+// it the replies sent longest ago stop allowing their images.
+export const SENT_IMAGE_REPLIES_LIMIT = 512;
 // How soon an open read notices that its link stopped working, such as Connect no longer serving
 // the host. Closing or replacing the link ends the main stream at once.
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
@@ -560,7 +563,7 @@ const make = Effect.gen(function* () {
   // The image replies each share's guest stream has sent, in its opening snapshot or live, so an
   // image loads while the guest's page can show its reply, inherited ones included. Keyed by
   // share, so a new link on the thread starts empty. A share with an open stream keeps its
-  // record; past the limit, closed ones are dropped.
+  // record; past the limit, closed ones are dropped. Each record keeps its newest replies.
   const sentImageReplies = new Map<
     GuestShareId,
     { openStreams: number; readonly replies: Map<string, SentReply> }
@@ -584,7 +587,14 @@ const make = Effect.gen(function* () {
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, { text: item.text });
+        const { replies } = sentRecord(shareId);
+        // Sent again, a reply counts as the newest.
+        replies.delete(key);
+        replies.set(key, { text: item.text });
+        for (const oldest of replies.keys()) {
+          if (replies.size <= SENT_IMAGE_REPLIES_LIMIT) break;
+          replies.delete(oldest);
+        }
       } else {
         sentImageReplies.get(shareId)?.replies.delete(key);
       }
