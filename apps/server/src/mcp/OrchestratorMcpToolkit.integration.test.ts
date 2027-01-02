@@ -370,14 +370,16 @@ describe("orchestrator MCP toolkit", () => {
         const followupStartSequence = yield* orchestrator.getThreadEventSequence(
           localChild(delegated.childThreadId),
         );
+        // Agents pass the child id decoded and without `thread:`; the send reaches the stored id.
         const runningFollowupCall = yield* invoke("t3_thread_send", {
-          threadId: localChild(delegated.childThreadId),
+          threadId: decodeURIComponent(localChild(delegated.childThreadId)).slice("thread:".length),
           message: cancellationPrompt,
           clientRequestId: "delegated-child-replay-running-1",
         });
         const runningFollowup = yield* decodeThreadSendResult(
           runningFollowupCall.structuredContent,
         ).pipe(Effect.orDie);
+        expect(runningFollowup.threadId).toBe(delegated.childThreadId);
         yield* orchestrator
           .streamStoredEventsFrom({
             threadId: localChild(delegated.childThreadId),
@@ -705,6 +707,19 @@ describe("orchestrator MCP toolkit", () => {
           limit: 100,
         }).pipe(Effect.withTracer(tracer));
         expect(read.isError).not.toBe(true);
+        const storedChildId = localChild(delegated.childThreadId);
+        for (const form of [
+          decodeURIComponent(storedChildId),
+          decodeURIComponent(storedChildId).slice("thread:".length),
+          storedChildId.slice("thread:".length),
+          encodeURIComponent(storedChildId),
+        ]) {
+          const other = yield* invoke("t3_thread_read", { threadId: form, limit: 1 });
+          expect(other.isError, form).not.toBe(true);
+          expect(
+            (yield* decodeThreadRead(other.structuredContent).pipe(Effect.orDie)).thread.threadId,
+          ).toBe(storedChildId);
+        }
         expect(transferReads.length).toBeGreaterThan(0);
         const firstPage = yield* decodeThreadRead(read.structuredContent);
         const finalItem = firstPage.items.find((item) => item.text === result.slice(0, 500));
