@@ -52,6 +52,7 @@ export interface PendingDraftProjectDefaults {
   readonly canChooseWorkspace: boolean;
   readonly defaultMode: "local" | "worktree";
   readonly defaultModeSettled: boolean;
+  readonly defaultWorktreeBaseBranch?: string | null;
 }
 
 /**
@@ -76,9 +77,7 @@ export function resolvePendingDraftBranch(input: {
 }): string | null {
   return resolveNewTaskDraftWorkspace({
     selection: input.draft.workspaceSelection,
-    canChooseWorkspace: input.defaults.canChooseWorkspace,
-    defaultMode: input.defaults.defaultMode,
-    defaultModeSettled: input.defaults.defaultModeSettled,
+    ...input.defaults,
     isGitRepo: input.isGitRepo,
     branches: input.branches,
     projectCwd: input.projectCwd,

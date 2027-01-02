@@ -32,12 +32,11 @@ import {
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ScheduledTaskId,
-  type ThreadId,
-  trimAsciiWhitespace,
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import type {
@@ -79,7 +78,10 @@ import {
   scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -252,7 +254,7 @@ const EMPTY_DRAFT: DraftState = {
   sendMode: "queue",
   workspaceMode: "worktree",
   baseRef: "",
-  startFromOrigin: true,
+  startFromOrigin: null,
   existingWorktreePath: "",
   modelSelection: null,
   runtimeMode: "full-access",
@@ -1774,14 +1776,14 @@ function ScheduledTaskEditorForm({
     : task;
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
-  const automaticBaseRef =
-    draft.workspaceMode === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+  const worktree = scheduledTaskWorktreeDefaults(draft, settings, selectedProject?.id ?? null);
+  const automaticBaseRef = draft.workspaceMode === "worktree" && !worktree.baseRef;
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
     cwd: automaticBaseRef ? (selectedProject?.workspaceRoot ?? null) : null,
     query: "",
   });
-  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
+  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(worktree.baseRef, automaticBaseRefs.refs);
   // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
   const automaticBaseRefLoading =
     automaticBaseRef && selectedProject !== undefined && automaticBaseRefs.data === null;
@@ -1909,7 +1911,7 @@ function ScheduledTaskEditorForm({
           : {
               type: "worktree",
               baseRef: worktreeBaseRef,
-              startFromOrigin: draft.startFromOrigin,
+              startFromOrigin: worktree.startFromOrigin,
             };
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
@@ -1982,7 +1984,7 @@ function ScheduledTaskEditorForm({
                   projectId: defaultScheduledTaskProjectId(projectsOn(next.environmentId), scope),
                   modelSelection: null,
                   baseRef: "",
-                  startFromOrigin: true,
+                  startFromOrigin: null,
                   existingWorktreePath: "",
                 }));
               }}
@@ -2185,7 +2187,7 @@ function ScheduledTaskEditorForm({
                 cwd={selectedProject?.workspaceRoot ?? null}
                 value={automaticBaseRefLoading ? "" : worktreeBaseRef}
                 onValueChange={(baseRef) => setDraft((current) => ({ ...current, baseRef }))}
-                startFromOrigin={draft.startFromOrigin}
+                startFromOrigin={worktree.startFromOrigin}
                 onStartFromOriginChange={(startFromOrigin) =>
                   setDraft((current) => ({ ...current, startFromOrigin }))
                 }

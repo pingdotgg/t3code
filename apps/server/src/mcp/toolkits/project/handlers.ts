@@ -163,9 +163,10 @@ const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(funct
 const NON_REPOSITORY_FATAL =
   /^fatal: (?:not a git repository|gitfile does not point to a valid repository)/im;
 
-/** Branches from the checkout's current branch, as the composer does; a checkout with no commit or a detached HEAD stays shared. */
+/** With no project base, a checkout with no commit or a detached HEAD stays shared. */
 const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(function* (
   workspaceRoot: string,
+  configuredBase?: string | null,
 ): Effect.fn.Return<
   OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
   OrchestratorMcpFailure,
@@ -193,6 +194,7 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
   if (commit?.exitCode === 1 || (commit !== null && NON_REPOSITORY_FATAL.test(commit.stderr)))
     return undefined;
   if (commit?.exitCode !== 0) return yield* unreadable;
+  if (configuredBase) return { type: "worktree", baseRef: configuredBase };
   // symbolic-ref skips the index, so a held index lock cannot drop the launch into the shared checkout.
   const head = yield* git
     .execute({
@@ -398,16 +400,13 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      const readProjectSettings = ServerSettings.ServerSettingsService.pipe(
+        Effect.flatMap((settings) => settings.getSettings),
+        Effect.mapError(unavailable),
+        Effect.map((settings) => resolveProjectSettings(settings, projectId, project).settings),
+      );
       const projectSettings =
-        replaying || project === undefined
-          ? undefined
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
-              ),
-            );
+        replaying || project === undefined ? undefined : yield* readProjectSettings;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
@@ -418,16 +417,30 @@ const launchesThread = McpToolAccess.startsThreads(
           ),
         };
       } else if (input.workspaceStrategy?.type === "worktree") {
-        if (input.workspaceStrategy.baseRef !== undefined) {
+        const requestedBase =
+          input.workspaceStrategy.baseRef ?? projectSettings?.defaultWorktreeBaseBranch;
+        if (requestedBase != null) {
           workspaceStrategy = {
             ...input.workspaceStrategy,
-            baseRef: input.workspaceStrategy.baseRef,
+            baseRef: requestedBase,
           };
         } else if (replaying) {
-          workspaceStrategy = {
-            ...input.workspaceStrategy,
-            baseRef: GitRefName.make("HEAD"),
-          };
+          // The launch service restores the base a run recorded. A thread with no run and no
+          // worktree yet has none, so its retry resolves the project base again.
+          const retrySettings =
+            launched?.latestRunId === null && launched.worktreePath === null
+              ? yield* readProjectSettings
+              : undefined;
+          workspaceStrategy =
+            retrySettings?.defaultWorktreeBaseBranch == null
+              ? { ...input.workspaceStrategy, baseRef: GitRefName.make("HEAD") }
+              : {
+                  ...input.workspaceStrategy,
+                  baseRef: retrySettings.defaultWorktreeBaseBranch,
+                  startFromOrigin:
+                    input.workspaceStrategy.startFromOrigin ??
+                    retrySettings.newWorktreesStartFromOrigin,
+                };
         } else if (project !== undefined) {
           const git = yield* GitVcsDriver.GitVcsDriver;
           const startFromOrigin =
@@ -536,7 +549,10 @@ const launchesThread = McpToolAccess.startsThreads(
         projectSettings !== undefined &&
         (projectSettings.defaultThreadEnvMode ??
           (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
-          ? yield* defaultWorktreeStrategy(project.workspaceRoot)
+          ? yield* defaultWorktreeStrategy(
+              project.workspaceRoot,
+              projectSettings.defaultWorktreeBaseBranch,
+            )
           : workspaceStrategy;
       // An omitted startFromOrigin follows the new-worktree setting, as the composer and
       // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.

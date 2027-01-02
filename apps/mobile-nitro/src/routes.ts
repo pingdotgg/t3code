@@ -410,6 +410,7 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  WorktreeBranch: undefined;
   Diffs: undefined;
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };

@@ -100,6 +100,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "defaultAutoPull",
   ],
   worktrees: [
+    "defaultWorktreeBaseBranch",
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
@@ -392,6 +393,10 @@ export function ServerSettingsScreen() {
   ];
 
   const mergeMethod = availability(["pullRequestMergeMethod"]);
+  const baseBranch = availability(["defaultWorktreeBaseBranch"]);
+  const baseBranchLabel = scopedSettingsAreMixed(baseBranch.targets, ["defaultWorktreeBaseBranch"])
+    ? m(msg({ context: "values differ across targets" })`Mixed`)
+    : (baseBranch.targets[0]?.settings.defaultWorktreeBaseBranch ?? m(msg("Automatic")));
 
   const hasProjectOverrides =
     projectSelected &&
@@ -761,9 +766,26 @@ export function ServerSettingsScreen() {
         {page === "worktrees" ? (
           <>
             <GroupedSection
+              separated
               title={m(msg("New worktrees"))}
               footer={m(msg("Uses your local branch if the remote one is missing."))}
             >
+              <GroupedRow
+                icon="arrow.triangle.branch"
+                title={m(msg("Default base branch"))}
+                {...(!projectSelected
+                  ? {
+                      subtitle: m(
+                        msg("Choose a project to set its starting branch for new worktrees."),
+                      ),
+                    }
+                  : baseBranch.note === undefined
+                    ? { subtitle: baseBranchLabel }
+                    : { subtitle: baseBranch.note, detail: baseBranchLabel })}
+                disabled={projectSelected && baseBranch.disabled}
+                chevron
+                onPress={() => navigation.push("WorktreeBranch")}
+              />
               {switchRow(
                 "newWorktreesStartFromOrigin",
                 "arrow.triangle.branch",

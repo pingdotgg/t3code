@@ -88,6 +88,7 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
   WritingInstructions: "source-control",
   IssueTrackerOverview: "source-control",
   IssueTracker: "source-control",
+  WorktreeBranch: "worktrees",
   Diffs: "diffs",
   Labs: "labs",
   About: "about",

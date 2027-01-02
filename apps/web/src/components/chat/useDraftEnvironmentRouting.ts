@@ -44,6 +44,7 @@ import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
@@ -199,6 +200,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     };
   }, [draftId, activeProjectKey]);
   const readRouting = useStableCallback(() => ({ input, loadBalancingCandidates }));
+  const projectBase = ({ environmentId, projectId }: ScopedProjectRef) => {
+    const settings = readRouting().input.environmentById.get(environmentId)?.serverConfig?.settings;
+    return settings
+      ? resolveProjectSettings(settings, projectId).settings.defaultWorktreeBaseBranch
+      : null;
+  };
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
@@ -226,8 +233,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         cursor = matching.value.nextCursor ?? undefined;
       } while (cursor !== undefined && !call.signal.aborted);
     }
+    const configured = projectBase(projectRef);
+    if (branch === null && configured !== null) return configured;
     const result = await readRefs({ environmentId, input: { cwd, limit: 2 } }, call);
-    return result._tag === "Success" ? resolveDefaultWorktreeBaseBranch(result.value.refs) : null;
+    return result._tag === "Success" && result.value.refs.length > 0
+      ? resolveDefaultWorktreeBaseBranch(result.value.refs, configured)
+      : null;
   };
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
   const refreshBeforeSend = (isGitRepo = true) => {
@@ -288,11 +299,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     // A first send can beat the branch picker even when the machine is already chosen.
     if (!shouldBalance) {
       const { environmentId, projectId } = originalDraft;
-      const cwd = readProject(scopeProjectRef(environmentId, projectId))?.workspaceRoot;
+      const ref = scopeProjectRef(environmentId, projectId);
+      if (projectBase(ref) !== null) return null;
+      const cwd = readProject(ref)?.workspaceRoot;
       if (!cwd) return null;
       return readInitialBranchRefs(environmentId, cwd).then((refs): boolean | "changed" => {
         if (!readCurrentRouting()) return "changed";
-        const branch = resolveDefaultWorktreeBaseBranch(refs);
+        const branch = resolveDefaultWorktreeBaseBranch(refs, projectBase(ref));
         const currentBranch = getDraftSession(draftId)?.branch;
         // A failed or empty lookup cannot contradict a base the user has already picked.
         if (currentBranch != null)
@@ -337,7 +350,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const branch =
         isWorktree && (moved || originalDraft.branch === null)
           ? ((await readWorktreeBase(projectRef, originalDraft.branch)) ??
-            worktreeBase(originalDraft))
+            worktreeBase(originalDraft) ??
+            projectBase(projectRef))
           : moved
             ? null
             : originalDraft.branch;

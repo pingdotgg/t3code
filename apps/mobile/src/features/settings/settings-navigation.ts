@@ -71,6 +71,7 @@ const SETTINGS_ROW_TARGET: Readonly<
   SettingsIssueTrackerOverview: "SettingsEnvironmentSourceControl",
   SettingsIssueTracker: "SettingsEnvironmentSourceControl",
   SettingsModelPicker: "SettingsEnvironmentSourceControl",
+  SettingsWorktreeBranch: "SettingsWorktrees",
   SettingsClientStorage: "SettingsAbout",
   SettingsDiagnostics: "SettingsAbout",
   SettingsOpenSourceLicenses: "SettingsAbout",

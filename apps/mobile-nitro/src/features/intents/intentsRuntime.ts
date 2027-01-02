@@ -1,4 +1,5 @@
 import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import {
   EnvironmentId,
   ProjectId,
@@ -15,7 +16,7 @@ import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { startNewChat } from "../../state/newChat.ts";
+import { projectSettingsOf, startNewChat } from "../../state/newChat.ts";
 import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -215,7 +216,12 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           environmentId: request.environmentId,
           projectId: request.projectId,
           workspaceMode: null,
-          baseBranch: null,
+          baseBranch: refs.isRepo
+            ? resolveDefaultWorktreeBaseBranch(
+                refs.refs,
+                projectSettingsOf(config, project).defaultWorktreeBaseBranch,
+              )
+            : null,
           startFromOrigin: null,
           repositories: null,
         },

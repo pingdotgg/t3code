@@ -1,4 +1,5 @@
 import { act, type ReactNode } from "react";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -11,6 +12,7 @@ type ActionProps = { label: string; disabled: boolean; onPress: () => void };
 const state = vi.hoisted(() => ({
   refName: null as string | null,
   branch: null as string | null,
+  projectBase: null as string | null,
   inputs: new Map<string, InputProps>(),
   actions: new Map<string, ActionProps>(),
   worktrees: [] as Array<{ baseBranch: string; newBranch: string }>,
@@ -52,9 +54,22 @@ vi.mock("../../../state/query", () => ({
     data: state.refName === null ? undefined : { isRepo: true, refName: state.refName },
   }),
 }));
+vi.mock("../../../state/entities", () => ({
+  useEnvironmentServerConfig: () => ({
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides:
+        state.projectBase === null
+          ? {}
+          : {
+              project: { defaultWorktreeBaseBranch: state.projectBase },
+            },
+    },
+  }),
+}));
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
-    selectedThread: { environmentId: "environment", branch: state.branch },
+    selectedThread: { environmentId: "environment", projectId: "project", branch: state.branch },
   }),
 }));
 vi.mock("../../../state/use-selected-thread-worktree", () => ({
@@ -97,6 +112,7 @@ function setup(branch: string | null = null) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   state.refName = null;
   state.branch = branch;
+  state.projectBase = null;
   state.inputs.clear();
   state.actions.clear();
   state.worktrees = [];
@@ -127,16 +143,17 @@ function setup(branch: string | null = null) {
   };
 }
 
-it.each(["stale-branch"])(
-  "uses the loaded checkout branch when thread metadata is %s",
-  (branch) => {
-    using screen = setup(branch);
+it.each([null, "develop"])(
+  "uses the project base %j ahead of the live checkout and stale thread metadata",
+  (projectBase) => {
+    using screen = setup("stale-branch");
     screen.edit("Worktree branch name", "feature/new-worktree");
+    state.projectBase = projectBase;
     state.refName = "release/stable";
     screen.render();
     screen.press("Create worktree");
     expect(state.worktrees).toEqual([
-      { baseBranch: "release/stable", newBranch: "feature/new-worktree" },
+      { baseBranch: projectBase ?? "release/stable", newBranch: "feature/new-worktree" },
     ]);
   },
 );
@@ -145,6 +162,7 @@ it.each(["custom-base"])("preserves an edited base %j when status arrives", (bas
   using screen = setup();
   screen.edit("Worktree base branch", base);
   screen.edit("Worktree branch name", "feature/new-worktree");
+  state.projectBase = "develop";
   state.refName = "release/stable";
   screen.render();
   expect(state.inputs.get("Worktree base branch")!.value).toBe(base);

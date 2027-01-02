@@ -7,7 +7,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts/git";
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../../state/environments";
@@ -17,7 +17,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -257,6 +257,22 @@ function withOfflineMachine(
   const environmentById = new Map(input.environmentById);
   const machine = environmentById.get(id)!;
   environmentById.set(id, { ...machine, connection: { ...machine.connection, phase: "offline" } });
+  return { ...input, environmentById };
+}
+
+function withProjectBase(
+  input: Parameters<typeof useDraftEnvironmentRouting>[0],
+  id: EnvironmentId,
+  defaultWorktreeBaseBranch: string,
+) {
+  const environmentById = new Map(input.environmentById);
+  const serverConfig = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: { [input.draftThread!.projectId]: { defaultWorktreeBaseBranch } },
+    },
+  } as unknown as ServerConfig;
+  environmentById.set(id, { ...environmentById.get(id)!, serverConfig });
   return { ...input, environmentById };
 }
 
@@ -535,13 +551,40 @@ function fanoutSetup() {
 }
 
 it.each([
-  { envMode: "local", branch: "source-only", readable: true, expected: "remote-base" },
-  { envMode: "local", branch: "shared", readable: true, expected: "shared" },
-  { envMode: "local", branch: "shared", readable: false, expected: null },
-  { envMode: "worktree", branch: "shared", readable: false, expected: "shared" },
+  {
+    envMode: "local",
+    branch: "source-only",
+    readable: true,
+    configured: null,
+    expected: "remote-base",
+  },
+  {
+    envMode: "local",
+    branch: "source-only",
+    readable: true,
+    configured: "release",
+    expected: "release",
+  },
+  { envMode: "local", branch: "shared", readable: true, configured: null, expected: "shared" },
+  { envMode: "local", branch: "shared", readable: false, configured: null, expected: null },
+  {
+    envMode: "local",
+    branch: "shared",
+    readable: false,
+    configured: "release",
+    expected: "release",
+  },
+  { envMode: "worktree", branch: "shared", readable: false, configured: null, expected: "shared" },
+  {
+    envMode: "worktree",
+    branch: "shared",
+    readable: false,
+    configured: "release",
+    expected: "shared",
+  },
 ] as const)(
-  "sends a $envMode draft on $branch to a machine with branches readable: $readable on base $expected",
-  async ({ envMode, branch, readable, expected }) => {
+  "sends a $envMode draft on $branch to a machine with branches readable: $readable and project base $configured on base $expected",
+  async ({ envMode, branch, readable, configured, expected }) => {
     const { a, b, draftId, input, store } = fanoutSetup();
     store.setDraftThreadContext(draftId, {
       envMode,
@@ -566,7 +609,10 @@ it.each([
     const onPrepared = vi.fn();
     await using screen = await render(
       <Harness
-        input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+        input={{
+          ...(configured === null ? input : withProjectBase(input, b, configured)),
+          draftThread: store.getDraftSession(draftId),
+        }}
         onPrepared={onPrepared}
       />,
     );

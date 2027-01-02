@@ -1955,25 +1955,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const projectDefaultModelSelection = Effect.fn(
-    "OrchestratorMcpService.projectDefaultModelSelection",
-  )(function* (project: Effect.Success<ReturnType<typeof requireProject>>) {
+  const projectDefaults = Effect.fn("OrchestratorMcpService.projectDefaults")(function* (
+    project: Effect.Success<ReturnType<typeof requireProject>>,
+  ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const models = { settings, providers: yield* providerRegistry.getProviders };
-    const selection =
-      replaceHiddenModel(
-        models,
-        project.id,
-        resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-      ) ?? firstListedModel(models, project.id, null);
-    if (selection === null)
-      return yield* failure(
-        "invalid_request",
-        `Project ${project.id} has no default model, so this caller cannot pick one for it.`,
-      );
-    return selection;
+    return resolveProjectSettings(settings, project.id, project).settings;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
 
@@ -3097,17 +3085,16 @@ const make = Effect.gen(function* () {
 
   const scheduledTaskWorkspaceStrategy = Effect.fn(
     "OrchestratorMcpService.scheduledTaskWorkspaceStrategy",
-  )(function* (boundToThread: boolean, projectId: ProjectId) {
-    if (boundToThread) return { type: "root" as const };
-    const { workspaceRoot } = yield* requireProject(projectId);
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-    );
-    const startFromOrigin = resolveProjectSettings(settings, projectId).settings
-      .newWorktreesStartFromOrigin;
+  )(function* (
+    project: Effect.Success<ReturnType<typeof requireProject>>,
+    defaults: Effect.Success<ReturnType<typeof projectDefaults>>,
+  ) {
+    const startFromOrigin = defaults.newWorktreesStartFromOrigin;
     return {
       type: "worktree" as const,
-      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot, startFromOrigin),
+      baseRef:
+        defaults.defaultWorktreeBaseBranch ??
+        (yield* resolveScheduledTaskBaseRef(project.workspaceRoot, startFromOrigin)),
       startFromOrigin,
     };
   });
@@ -3234,15 +3221,21 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
-      let modelSelection = parent?.thread.modelSelection;
-      if (modelSelection === undefined) {
-        modelSelection = yield* projectDefaultModelSelection(project);
-        if (isAgentCaller(scope)) {
-          modelSelection = agentStartedSelection(
-            modelSelection,
-            yield* providerRegistry.getProviders,
-            project.workspaceRoot,
+      const defaults = yield* projectDefaults(project);
+      let modelSelection = parent?.thread.modelSelection ?? null;
+      if (modelSelection === null) {
+        const providers = yield* providerRegistry.getProviders;
+        const models = { settings: defaults, providers };
+        modelSelection =
+          replaceHiddenModel(models, project.id, defaults.defaultModelSelection) ??
+          firstListedModel(models, project.id, null);
+        if (modelSelection === null)
+          return yield* failure(
+            "invalid_request",
+            `Project ${project.id} has no default model, so this caller cannot pick one for it.`,
           );
+        if (isAgentCaller(scope)) {
+          modelSelection = agentStartedSelection(modelSelection, providers, project.workspaceRoot);
         }
       }
       const derivedTitle = promptTitle(input.prompt);
@@ -3259,6 +3252,29 @@ const make = Effect.gen(function* () {
               operation: "schedule-task",
             });
       const createdFrom = callerThread(scope);
+      // A replayed key rewrites the task it created, which its user may since have raised or
+      // rebound: that is an edit of the task as it now stands.
+      let savedWorktree: ScheduledTask["workspaceStrategy"] | undefined;
+      if (commandId !== undefined) {
+        const replayedId = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
+        const { tasks } = yield* scheduledTasks
+          .list()
+          .pipe(
+            Effect.mapError((error) =>
+              failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
+            ),
+          );
+        const replayed = tasks.find((candidate) => candidate.id === replayedId);
+        if (replayed !== undefined) {
+          yield* requireScheduledTaskWithinLimits(replayed, limits);
+          if (
+            replayed.projectId === projectId &&
+            replayed.threadId === null &&
+            replayed.workspaceStrategy.type === "worktree"
+          )
+            savedWorktree = replayed.workspaceStrategy;
+        }
+      }
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -3271,7 +3287,9 @@ const make = Effect.gen(function* () {
           : bindToCurrentThread
             ? "continue"
             : "new_thread",
-        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
+        workspaceStrategy: bindToCurrentThread
+          ? { type: "root" }
+          : (savedWorktree ?? (yield* scheduledTaskWorkspaceStrategy(project, defaults))),
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
@@ -3281,20 +3299,6 @@ const make = Effect.gen(function* () {
         ...(createdFrom === undefined ? {} : { createdFrom }),
         ...(commandId === undefined ? {} : { commandId }),
       };
-      // A replayed key rewrites the task it created, which its user may since have raised or
-      // rebound: that is an edit of the task as it now stands.
-      if (commandId !== undefined) {
-        const replayedId = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
-        const { tasks } = yield* scheduledTasks
-          .list()
-          .pipe(
-            Effect.mapError((error) =>
-              failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
-            ),
-          );
-        const replayed = tasks.find((candidate) => candidate.id === replayedId);
-        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
-      }
       const { task } = yield* scheduledTasks
         .upsert(upsertInput)
         .pipe(
@@ -3366,10 +3370,16 @@ const make = Effect.gen(function* () {
               ? parent.thread.id
               : null;
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
-        const workspaceStrategy =
-          (threadId === null) === (existing.threadId === null)
-            ? existing.workspaceStrategy
-            : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
+        let workspaceStrategy = existing.workspaceStrategy;
+        if (threadId === null && existing.threadId !== null) {
+          const project = yield* requireProject(existing.projectId);
+          workspaceStrategy = yield* scheduledTaskWorkspaceStrategy(
+            project,
+            yield* projectDefaults(project),
+          );
+        } else if (threadId !== null && existing.threadId === null) {
+          workspaceStrategy = { type: "root" };
+        }
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,
@@ -3924,10 +3934,14 @@ const make = Effect.gen(function* () {
         !isRetryOfAcceptedDelegation &&
         otherProject !== undefined
       ) {
+        const defaults = yield* projectDefaults(otherProject);
         workspaceStrategy = {
-          ...(yield* scheduledTaskWorkspaceStrategy(false, otherProject.id)),
+          ...(yield* scheduledTaskWorkspaceStrategy(otherProject, defaults)),
           // In a plain folder, `HEAD` starts each repository from its own default branch.
-          ...((yield* threadLaunch.isNonGitProject(otherProject.id)) ? { baseRef: "HEAD" } : {}),
+          ...(defaults.defaultWorktreeBaseBranch === null &&
+          (yield* threadLaunch.isNonGitProject(otherProject.id))
+            ? { baseRef: "HEAD" }
+            : {}),
           ...(yield* childRepositories()),
         };
       } else if (

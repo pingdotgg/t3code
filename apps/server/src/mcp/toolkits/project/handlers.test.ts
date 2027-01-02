@@ -64,6 +64,7 @@ const clientLaunchHarness = (input: {
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly defaultWorktreeBaseBranch?: string;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
@@ -133,10 +134,13 @@ const clientLaunchHarness = (input: {
       ...(input.newWorktreesStartFromOrigin === undefined
         ? {}
         : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
-      ...(input.overrideModel === undefined && input.overrideThreadEnvMode === undefined
+      ...(input.overrideModel === undefined &&
+      input.overrideThreadEnvMode === undefined &&
+      input.defaultWorktreeBaseBranch === undefined
         ? {}
         : {
-            projectSettingsFolded: true,
+            projectSettingsFolded:
+              input.overrideModel !== undefined || input.overrideThreadEnvMode !== undefined,
             projectSettingsOverrides: {
               [projectId]: {
                 ...(input.overrideModel === undefined
@@ -145,6 +149,9 @@ const clientLaunchHarness = (input: {
                 ...(input.overrideThreadEnvMode === undefined
                   ? {}
                   : { defaultThreadEnvMode: input.overrideThreadEnvMode }),
+                ...(input.defaultWorktreeBaseBranch === undefined
+                  ? {}
+                  : { defaultWorktreeBaseBranch: input.defaultWorktreeBaseBranch }),
               },
             },
           }),
@@ -893,6 +900,7 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
+        defaultWorktreeBaseBranch: "develop",
       });
       const launch = (clientRequestId: string | undefined) =>
         call("t3_thread_launch", {
@@ -922,6 +930,22 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
 
       const idle = (yield* call("t3_thread_launch", { title: "Idle", projectId })).at(-1)?.result;
       expect(idle).not.toHaveProperty("next");
+
+      // Without a message no run records the base, so the retry resolves it again.
+      const empty = {
+        title: "Empty",
+        projectId,
+        clientRequestId: "empty",
+        workspaceStrategy: { type: "worktree" as const },
+      };
+      yield* call("t3_thread_launch", empty);
+      yield* call("t3_thread_launch", empty);
+      const [initial, repeated] = launched.slice(-2);
+      expect(initial?.workspaceStrategy).toMatchObject({
+        baseRef: "develop",
+        startFromOrigin: true,
+      });
+      expect(repeated?.workspaceStrategy).toEqual(initial?.workspaceStrategy);
     }),
   ),
 );
@@ -1023,6 +1047,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
+        defaultWorktreeBaseBranch: "t3/renamed",
         checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
           workspaceStrategy.type !== "worktree"
             ? Effect.void
@@ -1045,19 +1070,20 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                   )
                 : Effect.void,
       });
-      const launchFrom = (baseRef: string, branch?: string) =>
+      const launchFrom = (baseRef?: string, branch?: string) =>
         call("t3_thread_launch", {
           title: "Fix",
           projectId,
           workspaceStrategy: {
             type: "worktree",
-            baseRef,
+            ...(baseRef === undefined ? {} : { baseRef }),
             ...(branch === undefined ? {} : { branch }),
             startFromOrigin: false,
           },
         });
 
       const refused = (yield* launchFrom("t3/renamed")).at(-1)?.result;
+      expect((yield* launchFrom()).at(-1)?.result).toEqual(refused);
       expect(refused).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining(
@@ -1073,6 +1099,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
 
       expect((yield* launchFrom("main")).at(-1)?.result).toMatchObject({ projectId });
       expect(launched).toHaveLength(1);
+      expect(launched[0]?.workspaceStrategy).toMatchObject({ baseRef: "main" });
     }),
   ),
 );
@@ -1081,7 +1108,8 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const branch = "topic\u00a0";
-    for (const source of ["setting", "t3.json"] as const) {
+    for (const source of ["setting", "project base", "t3.json"] as const) {
+      const base = source === "project base" ? "develop" : undefined;
       const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-env-mode-" });
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, built, call } = yield* clientLaunchHarness({
@@ -1091,11 +1119,15 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         ...(source === "setting"
           ? { defaultThreadEnvMode: "worktree" as const, newWorktreesStartFromOrigin: false }
           : {}),
+        ...(base === undefined
+          ? {}
+          : { defaultThreadEnvMode: "worktree" as const, defaultWorktreeBaseBranch: base }),
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
         ["init", "-b", branch],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+        ["branch", "develop"],
         ["branch", "main"],
         ["remote", "add", "origin", repo],
         ["update-ref", "refs/remotes/origin/main", "main"],
@@ -1126,11 +1158,11 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         launched.map((launch) => launch.workspaceStrategy),
         source,
       ).toMatchObject([
-        { type: "worktree", baseRef: branch },
+        { type: "worktree", baseRef: base ?? branch },
         { type: "root" },
-        { type: "worktree", baseRef: "origin/main" },
-        { type: "worktree", baseRef: "main" },
-        { type: "worktree", baseRef: source === "setting" ? "main" : "origin/main" },
+        { type: "worktree", baseRef: base ?? "origin/main" },
+        { type: "worktree", baseRef: base ?? "main" },
+        { type: "worktree", baseRef: base ?? (source === "setting" ? "main" : "origin/main") },
       ]);
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

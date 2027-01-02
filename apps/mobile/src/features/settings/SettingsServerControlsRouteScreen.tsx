@@ -105,6 +105,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "defaultAutoPull",
   ],
   worktrees: [
+    "defaultWorktreeBaseBranch",
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
@@ -227,6 +228,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const disabledFor = (key: string) => availability([key]).disabled;
   const saveSettings = useSettingsWriter();
   const [textSetting, setTextSetting] = useState<TextSettingKey | null>(null);
+  const baseBranch = availability(["defaultWorktreeBaseBranch"]);
+  const baseBranchLabel = scopedSettingsAreMixed(baseBranch.targets, ["defaultWorktreeBaseBranch"])
+    ? gt({ context: "values differ across targets" })`Mixed`
+    : (baseBranch.targets[0]?.settings.defaultWorktreeBaseBranch ?? gt`Automatic`);
   const mergeMethod = availability(["pullRequestMergeMethod"]);
   const mergeMethodValue = mergeMethod.targets[0]?.settings.pullRequestMergeMethod ?? null;
   const mergeMethodMixed = scopedSettingsAreMixed(mergeMethod.targets, ["pullRequestMergeMethod"]);
@@ -632,9 +637,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "worktrees" ? (
               <>
                 <SettingsSection
+                  separated
                   title={gt`New worktrees`}
                   footer={gt`Uses your local branch if the remote one is missing.`}
                 >
+                  <SettingsRow
+                    icon="arrow.triangle.branch"
+                    label={gt`Default base branch`}
+                    // A note takes the line below the label.
+                    valuePosition={
+                      projectSelected && baseBranch.note !== undefined ? "trailing" : "below"
+                    }
+                    value={
+                      projectSelected
+                        ? baseBranchLabel
+                        : gt`Choose a project to set its starting branch for new worktrees.`
+                    }
+                    note={projectSelected ? baseBranch.note : undefined}
+                    disabled={projectSelected && baseBranch.disabled}
+                    onPress={() => navigation.navigate("SettingsWorktreeBranch")}
+                  />
                   <SettingSwitch
                     icon="arrow.triangle.branch"
                     label={gt`Start from remote`}

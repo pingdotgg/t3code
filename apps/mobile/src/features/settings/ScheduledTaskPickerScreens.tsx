@@ -6,8 +6,8 @@ import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-
 import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -130,17 +130,23 @@ export function ScheduledTaskBranchPickerRouteScreen() {
     query: debouncedQuery,
   });
   const visibleBranches = scheduledTaskBaseBranches(branches.refs, query);
+  const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
 
   if (!editor) return <MissingTaskDraft />;
 
+  const worktree = scheduledTaskWorktreeDefaults(
+    editor.draft,
+    config?.settings,
+    editor.draft.projectId,
+  );
   return (
     <BranchPickerScreen
       title={gt`Base branch`}
       project={project}
       branches={visibleBranches}
       selectedBranchName={
-        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery || branches.data === null
-          ? editor.draft.baseRef
+        worktree.baseRef || debouncedQuery || branches.data === null
+          ? worktree.baseRef
           : scheduledTaskWorktreeBaseRef("", branches.refs)
       }
       query={query}
@@ -159,7 +165,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
         navigation.goBack();
       }}
       worktree={{
-        startFromOrigin: editor.draft.startFromOrigin,
+        startFromOrigin: worktree.startFromOrigin,
         onChangeStartFromOrigin: (startFromOrigin) =>
           setEditor((current) =>
             current

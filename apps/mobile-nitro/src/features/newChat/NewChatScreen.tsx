@@ -372,6 +372,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         currentBranch,
         isGitRepo: knownIsGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,
+        selectedRepositories:
+          context.repositoryChoices === null ? null : context.repositorySelection.selected,
       });
       if (result.failure !== null) {
         setSubmitting(false);

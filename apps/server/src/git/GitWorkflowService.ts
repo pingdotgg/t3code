@@ -30,6 +30,7 @@ import {
 } from "@t3tools/contracts/git";
 import type { VcsError } from "@t3tools/contracts/vcs";
 
+import { parseWorktreeBaseRef } from "@t3tools/shared/git";
 import * as GitManager from "./GitManager.ts";
 import { parseRemoteNames } from "./remoteRefs.ts";
 import { gitBool } from "../vcs/checkpointCaptureIndex.ts";
@@ -56,6 +57,12 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
+    /** Return the full branch ref to pass to Git, so a same-named tag cannot become the base. */
+    readonly resolveWorktreeBaseBranch: (input: {
+      readonly cwd: string;
+      readonly refName: string;
+      readonly allowRemoteTracking?: boolean;
+    }) => Effect.Effect<string | null, GitCommandError>;
     readonly hasRefNamed: (input: {
       readonly cwd: string;
       readonly refName: string;
@@ -406,6 +413,28 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.map((result) => result.exitCode === 0),
       );
     }),
+    resolveWorktreeBaseBranch: Effect.fn("GitWorkflowService.resolveWorktreeBaseBranch")(
+      function* (input) {
+        const base = parseWorktreeBaseRef(input.refName);
+        const candidates: string[] = [];
+        if (base.kind !== "remote") candidates.push(`refs/heads/${base.name}`);
+        if (input.allowRemoteTracking && base.kind !== "local" && base.name.includes("/")) {
+          candidates.push(`refs/remotes/${base.name}`);
+        }
+        const operation = "GitWorkflowService.resolveWorktreeBaseBranch";
+        yield* ensureGitCommand(operation, input.cwd);
+        for (const ref of candidates) {
+          const result = yield* git.execute({
+            operation,
+            cwd: input.cwd,
+            args: ["show-ref", "--verify", "--quiet", ref],
+            allowNonZeroExit: true,
+          });
+          if (result.exitCode === 0) return ref;
+        }
+        return null;
+      },
+    ),
     hasRefNamed: Effect.fn("GitWorkflowService.hasRefNamed")(function (input) {
       // Pattern characters would widen the ref match.
       return /[*?[\\]/.test(input.refName)

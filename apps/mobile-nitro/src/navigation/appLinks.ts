@@ -152,6 +152,7 @@ export type SettingsLinkScreen =
         | "ScheduledTaskDeliveries"
         | "ScheduledTaskDelivery"
         | "ScheduledTaskSignature"
+        | "WorktreeBranch"
         | "ScheduledTaskThread"
         | "ToolsServer"
         | "McpServer"

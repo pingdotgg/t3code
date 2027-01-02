@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { parseWorktreeBaseRef, trackedRepositoryBranch } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -538,8 +539,9 @@ export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
 export * as VcsStatuses from "./vcsStatuses.ts";
 
 /**
- * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
- * to another machine. Null when the machine could not answer, or has no branch to replace it with.
+ * Whether the checkout has the named ref, for a base branch a draft carries to another machine.
+ * Null when the machine could not answer, or has no branch to replace it with. A remote start can
+ * also fetch a branch the checkout hasn't seen, so that case is null too and left to the server.
  */
 export async function readRefExists<E>(
   registry: AtomRegistry.AtomRegistry,
@@ -548,32 +550,52 @@ export async function readRefExists<E>(
     VcsListRefsResult,
     E
   >,
-  target: { readonly environmentId: EnvironmentId; readonly cwd: string; readonly name: string },
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly name: string;
+    readonly startFromOrigin?: boolean;
+    /** Null while the server's default selection isn't known to the client. */
+    readonly selectedRepositories?: ReadonlyArray<string> | null;
+  },
 ): Promise<boolean | null> {
   const signal = AbortSignal.timeout(5_000);
-  let cursor: number | undefined;
-  do {
-    const page = await runAtomCommand(
-      registry,
-      readRefs,
-      {
-        environmentId: target.environmentId,
-        input: {
-          cwd: target.cwd,
-          query: target.name.slice(0, 256),
-          includeMatchingRemoteRefs: true,
-          // Only a refresh confirms a ref created outside T3 Code since the last listing.
-          refresh: cursor === undefined,
-          ...(cursor === undefined ? {} : { cursor }),
+  const base = parseWorktreeBaseRef(target.name);
+  for (const cwd of [target.cwd, ...(target.selectedRepositories ?? [])]) {
+    const tracked = cwd !== target.cwd;
+    const name = tracked ? trackedRepositoryBranch(target.name) : base.name;
+    let cursor: number | undefined;
+    do {
+      const page = await runAtomCommand(
+        registry,
+        readRefs,
+        {
+          environmentId: target.environmentId,
+          input: {
+            cwd,
+            query: name.slice(0, 256),
+            includeMatchingRemoteRefs: true,
+            // Only a refresh confirms a ref created outside T3 Code since the last listing.
+            refresh: cursor === undefined,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
         },
-      },
-      { signal, reportFailure: false },
-    );
-    if (page._tag !== "Success") return null;
-    if (!page.value.isRepo) return false;
-    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
-    cursor = page.value.nextCursor ?? undefined;
-  } while (cursor !== undefined);
+        { signal, reportFailure: false },
+      );
+      if (page._tag !== "Success") return null;
+      if (
+        page.value.refs.some((ref) => {
+          if (tracked) return ref.name === (ref.isRemote ? `origin/${name}` : name);
+          const kind = ref.isRemote ? "remote" : "local";
+          return ref.name === name && (base.kind === "short" || base.kind === kind);
+        })
+      )
+        return true;
+      if (target.startFromOrigin && page.value.hasPrimaryRemote) return null;
+      cursor = page.value.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+  }
+  if (target.selectedRepositories === null) return null;
   const { environmentId, cwd } = target;
   const defaults = await runAtomCommand(
     registry,
@@ -581,8 +603,8 @@ export async function readRefExists<E>(
     { environmentId, input: { cwd, limit: 2 } },
     { signal, reportFailure: false },
   );
-  return defaults._tag === "Success" &&
-    resolveDefaultWorktreeBaseBranch(defaults.value.refs) !== null
+  if (defaults._tag !== "Success") return null;
+  return !defaults.value.isRepo || resolveDefaultWorktreeBaseBranch(defaults.value.refs) !== null
     ? false
     : null;
 }
