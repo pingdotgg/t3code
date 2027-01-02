@@ -274,9 +274,9 @@ function UsageScreen(props: {
   };
   const symbolOf = useEnvironmentSymbol();
   const filterMenu = {
-    title: showingLimits ? gt`Filter usage environments` : gt`Filters`,
+    title: gt`Filters`,
     icon:
-      selectedEnvironmentIds === null && (showingLimits || hiddenProviders.size === 0)
+      selectedEnvironmentIds === null && hiddenProviders.size === 0
         ? ("line.3.horizontal.decrease" as const)
         : ("line.3.horizontal.decrease.circle.fill" as const),
     items: [
@@ -298,7 +298,7 @@ function UsageScreen(props: {
             toggleUsageEnvironment(selected, environments, environment.environmentId),
           ),
       })),
-      ...(showingLimits ? [] : [providerGroup]),
+      providerGroup,
     ],
   };
 
@@ -394,6 +394,7 @@ function UsageScreen(props: {
                   now={limits.now}
                   failedLabels={limits.failedLabels}
                   selectedEnvironmentIds={selectedEnvironmentIds}
+                  hiddenProviders={hiddenProviders}
                   wide={wide}
                 />
               ) : (

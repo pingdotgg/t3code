@@ -261,7 +261,7 @@ export function UsageScreen() {
 
   const filters = [
     ...(showEnvironmentFilter ? [environmentFilter] : []),
-    ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
+    ...(environments.length > 0 ? [providerFilter] : []),
   ];
 
   const blocks: { key: string; node: ReactNode; signature?: string }[] = [];
@@ -345,6 +345,7 @@ export function UsageScreen() {
     now: limits.now,
     failedLabels: stableFailedLabels,
     selectedEnvironmentIds,
+    hiddenProviders,
   });
 
   add("view", viewBlock);

@@ -984,6 +984,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("usage limits bars direction used remaining quota percent")],
   },
   {
+    id: "sidebar-usage-bars",
+    title: msg("Sidebar usage bars"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("Codex Claude Grok Google Antigravity OpenCode Muse provider subscription quota limits"),
+    ],
+  },
+  {
     id: "time-format",
     title: msg("Time format"),
     to: "/settings/general",
@@ -1889,7 +1897,10 @@ const SETTINGS_SUBSECTIONS = {
       "quit-confirmation",
     ],
   },
-  display: { title: msg("Display"), rows: ["usage-limits-show-used", "language", "time-format"] },
+  display: {
+    title: msg("Display"),
+    rows: ["usage-limits-show-used", "sidebar-usage-bars", "language", "time-format"],
+  },
   composer: {
     title: msg("Composer"),
     rows: [

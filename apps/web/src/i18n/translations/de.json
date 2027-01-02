@@ -13636,5 +13636,19 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Übergeben,", "other": [["count"], " übergeben,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Zurückgenommen,", "other": [["count"], " zurückgenommen,"] }]],
   "40bd74cc95beb06e": "Der Thread konnte nicht vom Captain zurückgenommen werden",
-  "5aabe752b834d77e": "Der Thread konnte nicht an den Captain übergeben werden"
+  "5aabe752b834d77e": "Der Thread konnte nicht an den Captain übergeben werden",
+  "e56572fab3a1c62d": "OpenAI Codex",
+  "4c04a4d24e2ad838": "Claude Code",
+  "8166b5314d421a3e": "Grok Build",
+  "86cea918d4d5646d": "Google Antigravity",
+  "2cfbe25dd7a04d08": "OpenCode Go",
+  "86fa213c515512b8": "Meta Muse Code",
+  "2ca1173804c5d80c": "Codex-Nutzung",
+  "3938ea8b06fae05e": "Nutzungsbalken ausblenden",
+  "1aef92699ebaba42": "Nutzungsbalken anzeigen",
+  "ed4f69a5c823439b": [["_gt_1"], "% verwendet · ", ["_gt_2"], "% übrig"],
+  "36ab087ec9549a07": "Nutzungsbalken in der Seitenleiste",
+  "9082208c75e17ec3": "Wähle, welche Anbieterkontingente über „Settled“ in der Seitenleiste angezeigt werden.",
+  "155184941875cc19": "Codex Claude Grok Google Antigravity OpenCode Muse Anbieter Abonnement Kontingent Limit",
+  "37075298847d9055": "Nutzungsbalken in der Seitenleiste zurücksetzen"
 }

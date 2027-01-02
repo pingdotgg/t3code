@@ -12628,5 +12628,19 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "맡김,", "other": [["count"], "개 맡김,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "가져옴,", "other": [["count"], "개 가져옴,"] }]],
   "40bd74cc95beb06e": "캡틴에게서 스레드를 가져올 수 없습니다",
-  "5aabe752b834d77e": "스레드를 캡틴에게 맡길 수 없습니다"
+  "5aabe752b834d77e": "스레드를 캡틴에게 맡길 수 없습니다",
+  "e56572fab3a1c62d": "OpenAI Codex",
+  "4c04a4d24e2ad838": "Claude Code",
+  "8166b5314d421a3e": "Grok Build",
+  "86cea918d4d5646d": "Google Antigravity",
+  "2cfbe25dd7a04d08": "OpenCode Go",
+  "86fa213c515512b8": "Meta Muse Code",
+  "2ca1173804c5d80c": "Codex 사용량",
+  "3938ea8b06fae05e": "사용량 막대 숨기기",
+  "1aef92699ebaba42": "사용량 막대 표시",
+  "ed4f69a5c823439b": [["_gt_1"], "% 사용 · 남음 ", ["_gt_2"], "%"],
+  "36ab087ec9549a07": "사이드바 사용량 막대",
+  "9082208c75e17ec3": "사이드바 Settled 위에 표시할 제공업체 한도를 선택하세요.",
+  "155184941875cc19": "Codex Claude Grok Google Antigravity OpenCode Muse 제공업체 구독 한도 사용량",
+  "37075298847d9055": "사이드바 사용량 막대 초기화"
 }

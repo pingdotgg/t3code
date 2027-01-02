@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 
 export const SIDEBAR_USAGE_PROVIDER_DRIVERS = [
   "codex",
@@ -13,6 +14,15 @@ export const SIDEBAR_USAGE_PROVIDER_DRIVERS = [
 ] as const;
 
 export type SidebarUsageProviderDriver = (typeof SIDEBAR_USAGE_PROVIDER_DRIVERS)[number];
+
+export function sameSidebarUsageProviders(
+  left: readonly SidebarUsageProviderDriver[],
+  right: readonly SidebarUsageProviderDriver[],
+): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  return leftSet.size === rightSet.size && [...leftSet].every((driver) => rightSet.has(driver));
+}
 
 export interface SidebarUsageProviderRow {
   readonly key: string;
@@ -52,7 +62,7 @@ export function resolveSidebarUsageProviderRows(
         environmentId,
         environmentLabel,
         driver: provider.driver as SidebarUsageProviderDriver,
-        providerLabel: provider.displayName?.trim() || provider.driver,
+        providerLabel: resolveProviderInstanceDisplayName(provider),
         session,
         weekly,
       });

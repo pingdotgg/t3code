@@ -14266,5 +14266,19 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Przekazane,", "few": ["Przekazane ", ["count"], ","], "many": ["Przekazane ", ["count"], ","], "other": ["Przekazane ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Zabrane,", "few": ["Zabrane ", ["count"], ","], "many": ["Zabrane ", ["count"], ","], "other": ["Zabrane ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Nie udało się zabrać wątku kapitanowi",
-  "5aabe752b834d77e": "Nie udało się przekazać wątku kapitanowi"
+  "5aabe752b834d77e": "Nie udało się przekazać wątku kapitanowi",
+  "e56572fab3a1c62d": "OpenAI Codex",
+  "4c04a4d24e2ad838": "Claude Code",
+  "8166b5314d421a3e": "Grok Build",
+  "86cea918d4d5646d": "Google Antigravity",
+  "2cfbe25dd7a04d08": "OpenCode Go",
+  "86fa213c515512b8": "Meta Muse Code",
+  "2ca1173804c5d80c": "Użycie Codex",
+  "3938ea8b06fae05e": "Ukryj paski użycia",
+  "1aef92699ebaba42": "Pokaż paski użycia",
+  "ed4f69a5c823439b": [["_gt_1"], "% użyto · pozostało ", ["_gt_2"], "%"],
+  "36ab087ec9549a07": "Paski użycia na pasku bocznym",
+  "9082208c75e17ec3": "Wybierz limity dostawców wyświetlane nad Settled na pasku bocznym.",
+  "155184941875cc19": "Codex Claude Grok Google Antigravity OpenCode Muse dostawca subskrypcja limit użycie",
+  "37075298847d9055": "Przywróć domyślne paski użycia na pasku bocznym"
 }

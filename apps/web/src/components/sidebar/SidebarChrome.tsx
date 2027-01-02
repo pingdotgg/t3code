@@ -375,8 +375,14 @@ const SidebarQuotaUsage = memo(function SidebarQuotaUsage() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const enabledDrivers = useClientSettings((settings) => settings.sidebarUsageProviders);
-  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const providersByEnvironment = new Map(
+    [...presentations].map(([environmentId, presentation]) => [
+      environmentId,
+      presentation.serverConfig?.providers ?? [],
+    ]),
+  );
   const environmentLabels = new Map(
     [...presentations].map(([environmentId, presentation]) => [
       environmentId,
@@ -394,7 +400,7 @@ const SidebarQuotaUsage = memo(function SidebarQuotaUsage() {
     void navigate({ to: "/usage" });
   };
 
-  return <SidebarUsageWidget rows={rows} onOpen={openUsage} />;
+  return <SidebarUsageWidget rows={rows} onOpen={openUsage} showUsed={showUsed} />;
 });
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({

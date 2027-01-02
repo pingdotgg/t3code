@@ -12840,5 +12840,19 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Moved,", "other": ["Moved ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Removed,", "other": ["Removed ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Could not remove the thread from the captain",
-  "5aabe752b834d77e": "Could not move the thread to the captain"
+  "5aabe752b834d77e": "Could not move the thread to the captain",
+  "e56572fab3a1c62d": "OpenAI Codex",
+  "4c04a4d24e2ad838": "Claude Code",
+  "8166b5314d421a3e": "Grok Build",
+  "86cea918d4d5646d": "Google Antigravity",
+  "2cfbe25dd7a04d08": "OpenCode Go",
+  "86fa213c515512b8": "Meta Muse Code",
+  "2ca1173804c5d80c": "Codex Usage",
+  "3938ea8b06fae05e": "Hide usage bars",
+  "1aef92699ebaba42": "Show usage bars",
+  "ed4f69a5c823439b": [["_gt_1"], "% used · ", ["_gt_2"], "% left"],
+  "36ab087ec9549a07": "Sidebar usage bars",
+  "9082208c75e17ec3": "Choose which provider limits appear above Settled in the sidebar.",
+  "155184941875cc19": "Codex Claude Grok Google Antigravity OpenCode Muse provider subscription quota limits",
+  "37075298847d9055": "Reset sidebar usage bars to default"
 }

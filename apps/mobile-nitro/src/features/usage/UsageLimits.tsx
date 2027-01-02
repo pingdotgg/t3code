@@ -3,6 +3,7 @@ import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -630,8 +631,9 @@ export function useUsageLimitBlocks(props: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
 }): readonly { readonly key: string; readonly node: ReactNode; readonly signature: string }[] {
-  const { enabled, now, failedLabels, selectedEnvironmentIds } = props;
+  const { enabled, now, failedLabels, selectedEnvironmentIds, hiddenProviders } = props;
   const theme = useTheme();
   const m = useMessages();
   const presentations = useAtomValue(
@@ -644,7 +646,10 @@ export function useUsageLimitBlocks(props: {
   return useMemo(() => {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
-    const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const pools = collectLimitPools(collectLimitAccounts(selected), now).filter((pool) => {
+      const kind = usageProviderKind(pool.driver);
+      return kind === null || !hiddenProviders.has(kind);
+    });
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
@@ -660,7 +665,9 @@ export function useUsageLimitBlocks(props: {
       const emptyText =
         selected.size === 0
           ? m(msg("Select an environment to see limits."))
-          : m(msg("No provider on the selected environments reports subscription limits."));
+          : hiddenProviders.size > 0
+            ? m(msg("No results."))
+            : m(msg("No provider on the selected environments reports subscription limits."));
       blocks.push({
         key: "limits:empty",
         signature: `empty:${emptyText}:${theme.secondary}`,
@@ -716,6 +723,7 @@ export function useUsageLimitBlocks(props: {
     now,
     m,
     failedLabels,
+    hiddenProviders,
     theme.secondary,
     environmentIds,
   ]);

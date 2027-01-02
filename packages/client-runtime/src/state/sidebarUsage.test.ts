@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   resolveSidebarUsageProviderRows,
+  sameSidebarUsageProviders,
   SIDEBAR_USAGE_PROVIDER_DRIVERS,
   sidebarUsageWindow,
 } from "./sidebarUsage.ts";
@@ -28,6 +29,12 @@ function provider(driver: string, usedPercent: number, includeWeekly = true): Se
 }
 
 describe("sidebar usage providers", () => {
+  it("compares selected provider families by contents without depending on order", () => {
+    expect(sameSidebarUsageProviders(["codex", "grok"], ["grok", "codex"])).toBe(true);
+    expect(sameSidebarUsageProviders(["codex"], ["codex", "grok"])).toBe(false);
+    expect(sameSidebarUsageProviders(["codex", "codex"], ["codex", "grok"])).toBe(false);
+  });
+
   it("defaults to Codex and renders all supported families together from their reported windows", () => {
     expect(DEFAULT_CLIENT_SETTINGS.sidebarUsageProviders).toEqual(["codex"]);
 
@@ -44,6 +51,7 @@ describe("sidebar usage providers", () => {
     expect(rows).toHaveLength(6);
     expect(rows.map((row) => row.driver)).toEqual(SIDEBAR_USAGE_PROVIDER_DRIVERS);
     expect(rows.map((row) => row.session?.usedPercent)).toEqual([0, 10, 20, 30, 40, 50]);
+    expect(rows[0]?.providerLabel).not.toBe("codex");
     expect(rows.every((row) => row.weekly?.id === "weekly")).toBe(true);
     expect(rows.every((row) => row.environmentLabel === "Local")).toBe(true);
   });

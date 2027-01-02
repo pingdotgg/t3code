@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   SIDEBAR_USAGE_PROVIDER_DRIVERS,
   type SidebarUsageProviderDriver,
+  sameSidebarUsageProviders,
 } from "@t3tools/client-runtime/state/sidebar-usage";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -535,6 +536,12 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
     ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
+    ...(!sameSidebarUsageProviders(
+      settings.sidebarUsageProviders,
+      DEFAULT_UNIFIED_SETTINGS.sidebarUsageProviders,
+    )
+      ? [gt`Sidebar usage bars`]
+      : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
       : []),
@@ -754,6 +761,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+      sidebarUsageProviders: DEFAULT_UNIFIED_SETTINGS.sidebarUsageProviders,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
@@ -1263,15 +1271,26 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...setting("sidebar-usage-bars")}
+          description={<T>Choose which provider limits appear above Settled in the sidebar.</T>}
+          resetAction={
+            !sameSidebarUsageProviders(
+              settings.sidebarUsageProviders,
+              DEFAULT_UNIFIED_SETTINGS.sidebarUsageProviders,
+            ) ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sidebar usage bars to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarUsageProviders: DEFAULT_UNIFIED_SETTINGS.sidebarUsageProviders,
+                  })
+                }
+              />
+            ) : null
+          }
+        />
         <div className="border-border/60 mt-2 space-y-2 border-t pt-3">
-          <div>
-            <p className="text-sm font-medium">
-              <T>Sidebar usage bars</T>
-            </p>
-            <p className="text-muted-foreground text-xs">
-              <T>Choose which provider limits appear above Settled in the sidebar.</T>
-            </p>
-          </div>
           {SIDEBAR_USAGE_PROVIDER_DRIVERS.map((driver) => (
             <label key={driver} className="flex min-h-8 items-center justify-between gap-3 text-sm">
               <span>{m(SIDEBAR_USAGE_PROVIDER_LABELS[driver])}</span>

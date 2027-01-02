@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import type { SidebarUsageProviderRow } from "@t3tools/client-runtime/state/sidebar-usage";
 import { Button } from "../ui/button";
+import { textDirection } from "~/textDirection";
 
 const PROVIDER_LABELS: Record<(typeof SIDEBAR_USAGE_PROVIDER_DRIVERS)[number], string | Msg> = {
   codex: msg("OpenAI Codex"),
@@ -18,10 +19,18 @@ const PROVIDER_LABELS: Record<(typeof SIDEBAR_USAGE_PROVIDER_DRIVERS)[number], s
 export function SidebarUsageWidget(props: {
   readonly rows: readonly SidebarUsageProviderRow[];
   readonly onOpen: () => void;
+  readonly showUsed: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem("t3.sidebarUsageExpanded") !== "false";
+    } catch {
+      return true;
+    }
+  });
   if (props.rows.length === 0) return null;
 
   return (
@@ -31,8 +40,8 @@ export function SidebarUsageWidget(props: {
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-7 min-w-0 flex-1 justify-start"
+            size="xs"
+            className="min-w-0 flex-1 justify-start"
             onClick={props.onOpen}
           >
             {props.rows.some((row) => row.driver === "codex") && props.rows.length === 1
@@ -42,30 +51,47 @@ export function SidebarUsageWidget(props: {
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            className="size-7 shrink-0"
+            size="icon-xs"
+            className="shrink-0"
             aria-label={expanded ? gt`Hide usage bars` : gt`Show usage bars`}
             aria-expanded={expanded}
             aria-controls="sidebar-provider-usage-bars"
-            onClick={() => setExpanded((current) => !current)}
+            onClick={() => {
+              const next = !expanded;
+              setExpanded(next);
+              try {
+                window.localStorage.setItem("t3.sidebarUsageExpanded", String(next));
+              } catch {}
+            }}
           >
             {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
           </Button>
         </div>
         {expanded ? (
-          <div id="sidebar-provider-usage-bars" className="px-1 pb-1">
+          <div
+            id="sidebar-provider-usage-bars"
+            className="max-h-[20vh] overflow-y-auto overscroll-contain px-1 pb-1"
+          >
             {props.rows.map((row) => (
               <div key={row.key} className="mt-1.5 first:mt-1">
-                <button
+                <Button
                   type="button"
+                  variant="link"
+                  size="micro"
                   onClick={props.onOpen}
-                  className="text-left text-xs font-medium hover:underline"
+                  className="justify-start text-left"
                 >
                   {m(PROVIDER_LABELS[row.driver])}
-                  <span className="text-muted-foreground font-normal">{` · ${row.environmentLabel}`}</span>
-                </button>
-                <QuotaProgress label={gt`5-hour`} window={row.session} />
-                <QuotaProgress label={gt`Weekly`} window={row.weekly} />
+                  <span className="text-muted-foreground font-normal">{` · ${row.providerLabel} · `}</span>
+                  <bdi
+                    className="text-muted-foreground font-normal"
+                    dir={textDirection(row.environmentLabel)}
+                  >
+                    {row.environmentLabel}
+                  </bdi>
+                </Button>
+                <QuotaProgress window={row.session} showUsed={props.showUsed} />
+                <QuotaProgress window={row.weekly} showUsed={props.showUsed} />
               </div>
             ))}
           </div>
@@ -78,29 +104,35 @@ export function SidebarUsageWidget(props: {
 function QuotaProgress({
   label,
   window,
+  showUsed,
 }: {
-  readonly label: string;
   readonly window: SidebarUsageProviderRow["session"];
+  readonly label?: string;
+  readonly showUsed: boolean;
 }) {
   const gt = useGT();
   if (window === null) return null;
   const used = Math.max(0, Math.min(100, window.usedPercent));
   const remaining = 100 - used;
+  const displayPercent = showUsed ? used : remaining;
+  const windowLabel = label ?? window.label;
   return (
     <div className="mt-1.5">
       <div className="text-muted-foreground flex items-center justify-between gap-2 text-2xs tabular-nums">
-        <span>{label}</span>
+        <span>{windowLabel}</span>
         <span>{gt`${Math.round(used)}% used · ${Math.round(remaining)}% left`}</span>
       </div>
       <div
         role="progressbar"
-        aria-label={label}
+        aria-label={windowLabel}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(used)}
+        aria-valuenow={Math.round(displayPercent)}
         className="mt-1 h-1.5 overflow-hidden rounded-full"
         style={{
-          background: `linear-gradient(to right, #38b99a 0%, #38b99a ${remaining}%, #e16a63 ${remaining}%, #e16a63 100%)`,
+          background: showUsed
+            ? `linear-gradient(to right, #e16a63 0%, #e16a63 ${used}%, #38b99a ${used}%, #38b99a 100%)`
+            : `linear-gradient(to right, #38b99a 0%, #38b99a ${remaining}%, #e16a63 ${remaining}%, #e16a63 100%)`,
         }}
       />
     </div>
