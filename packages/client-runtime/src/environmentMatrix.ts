@@ -107,7 +107,7 @@ export const matrixPage = (key: string): MatrixPage => ({ key, place: "", name: 
 
 /**
  * The row a page shows, and what to remember of it, which is `page` itself while nothing changed.
- * An edit changes the row's key, so the page then follows it by its place.
+ * Follows the remembered cell first so an edit that frees the old key doesn't switch to another row.
  */
 export function followMatrixRow<
   Row extends MatrixRow & {
@@ -122,9 +122,11 @@ export function followMatrixRow<
 ): { readonly row: Row | undefined; readonly page: MatrixPage } {
   const placeOf = ({ environment, id }: Row["cells"][number]) =>
     `${environment.environmentId}:${id}`;
-  const row =
-    rows.find(({ key }) => key === page.key) ??
-    rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
+  const byPlace =
+    page.place === ""
+      ? undefined
+      : rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
+  const row = byPlace ?? rows.find(({ key }) => key === page.key);
   if (row === undefined) return { row, page };
   const next = { key: row.key, place: placeOf(row.cells[0]!), name: row.name };
   return {
