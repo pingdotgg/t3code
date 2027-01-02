@@ -32,8 +32,6 @@ function collapsedRangeRect(range: Range, scroller: HTMLElement): DOMRect | null
   return box && box.height > 0 ? box : null;
 }
 
-const SCROLL_IDLE_MS = 150;
-
 /** Native anchoring keeps a paragraph's start fixed, losing the visible line in a long paragraph. */
 export function preserveReadingPosition(
   scroller: HTMLElement,
@@ -47,9 +45,8 @@ export function preserveReadingPosition(
   let width: number | null = null;
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
-  let idleTimer: number | null = null;
 
-  const capture = (fromMiddle = false) => {
+  const capture = () => {
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
     anchor = null;
@@ -74,9 +71,8 @@ export function preserveReadingPosition(
     }
     // A point near the top captures text rather than the paragraph's bounding box.
     const x = box.left + box.width / 2;
-    // The first point can land in paragraph spacing. Look only within the next few lines.
-    const start = fromMiddle ? box.height / 2 : Math.min(24, box.height / 2);
-    for (let inset = start; inset < Math.min(start + 40, box.height); inset += 8) {
+    // The first point can land in paragraph spacing. Look only within the first few lines.
+    for (let inset = Math.min(24, box.height / 2); inset < Math.min(64, box.height); inset += 8) {
       const y = box.top + inset;
       const position = document.caretPositionFromPoint?.(x, y);
       const fallback = position ? null : document.caretRangeFromPoint?.(x, y);
@@ -93,52 +89,19 @@ export function preserveReadingPosition(
       }
     }
   };
-  const anchorTop = () => {
+  const restore = () => {
     // Replacing an anchored node relocates a live Range onto its parent element.
     if (
+      !enabled() ||
       !anchor ||
       anchor.range.startContainer !== anchor.container ||
       !scroller.contains(anchor.container)
     )
-      return null;
-    const rect = collapsedRangeRect(anchor.range, scroller);
-    return rect && rect.top - scroller.getBoundingClientRect().top;
-  };
-  const restore = () => {
-    if (!enabled() || !anchor) return;
-    const top = anchorTop();
-    if (top === null) return;
-    const delta = top - anchor.top;
-    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
-  };
-  const cancelIdleTimer = () => {
-    if (idleTimer !== null) view.clearTimeout(idleTimer);
-    idleTimer = null;
-  };
-  // Hit-testing text on every scroll is slow. Follow one visible line until it leaves the upper
-  // half, so a resize during the scroll still has an anchor, then return to the top line when idle.
-  const onScroll = () => {
-    const scrolling = idleTimer !== null;
-    cancelIdleTimer();
-    idleTimer = view.setTimeout(() => {
-      idleTimer = null;
-      capture();
-    }, SCROLL_IDLE_MS);
-    if (frame !== null) return;
-    if (
-      !scrolling ||
-      !anchor ||
-      !enabled() ||
-      scroller.scrollTop === 0 ||
-      scroller.clientWidth !== width
-    ) {
-      capture();
       return;
-    }
-    const top = anchorTop();
-    if (top !== null && top >= 0 && top <= scroller.clientHeight / 2) anchor.top = top;
-    // A line lost above the top edge means the reader is moving down.
-    else capture(top !== null && top < 0);
+    const rect = collapsedRangeRect(anchor.range, scroller);
+    if (!rect) return;
+    const delta = rect.top - scroller.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
   };
   const stop = observeResize(scroller, () => {
     const nextWidth = scroller.clientWidth;
@@ -157,7 +120,7 @@ export function preserveReadingPosition(
       capture();
     });
   });
-  scroller.addEventListener("scroll", onScroll, { passive: true });
+  scroller.addEventListener("scroll", capture, { passive: true });
   // Typing fires input, then selectionchange for the same caret. Measure it once.
   let typedCaret: { node: Node | null; offset: number } | null = null;
   const captureInput = () => {
@@ -183,8 +146,7 @@ export function preserveReadingPosition(
   };
   if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   const interrupt = () => {
-    if (frame === null) return;
-    view.cancelAnimationFrame(frame);
+    if (frame !== null) view.cancelAnimationFrame(frame);
     anchor = null;
     // Scrolling wins over a pending resize correction; the next frame captures the reader's new place.
     frame = view.requestAnimationFrame(() => {
@@ -197,9 +159,8 @@ export function preserveReadingPosition(
   scroller.addEventListener("touchmove", interrupt, { passive: true });
   return () => {
     stop();
-    cancelIdleTimer();
     if (frame !== null) view.cancelAnimationFrame(frame);
-    scroller.removeEventListener("scroll", onScroll);
+    scroller.removeEventListener("scroll", capture);
     scroller.removeEventListener("input", captureInput);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
