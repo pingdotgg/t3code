@@ -24,7 +24,9 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
     shell?.worktreePath ??
     null;
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
-    draft?.threadId === threadRef.threadId ? draft.projectId : null,
+    draft?.threadId === threadRef.threadId && draft.environmentId === threadRef.environmentId
+      ? draft.projectId
+      : null,
   );
   const projectId =
     shell?.projectId ?? thread?.projection.thread.projectId ?? draftProjectId ?? null;
@@ -32,6 +34,7 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const m = useMessages();
   return {
     thread,
+    isDraft: shell === null && thread === null && draftProjectId !== null,
     project,
     worktreePath,
     cwd: worktreePath ?? project?.workspaceRoot ?? null,
