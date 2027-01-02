@@ -95,14 +95,25 @@ function schemaShape(root: SchemaAST.AST) {
   return parts.join(",");
 }
 
-let decoderDigest: string | undefined;
-/** Changes when an app update or rollback changes what this app reads from a host's config. */
-const serverConfigDecoderDigest = () =>
-  (decoderDigest ??= canonicalJsonDigest([
-    SERVER_SETTINGS_DEFAULTS_DIGEST,
-    KEYBINDINGS_DEFAULTS_DIGEST,
-    schemaShape(CompactServerConfig.ast),
-  ]));
+let decoderDigest: string | null | undefined;
+/**
+ * Changes when an app update or rollback changes what this app reads from a host's config. Null
+ * if the schema cannot be walked: the config then loads and saves without a host digest.
+ */
+function serverConfigDecoderDigest() {
+  if (decoderDigest === undefined) {
+    try {
+      decoderDigest = canonicalJsonDigest([
+        SERVER_SETTINGS_DEFAULTS_DIGEST,
+        KEYBINDINGS_DEFAULTS_DIGEST,
+        schemaShape(CompactServerConfig.ast),
+      ]);
+    } catch {
+      decoderDigest = null;
+    }
+  }
+  return decoderDigest;
+}
 
 /** `previous` is a config of this environment whose digest `config` can still have. */
 export const storedServerConfig = (
@@ -113,16 +124,13 @@ export const storedServerConfig = (
   if (previous !== undefined) carryServerConfigDigest(previous, config);
   const digest = serverConfigDigest(config);
   const own = ownServerConfigDigest(config);
+  const decoder = own === digest ? null : serverConfigDecoderDigest();
+  if (decoder === null) {
+    rememberServerConfigDigest(config, own);
+    return { schemaVersion: 1, environmentId, config, digest: own };
+  }
   rememberServerConfigDigest(config, digest, own);
-  return own === digest
-    ? { schemaVersion: 1, environmentId, config, digest }
-    : {
-        schemaVersion: 1,
-        environmentId,
-        config,
-        digest: own,
-        hostDigest: { digest, decoder: serverConfigDecoderDigest() },
-      };
+  return { schemaVersion: 1, environmentId, config, digest: own, hostDigest: { digest, decoder } };
 };
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));

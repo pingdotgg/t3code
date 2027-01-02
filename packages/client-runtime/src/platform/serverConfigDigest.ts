@@ -126,7 +126,11 @@ export function keepsServerConfigDigest(previous: ServerConfig, next: ServerConf
   const named = hostNamed.get(next.environment.environmentId);
   if (named === undefined) return true;
   const saved = serverConfigDigest(previous);
-  return hostDigestOf(named) === saved || serverConfigDigest(next) === saved;
+  // Same content, same own digest: timestamp-only updates come often and must not hash again.
+  return (
+    hostDigestOf(named) === saved ||
+    resolveDigest(next, ownDigests.get(previous) ?? saved) === saved
+  );
 }
 
 /** Whether both have the same values by reference, apart from the keys in `ignored`. */

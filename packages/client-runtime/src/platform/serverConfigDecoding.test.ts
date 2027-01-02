@@ -13,7 +13,11 @@ import {
   StoredServerConfig,
   storedServerConfig,
 } from "./serverConfigDecoding.ts";
-import { nameServerConfig, serverConfigDigest } from "./serverConfigDigest.ts";
+import {
+  keepsServerConfigDigest,
+  nameServerConfig,
+  serverConfigDigest,
+} from "./serverConfigDigest.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const encodeServerSettings = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
@@ -275,7 +279,10 @@ it.effect("keeps a host's digest only for the content it names and the decoder t
       }).replaceAll(ENVIRONMENT_ID, environmentId),
     );
     const hostDigest = "ffeeddccbbaa9988";
+    storedServerConfig(environmentId, received);
     nameServerConfig(received, hostDigest);
+    // The same content must be saved again under the host's digest.
+    expect(keepsServerConfigDigest(received, { ...received })).toBe(false);
 
     const raw = yield* encodeStored(storedServerConfig(environmentId, { ...received }));
     expect(serverConfigDigest(yield* load(raw))).toBe(hostDigest);
@@ -289,6 +296,7 @@ it.effect("keeps a host's digest only for the content it names and the decoder t
       config: updated,
       digest: serverConfigSnapshotDigest(updated),
     });
+    expect(keepsServerConfigDigest(updated, { ...updated })).toBe(true);
 
     // Another app version can have dropped fields that this one reads.
     const row = JSON.parse(raw);
