@@ -1939,6 +1939,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
                     acceptCompactTurnItems: true as const,
                     acceptCompactIds: true as const,
+                    acceptIdSuffixes: true as const,
                     acceptPrunedOffWindowMessages: true as const,
                     ...(historyGap ? { acceptHistoryGap: true as const } : {}),
                   }

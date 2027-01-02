@@ -715,6 +715,7 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   compactTurnItems: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
+  idSuffixes: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
   /** Omit off-window completed assistant messages from running turns. */
   pruneOffWindowMessages: Schema.optionalKey(Schema.String),
@@ -739,6 +740,7 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   detach: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
+  idSuffixes: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
 });
 

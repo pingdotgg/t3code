@@ -13,7 +13,24 @@ const isObject = (value: unknown): value is JsonObject =>
 const isIdKey = (key: string) => key === "id" || key.endsWith("Id");
 const isIdListKey = (key: string) => key.endsWith("Ids");
 
-function internRecordIds(container: JsonObject, ids: Array<string | number>): JsonObject {
+// Many node and turn item IDs already end with the URI-encoded native ID.
+// Only send the marker when the same decoder on the client recovers the exact string.
+function nativeIdSuffix(id: unknown): string | undefined {
+  if (typeof id !== "string") return undefined;
+  const suffix = id.slice(id.lastIndexOf(":") + 1);
+  if (!suffix.includes("%")) return suffix;
+  try {
+    return decodeURIComponent(suffix);
+  } catch {
+    return undefined;
+  }
+}
+
+function internRecordIds(
+  container: JsonObject,
+  ids: Array<string | number>,
+  nativeIdSuffixes: boolean,
+): JsonObject {
   const index = new Map<string | number, number>();
   const ref = (value: unknown) => {
     if (typeof value !== "string" && typeof value !== "number") return value;
@@ -37,6 +54,15 @@ function internRecordIds(container: JsonObject, ids: Array<string | number>): Js
           : key === "item" && isObject(value)
             ? internRecord(value)
             : value;
+    }
+    const native = record.nativeItemRef;
+    if (
+      nativeIdSuffixes &&
+      isObject(native) &&
+      typeof native.nativeId === "string" &&
+      native.nativeId === nativeIdSuffix(record.id)
+    ) {
+      out.nativeItemRef = { ...native, nativeId: true };
     }
     return out;
   };
@@ -70,6 +96,9 @@ function expandRecordIds(container: JsonObject, ids: ReadonlyArray<unknown>): vo
         expandRecord(value);
       }
     }
+    // The record ID itself can be a table index until the loop finishes.
+    const native = record.nativeItemRef;
+    if (isObject(native) && native.nativeId === true) native.nativeId = nativeIdSuffix(record.id);
   };
   for (const key in container) {
     const value = container[key];
@@ -111,14 +140,16 @@ export const withRecordIdTable = <S extends Schema.Top>(
         return raw as Encoded;
       }),
       encode: SchemaGetter.transform((encoded: Encoded): unknown => {
-        if (!isObject(encoded) || encoded.idTable !== true) return encoded;
+        if (!isObject(encoded)) return encoded;
+        const nativeIdSuffixes = encoded.idTable === "nativeIdSuffixes";
+        if (!nativeIdSuffixes && encoded.idTable !== true) return encoded;
         const { idTable: _idTable, ...rest } = encoded;
         const key = container(rest);
         const ids: Array<string | number> = [];
-        if (key === null) return { ...internRecordIds(rest, ids), ids };
+        if (key === null) return { ...internRecordIds(rest, ids, nativeIdSuffixes), ids };
         const target = key === undefined ? undefined : rest[key];
         if (key === undefined || !isObject(target)) return rest;
-        return { ...rest, [key]: internRecordIds(target, ids), ids };
+        return { ...rest, [key]: internRecordIds(target, ids, nativeIdSuffixes), ids };
       }),
     }),
   );

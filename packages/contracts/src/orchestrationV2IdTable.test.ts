@@ -11,10 +11,15 @@ const Page = withRecordIdTable(
         count: Schema.Number,
         parentIds: Schema.Array(Schema.String),
         mergedId: Schema.optional(Schema.String),
-        item: Schema.Struct({ ownerId: Schema.NullOr(Schema.String), legacyId: Schema.Number }),
+        item: Schema.Struct({
+          ownerId: Schema.NullOr(Schema.String),
+          legacyId: Schema.Number,
+          id: Schema.optionalKey(Schema.String),
+          nativeItemRef: Schema.optionalKey(Schema.Struct({ nativeId: Schema.String })),
+        }),
       }),
     ),
-    idTable: Schema.optionalKey(Schema.Literal(true)),
+    idTable: Schema.optionalKey(Schema.Literals([true, "nativeIdSuffixes"])),
   }),
   () => null,
 );
@@ -22,6 +27,26 @@ const encode = Schema.encodeSync(Schema.toCodecJson(Page));
 const decode = Schema.decodeUnknownSync(Schema.toCodecJson(Page));
 
 describe("record ID table", () => {
+  it("reuses an escaped native ID only on an exact match and only after opt-in", () => {
+    const row = (id: string, nativeId: string) => ({
+      id,
+      count: 1,
+      parentIds: [],
+      item: { id, ownerId: null, legacyId: 3, nativeItemRef: { nativeId } },
+    });
+    const value = { rows: [row("item:call_42%3A0", "call_42:0"), row("item:other", "different")] };
+    const plain = encode({ ...value, idTable: true });
+    const compact = encode({ ...value, idTable: "nativeIdSuffixes" });
+    expect(JSON.stringify(plain)).toContain('"nativeId":"call_42:0"');
+    expect(compact).toMatchObject({
+      rows: [
+        { item: { nativeItemRef: { nativeId: true } } },
+        { item: { nativeItemRef: { nativeId: "different" } } },
+      ],
+    });
+    expect(decode(JSON.parse(JSON.stringify(compact)))).toEqual(value);
+  });
+
   it("interns record ID slots and restores them exactly, numbers included", () => {
     const value = {
       rows: [
