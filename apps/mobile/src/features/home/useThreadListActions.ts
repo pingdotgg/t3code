@@ -15,7 +15,10 @@ import { useRef } from "react";
 import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
+import {
+  readArchivedSideChatIds,
+  refreshArchivedThreadsForEnvironment,
+} from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -158,6 +161,25 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
+/**
+ * The drafts of a thread and of the side chats the server deletes with it. Read before the delete,
+ * whose update takes the side chats out of the shell.
+ */
+function threadDraftKeys(thread: EnvironmentThreadShell): ReadonlyArray<string> {
+  const sideChatIds =
+    thread.archivedAt === null
+      ? appAtomRegistry
+          .get(
+            environmentThreadShells.sideChatsAtom({
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            }),
+          )
+          .map(({ id }) => id)
+      : readArchivedSideChatIds(thread);
+  return [thread.id, ...sideChatIds].map((id) => scopedThreadKey(thread.environmentId, id));
+}
+
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -212,6 +234,7 @@ function useThreadActionExecutor(
       }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
+      const deletedDraftKeys = action === "delete" ? threadDraftKeys(thread) : [];
       const result = await withThreadDismissal(
         key,
         async () =>
@@ -251,7 +274,7 @@ function useThreadActionExecutor(
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") clearComposerDraft(key);
+      for (const draftKey of deletedDraftKeys) clearComposerDraft(draftKey);
       onCompleted?.(action, thread);
       return true;
     })();
@@ -1715,6 +1738,7 @@ export function useThreadListActions(): {
             await Promise.all(
               permitted.map(async (thread) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
+                const deletedDraftKeys = threadDraftKeys(thread);
                 const result = await deleteMutation({
                   environmentId: thread.environmentId,
                   input: { threadId: thread.id },
@@ -1724,7 +1748,7 @@ export function useThreadListActions(): {
                   return;
                 }
                 for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-                clearComposerDraft(key);
+                for (const draftKey of deletedDraftKeys) clearComposerDraft(draftKey);
                 refreshedEnvironments.add(thread.environmentId);
                 deletedKeys.add(key);
               }),

@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   failedMessage: "Server rejected action",
   titleOutcome: null as ThreadTitleRegenerationOutcome | null,
   archivedRefreshes: [] as string[],
+  archivedSideChatIds: [] as string[],
   onArchivedRefresh: undefined as (() => void) | undefined,
   scopes: new Map<string, Set<string>>(),
   /** Environments of which a launch has only what the last one stored. */
@@ -66,6 +67,7 @@ vi.mock("../../components/ui/Dialog", () => ({
   confirm: (dialog: { onConfirm: () => void; onCancel?: () => void }) => state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
+  readArchivedSideChatIds: () => state.archivedSideChatIds,
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
     state.archivedRefreshes.push(environmentId);
     state.onArchivedRefresh?.();
@@ -102,27 +104,33 @@ vi.mock("../../state/atom-registry", async () => {
             ? state.holdingRows
             : atom === "thread-shells"
               ? state.shells
-              : atom === "queued-thread-keys" || atom === "pending-sync"
-                ? new Set<string>()
-                : new Map(
-                    (atom === "startup-list-settings"
-                      ? [...state.configUnread]
-                      : [...state.scopes.keys()].filter((id) => !state.configUnread.has(id))
-                    ).map((environmentId) => [
-                      environmentId,
-                      {
-                        environment: {
-                          capabilities: {
-                            threadSettlement: true,
-                            threadSnooze: true,
-                            threadPinning: true,
-                            threadPinReorder: true,
-                            threadTitleRegeneration: true,
+              : atom.startsWith("side-chats:")
+                ? state.shells.filter(
+                    ({ lineage }) =>
+                      lineage.sideChat === true &&
+                      lineage.parentThreadId === atom.slice("side-chats:".length),
+                  )
+                : atom === "queued-thread-keys" || atom === "pending-sync"
+                  ? new Set<string>()
+                  : new Map(
+                      (atom === "startup-list-settings"
+                        ? [...state.configUnread]
+                        : [...state.scopes.keys()].filter((id) => !state.configUnread.has(id))
+                      ).map((environmentId) => [
+                        environmentId,
+                        {
+                          environment: {
+                            capabilities: {
+                              threadSettlement: true,
+                              threadSnooze: true,
+                              threadPinning: true,
+                              threadPinReorder: true,
+                              threadTitleRegeneration: true,
+                            },
                           },
                         },
-                      },
-                    ]),
-                  ),
+                      ]),
+                    ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -159,7 +167,10 @@ vi.mock("../../state/thread-order", () => ({
   },
 }));
 vi.mock("../../state/threads", () => ({
-  environmentThreadShells: { threadShellsAtom: "thread-shells" },
+  environmentThreadShells: {
+    threadShellsAtom: "thread-shells",
+    sideChatsAtom: (ref: { threadId: string }) => `side-chats:${ref.threadId}`,
+  },
   showLatestThreadRows: () => {
     state.holdingRows = state.heldReplay;
   },
@@ -247,6 +258,7 @@ beforeEach(() => {
   state.failedMessage = "Server rejected action";
   state.titleOutcome = null;
   state.archivedRefreshes = [];
+  state.archivedSideChatIds = [];
   state.onArchivedRefresh = undefined;
   state.pendingOrder = null;
   state.dropBusy = false;
@@ -302,6 +314,56 @@ describe("thread list operation permissions", () => {
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+
+  it("clears the drafts of the side chats deleted with a thread", async () => {
+    const draft = { text: "unsent", attachments: [] };
+    const thread = makeThread();
+    const child = (id: string, sideChat: boolean) =>
+      makeThread({
+        id: ThreadId.make(id),
+        lineage: { ...thread.lineage, parentThreadId: thread.id, sideChat },
+      });
+    const drafts = {
+      "primary:thread": draft,
+      "primary:side-chat": draft,
+      "primary:fork": draft,
+    };
+    const remaining = () => Object.keys(appAtomRegistry.get(composerDraftsAtom));
+    // The shell drops the side chats before the delete's answer arrives.
+    state.afterRequest = () => (state.shells = []);
+    const reset = () => {
+      state.shells = [thread, child("side-chat", true), child("fork", false)];
+      appAtomRegistry.set(composerDraftsAtom, drafts);
+    };
+
+    reset();
+    state.failedAction = "delete";
+    await new Promise<unknown>((resolve) => {
+      useThreadListActions().confirmDeleteThreads([thread], undefined, resolve);
+      state.dialogs.at(-1)!.onConfirm();
+    });
+    expect(remaining()).toEqual(Object.keys(drafts));
+
+    state.failedAction = null;
+    await new Promise<unknown>((resolve) => {
+      useThreadListActions().confirmDeleteThreads([thread], undefined, resolve);
+      state.dialogs.at(-1)!.onConfirm();
+    });
+    expect(remaining()).toEqual(["primary:fork"]);
+
+    for (const archivedAt of [null, "2026-01-01T00:00:00.000Z"]) {
+      reset();
+      if (archivedAt !== null) {
+        state.shells = [];
+        state.archivedSideChatIds = ["side-chat"];
+      }
+      const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
+      useThreadListActions().confirmDeleteThread({ ...thread, archivedAt });
+      state.dialogs.at(-1)!.onConfirm();
+      await deleted;
+      expect(remaining()).toEqual(["primary:fork"]);
+    }
   });
 });
 

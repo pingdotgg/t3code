@@ -40,7 +40,7 @@ import {
   voiceMessageDuration,
 } from "@t3tools/shared/speech";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -66,7 +66,12 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setComposerDraftFiles, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  clearComposerDraft,
+  readComposerDraft,
+  setComposerDraftFiles,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -500,6 +505,18 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
+}
+
+/** Drops what was left unsent in threads the server has deleted, as apps/mobile does. */
+export function clearDeletedThreadDrafts(
+  environmentId: EnvironmentId,
+  threadIds: ReadonlyArray<ThreadId>,
+): void {
+  for (const threadId of threadIds) {
+    const key = `${environmentId}:${threadId}`;
+    clearDraftAttachments(key, environmentId);
+    clearComposerDraft(key);
+  }
 }
 
 // A removed environment's draft attachments and their files go with it.

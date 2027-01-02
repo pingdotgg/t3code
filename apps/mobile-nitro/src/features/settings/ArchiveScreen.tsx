@@ -26,6 +26,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Fragment, useEffect, useState } from "react";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -33,6 +34,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { clearDeletedThreadDrafts } from "../../state/composerAttachments.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -152,12 +154,24 @@ async function runThreadAction(
   thread: EnvironmentThreadShell,
 ): Promise<boolean> {
   if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
+  // The server deletes the side chats archived with a thread along with it.
+  const archivedThreads =
+    AsyncResult.getOrElse(
+      appAtomRegistry.get(archivedSnapshotAtom(thread.environmentId)),
+      () => null,
+    )?.threads ?? [];
   const command = action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete;
   const result = await runAtomCommand(appAtomRegistry, command, {
     environmentId: thread.environmentId,
     input: { threadId: thread.id },
   });
   if (result._tag === "Success") {
+    if (action === "delete") {
+      const sideChats = archivedThreads.filter(
+        ({ lineage }) => lineage.sideChat === true && lineage.parentThreadId === thread.id,
+      );
+      clearDeletedThreadDrafts(thread.environmentId, [thread.id, ...sideChats.map(({ id }) => id)]);
+    }
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
     return true;
   }

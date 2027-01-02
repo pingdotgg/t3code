@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -30,6 +32,17 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+}
+
+/** The side chats archived with a thread, as the open archive shows it. */
+export function readArchivedSideChatIds(thread: EnvironmentThreadShell): ReadonlyArray<ThreadId> {
+  const snapshot = AsyncResult.getOrElse(
+    appAtomRegistry.get(archivedSnapshotAtom(thread.environmentId)),
+    () => null,
+  );
+  return (snapshot?.threads ?? []).flatMap(({ id, lineage }) =>
+    lineage.sideChat === true && lineage.parentThreadId === thread.id ? [id] : [],
+  );
 }
 
 export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {

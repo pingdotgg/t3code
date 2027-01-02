@@ -13,11 +13,13 @@ import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/th
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { clearDeletedThreadDrafts } from "../../state/composerAttachments.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -120,6 +122,20 @@ function liveThread(thread: Thread): Thread {
   );
 }
 
+/**
+ * A thread and the side chats the server deletes with it. Read before the delete, whose update
+ * takes the side chats out of the shell.
+ */
+function threadIdsDeletedWith(thread: Thread): ReadonlyArray<ThreadId> {
+  const sideChats = appAtomRegistry.get(
+    environmentThreadShells.sideChatsAtom({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    }),
+  );
+  return [thread.id, ...sideChats.map(({ id }) => id)];
+}
+
 const pendingActions = new Map<string, ListAction>();
 
 async function executeAction(
@@ -156,6 +172,7 @@ async function executeAction(
     }
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
+    const deletedIds = action === "delete" ? threadIdsDeletedWith(thread) : [];
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
     const result =
       action === "unsettle"
@@ -185,6 +202,7 @@ async function executeAction(
       return false;
     }
     options.onSucceeded?.(result.value);
+    clearDeletedThreadDrafts(thread.environmentId, deletedIds);
     if (action === "archive" || action === "delete") {
       for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
     }
@@ -1601,6 +1619,7 @@ export async function confirmDeleteThreads(
     await Promise.all(
       permitted.map(async (thread) => {
         const key = threadKey(thread);
+        const deletedIds = threadIdsDeletedWith(thread);
         const result = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.delete,
@@ -1612,6 +1631,7 @@ export async function confirmDeleteThreads(
           return;
         }
         for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        clearDeletedThreadDrafts(thread.environmentId, deletedIds);
         deletedKeys.add(key);
       }),
     );
