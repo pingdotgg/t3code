@@ -538,7 +538,13 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const recent = tab.crashes.filter((at) => now - at < CRASH_WINDOW_MS);
-          if (tab.webview !== webview || recent.length >= MAX_CRASH_RECOVERIES) return;
+          if (tab.webview !== webview) return;
+          if (recent.length >= MAX_CRASH_RECOVERIES) {
+            // As apps/web: the server attaches only to a new guest, so the next reload or address
+            // must mount one.
+            lost = true;
+            return;
+          }
           tab.crashes = [...recent, now];
           yield* Effect.sleep(Duration.millis(250 * 2 ** recent.length));
           if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) remount();
