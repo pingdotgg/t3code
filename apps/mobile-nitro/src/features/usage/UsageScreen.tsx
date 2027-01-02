@@ -999,7 +999,7 @@ function BreakdownSection(props: {
             format={formatUsd}
             label={m(msg("By speed"))}
             locale={locale}
-            aside={m(msg`${{ cost: formatUsd(speedCost.premium, locale) }} premium`)}
+            aside={m(msg`Incl. ${{ cost: formatUsd(speedCost.premium, locale) }} premium`)}
             segments={[
               {
                 label: m(msg({ context: "model speed tier" })`Standard`),

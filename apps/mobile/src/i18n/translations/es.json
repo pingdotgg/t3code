@@ -2704,7 +2704,7 @@
   "df402692553d8fd4": "Otra salida",
   "06a7fffc198abffc": "Otros",
   "3c3cbf29e6cffcaa": "Por velocidad",
-  "482bf515e244b65c": [["cost"], " de recargo"],
+  "97c07ca551b3a4e5": ["Incluye ", ["cost"], " de recargo"],
   "1a0a8c057c09d43b": "Estándar",
   "ad023fae4ab1cca4": "Rápida",
   "7bb15878b4ca3ccb": "Ultrarrápida",

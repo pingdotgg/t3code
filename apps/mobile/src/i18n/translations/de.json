@@ -2732,7 +2732,7 @@
   "df402692553d8fd4": "Sonstige Ausgabe",
   "06a7fffc198abffc": "Sonstiges",
   "3c3cbf29e6cffcaa": "Nach Geschwindigkeit",
-  "482bf515e244b65c": [["cost"], " Aufpreis"],
+  "97c07ca551b3a4e5": ["Inkl. ", ["cost"], " Aufpreis"],
   "1a0a8c057c09d43b": "Standard",
   "ad023fae4ab1cca4": "Schnell",
   "7bb15878b4ca3ccb": "Ultraschnell",

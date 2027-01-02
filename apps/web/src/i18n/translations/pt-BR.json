@@ -11843,7 +11843,7 @@
   "c29302a15d3678f6": "Custo por velocidade",
   "aba7794d3615402e": [["n", "plural", { "one": [["tokens"], " token não tem preço conhecido"], "other": [["tokens"], " tokens não têm preço conhecido"] }]],
   "bdd13272e8285146": "Definir preço",
-  "0d636809b805bdd5": ["Premium", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "a4af9c5cdf8a1d2f": ["Inclui", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "de adicional"],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], " a ", ["end"]],
   "40093c0b46900f0d": "Trilha de navegação do uso",

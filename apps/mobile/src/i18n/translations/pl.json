@@ -2707,7 +2707,7 @@
   "df402692553d8fd4": "Pozostałe wyjście",
   "06a7fffc198abffc": "Inne",
   "3c3cbf29e6cffcaa": "Wg prędkości",
-  "482bf515e244b65c": [["cost"], " dopłaty"],
+  "97c07ca551b3a4e5": ["W tym ", ["cost"], " dopłaty"],
   "1a0a8c057c09d43b": "Standard",
   "ad023fae4ab1cca4": "Szybki",
   "7bb15878b4ca3ccb": "Ultra szybki",

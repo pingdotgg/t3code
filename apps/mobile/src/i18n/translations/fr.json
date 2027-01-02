@@ -2704,7 +2704,7 @@
   "df402692553d8fd4": "Autre sortie",
   "06a7fffc198abffc": "Autre",
   "3c3cbf29e6cffcaa": "Par vitesse",
-  "482bf515e244b65c": [["cost"], " de supplément"],
+  "97c07ca551b3a4e5": ["Dont ", ["cost"], " de supplément"],
   "1a0a8c057c09d43b": "Standard",
   "ad023fae4ab1cca4": "Rapide",
   "7bb15878b4ca3ccb": "Ultrarapide",

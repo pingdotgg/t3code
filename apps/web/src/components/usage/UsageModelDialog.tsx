@@ -171,10 +171,11 @@ export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
   return (
     <span className="text-xs text-muted-foreground">
       <T>
-        Premium{" "}
+        Incl.{" "}
         <span className="text-foreground tabular-nums">
           <Var>{formatUsd(premiumUsd, locale)}</Var>
-        </span>
+        </span>{" "}
+        premium
       </T>
     </span>
   );

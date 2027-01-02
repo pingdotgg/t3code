@@ -11631,7 +11631,7 @@
   "c29302a15d3678f6": "Kostnad per hastighet",
   "aba7794d3615402e": [["tokens"], " token har inget känt pris"],
   "bdd13272e8285146": "Ange pris",
-  "0d636809b805bdd5": ["Premium", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "a4af9c5cdf8a1d2f": ["Varav", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "i tillägg"],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], " till ", ["end"]],
   "40093c0b46900f0d": "Sökväg i användning",

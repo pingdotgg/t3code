@@ -12135,7 +12135,7 @@
   "c29302a15d3678f6": "Kosten nach Geschwindigkeit",
   "aba7794d3615402e": [["n", "plural", { "one": [["tokens"], " Token hat keinen bekannten Preis"], "other": [["tokens"], " Tokens haben keinen bekannten Preis"] }]],
   "bdd13272e8285146": "Preis festlegen",
-  "0d636809b805bdd5": ["Premium", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "a4af9c5cdf8a1d2f": ["Inkl.", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "Aufpreis"],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], " bis ", ["end"]],
   "40093c0b46900f0d": "Navigationspfad der Nutzung",
