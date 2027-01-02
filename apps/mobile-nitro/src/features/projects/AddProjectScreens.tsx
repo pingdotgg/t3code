@@ -325,7 +325,7 @@ export function AddProjectRepositoryScreen() {
   };
 
   const lookup = async () => {
-    if (environment === null || trimmed.length === 0 || submitting) return;
+    if (environment === null || trimmed.length === 0 || pendingLookup.current !== null) return;
     dismissKeyboard();
     const incomplete = githubIncompleteOwnerRepositoryMessage(source, input, mNow);
     if (incomplete) {
