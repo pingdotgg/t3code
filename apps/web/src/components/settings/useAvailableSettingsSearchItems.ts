@@ -7,13 +7,14 @@ import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
-import { useClientSettings } from "~/hooks/useSettings";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
+import { mSource } from "gt-react";
+import { useHiddenSettingsState } from "./useHiddenSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
@@ -67,7 +68,7 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
-  const showsHiddenSettings = useClientSettings(hiddenSettingsVisible);
+  const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -78,6 +79,7 @@ export function useAvailableSettingsSearchItems() {
     phoneAlertHoldTargets(
       environments,
       () => true,
+      mSource,
       cloudLinkState?.publishAgentActivity === true ? primaryEnvironmentId : null,
     ).length > 0;
   // Same fallback as the Connections row: older servers imply a tunnel from `linked`.
