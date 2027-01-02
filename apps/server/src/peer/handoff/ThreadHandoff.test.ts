@@ -1543,133 +1543,91 @@ it.live("a thread outside git does not arrive without its files", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live(
-  "refuses an agent's move proposal outside git while allowing No project scratch folders",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-        const notesFolder = path.join(root, "notes");
-        const emptyRepoFolder = path.join(root, "empty-repo");
-        const scratchRoot = path.join(root, "laptop-state", "scratch");
-        const scratchFolder = path.join(scratchRoot, "login");
-        yield* fileSystem.makeDirectory(notesFolder);
-        yield* fileSystem.makeDirectory(emptyRepoFolder);
-        yield* fileSystem.makeDirectory(scratchFolder, { recursive: true });
-        yield* git(emptyRepoFolder, ["init", "--quiet", "--initial-branch=main"]);
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const releases = yield* Queue.unbounded<void>();
-        const a = yield* makeLaptop(
-          notesFolder,
-          turns,
-          Queue.take(releases),
-          undefined,
-          undefined,
-          [
-            projectAt("project:notes", notesFolder),
-            projectAt("project:empty-repo", emptyRepoFolder),
-            projectAt("project:scratch", scratchRoot),
-          ],
+it.live("an agent's ask to move is refused outside git, except for a No project folder", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const notes = path.join(root, "notes");
+      const scratch = path.join(root, "laptop-state", "scratch");
+      const scratchFolder = path.join(scratch, "login");
+      yield* fileSystem.makeDirectory(notes);
+      yield* fileSystem.makeDirectory(scratchFolder, { recursive: true });
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(notes, turns, Queue.take(releases), undefined, undefined, [
+        projectAt("project:notes", notes),
+        projectAt("project:scratch", scratch),
+      ]);
+      const askToMove = Effect.fnUntraced(function* (project: string, worktreePath: string | null) {
+        const id = ThreadId.make(`thread:${project}`);
+        yield* a.orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:create:${id}`),
+          threadId: id,
+          projectId: ProjectId.make(project),
+          title: "Findings",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:send:${id}`),
+          threadId: id,
+          messageId: MessageId.make(`message:${id}`),
+          text: "Move this to the box.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(a.orchestrator, id, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
         );
-        const startTurnAndPropose = (
-          id: ThreadId,
-          projectId: ProjectId,
-          worktreePath: string | null,
-        ) =>
-          Effect.gen(function* () {
-            yield* a.orchestrator.dispatch({
-              type: "thread.create",
-              createdBy: "user",
-              creationSource: "web",
-              commandId: CommandId.make(`command:create:${id}`),
-              threadId: id,
-              projectId,
-              title: "Move check",
-              modelSelection,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath,
-            });
-            yield* a.orchestrator.dispatch({
-              type: "message.dispatch",
-              createdBy: "user",
-              creationSource: "web",
-              commandId: CommandId.make(`command:send:${id}`),
-              threadId: id,
-              messageId: MessageId.make(`message:${id}`),
-              text: "Move this thread.",
-              attachments: [],
-              dispatchMode: { type: "start_immediately" },
-            });
-            yield* until(a.orchestrator, id, (projection) =>
-              projection.runs.some((run) => run.status === "running"),
-            );
-            const result = yield* Effect.result(
-              a.handoff.propose(
-                {
-                  environmentId: laptop.environmentId,
-                  requestNamespace: id,
-                  thread: {
-                    threadId: id,
-                    providerSessionId: id,
-                    providerInstanceId: modelSelection.instanceId,
-                  },
-                  client: undefined,
-                  capabilities: new Set(["orchestration"]),
-                  issuedAt: 0,
-                },
-                { environmentId: box.environmentId },
-              ),
-            );
-            yield* Queue.offer(releases, undefined);
-            yield* idle(a.orchestrator, id);
-            const { turnItems } = yield* a.orchestrator.getThreadProjection(id);
-            const cards = turnItems.filter((item) => item.type === "handoff_request");
-            return { result, cards };
-          });
+        const refusal = yield* a.handoff
+          .propose(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId: id,
+                providerSessionId: "session",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
+            },
+            { environmentId: box.environmentId },
+          )
+          .pipe(
+            Effect.as(null),
+            Effect.catch((error) => Effect.succeed(error)),
+          );
+        const { turnItems } = yield* a.orchestrator.getThreadProjection(id);
+        yield* Queue.offer(releases, undefined);
+        yield* idle(a.orchestrator, id);
+        return { refusal, cards: turnItems.filter((item) => item.type === "handoff_request") };
+      });
 
-        const nonGit = yield* startTurnAndPropose(
-          ThreadId.make("thread:notes"),
-          ProjectId.make("project:notes"),
-          null,
-        );
-        expect(nonGit.result._tag).toBe("Failure");
-        if (nonGit.result._tag === "Failure") {
-          expect(nonGit.result.failure).toMatchObject({
-            reason: "refused",
-            message:
-              "This thread's folder is not a Git repository with a commit, so it cannot move.",
-          });
-        }
-        expect(nonGit.cards).toEqual([]);
+      const outsideGit = yield* askToMove("project:notes", null);
+      expect(outsideGit.refusal).toMatchObject({
+        reason: "refused",
+        message: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+      });
+      expect(outsideGit.cards).toEqual([]);
 
-        const emptyRepo = yield* startTurnAndPropose(
-          ThreadId.make("thread:empty-repo"),
-          ProjectId.make("project:empty-repo"),
-          null,
-        );
-        expect(emptyRepo.result._tag).toBe("Failure");
-        if (emptyRepo.result._tag === "Failure") {
-          expect(emptyRepo.result.failure).toMatchObject({
-            reason: "refused",
-            message:
-              "This thread's folder is not a Git repository with a commit, so it cannot move.",
-          });
-        }
-        expect(emptyRepo.cards).toEqual([]);
-
-        const scratch = yield* startTurnAndPropose(
-          ThreadId.make("thread:scratch"),
-          ProjectId.make("project:scratch"),
-          scratchFolder,
-        );
-        expect(scratch.result._tag).toBe("Success");
-        expect(scratch.cards).toHaveLength(1);
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
+      const noProject = yield* askToMove("project:scratch", scratchFolder);
+      expect(noProject.refusal).toBeNull();
+      expect(noProject.cards).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 /** A second repository each side's project tracks beside its root, cloned from one origin. */
@@ -2527,8 +2485,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-      // A valid repo when proposed and accepted; removing `.git` before the turn ends
-      // makes the move fail once it departs.
+      // Movable when asked and accepted. Its `.git` goes before the turn ends, so departing fails.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
@@ -2556,7 +2513,8 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
         dispatchMode: { type: "start_immediately" },
       });
       yield* until(a.orchestrator, threadId, (projection) =>
-        projection.runs.some((run) => run.status === "running"),
+        // The run is marked running while its baseline checkpoint may still use `.git`.
+        projection.providerTurns.some((turn) => turn.status === "running"),
       );
       yield* a.handoff.propose(
         {

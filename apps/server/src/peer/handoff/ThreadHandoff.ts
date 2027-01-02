@@ -1398,6 +1398,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  /** Whether a move could pack the thread's folder, checked before anything offers that move. */
   const folderPacking = Effect.fn("ThreadHandoff.folderPacking")(function* (
     thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
   ) {
@@ -1407,7 +1408,6 @@ const make = Effect.gen(function* () {
         Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
         Effect.orElseSucceed(() => undefined),
       ));
-    // The move would refuse it once accepted, so no destination is offered.
     const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
     const scratch =
       notGit &&
