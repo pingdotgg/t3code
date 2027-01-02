@@ -11,6 +11,7 @@ import {
   CommandPaletteNoDeps,
   SearchProjectFiles,
 } from "../CommandPalette.ts";
+import { FollowContentSearchWindow } from "./ProjectContentSearch.ts";
 import { CommandPaletteEvents } from "./commandPaletteSchema.ts";
 import type { SidebarProject } from "../sidebar/sidebarLogic.ts";
 
@@ -38,6 +39,9 @@ const match = (path: string, line: number) => ({
   text: `export const helper${line} = 1;`,
   ranges: [{ start: 13, end: 19 }],
 });
+
+/** The rows follow the scroll position, which a scene has none of. */
+const following = FollowContentSearchWindow({});
 
 const status = Locator.attr("data-slot", "content-search-status");
 
@@ -72,6 +76,7 @@ it.effect(
         .expect(status)
         .toHaveAttribute("aria-live", "polite")
         .loaded("highlighted", new Map())
+        .expectMount(following)
         .given((model) => ({
           ...model,
           ...searched(
@@ -85,6 +90,7 @@ it.effect(
         .keepPending("finalPullRequests")
         .keepPending("favicons")
         .keepPending("highlighted")
+        .expectMount(following)
         .expect(status)
         .toHaveText("3+ results in 2 files")
         .expect(HtmlLocator.role("group", { name: "src/a.ts" }))
@@ -118,6 +124,7 @@ it.effect("the last matches stay while the next query runs, and open only once i
       .keepPending("finalPullRequests")
       .keepPending("favicons")
       .keepPending("highlighted")
+      .expectMount(following)
       .type(field, "helper3")
       .expectExact(search("helper3"))
       .expect(HtmlLocator.role("option", { name: /helper3/ }))
@@ -133,6 +140,8 @@ it.effect("the last matches stay while the next query runs, and open only once i
           invalidRegex: false,
         }),
       )
+      // A new answer is a new list, which starts at the top.
+      .expectMount(following)
       .expect(HtmlLocator.role("option", { name: /helper3/ }))
       .toBeDisabled(false)
       .keydown(field, "Enter")
@@ -153,6 +162,7 @@ it.effect("a query over the server's limit says so and doesn't search", () =>
       .keepPending("finalPullRequests")
       .keepPending("favicons")
       .keepPending("highlighted")
+      .expectMount(following)
       .type(field, "x".repeat(257))
       .expect(status)
       .toHaveText("Search is limited to 256 characters.")

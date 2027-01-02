@@ -150,11 +150,11 @@ import { ACTIVE_ITEM_FORCED_COLORS } from "../ui/internal.ts";
 import { Shortcut as CommandShortcut } from "../ui/Command.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import {
-  CONTENT_SEARCH_WINDOW,
   ContentSearchOptionToggles,
+  contentSearchRenderedMatches,
   ContentSearchResults,
   ContentSearchStatus,
-  contentSearchShown,
+  INITIAL_CONTENT_SEARCH_WINDOW,
   PaletteRowRef,
 } from "./palette/ProjectContentSearch.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
@@ -364,8 +364,10 @@ export const CommandPaletteModel = Schema.Struct({
   searching: Schema.Boolean,
   /** Content search stopped at its limit: more matches exist than `searchResults`. */
   searchTruncated: Schema.Boolean,
-  /** How many content matches render before scrolling reaches the end and shows more. */
-  searchVisible: Schema.Number,
+  /** The part of the content matches in view, in --spacing units; only rows near it render. */
+  searchWindow: Schema.Struct({ top: Schema.Number, height: Schema.Number }),
+  /** Counts content-search answers, so each one's list starts at the top. */
+  searchGeneration: Schema.Number,
   /** apps/web's Match case, Match whole word and Use regular expression toggles. */
   searchOptions: SearchOptions,
   /** The regex toggle is on and the pattern isn't one, so the server searched for it as text. */
@@ -474,8 +476,8 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
     invalidRegex: Schema.Boolean,
   },
   ToggledSearchOption: { option: Schema.Literals(["caseSensitive", "wholeWord", "useRegex"]) },
-  /** Content search's rows scrolled to the end of what renders. */
-  ReachedContentSearchEnd: {},
+  /** Content search's rows scrolled or resized to another window. */
+  ScrolledContentSearch: { window: Schema.Struct({ top: Schema.Number, height: Schema.Number }) },
   /** `scanTimedOut`: the server's first index scan outlasted its timeout, so it's worth a retry. */
   /** The active project changed while a file or content search shows. */
   ChangedSearchRoot: { cwd: Schema.String },
@@ -1546,11 +1548,10 @@ interface BuiltGroups {
 /** The fields only the highlight moves; the groups read `activeIndex` only to widen content search. */
 const sameRowsModel = (a: CommandPaletteModel, b: CommandPaletteModel) =>
   a === b ||
-  ((Object.keys(a) as Array<keyof CommandPaletteModel>).every(
-    (key) => key === "activeIndex" || key === "activeItem" || a[key] === b[key],
-  ) &&
-    contentSearchShown(a.searchVisible, a.activeIndex) ===
-      contentSearchShown(b.searchVisible, b.activeIndex));
+  (Object.keys(a) as Array<keyof CommandPaletteModel>).every(
+    (key) =>
+      key === "activeIndex" || key === "activeItem" || key === "searchWindow" || a[key] === b[key],
+  );
 
 // Moving the highlight changes the Model but not its rows, so the last build is kept for it.
 let lastBuilt: BuiltGroups | null = null;
@@ -2019,7 +2020,8 @@ const reset = {
   searchQuery: "",
   searching: false,
   searchTruncated: false,
-  searchVisible: CONTENT_SEARCH_WINDOW,
+  searchWindow: INITIAL_CONTENT_SEARCH_WINDOW,
+  searchGeneration: 0,
   searchOptions: NO_SEARCH_OPTIONS,
   searchInvalidRegex: false,
   searchRoot: null,
@@ -2675,9 +2677,11 @@ const CommandPaletteDef = Html.component({
         model.searchResults.length > 0
           ? {
               appearance: props.theme,
-              lines: model.searchResults
-                .slice(0, contentSearchShown(model.searchVisible, model.activeIndex))
-                .map(({ path, text }) => ({ path, text })),
+              lines: contentSearchRenderedMatches(
+                model.searchResults,
+                model.searchWindow,
+                model.activeIndex,
+              ).map(({ path, text }) => ({ path, text })),
             }
           : undefined,
       restore: false,
@@ -3660,7 +3664,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             searching: false,
             searchTruncated: truncated,
             searchInvalidRegex: invalidRegex,
-            searchVisible: CONTENT_SEARCH_WINDOW,
+            searchWindow: { ...$.model.searchWindow, top: 0 },
+            searchGeneration: $.model.searchGeneration + 1,
             error: null,
           })
         : $.model,
@@ -3698,11 +3703,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       });
       return search.command === null ? step : step.run(search.command);
     },
-    ReachedContentSearchEnd: ($) =>
-      $.evolve({
-        searchVisible:
-          contentSearchShown($.model.searchVisible, $.model.activeIndex) + CONTENT_SEARCH_WINDOW,
-      }),
+    ScrolledContentSearch: ($, { window }) => $.evolve({ searchWindow: window }),
     FailedProjectSearch: ($, { cwd, query, message, scanTimedOut }) => {
       if (query !== $.model.query || cwd !== paletteSearchRoot($.props)) return $.model;
       const step = $.evolve({ error: message, searching: false });
@@ -4254,13 +4255,15 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       matches: contentMatches,
                       ids: items.map((item) => item.id),
                       activeIndex,
-                      shown: contentSearchShown(model.searchVisible, activeIndex),
+                      window: model.searchWindow,
+                      generation: model.searchGeneration,
                       disabled: model.searching,
                       tokens: h.queries.highlighted,
                       onHover: (index) => CommandPaletteMessage.HoveredItem({ index }),
                       onPress: (paletteItemId) =>
                         CommandPaletteMessage.PressedItem({ paletteItemId }),
-                      onReachedEnd: CommandPaletteMessage.ReachedContentSearchEnd(),
+                      onScrolled: (window) =>
+                        CommandPaletteMessage.ScrolledContentSearch({ window }),
                     })
                 : h.div
                     .attr("id", "command-palette-results")

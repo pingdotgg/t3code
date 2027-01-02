@@ -1,4 +1,4 @@
-import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { type ProjectContentMatch, ProjectWriteFileError } from "@t3tools/contracts/project";
 import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -16,6 +16,8 @@ export interface WorkspaceOptions {
   readonly searches?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** `searches` of one checkout, by its folder; they win over `searches` there. */
   readonly searchesIn?: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>>;
+  /** What a content search finds for each query, as the server's ripgrep answers it; none otherwise. */
+  readonly contentSearches?: Readonly<Record<string, ReadonlyArray<ProjectContentMatch>>>;
   /** Each thread's worktree setup, by thread id; a thread without one has none running. */
   readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
   /** Folders on the server's machine, by absolute path; any other path is missing. */
@@ -47,6 +49,14 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
       truncated: false,
     };
   });
+  const contentSearches = answer(
+    ctx.host,
+    WS_METHODS.projectsSearchContents,
+    ({ query, limit }) => {
+      const matches = options.contentSearches?.[query] ?? [];
+      return { matches: matches.slice(0, limit), truncated: matches.length > limit };
+    },
+  );
   // A folder's own entries: its files, and the folders on the way to deeper ones. Without a folder,
   // every entry of the workspace.
   answer(ctx.host, WS_METHODS.projectsListEntries, ({ directoryPath }) => {
@@ -116,7 +126,7 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
     ({ threadId }) => [options.worktreeSetups?.[threadId] ?? null],
   );
   // `files` is the disk: a story writes to it as an agent would.
-  return { searches, reads, writes, worktreeSetups, clones, files };
+  return { searches, contentSearches, reads, writes, worktreeSetups, clones, files };
 };
 
 export type FakeWorkspace = ReturnType<typeof install>;
