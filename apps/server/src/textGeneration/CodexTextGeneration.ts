@@ -90,6 +90,28 @@ const codexThreadSourceArgs = (
     ? ["--thread-source", CODEX_THREAD_SOURCE[operation]]
     : [];
 };
+
+const CODEX_AUTH_FAILURE = /\b(?:401|unauthori[sz]ed|(?:sign|log) in again)\b/iu;
+const CODEX_ACCESS_FAILURE = /\b(?:403|forbidden)\b/iu;
+const CODEX_LIMIT_FAILURE = /\b(?:quota|usage limit)\b/iu;
+
+// Codex's stderr also carries its session banner and the echoed prompt; only its final error
+// line is read, and only to pick a fixed message. The refusal messages keep the markers
+// ThreadTitleRegenerationService matches to skip retries.
+const codexFailure = (stderr: string, stdout: string, exitCode: number) => {
+  const lines = (stderr.trim() || stdout.trim()).split("\n");
+  const errorLine = lines.findLast((line) => line.startsWith("ERROR: "));
+  const output = (errorLine?.slice("ERROR: ".length) ?? lines.at(-1) ?? "").trim();
+  const detail = CODEX_AUTH_FAILURE.test(output)
+    ? "Codex's sign-in was rejected (401 Unauthorized). Sign in again in Settings → Providers → Codex."
+    : CODEX_ACCESS_FAILURE.test(output)
+      ? "Codex's account was refused access (403 Forbidden). Check it in Settings → Providers → Codex."
+      : CODEX_LIMIT_FAILURE.test(output)
+        ? "Codex's usage limit or quota was reached. Try again later."
+        : `Codex CLI command failed with code ${exitCode}.`;
+  return output.length > 0 ? { detail, cause: new Error(output) } : { detail };
+};
+
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
   environment?: NodeJS.ProcessEnv,
@@ -425,15 +447,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
 
       if (exitCode !== 0) {
-        const stderrDetail = stderr.trim();
-        const stdoutDetail = stdout.trim();
-        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
-          detail:
-            detail.length > 0
-              ? `Codex CLI command failed: ${detail}`
-              : `Codex CLI command failed with code ${exitCode}.`,
+          ...codexFailure(stderr, stdout, exitCode),
         });
       }
     });
