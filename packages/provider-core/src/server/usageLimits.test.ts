@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
@@ -82,6 +83,34 @@ describe("applyUsageLimitsUpdate", () => {
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {
+  it("keeps a concurrent session update without rolling back the Codex week", () => {
+    const driver = ProviderDriverKind.make("codex");
+    const oldWeek = { ...weekly, usedPercent: 90, resetsAt: "2026-09-08T12:00:00.000Z" };
+    const newWeek = { ...weekly, usedPercent: 2, resetsAt: "2026-09-10T12:00:00.000Z" };
+    const probed = { checkedAt, windows: [session, newWeek] };
+    const lateTick = {
+      driver,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [oldWeek] },
+    };
+    const stale = applyUsageLimitsUpdate({ ...lateTick, previous: undefined });
+    expect(resolveUsageLimitsAfterProbe({ driver, published: stale, probed })).toBe(probed);
+
+    const updatedSession = { ...session, usedPercent: 41 };
+    const sessionTime = "2026-09-03T12:00:03.000Z";
+    const previous = applyUsageLimitsUpdate({
+      driver,
+      previous: undefined,
+      checkedAt: sessionTime,
+      update: { windows: [updatedSession] },
+    });
+    const live = applyUsageLimitsUpdate({ ...lateTick, previous });
+    expect(resolveUsageLimitsAfterProbe({ driver, published: live, probed })).toEqual({
+      checkedAt: sessionTime,
+      windows: [updatedSession, newWeek],
+    });
+  });
+
   it("uses read order for windows while taking metadata from the successful probe", () => {
     const live = {
       checkedAt: "2026-09-03T12:00:05.000Z",
