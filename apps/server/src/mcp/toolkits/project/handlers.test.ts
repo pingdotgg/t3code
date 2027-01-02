@@ -1127,7 +1127,8 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         launched.map((launch) => launch.workspaceStrategy),
         source,
       ).toMatchObject([
-        { type: "worktree", baseRef: branch },
+        // The bare name would also match the tag.
+        { type: "worktree", baseRef: `heads/${branch}` },
         { type: "root" },
         { type: "worktree", baseRef: "origin/main" },
         { type: "worktree", baseRef: "main" },

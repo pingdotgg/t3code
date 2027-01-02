@@ -906,7 +906,10 @@ const make = Effect.gen(function* () {
       return { refName, baseRefName: refName };
     });
     const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
-    const selected = yield* startAt(wanted);
+    const selected =
+      (yield* startAt(wanted)) ??
+      // Git shortens a branch to `heads/<name>` when a tag shares its name.
+      (wanted?.startsWith("heads/") ? yield* startAt(wanted.slice("heads/".length)) : null);
     if (selected) return selected;
     const defaultBranch =
       (yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ?? (yield* git.currentBranch(cwd));

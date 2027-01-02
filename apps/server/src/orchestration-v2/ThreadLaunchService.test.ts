@@ -910,6 +910,50 @@ it.live("a chosen thread or task title names the branch without asking a model",
   ),
 );
 
+it.live("a worktree starts from the branch, not a tag that shares its name", () =>
+  withGitRepo("launch-same-name-tag-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const run = (cwd: string, ...args: string[]) =>
+        git
+          .execute({ operation: "launch-test", cwd, args })
+          .pipe(Effect.map(({ stdout }) => stdout.trim()));
+      yield* run(tmp, "clone", "-q", "--bare", repo, "origin.git");
+      yield* run(repo, "remote", "add", "origin", `${tmp}/origin.git`);
+      yield* run(repo, "fetch", "-q", "origin");
+      yield* run(repo, "remote", "set-head", "origin", "main");
+      yield* run(repo, "switch", "-q", "-c", "topic");
+      yield* run(repo, "commit", "--allow-empty", "-m", "local work");
+      const local = yield* run(repo, "rev-parse", "HEAD");
+      yield* run(repo, "commit", "--allow-empty", "-m", "pushed work");
+      const pushed = yield* run(repo, "rev-parse", "HEAD");
+      yield* run(repo, "push", "-q", "origin", "refs/heads/topic");
+      yield* run(repo, "reset", "-q", "--hard", local);
+      // A tag on a tree has no commit to start from.
+      yield* run(repo, "tag", "topic", "HEAD^{tree}");
+
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        for (const startFromOrigin of [false, true]) {
+          const launched = yield* launches.launch(
+            launchInput({
+              command: `command:launch:same-name-tag:${startFromOrigin}`,
+              message: "Start",
+              workspace: { type: "worktree", baseRef: "heads/topic", startFromOrigin },
+            }),
+          );
+          const { thread } = yield* preparationSettled(launched.threadId);
+          assert(thread.worktreePath !== null);
+          assert.equal(
+            yield* run(thread.worktreePath, "rev-parse", "HEAD"),
+            startFromOrigin ? pushed : local,
+          );
+        }
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("a custom generated branch name that is taken gets a free suffix", () =>
   withGitRepo("launch-custom-taken-", ({ repo, git }) =>
     Effect.gen(function* () {

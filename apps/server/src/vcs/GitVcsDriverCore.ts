@@ -11175,21 +11175,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     refName: string,
   ) {
     // `git show` does not read a lone - as the previous checkout either.
-    let ref = refName === "-" ? "@{-1}" : refName;
-    const readProjectFile = (from: string) =>
-      executeGit(
-        "GitVcsDriver.createWorktree.readProjectFile",
-        cwd,
-        ["-c", "core.warnAmbiguousRefs=true", "show", `${from}:${T3_PROJECT_FILE_NAME}`],
-        { allowNonZeroExit: true },
-      );
-    let projectFile = yield* readProjectFile(ref);
-    // Git read the tag, but the worktree starts from the branch. Its warning saves every other
-    // worktree a process to look for the branch.
-    if (/^warning: refname .* is ambiguous/m.test(projectFile.stderr)) {
-      ref = yield* qualifyBranchName(cwd, ref);
-      projectFile = yield* readProjectFile(ref);
-    }
+    const ref = refName === "-" ? "@{-1}" : refName;
+    const projectFile = yield* executeGit(
+      "GitVcsDriver.createWorktree.readProjectFile",
+      cwd,
+      ["show", `${ref}:${T3_PROJECT_FILE_NAME}`],
+      { allowNonZeroExit: true },
+    );
     if (projectFile.exitCode !== 0) return null;
     const file = parseT3ProjectFile(projectFile.stdout);
     if (file === null) {
@@ -12911,17 +12903,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       // Upstream atoms read config even before the tracking ref has been fetched.
       // Match the exact local ref: for-each-ref also returns its descendants.
+      // Git shortens a branch to `heads/<name>` when a tag shares its name.
+      const localNames = input.refName.startsWith("heads/")
+        ? [input.refName, input.refName.slice("heads/".length)]
+        : [input.refName];
       const localBranch = yield* runGitStdout("GitVcsDriver.resolveWorktreeBaseRemote", input.cwd, [
         "for-each-ref",
         "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
-        `refs/heads/${input.refName}`,
+        ...localNames.map((name) => `refs/heads/${name}`),
       ]).pipe(
-        Effect.map((stdout) =>
-          stdout
-            .split("\n")
-            .map((line) => line.split("\t"))
-            .find(([refName]) => refName === `refs/heads/${input.refName}`),
-        ),
+        Effect.map((stdout) => {
+          const branches = stdout.split("\n").map((line) => line.split("\t"));
+          return localNames
+            .map((name) => branches.find(([refName]) => refName === `refs/heads/${name}`))
+            .find((branch) => branch !== undefined);
+        }),
       );
       let target: { remoteName: string; branchName: string } | null;
       if (localBranch) {
@@ -12936,7 +12932,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const { remoteName, branchName } = target ?? {
         remoteName: "origin",
-        branchName: input.refName,
+        branchName: localBranch?.[0]?.slice("refs/heads/".length) ?? input.refName,
       };
       // `<remote>/HEAD` is the remote's default-branch pointer, not a branch it can serve, and
       // a revision expression such as `HEAD~1`, `@{-1}` or `:/text` is no branch name at all.

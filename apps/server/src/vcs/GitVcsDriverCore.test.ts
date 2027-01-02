@@ -10232,8 +10232,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(repo, ["commit", "-m", "sparse patterns"]);
         yield* git(repo, ["checkout", "-q", "-b", "previous"]);
         yield* git(repo, ["checkout", "-q", initialBranch]);
-        // A tag from before the patterns must not hide the branch's own.
-        yield* git(repo, ["tag", initialBranch, "HEAD~1"]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const worktrees = yield* makeTmpDir("git-worktrees-");
         // A project opened at a subdirectory still reads both files from the repository root.
@@ -12292,7 +12290,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["reset", "--hard", localHead]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
-        const fetched = yield* driver.fetchWorktreeBaseCommit({ cwd, refName: "stable" });
+        const fetched = yield* driver.fetchWorktreeBaseCommit({ cwd, refName: "heads/stable" });
         assert.deepEqual(fetched, {
           commitSha: remoteHead,
           remoteRefName: "upstream/release",

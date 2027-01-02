@@ -953,7 +953,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       );
       // A worktree an existing thread asks for starts its repositories from the chosen base too.
       const requested = yield* (yield* TaskFolders.TaskFolders).createForProjectFolder(
-        { cwd: state.workspaceRoot, refName: "release", newRefName: "later", path: null },
+        { cwd: state.workspaceRoot, refName: "heads/release", newRefName: "later", path: null },
         { projectCommands: "permitted" },
       );
       assert.equal(
