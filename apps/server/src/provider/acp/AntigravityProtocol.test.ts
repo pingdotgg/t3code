@@ -21,6 +21,8 @@ import {
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  makeAntigravitySystemMessageFilter,
+  stripAntigravitySystemMessages,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -1227,5 +1229,188 @@ describe("Antigravity forwarded child tool updates", () => {
         hasAssistantReply: true,
       }),
     ).toBe("finalize_prior_reply");
+  });
+});
+
+describe("Antigravity fabricated system messages", () => {
+  const preamble =
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.";
+
+  const withUserReply = [
+    "Waiting for `verify` (~3 min).",
+    "user",
+    preamble,
+    "",
+    "<SYSTEM_MESSAGE>",
+    "[Message] timestamp=2026-12-09T05:28:18Z sender=session-1/task-11872 priority=MESSAGE_PRIORITY_HIGH content=Check verify.",
+    "</SYSTEM_MESSAGE>",
+    "",
+    "Network issue, please try again.",
+  ].join("\n");
+
+  const blankLineReply = [
+    "Build is still running.",
+    "",
+    preamble,
+    "",
+    "<SYSTEM_MESSAGE>",
+    '[Message] timestamp=2026-12-27T16:48:33Z sender=session-1/task-511 priority=MESSAGE_PRIORITY_HIGH content=Task id "session-1/task-511" finished with result:',
+    "Duration: 1h27m58s",
+    "Command exited with code 0.",
+    "</SYSTEM_MESSAGE>",
+    "",
+    "Still watching the logs.",
+  ].join("\n");
+
+  it.each([
+    {
+      label: "user-delimited whole",
+      reply: withUserReply,
+      size: withUserReply.length,
+      expected: "Waiting for `verify` (~3 min).\n\nNetwork issue, please try again.",
+    },
+    {
+      label: "user-delimited 7-char",
+      reply: withUserReply,
+      size: 7,
+      expected: "Waiting for `verify` (~3 min).\n\nNetwork issue, please try again.",
+    },
+    {
+      label: "blank-line 1-char",
+      reply: blankLineReply,
+      size: 1,
+      expected: "Build is still running.\n\nStill watching the logs.",
+    },
+  ])("drops fabricated envelopes silently across chunks ($label)", ({ reply, size, expected }) => {
+    const filter = makeAntigravitySystemMessageFilter();
+    const out: Array<EffectAcpSchema.SessionNotification> = [];
+    for (let index = 0; index < reply.length; index += size) {
+      out.push(
+        ...filter({
+          sessionId: "session-1",
+          _meta: { isReplay: true },
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "message-1",
+            content: { type: "text", text: reply.slice(index, index + size) },
+          },
+        }),
+      );
+    }
+    out.push(
+      ...filter({
+        sessionId: "session-1",
+        update: { sessionUpdate: "current_mode_update", currentModeId: "default" },
+      }),
+    );
+    const updates = out.map((notification) => notification.update);
+    const text = updates
+      .flatMap((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      )
+      .join("");
+    expect(text).toBe(expected);
+    expect(updates.filter((update) => update.sessionUpdate === "notice")).toEqual([]);
+    expect(updates.at(-1)?.sessionUpdate).toBe("current_mode_update");
+    expect(out.slice(0, -1).every((n) => n._meta?.isReplay === true)).toBe(true);
+  });
+
+  it("preserves prose explanations, fenced code examples, and partial openers, and strips across tool updates and agent_message", () => {
+    const fencedExample = [
+      "Here is the raw envelope:",
+      "",
+      "```text",
+      "user",
+      preamble,
+      "",
+      "<SYSTEM_MESSAGE>",
+      "[Message] sender=session-1/task-1 content=example",
+      "</SYSTEM_MESSAGE>",
+      "```",
+      "",
+      preamble,
+      "",
+      "That sentence alone explains what the harness sends.",
+    ].join("\n");
+
+    // Streamed char-by-char, neither the fenced example nor the prose quote is stripped.
+    const safeFilter = makeAntigravitySystemMessageFilter();
+    const safeChunks: Array<string> = [];
+    for (let i = 0; i < fencedExample.length; i += 1) {
+      for (const n of safeFilter({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: fencedExample[i]! },
+        },
+      })) {
+        if (n.update.sessionUpdate === "agent_message_chunk" && n.update.content.type === "text") {
+          safeChunks.push(n.update.content.text);
+        }
+      }
+    }
+    for (const n of safeFilter.flush("session-1")) {
+      if (n.update.sessionUpdate === "agent_message_chunk" && n.update.content.type === "text") {
+        safeChunks.push(n.update.content.text);
+      }
+    }
+    expect(safeChunks.join("")).toBe(fencedExample);
+    expect(stripAntigravitySystemMessages(fencedExample)).toBe(fencedExample);
+
+    // Split opener and open block survive intervening tool updates; unclosed block drops silently
+    // while a trailing partial opener flushes intact on reply end.
+    const filter = makeAntigravitySystemMessageFilter();
+    const chunk = (text: string, messageId = "m1") =>
+      filter({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          messageId,
+          content: { type: "text", text },
+        },
+      });
+    const tool = () =>
+      filter({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" },
+      });
+    const updates = [
+      ...chunk("Done.\n\nThe following is a "),
+      ...tool(),
+      ...chunk(
+        `<SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] first`,
+      ),
+      ...tool(),
+      ...chunk(`${"x".repeat(70_000)} tail</SYSTEM_`),
+      ...chunk(`MESSAGE>\nAfter.\nuser\n${preamble}\n\n<SYSTEM_MESSAGE>\n[Message] unclosed`),
+      ...filter({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+      }),
+      ...chunk("Next.\n\nThe following is a <SYSTEM_MESSAGE>", "m2"),
+      ...filter({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message",
+          messageId: "m3",
+          content: [{ type: "text", text: blankLineReply }],
+        },
+      }),
+    ].map((notification) => notification.update);
+
+    expect(updates.filter((update) => update.sessionUpdate === "notice")).toEqual([]);
+    expect(
+      updates.flatMap((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      ),
+    ).toEqual(["Done.", "\nAfter.", "Next.", "\n\nThe following is a <SYSTEM_MESSAGE>"]);
+    const whole = updates.find((update) => update.sessionUpdate === "agent_message");
+    expect(whole?.sessionUpdate === "agent_message" ? whole.content : undefined).toEqual([
+      { type: "text", text: "Build is still running.\n\nStill watching the logs." },
+    ]);
   });
 });
