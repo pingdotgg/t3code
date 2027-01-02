@@ -135,8 +135,6 @@ export interface SshEnvironmentManagerOptions {
 interface SshTunnelEntry {
   readonly key: string;
   readonly target: DesktopSshEnvironmentTarget;
-  /** `requestKey` of each target this tunnel was opened or reused for. */
-  readonly requests: Set<string>;
   readonly remotePort: number;
   readonly remoteServerKind: "external" | "managed" | null;
   readonly localPort: number;
@@ -1952,7 +1950,6 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const tunnelEntry: SshTunnelEntry = {
     key: input.key,
     target: input.resolvedTarget,
-    requests: new Set(),
     remotePort: input.remotePort,
     remoteServerKind: input.remoteServerKind,
     localPort: input.localPort,
@@ -2094,7 +2091,21 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const tunnels = new Map<string, SshTunnelEntry>();
   const preferredPorts = new Map<string, number>();
   const tunnelClaims = new Map<string, SshTunnelEntry>();
-  const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
+  const pendingClaims = new Map<
+    SshTunnelEntry,
+    { claims: Map<string, string>; retained: boolean }
+  >();
+  // The ssh config can change while connected, so a request may no longer resolve to the target
+  // it was connected to, and another request may already use the one it resolves to now.
+  const requestsByTarget = new Map<
+    string,
+    { readonly target: DesktopSshEnvironmentTarget; readonly requests: Set<string> }
+  >();
+  const recordRequest = (key: string, target: DesktopSshEnvironmentTarget, request: string) => {
+    const used = requestsByTarget.get(key) ?? { target, requests: new Set<string>() };
+    used.requests.add(request);
+    requestsByTarget.set(key, used);
+  };
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
@@ -2131,8 +2142,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     retain: boolean,
   ) {
     const pending = pendingClaims.get(entry);
-    if (!pending?.claims.delete(claim)) return;
+    const request = pending?.claims.get(claim);
+    if (pending === undefined || request === undefined) return;
+    pending.claims.delete(claim);
     tunnelClaims.delete(claim);
+    if (retain) recordRequest(entry.key, entry.target, request);
     pending.retained ||= retain;
     if (pending.claims.size > 0) return;
     pendingClaims.delete(entry);
@@ -2361,7 +2375,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       Effect.gen(function* () {
         const pending = pendingClaims.get(tunnelEntry);
         if (pending !== undefined) {
-          for (const claim of pending.claims) tunnelClaims.delete(claim);
+          for (const claim of pending.claims.keys()) tunnelClaims.delete(claim);
           pendingClaims.delete(tunnelEntry);
         }
         const stopRemote = tunnels.get(tunnelEntry.key) === tunnelEntry;
@@ -2555,15 +2569,16 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
+        // A claimed request counts once it is saved; until then nothing would disconnect it.
+        if (claim === undefined) recordRequest(key, resolvedTarget, requestKey(target));
         const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
-        entry.requests.add(requestKey(target));
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
-            pending = { claims: new Set(), retained: previous === entry };
+            pending = { claims: new Map(), retained: previous === entry };
             pendingClaims.set(entry, pending);
           }
-          pending.claims.add(claim);
+          pending.claims.set(claim, requestKey(target));
           tunnelClaims.set(claim, entry);
         } else if (pending !== undefined) {
           pending.retained = true;
@@ -2608,40 +2623,21 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     );
   });
 
-  const disconnectEnvironment = Effect.fn("ssh/tunnel.disconnectEnvironment")(function* (
-    target: DesktopSshEnvironmentTarget,
+  const disconnectTarget = Effect.fn("ssh/tunnel.disconnectTarget")(function* (
+    key: string,
+    resolvedTarget: DesktopSshEnvironmentTarget,
+    request: string,
   ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
-    yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
-    const resolvedTarget: DesktopSshEnvironmentTarget = {
-      ...baseResolved,
-      ...(target.username !== null ? { username: target.username } : {}),
-      ...(target.port !== null ? { port: target.port } : {}),
-    };
-    const key = targetConnectionKey(resolvedTarget);
-    // The ssh config can change while connected, so the alias may now resolve to an account or
-    // port other than the one its tunnel and server were started on.
-    const request = requestKey(target);
-    const superseded = [...tunnels.values()].filter(
-      (entry) => entry.key !== key && entry.requests.has(request),
-    );
-    for (const entry of superseded) {
-      yield* withTargetLock(
-        entry.key,
-        Effect.suspend(() => {
-          if (tunnels.get(entry.key) !== entry) return Effect.void;
-          preferredPorts.delete(entry.key);
-          // Still registered, so its finalizer also stops the remote server, without prompting.
-          return closeTunnelEntry(entry);
-        }).pipe(Effect.uninterruptible),
-      );
-    }
     yield* withTargetLock(
       key,
       Effect.gen(function* () {
+        const requests = requestsByTarget.get(key)?.requests;
+        if (requests !== undefined && [...requests].some((other) => other !== request)) {
+          requests.delete(request);
+          return;
+        }
+        requestsByTarget.delete(key);
         const entry = tunnels.get(key) ?? null;
-        // Nothing was started where the alias points now, so there is no reason to sign in there.
-        if (entry === null && superseded.length > 0) return;
         yield* Effect.logDebug("ssh.environment.disconnect.targetResolved", {
           ...sshTargetLogFields(resolvedTarget),
           key,
@@ -2667,6 +2663,28 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         });
       }),
     );
+  });
+
+  const disconnectEnvironment = Effect.fn("ssh/tunnel.disconnectEnvironment")(function* (
+    target: DesktopSshEnvironmentTarget,
+  ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+    yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
+    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+    const resolvedTarget: DesktopSshEnvironmentTarget = {
+      ...baseResolved,
+      ...(target.username !== null ? { username: target.username } : {}),
+      ...(target.port !== null ? { port: target.port } : {}),
+    };
+    const request = requestKey(target);
+    const connected = [...requestsByTarget].filter(([, { requests }]) => requests.has(request));
+    if (connected.length > 0) {
+      const exits = yield* Effect.forEach(connected, ([key, used]) =>
+        Effect.exit(disconnectTarget(key, used.target, request)),
+      );
+      for (const exit of exits) yield* exit;
+      return;
+    }
+    yield* disconnectTarget(targetConnectionKey(resolvedTarget), resolvedTarget, request);
   });
 
   return SshEnvironmentManager.of({

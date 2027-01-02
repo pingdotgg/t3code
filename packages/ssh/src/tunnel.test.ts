@@ -1087,30 +1087,35 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect("stops the server it started when the ssh config User changed while connected", () =>
+  it.effect("disconnects only its own account after the ssh config User changed", () =>
     Effect.gen(function* () {
       let configUser = "alice";
-      const stoppedHosts: Array<string | undefined> = [];
-      let tunnelRunning = false;
+      const running = new Set<string>();
+      const stops: Array<string> = [];
+      const prompts: Array<string | null> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         const args = commandArgs(command);
+        const host = args.find((arg) => arg.endsWith("@devbox")) ?? "";
         if (args.includes("-G")) {
           return Effect.succeed(
             makeSuccessfulProcess(`hostname 127.0.0.1\nuser ${configUser}\nport 22\n`),
           );
         }
         if (args.includes("-N")) {
-          tunnelRunning = true;
-          return Effect.succeed(
-            makeRunningProcess(() => {
-              tunnelRunning = false;
-            }),
-          );
+          running.add(host);
+          return Effect.succeed(makeRunningProcess(() => running.delete(host)));
         }
         if (args.includes("-c")) {
           return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
         }
-        stoppedHosts.push(args.find((arg) => arg.endsWith("@devbox")));
+        stops.push(host);
+        if (host === "alice@devbox" && prompts.length === 0) {
+          return Effect.succeed({
+            ...makeSuccessfulProcess(""),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+            stderr: Stream.make(new TextEncoder().encode("Permission denied (password).\n")),
+          });
+        }
         return Effect.succeed(makeSuccessfulProcess('{"stopped":true}\n'));
       });
       const layer = Layer.mergeAll(
@@ -1119,21 +1124,35 @@ describe("ssh tunnel scripts", () => {
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Layer.succeed(HttpClient.HttpClient, testHttpClient),
         Layer.succeed(NetService.NetService, testNetService),
-        SshAuth.SshPasswordPrompt.disabledLayer,
+        Layer.succeed(SshAuth.SshPasswordPrompt, {
+          isAvailable: true,
+          request: ({ username }) =>
+            Effect.sync(() => {
+              prompts.push(username);
+              return "rotated";
+            }),
+        }),
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
-        const added = yield* manager.ensureEnvironment({
-          alias: "devbox",
-          hostname: "devbox",
-          username: null,
-          port: null,
-        });
+        const alias = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const bob = { ...alias, username: "bob" };
+        yield* manager.ensureEnvironment(alias);
+        yield* manager.ensureEnvironment(bob);
         configUser = "bob";
-        yield* manager.disconnectEnvironment(added.target);
-        assert.isFalse(tunnelRunning);
-        assert.deepStrictEqual(stoppedHosts, ["alice@devbox"]);
+        yield* manager.disconnectEnvironment(alias);
+        assert.deepStrictEqual(prompts, ["alice"]);
+        assert.deepStrictEqual(stops, ["alice@devbox", "alice@devbox"]);
+        assert.deepStrictEqual([...running], ["bob@devbox"]);
+
+        // The alias now shares bob's tunnel, which stays up until both are disconnected.
+        yield* manager.ensureEnvironment(alias);
+        yield* manager.disconnectEnvironment(alias);
+        assert.deepStrictEqual([...running], ["bob@devbox"]);
+        yield* manager.disconnectEnvironment(bob);
+        assert.deepStrictEqual([...running], []);
+        assert.strictEqual(stops.at(-1), "bob@devbox");
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
