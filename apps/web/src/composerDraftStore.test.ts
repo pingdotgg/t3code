@@ -841,6 +841,42 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
+    it.each([
+      ["drops an unchanged copy", "sent message", undefined, false, undefined],
+      ["keeps an edit saved before a reload", "sent message", "edited here", true, "edited here"],
+      ["keeps the same words typed after the send", "", "sent message", true, "sent message"],
+    ])("%s of a new thread's draft another tab sent", async (_name, copy, edit, reload, kept) => {
+      const draftId = DraftId.make("two-tab-draft");
+      const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
+      const { uploader: sender, editor } = await openTabs((store) => {
+        store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
+        store.setPrompt(draftId, "sent message");
+      });
+      let tab = editor;
+      const type = async () => {
+        if (edit) tab.setPrompt(draftId, edit);
+        await vi.advanceTimersByTimeAsync(300);
+        if (reload) tab = (await openStore()).getState();
+      };
+      if (copy) await type();
+      const sent = Promise.withResolvers<void>();
+      sender.clearComposerContent(draftId, { keepSavedUntil: sent.promise });
+      sent.resolve();
+      await vi.advanceTimersByTimeAsync(300);
+      if (!copy) {
+        tab = (await openStore()).getState();
+        await type();
+        sender.setPrompt(threadRef, "");
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      for (const store of [tab, sender]) {
+        store.markDraftThreadPromoting(draftId, threadRef);
+        store.finalizePromotedDraftThread(draftId);
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      expect(savedDraft()?.prompt).toBe(kept);
+    });
+
     // regression: #65246 every pause in typing wrote the pictures of all unsent drafts again
     it("moves pictures out of an older save once, then writes only text", async () => {
       const key = scopedThreadKey(threadRef);
