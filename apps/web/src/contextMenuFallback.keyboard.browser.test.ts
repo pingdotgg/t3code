@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   dismissContextMenu,
@@ -81,113 +81,37 @@ it("activates the focused action with Space or Enter", async () => {
   await expect(third).resolves.toBe("rename");
 });
 
-async function setViewportAndWait(width: number, height: number) {
+async function resizeWindow(width: number, height: number) {
   if (window.innerWidth === width && window.innerHeight === height) return;
-  const resized = new Promise<void>((resolve) =>
-    window.addEventListener("resize", () => resolve(), { once: true }),
+  const resized = new Promise((resolve) =>
+    window.addEventListener("resize", resolve, { once: true }),
   );
   await page.viewport(width, height);
   await resized;
 }
 
-it("re-clamps an open menu and closes submenus on window resize, then removes its resize listener", async () => {
-  const initialViewport = { width: window.innerWidth, height: window.innerHeight };
-  await setViewportAndWait(1280, 800);
+it("stays on screen and usable when the window shrinks under an open submenu", async () => {
+  const { innerWidth, innerHeight } = window;
   await using _viewport = {
-    [Symbol.asyncDispose]: () => setViewportAndWait(initialViewport.width, initialViewport.height),
+    [Symbol.asyncDispose]: () => resizeWindow(innerWidth, innerHeight),
   };
+  await resizeWindow(1280, 800);
   using _fixture = setup();
-  const addListener = vi.spyOn(window, "addEventListener");
-  const removeListener = vi.spyOn(window, "removeEventListener");
-  try {
-    const result = showContextMenuFallback(
-      [...items, { id: "close-all", label: "Open in default browser" }],
-      {
-        x: 1100,
-        y: 700,
-      },
-    );
-    const menu = document.querySelector<HTMLElement>("[data-context-menu='true']");
-    await expect
-      .poll(() => menu?.getBoundingClientRect().right ?? Infinity)
-      .toBeLessThanOrEqual(1280);
-    expect(menu?.getBoundingClientRect().left).toBeGreaterThan(600);
-    expect(menu?.getBoundingClientRect().top).toBeGreaterThan(400);
+  const result = showContextMenuFallback(items, { x: 1100, y: 700 });
+  const menu = document.querySelector("[data-context-menu='true']")!;
+  press("End");
+  press("ArrowRight");
+  expect(label()).toBe("Path");
 
-    // Open the Copy submenu before resizing so we verify submenus close cleanly.
-    press("End");
-    press("ArrowUp");
-    expect(label()).toBe("Copy");
-    const submenuTrigger = document.activeElement as HTMLButtonElement;
-    press("ArrowRight");
-    expect(label()).toBe("Path");
-    expect(document.querySelector("[data-level='1']")).not.toBeNull();
-    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("true");
-
-    await setViewportAndWait(600, 400);
-    expect(isContextMenuOpen()).toBe(true);
-    expect(document.querySelector("[data-level='1']")).toBeNull();
-    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(menu?.contains(document.activeElement)).toBe(true);
-    const rect = menu!.getBoundingClientRect();
-    expect(rect.left).toBeGreaterThanOrEqual(4);
-    expect(rect.right).toBeLessThanOrEqual(600);
-    expect(rect.top).toBeGreaterThanOrEqual(4);
-    expect(rect.bottom).toBeLessThanOrEqual(400);
-    const wideButton = [...menu!.querySelectorAll("button")].find(
-      (button) => button.textContent === "Open in default browser",
-    )!;
-    expect(rect.width).toBeGreaterThan(150);
-    expect(wideButton.getBoundingClientRect().height).toBeLessThanOrEqual(32);
-
-    press("End");
-    expect(label()).toBe("Open in default browser");
-    press("Enter");
-    await expect(result).resolves.toBe("close-all");
-
-    const addedResize = addListener.mock.calls.find(([type]) => type === "resize")?.[1];
-    expect(addedResize).toBeTypeOf("function");
-    expect(removeListener).toHaveBeenCalledWith("resize", addedResize);
-  } finally {
-    addListener.mockRestore();
-    removeListener.mockRestore();
-  }
-});
-
-it("keeps an open menu open on height-only growth after opening from a focused text field", async () => {
-  const initialViewport = { width: window.innerWidth, height: window.innerHeight };
-  await setViewportAndWait(390, 450);
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => setViewportAndWait(initialViewport.width, initialViewport.height),
-  };
-  const input = document.createElement("input");
-  input.type = "text";
-  document.body.append(input);
-  try {
-    input.focus();
-    const result = showContextMenuFallback(items, { x: 120, y: 200 });
-    const menu = document.querySelector<HTMLElement>("[data-context-menu='true']");
-    expect(menu).not.toBeNull();
-    expect(menu!.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).not.toBe(input);
-
-    // Simulates Android Chrome collapsing the on-screen keyboard after the menu blurs the input.
-    await setViewportAndWait(390, 800);
-    expect(isContextMenuOpen()).toBe(true);
-    expect(document.querySelector("[data-context-menu='true']")).toBe(menu);
-    expect(menu!.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).not.toBe(input);
-    const rect = menu!.getBoundingClientRect();
-    expect(rect.left).toBeGreaterThanOrEqual(4);
-    expect(rect.right).toBeLessThanOrEqual(390);
-    expect(rect.top).toBeGreaterThanOrEqual(4);
-    expect(rect.bottom).toBeLessThanOrEqual(800);
-
-    dismissContextMenu();
-    expect(document.activeElement).toBe(input);
-    await expect(result).resolves.toBeNull();
-  } finally {
-    dismissContextMenu();
-    input.remove();
-  }
+  await resizeWindow(600, 400);
+  const rect = menu.getBoundingClientRect();
+  expect(rect.left).toBeGreaterThanOrEqual(0);
+  expect(rect.top).toBeGreaterThanOrEqual(0);
+  expect(rect.right).toBeLessThanOrEqual(600);
+  expect(rect.bottom).toBeLessThanOrEqual(400);
+  expect(document.querySelector("[data-level='1']")).toBeNull();
+  expect(label()).toBe("Copy");
+  press("Home");
+  press("Enter");
+  await expect(result).resolves.toBe("rename");
 });

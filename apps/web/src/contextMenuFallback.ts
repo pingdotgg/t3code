@@ -438,15 +438,13 @@ export function showContextMenuFallback<T extends string>(
     };
     const onWindowBlur = () => cleanup(null, false);
     const onWindowResize = () => {
-      closeMenusFromLevel(1);
-      const rootMenu = menuStack[0]!;
-      // Reset left so shrink-to-fit width isn't squished by the previous edge position.
-      rootMenu.style.left = "4px";
-      clampMenuPosition(rootMenu, position?.x ?? 0, position?.y ?? 0, view);
+      if (menuStack.length > 1) closeMenu(1);
+      const menu = menuStack[0]!;
+      // A fixed menu shrinks to the space right of it; measure its real width from the left edge.
+      menu.style.left = "4px";
+      clampMenuPosition(menu, position?.x ?? 0, position?.y ?? 0, view);
       const focused = ownerDocument.activeElement;
-      if (focused !== rootMenu && isNodeWithinMenuStack(focused, [rootMenu])) {
-        (focused as HTMLElement).scrollIntoView?.({ block: "nearest" });
-      }
+      if (menu.contains(focused)) focused?.scrollIntoView({ block: "nearest" });
     };
 
     const onPointerDown = (event: PointerEvent) => {
