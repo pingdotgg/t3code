@@ -628,7 +628,8 @@ export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
 /**
  * Stall diagnostics: recent span activity, written by the local file tracer and read by the
  * event-loop monitor when a stall is detected, because the trace file rotates out before anyone
- * can look at it. Bounded ring; entries are marked ended through the in-flight index.
+ * can look at it. The in-flight map is the truth for spans still running; the ring keeps ended
+ * history, and a slot it recycles never hides a running span.
  */
 export interface RecentSpanActivity {
   readonly name: string;
@@ -659,11 +660,7 @@ export const noteSpanStart = (name: string, spanId: string, startedAtMs: number)
   if (recentSpanRing.length < RECENT_SPAN_RING_CAPACITY) {
     recentSpanRing.push(entry);
   } else {
-    const replaced = recentSpanRing[recentSpanCursor]!;
-    // Its ring record is gone; an in-flight span it tracked becomes invisible to the snapshot.
-    if (recentSpanInFlight.get(replaced.spanId) === replaced) {
-      recentSpanInFlight.delete(replaced.spanId);
-    }
+    // The slot may hold a span still in flight; its map entry keeps it visible.
     recentSpanRing[recentSpanCursor] = entry;
   }
   recentSpanCursor = (recentSpanCursor + 1) % RECENT_SPAN_RING_CAPACITY;
@@ -684,29 +681,23 @@ export const noteSpanEnd = (spanId: string, endedAtMs: number): void => {
 };
 
 /**
- * Spans for a stall record: every span still in flight (the blocked ones), plus every ended
- * span that overlapped the `[fromMs, toMs]` window — a span that started before it and ended
- * inside it covered the stall too. In-flight spans come first, longest-running first, then
- * ended spans, most recent first, capped at `limit`.
+ * Spans for a stall record: every span still in flight — the stall suspects, longest-running
+ * first, capped at half the limit so a wall of long-lived spans cannot hide the ended ones —
+ * plus every ended span that overlapped the `[fromMs, toMs]` window (a span that started
+ * before it and ended inside it covered the stall too), most recent first, capped at `limit`.
  */
 export const recentSpanActivity = (
   fromMs: number,
   toMs: number,
   limit: number,
 ): Array<RecentSpanActivity> => {
-  const matched = recentSpanRing.filter(
+  const inFlight = [...recentSpanInFlight.values()].slice(0, Math.ceil(limit / 2));
+  const ended = recentSpanRing.filter(
     (entry) =>
-      entry.endedAtMs === undefined || (entry.startedAtMs <= toMs && entry.endedAtMs >= fromMs),
+      entry.endedAtMs !== undefined && entry.startedAtMs <= toMs && entry.endedAtMs >= fromMs,
   );
-  matched.sort((a, b) => {
-    if ((a.endedAtMs === undefined) !== (b.endedAtMs === undefined)) {
-      return a.endedAtMs === undefined ? -1 : 1;
-    }
-    return a.endedAtMs === undefined
-      ? a.startedAtMs - b.startedAtMs
-      : b.startedAtMs - a.startedAtMs;
-  });
-  return matched.slice(0, limit);
+  ended.sort((a, b) => b.startedAtMs - a.startedAtMs);
+  return [...inFlight, ...ended].slice(0, limit);
 };
 
 class LocalFileSpan implements Tracer.Span {

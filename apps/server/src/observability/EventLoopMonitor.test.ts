@@ -93,4 +93,29 @@ describe("recentSpanActivity", () => {
     // Newest ended entries first: the ring kept the last 256, so spam.399 leads.
     assert.strictEqual(snapshot[0]?.name, "spam.399");
   });
+
+  it("keeps an in-flight span when the history ring wraps", () => {
+    noteSpanStart("blocked", "id-wrap", 100_000);
+    for (let index = 0; index < 300; index += 1) {
+      noteSpanStart(`churn.${index}`, `churn-${index}`, 100_100 + index);
+      noteSpanEnd(`churn-${index}`, 100_101 + index);
+    }
+    const snapshot = recentSpanActivity(100_000, 100_500, 300);
+    assert.ok(snapshot.some((entry) => entry.name === "blocked"));
+    noteSpanEnd("id-wrap", 100_600);
+  });
+
+  it("caps the in-flight share so ended spans still show", () => {
+    for (let index = 0; index < 15; index += 1) {
+      noteSpanStart(`long.${index}`, `long-${index}`, 200_000 + index);
+    }
+    noteSpanStart("short.ended", "id-short", 200_100);
+    noteSpanEnd("id-short", 200_200);
+
+    const snapshot = recentSpanActivity(200_000, 200_300, 10);
+    assert.ok(snapshot.some((entry) => entry.name === "short.ended"));
+    const inFlight = snapshot.filter((entry) => entry.endedAtMs === undefined);
+    assert.ok(inFlight.length <= 5, `in-flight crowded the snapshot: ${inFlight.length}`);
+    for (let index = 0; index < 15; index += 1) noteSpanEnd(`long-${index}`, 200_500);
+  });
 });

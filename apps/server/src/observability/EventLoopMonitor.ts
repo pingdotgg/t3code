@@ -67,12 +67,9 @@ export interface EventLoopReadings {
 }
 
 /**
- * Largest lateness of a fixed timer, with the pending gap included at each take. Node's
- * `monitorEventLoopDelay` drops the first gap after every reset, so a stall spanning a sample,
- * including one a connecting client triggers, never showed in it.
- *
- * `take` reports when the lag happened, relative to the take, because the maximum can sit
- * anywhere in the interval since the previous take, long before the record is written.
+ * Largest lateness of a fixed timer, with the pending gap included at each take (Node's
+ * `monitorEventLoopDelay` drops the first gap after every reset). `take` also reports when
+ * the lag happened, relative to the take, so records can anchor to the stall itself.
  */
 export const makeLagTracker = (timerMs: number, startedAt: number) => {
   let previousAt = startedAt;
@@ -121,11 +118,11 @@ const makeNodeSampler = Effect.gen(function* () {
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
-    const lag = lag.take(nextSampledAt);
+    const lagReading = lag.take(nextSampledAt);
     const readings: EventLoopReadings = {
-      delayMaxMs: Math.round(lag.lagMs),
-      delayMaxStartedAgoMs: Math.round(lag.startedAgoMs),
-      delayMaxEndedAgoMs: Math.round(lag.endedAgoMs),
+      delayMaxMs: Math.round(lagReading.lagMs),
+      delayMaxStartedAgoMs: Math.round(lagReading.startedAgoMs),
+      delayMaxEndedAgoMs: Math.round(lagReading.endedAgoMs),
       activeMs: loop.active,
       utilization: loop.utilization,
       usage: {
