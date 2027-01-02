@@ -113,7 +113,8 @@ export async function runExperiment(options: RunOptions) {
         bundle: build.bundle,
         variant: build.arm.variant,
         machines: pair?.length ?? state.reachable,
-        holdSeconds: warmUp ? 120 : options.holdSeconds,
+        // A slow phone needs over 5 s to pair each machine, and it slows down as the list grows.
+        holdSeconds: warmUp ? 60 + 20 * (hosts ?? []).length : options.holdSeconds,
         expire,
         dropOnReturn: returns > 0,
         thread: threadId?.slice(0, 8) ?? null,
