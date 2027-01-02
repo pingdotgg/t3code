@@ -97,6 +97,14 @@ describe("compressed transcripts", () => {
     );
     assert.strictEqual(listed.failedPaths, 0);
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
+
+    const withOverride = await listTranscriptFiles([dir], Date.parse("2026-01-01T00:00:00Z"), {
+      shouldInclude: (file) => file.path === old,
+    });
+    assert.deepStrictEqual(
+      withOverride.files.map((file) => file.path).sort(),
+      [plain, compressed, old].sort(),
+    );
   });
 
   it("discovers transcripts inside a symlinked project directory", async () => {

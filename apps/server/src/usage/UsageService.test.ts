@@ -4776,6 +4776,92 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect(
+    "resumes and retains an open transcript whose mtime stays frozen before the window",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-06T10:00:00Z"));
+        const { home, settings } = yield* setup;
+        const codexDir = NodePath.join(home, "codex", "sessions", "2026", "08", "01");
+        const rollout = NodePath.join(codexDir, "rollout-frozen.jsonl");
+        const frozenMtimeSec = Date.parse("2026-08-01T04:00:00Z") / 1000;
+        const codexLine = (id: string, timestamp: string, outputTokens: number) =>
+          `${JSON.stringify({
+            type: "token_usage_record",
+            timestamp,
+            payload: {
+              response_id: id,
+              usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: outputTokens },
+            },
+          })}\n`;
+        const initialContent =
+          `${JSON.stringify({
+            type: "session_meta",
+            timestamp: "2026-08-01T04:00:00Z",
+            payload: { id: "frozen-session" },
+          })}\n` +
+          `${JSON.stringify({
+            type: "turn_context",
+            timestamp: "2026-08-01T04:00:00Z",
+            payload: { model: "gpt-6.3-astra" },
+          })}\n` +
+          codexLine("resp_1", "2026-08-01T04:05:00Z", 5);
+        const wideWindow: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-07-31"),
+          untilDay: UsageDay.make("2026-08-06"),
+        };
+        const narrowHourly: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-08-05"),
+          untilDay: UsageDay.make("2026-08-06"),
+          resolution: "hour",
+          sinceTime: "2026-08-05T10:00:00Z",
+          untilTime: "2026-08-06T10:00:00Z",
+        };
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(codexDir, { recursive: true });
+          await NodeFSP.writeFile(rollout, initialContent);
+          await NodeFSP.utimes(rollout, frozenMtimeSec, frozenMtimeSec);
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          // Wide scan caches the file while its mtime is still 2026-08-01.
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(wideWindow)), 5);
+
+          // Simulate Windows NTFS open-handle appends: size grows with recent turns while mtime stays frozen.
+          yield* Effect.promise(async () => {
+            await NodeFSP.appendFile(
+              rollout,
+              codexLine("resp_2", "2026-08-05T20:00:00Z", 11) +
+                codexLine("resp_3", "2026-08-06T08:00:00Z", 13),
+            );
+            await NodeFSP.utimes(rollout, frozenMtimeSec, frozenMtimeSec);
+          });
+
+          // Narrow 24h scan (windowStartMs > frozen mtime) must still resume the grown file.
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(narrowHourly)), 24);
+          // Provisional cached read must retain the entry via its parsed record timestamps.
+          assert.strictEqual(
+            totalOutputTokens(yield* service.readSummary({ ...narrowHourly, provisional: true })),
+            24,
+          );
+          yield* service.awaitPersisted;
+
+          // Restarting with tight retention must keep the file while its records are still inside retention.
+          const config = yield* ServerSettings.ServerSettingsService;
+          yield* config.updateSettings({ usageHistoryRetentionDays: 2 });
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(narrowHourly)), 24);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-frozen-mtime", home, settings })),
+        );
+      }),
+  );
+
   it.effect("counts a Pi session as T3 Code's by its stored file, for Pi's records only", () =>
     Effect.gen(function* () {
       const { home, settings, transcript } = yield* setup;

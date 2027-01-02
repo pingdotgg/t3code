@@ -89,7 +89,14 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   roots: readonly string[],
   sinceMs: number,
-  options?: { readonly fileName?: string; readonly signal?: AbortSignal },
+  options?: {
+    readonly fileName?: string;
+    readonly signal?: AbortSignal;
+    readonly shouldInclude?: (
+      file: TranscriptFile,
+      timestamps: { readonly ctimeMs: number; readonly birthtimeMs: number },
+    ) => boolean;
+  },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
@@ -183,8 +190,22 @@ export async function listTranscriptFiles(
       try {
         const stats = await statFile(path);
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
-        if (stats.isFile() && stats.mtimeMs >= sinceMs) {
-          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
+        if (stats.isFile()) {
+          const file: TranscriptFile = {
+            path,
+            size: stats.size,
+            mtimeMs: stats.mtimeMs,
+            inode: stats.ino,
+          };
+          if (
+            stats.mtimeMs >= sinceMs ||
+            options?.shouldInclude?.(file, {
+              ctimeMs: stats.ctimeMs,
+              birthtimeMs: stats.birthtimeMs,
+            }) === true
+          ) {
+            found[index] = file;
+          }
         }
       } catch (error) {
         if (!isMissing(error)) failedPaths += 1;
