@@ -3586,6 +3586,49 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect.each(["warm", "restarted"] as const)(
+    "refreshes a replaced transcript with the same size and mtime (%s service)",
+    (state) =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => seedOldTranscript(transcript, 1, 5));
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          let service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(first), 5);
+          if (state === "restarted") {
+            yield* service.awaitPersisted;
+            service = yield* UsageService.make;
+          }
+
+          const snapshot = yield* watchSnapshot(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME));
+          const transcripts = yield* watchTranscripts();
+          const refresh = { ...WINDOW, ifRevision: first.revision };
+          assert.strictEqual((yield* service.readSummary(refresh)).notModified, true);
+          assert.strictEqual(snapshot.opens, 0);
+          assert.strictEqual(transcripts.opened.length, 0);
+
+          yield* Effect.promise(async () => {
+            const next = `${transcript}.next`;
+            await seedOldTranscript(next, 1, 9);
+            await NodeFSP.rename(next, transcript);
+          });
+          const updated = yield* service.readSummary(refresh);
+          assert.isUndefined(updated.notModified);
+          assert.strictEqual(totalOutputTokens(updated), 9);
+          yield* service.awaitPersisted;
+          // Only the saved scan can supply the corrected usage after deletion.
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          const restored = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 9);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-replaced", home, settings })),
+        );
+      }),
+  );
+
   it.effect("deduplicates a copied request after a failed snapshot read", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
