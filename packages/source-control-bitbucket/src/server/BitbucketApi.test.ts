@@ -1132,11 +1132,18 @@ it.effect("pauses background reads after an authenticated 429 until retry-after 
 });
 
 it.effect.each(["listChangeRequests", "createChangeRequest"] as const)(
-  "%s errors tell a rejected token, a refused permission, a rate limit and a server error apart",
+  "%s errors tell Bitbucket refusals apart",
   (operation) =>
     Effect.gen(function* () {
-      const statuses = [401, 403, 429, 500];
-      const errors = yield* Effect.forEach(statuses, (status) =>
+      const responses = [
+        { status: 401 },
+        { status: 403 },
+        { status: 404 },
+        { status: 404, env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" } },
+        { status: 429 },
+        { status: 500 },
+      ];
+      const errors = yield* Effect.forEach(responses, ({ status, ...options }) =>
         Effect.gen(function* () {
           const provider = yield* BitbucketSourceControlProvider.make;
           if (operation === "listChangeRequests") {
@@ -1156,15 +1163,17 @@ it.effect.each(["listChangeRequests", "createChangeRequest"] as const)(
             }),
           );
         }).pipe(
-          Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer),
+          Effect.provide(
+            makeLayer({ ...options, response: () => new Response("{}", { status }) }).layer,
+          ),
         ),
       );
 
       const messages = errors.map((error) => error.message);
-      assert.strictEqual(new Set(messages).size, statuses.length, messages.join("\n"));
+      assert.strictEqual(new Set(messages).size, responses.length, messages.join("\n"));
       assert.deepStrictEqual(
         errors.map((error) => error.reason),
-        ["unauthenticated", "forbidden", "rate-limited", undefined],
+        ["unauthenticated", "forbidden", "not-found", "unauthenticated", "rate-limited", undefined],
       );
     }),
 );

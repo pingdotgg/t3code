@@ -134,6 +134,51 @@ for (const operation of [
   );
 }
 
+it.effect.each([
+  {
+    credentialed: false,
+    reason: "unauthenticated",
+    detail:
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
+  },
+  { credentialed: true, reason: "not-found", detail: "Bitbucket returned HTTP 404." },
+])(
+  "reports a 404 pull request as $reason when credentialed is $credentialed",
+  ({ credentialed, reason, detail }) =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+            getPullRequest: () =>
+              Effect.fail(
+                new BitbucketApi.BitbucketResponseError({
+                  operation: "request",
+                  status: 404,
+                  responseBodyLength: 0,
+                  credentialed,
+                }),
+              ),
+            listChecks: () => Effect.succeed([]),
+            getRepositoryPermission: () => Effect.succeed(true),
+          }),
+        ),
+      );
+      const error = yield* Effect.flip(
+        provider.getChangeRequest({
+          cwd: "/repo",
+          repository: "acme/web",
+          host: "bitbucket.org",
+          number: 1,
+        }),
+      );
+      expect(error).toMatchObject({
+        reason,
+        detail,
+        cause: { _tag: "BitbucketResponseError", status: 404 },
+      });
+    }),
+);
+
 it.effect("reads checks and PR state without diff, mergeability, or permission requests", () =>
   Effect.gen(function* () {
     const pullRequest = Result.getOrThrow(
