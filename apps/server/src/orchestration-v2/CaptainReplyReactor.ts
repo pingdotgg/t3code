@@ -147,7 +147,10 @@ const make = Effect.gen(function* () {
         ({ captainThread }) => captainThread.said === undefined,
       );
       // An undone or delivered move is gone from these, and the last of several speaks for them all.
-      if (moves.at(-1)?.id !== event.payload.id) return;
+      // A later one has its own timer. An earlier one left the wake to this move, undone since.
+      const last = moves.at(-1);
+      if (last === undefined) return;
+      if (DateTime.isGreaterThan(last.updatedAt, event.payload.updatedAt)) return;
       const captain = yield* projections.getThreadRecords(threadId, ["runs"], {
         runStatuses: ["preparing", "starting", "running", "waiting"],
         includeLatestExecutedRun: true,
@@ -160,7 +163,7 @@ const make = Effect.gen(function* () {
         (run) =>
           run.status === "interrupted" &&
           run.completedAt !== null &&
-          DateTime.isGreaterThanOrEqualTo(run.completedAt, event.occurredAt),
+          DateTime.isGreaterThanOrEqualTo(run.completedAt, last.updatedAt),
       );
       if (stopped && !active) return;
       // A thread that left matters now only to a captain that may be about to use it.
@@ -169,9 +172,9 @@ const make = Effect.gen(function* () {
       }
       yield* engine.dispatch(
         captainMovedMessage({
-          commandId: CommandId.make(`server:captain-moved:${event.payload.id}`),
+          commandId: CommandId.make(`server:captain-moved:${last.id}`),
           threadId,
-          messageId: MessageId.make(`message:captain-moved:${event.payload.id}`),
+          messageId: MessageId.make(`message:captain-moved:${last.id}`),
         }),
       );
     },

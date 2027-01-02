@@ -94,6 +94,25 @@ describe("Spec: what a working captain hears of moved threads", () => {
     ),
   );
 
+  it.effect("undoing the later of two moves still starts a turn about the earlier one", () =>
+    story(
+      ...[login, docs].flatMap(idleThread),
+      ...busyCaptain,
+      ...turnEnds,
+      Story.when(Thread.moveToCaptain(login, captain)),
+      Story.advance("500 millis"),
+      Story.when(Thread.moveToCaptain(docs, captain)),
+      Story.advance("750 millis"),
+      Story.when(Thread.removeFromCaptain(docs)),
+      Story.advance("3 seconds"),
+      ...reactorRuns,
+      Story.turnStarts(captain, /assigned these threads(?![\s\S]*docs)[\s\S]*login/),
+      Story.emit(sent("told", "I have the login thread.")),
+      ...turnEnds,
+      ...turnsStarted(2),
+    ),
+  );
+
   it.effect("a move the user's own message already brought starts no turn", () =>
     story(
       ...idleThread(login),
