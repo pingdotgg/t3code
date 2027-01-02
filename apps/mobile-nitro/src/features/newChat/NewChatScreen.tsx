@@ -63,6 +63,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
+import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
@@ -539,14 +540,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     </View>
   );
   const accessory =
-    project === null ? null : (
+    project === null || threadRef === null ? null : (
       <>
         {cloning ? <ProjectCloneBanner clone={clone} project={project} /> : null}
-        {/* The composer stacks this 6pt above the bar; apps/mobile leaves 4. */}
-        <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
-          {editing ? contextControls : null}
-          {isScratchDraft ? null : workspaceControls}
-        </View>
+        {editing || !isScratchDraft ? (
+          // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
+          <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
+            {editing ? contextControls : null}
+            {isScratchDraft ? null : workspaceControls}
+          </View>
+        ) : null}
+        <PendingReviewComments threadRef={threadRef} />
       </>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
