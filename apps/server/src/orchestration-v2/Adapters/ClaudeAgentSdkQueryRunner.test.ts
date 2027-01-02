@@ -839,14 +839,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
-  // re-parented, in the dead shell's group, before a poll records it.
+  // A Bash call's shell leads its own session and exits at once, so its `nohup … &` job is
+  // re-parented, in the dead shell's session, before a poll records it.
   it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '[ -z "$CLAUDE_ENV_FILE" ] || . "$CLAUDE_ENV_FILE"; sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
@@ -961,6 +961,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         processRow(5100, 1, 10),
         processRow(6001, 6000, 10),
         processRow(7000, 1, 10),
+        processRow(8000, 1, 10),
       ];
       const psEnvOutput = [
         ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
@@ -968,18 +969,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
         ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
         " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
+        " 8000 /bin/sleep 600",
       ].join("\n");
       const select = (comm: string) =>
-        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
+        selectMarkedMacOsDescendants(
+          rows,
+          psEnvOutput,
+          marker,
+          () => Effect.succeed(comm),
+          new Set([4729, 8000]),
+        );
 
       const selected = yield* select(
-        [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
-          "\n",
-        ),
+        [
+          " 4728 /Applications/My App.app/Contents/MacOS/My App",
+          " 5100 /usr/local/bin/node",
+          " 8000 /bin/sleep",
+        ].join("\n"),
       );
       assert.deepStrictEqual(
         selected.map((row) => row.pid),
-        [5100, 6001],
+        [5100, 6001, 8000],
       );
       // An unknown executable spares the launchd root, never a job under a live parent.
       const unknown = yield* select("");

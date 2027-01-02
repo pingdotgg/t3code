@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Synchronous route identifiers at the SDK boundary.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 
 import {
   resolveSettings,
@@ -136,6 +137,28 @@ join_agent_scope "$2" 2>/dev/null < "/proc/$1/cgroup" >/dev/null || echo unscope
 shift 2
 exec "$@" 2>/dev/null`;
 
+/** Starts a command that holds `file` open, and so do the jobs its shells leave behind. */
+function spawnHolding(
+  file: string,
+  command: string,
+  args: ReadonlyArray<string>,
+  options: Pick<LaunchedChild.LaunchOptions, "cwd" | "env">,
+) {
+  let fd: number | undefined;
+  try {
+    fd = NodeFS.openSync(file, "r");
+  } catch {}
+  try {
+    return LaunchedChild.spawnNative(command, args, {
+      ...options,
+      detached: true,
+      stdio: ["pipe", "pipe", "ignore", ...(fd === undefined ? [] : [fd])],
+    });
+  } finally {
+    if (fd !== undefined) NodeFS.closeSync(fd);
+  }
+}
+
 export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
   function* (input: {
     session: McpProviderSessionConfig;
@@ -144,6 +167,8 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     directory: string;
     unit: string | undefined;
     cliMarker?: string | undefined;
+    /** macOS: the file by which the CLI's cleanup finds jobs that hide their environment. */
+    heldFile?: () => string | undefined;
     spawn: LaunchedChild.Spawn | undefined;
     pid: () => number | undefined;
     track?: (pid: number) => void | (() => void);
@@ -205,6 +230,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         env: environment,
       });
       const connect = (push: Parameters<typeof connectStdio>[1]) => {
+        const heldFile = input.heldFile?.();
         const child =
           platform === "win32"
             ? SpawnWorker.spawnPiped(command.command, command.args, {
@@ -213,26 +239,28 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
                 shell: command.shell,
                 windowsHide: true,
               })
-            : (input.spawn ?? LaunchedChild.spawnNative)(
-                unit ? "/bin/sh" : command.command,
-                unit
-                  ? [
-                      "-c",
-                      joinScope,
-                      "t3-mcp",
-                      String(input.pid()),
-                      unit,
-                      command.command,
-                      ...command.args,
-                    ]
-                  : command.args,
-                {
-                  cwd,
-                  env: environment,
-                  detached: true,
-                  stdio: ["pipe", "pipe", unit ? "pipe" : "ignore"],
-                },
-              );
+            : heldFile !== undefined
+              ? spawnHolding(heldFile, command.command, command.args, { cwd, env: environment })
+              : (input.spawn ?? LaunchedChild.spawnNative)(
+                  unit ? "/bin/sh" : command.command,
+                  unit
+                    ? [
+                        "-c",
+                        joinScope,
+                        "t3-mcp",
+                        String(input.pid()),
+                        unit,
+                        command.command,
+                        ...command.args,
+                      ]
+                    : command.args,
+                  {
+                    cwd,
+                    env: environment,
+                    detached: true,
+                    stdio: ["pipe", "pipe", unit ? "pipe" : "ignore"],
+                  },
+                );
         if (unit && platform === "linux") {
           child.stderr?.once("data", () => {
             const unregister = child.pid && input.unscoped?.(child.pid);
