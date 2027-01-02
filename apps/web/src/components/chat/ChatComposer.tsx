@@ -3207,6 +3207,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !isEditingQueuedMessage &&
       hasNewApproval(options.approvalsAtSend, pendingApprovals)
     ) {
+      // Show the approval that held the draft, even if the typing guard still hides it.
+      onTypingGuardSend();
       return false;
     }
     // Sending now would leave a still-compressing image out of the answer, so wait for it.
@@ -5728,7 +5730,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isPreparingWorktree={isPreparingWorktree}
                     hasSendableContent={hasMessageToSend || voiceInputActive}
                     canResume={showResumeAction}
-                    preserveComposerFocusOnPointerDown={isMobileViewport}
+                    // Blurring on press would release held approvals before the click reads them.
+                    preserveComposerFocusOnPointerDown={
+                      isMobileViewport || (voiceInputActive && heldRequestIds.size > 0)
+                    }
                     isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}
                     onResume={onResume}
