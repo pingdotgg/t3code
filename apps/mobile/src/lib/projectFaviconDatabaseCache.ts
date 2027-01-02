@@ -13,9 +13,15 @@ const CACHE_KIND = "project-favicon";
 const CACHE_SCHEMA_VERSION = 1;
 
 let database: MobileDatabase.MobileDatabase["Service"] | undefined;
+let whenLaunchFresh = () => Promise.resolve();
 
-export function attachProjectFaviconDatabase(service: MobileDatabase.MobileDatabase["Service"]) {
+export function attachProjectFaviconDatabase(
+  service: MobileDatabase.MobileDatabase["Service"],
+  /** Resolves when a launch has shown its live rows, which reading the icons must not hold up. */
+  launchFresh: () => Promise<void>,
+) {
   database = service;
+  whenLaunchFresh = launchFresh;
 }
 
 const runDatabase = <A, E>(
@@ -69,10 +75,17 @@ export async function downscaleProjectFavicon(
   throw new Error("Project icon thumbnail exceeds the cache limit.");
 }
 
-export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
+let readNow = () => {};
+const readAsked = new Promise<void>((resolve) => {
+  readNow = resolve;
+});
+
+const cache = createSharedProjectFaviconCache({
   storage: {
-    list: () =>
-      runDatabase((database) =>
+    list: async () => {
+      // Every saved image is read at once. Until then projects show their letters.
+      await Promise.race([whenLaunchFresh(), readAsked]);
+      return runDatabase((database) =>
         database.listCache(CACHE_KIND).pipe(
           Effect.map((payloads) =>
             payloads.flatMap((payload): Array<unknown> => {
@@ -84,7 +97,8 @@ export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
             }),
           ),
         ),
-      ),
+      );
+    },
     put: (key, entry: ProjectFaviconEntry) =>
       runDatabase((database) =>
         database.saveCache(
@@ -100,3 +114,16 @@ export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
   },
   load: createProjectFaviconImageLoader({ downscale: downscaleProjectFavicon }),
 });
+
+/** Clearing reads what is saved first, and must not wait: a launch that nobody sees never ends. */
+export const projectFaviconDatabaseCache: typeof cache = {
+  ...cache,
+  clearEnvironment: (environmentId) => {
+    readNow();
+    return cache.clearEnvironment(environmentId);
+  },
+  clearAll: () => {
+    readNow();
+    return cache.clearAll();
+  },
+};

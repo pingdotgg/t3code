@@ -12,7 +12,11 @@ import {
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
-import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -80,13 +84,17 @@ interface RenderedSnapshot {
 }
 class TextKey extends Data.Class<{
   text: string;
-  role: "user" | "assistant" | "plan";
+  role: "user" | "assistant" | "plan" | "sent";
   streaming: boolean;
   hasContext: boolean;
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
 }> {}
+
+interface SentRow extends Omit<FindDocument, "count"> {
+  readonly key: TextKey;
+}
 
 function textKey(
   item: OrchestrationV2TurnItem,
@@ -132,10 +140,11 @@ function parseText(
       )
     : (threadFindText.searchableMessageSegments(
         {
-          role: key.role,
+          role: key.role === "sent" ? "assistant" : key.role,
           text: key.text,
           streaming: key.streaming,
           context: key.hasContext ? { version: 1, records: [] } : undefined,
+          sent: key.role === "sent",
         },
         key.cwd,
         key.skills,
@@ -170,7 +179,7 @@ const RENDERED_SNAPSHOT_MAX_ROWS = 8192;
 const RENDERED_SNAPSHOT_MAX_CHARS = 2_097_152;
 
 function cacheRenderedRows(
-  rows: readonly (FindPayload | RenderedDocument)[],
+  rows: readonly (FindPayload | RenderedDocument | SentRow)[],
   rendered: readonly RenderedDocument[],
 ): readonly CachedFindRow[] | undefined {
   if (rows.length > RENDERED_SNAPSHOT_MAX_ROWS) return undefined;
@@ -353,6 +362,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
+        findSentMessages: Schema.Boolean,
+        skipCaptainWork: Schema.Boolean,
       }),
     ),
   );
@@ -444,11 +455,22 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme, noneSelectedLabel } = input;
+      const {
+        threadId,
+        theme,
+        noneSelectedLabel,
+        findSentMessages = false,
+        skipCaptainWork = false,
+      } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
-      const active = yield* sql<{ cwd: string | null; sequence: number }>`
-      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd, (
+      const active = yield* sql<{
+        cwd: string | null;
+        promotedAt: string | null;
+        sequence: number;
+      }>`
+      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
+        json_extract(t.payload_json, '$.captain.promotedAt') AS promotedAt, (
         WITH RECURSIVE source_threads(thread_id) AS (
           SELECT ${threadId}
           UNION
@@ -470,10 +492,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
       const { sequence } = active[0];
       const cwd = active[0].cwd ?? undefined;
+      const hiddenFrom = skipCaptainWork ? active[0].promotedAt : null;
       const cacheKey = yield* encodeCacheKey({
         threadId,
         cwd,
         query: input.query,
+        findSentMessages,
+        skipCaptainWork,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -489,6 +514,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       const documentKey = yield* encodeCacheKey({
         threadId,
         cwd,
+        findSentMessages,
+        skipCaptainWork,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -508,38 +535,64 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      // Only fetch output for likely visuals. The full payload can include the entire HTML source.
+      // Only fetch output for likely visuals and sent messages. The full payload can include the
+      // entire HTML source.
       const renders = yield* sql<{
         thread_id: ThreadId;
         turn_item_id: TurnItemId;
         run_id: FindDocument["runId"];
         toolName: string;
         output: string | null;
+        startedAt: string;
       }>`
         SELECT thread_id, turn_item_id, run_id,
           json_extract(payload_json, '$.toolName') AS toolName,
-          payload_json -> '$.output' AS output
+          payload_json -> '$.output' AS output,
+          COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) AS startedAt
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
           AND type = 'dynamic_tool' AND status = 'completed'
           AND inline_work_output = 1
-          AND (instr(toolName, 'html_render') > 0 OR toolName = 'execute')
+          AND (instr(toolName, 'html_render') > 0 OR instr(toolName, 'send_to_user') > 0
+            OR instr(toolName, 'message_user') > 0 OR toolName = 'execute')
       `;
       const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
       const visuals = renders.length
         ? index.flatMap((row, position) => {
             const render = byId.get(row.sourceItemId);
             return render?.thread_id === row.sourceThreadId
-              ? [{ ...render, position, visibility: row.visibility }]
+              ? [
+                  {
+                    ...render,
+                    position,
+                    visibility: row.visibility,
+                    hidden: hiddenFrom !== null && render.startedAt >= hiddenFrom,
+                  },
+                ]
               : [];
           })
         : [];
+      // From its promotion on, a captain's chat shows only what the user wrote and what it sent.
+      const hiddenIds =
+        hiddenFrom === null
+          ? undefined
+          : new Set(
+              (yield* sql<{ id: TurnItemId }>`
+                SELECT turn_item_id AS id
+                FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${threadId}
+                  AND type IN ('user_message', 'assistant_message', 'proposed_plan', 'user_input_request')
+                  AND COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) >= ${hiddenFrom}
+                  AND (type <> 'user_message' OR json_extract(payload_json, '$.createdBy') IS NOT 'user')
+              `).map(({ id }) => id),
+            );
       const candidates = index
         .map((row, position) => ({ ...row, position }))
-        .filter((row) =>
-          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
-            row.item.type,
-          ),
+        .filter(
+          (row) =>
+            ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
+              row.item.type,
+            ) && !hiddenIds?.has(row.sourceItemId),
         );
       const payloads = yield* loadAll(threadId, candidates);
       // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
@@ -648,18 +701,41 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        const uncached: Array<FindPayload | RenderedDocument> = payloads.filter(
+        const uncached: Array<FindPayload | RenderedDocument | SentRow> = payloads.filter(
           (row) =>
             (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
             !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
         );
-        if (fileSystem && config && data.visuals?.length) {
+        if (data.visuals?.length) {
           for (const visual of data.visuals) {
-            const page = htmlRenderFromToolItem({
+            const tool = {
               toolName: visual.toolName,
               output: Option.getOrUndefined(decodeOutput(visual.output)),
-            });
-            if (!page) continue;
+            };
+            const entry = {
+              position: visual.position,
+              visibility: visual.visibility,
+              sourceThreadId: visual.thread_id,
+              sourceItemId: visual.turn_item_id,
+              entryId: visual.turn_item_id,
+              runId: visual.run_id,
+            };
+            const page = visual.hidden ? undefined : htmlRenderFromToolItem(tool);
+            const sent =
+              page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
+            if (sent !== undefined) {
+              const key = new TextKey({
+                text: sent,
+                role: "sent",
+                streaming: false,
+                hasContext: false,
+                cwd,
+                skills: input.skills ?? [],
+                theme: input.theme,
+              });
+              uncached.push({ ...entry, key });
+            }
+            if (!page || !fileSystem || !config) continue;
             const path = resolveAttachmentPathById({
               attachmentsDir: config.attachmentsDir,
               attachmentId: page.attachmentId,
@@ -670,12 +746,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               .pipe(Effect.orElseSucceed(() => ""));
             if (!text) continue;
             uncached.push({
-              position: visual.position,
-              visibility: visual.visibility,
-              sourceThreadId: visual.thread_id,
-              sourceItemId: visual.turn_item_id,
-              entryId: visual.turn_item_id,
-              runId: visual.run_id,
+              ...entry,
               visual: true,
               segments: [text],
               sourceLength: text.length,
@@ -702,7 +773,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return segments;
         });
         let scannedLength = 0;
-        const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
+        const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument | SentRow) {
           const cached = documents.get(row.position);
           if (cached) return cached;
           let rendered: RenderedDocument;
@@ -711,6 +782,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else if (card) {
             rendered = card;
+          } else if ("key" in row) {
+            const { key, ...entry } = row;
+            const segments = yield* Cache.get(textCache.text, key);
+            rendered = { ...entry, segments, sourceLength: key.text.length };
           } else {
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
