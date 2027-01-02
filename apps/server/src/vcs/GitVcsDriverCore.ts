@@ -11251,7 +11251,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     refName: string,
   ) {
     // `git show` does not read a lone - as the previous checkout either.
-    const ref = refName === "-" ? "@{-1}" : refName;
+    const ref = refName === "-" ? "@{-1}" : yield* qualifyBranchName(cwd, refName);
     const projectFile = yield* executeGit(
       "GitVcsDriver.createWorktree.readProjectFile",
       cwd,
