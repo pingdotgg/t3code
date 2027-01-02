@@ -90,6 +90,41 @@ describe("Spec: Captains", () => {
     ),
   );
 
+  it.effect(
+    "delivers user messages and worker reports as soon as the captain's turn starts",
+    () => {
+      const report = (text: string) =>
+        Thread.send(captain, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "auto",
+        });
+      return story(
+        Story.when(Thread.create(captain, { captain: true })),
+        Story.when(Thread.send(captain, "coordinate the release")),
+        Story.call(Provider.startTurn, { threadId: captain }),
+        Story.succeed(Provider.startTurn),
+        Story.when(
+          report("build ready"),
+          Thread.queue(captain, "hold android"),
+          report("tests passed"),
+          Thread.send(captain, "ship iOS", { deliveryIntent: "auto" }),
+        ),
+        Story.emit(Provider.turnRunning(captain)),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /build ready/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /^hold android/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /tests passed/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /^ship iOS/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(captain, ["running", "cancelled", "cancelled", "cancelled", "cancelled"]),
+      );
+    },
+  );
+
   it.effect("starts a new thread as a captain", () =>
     story(
       Story.when(Thread.create(captain, { captain: true })),

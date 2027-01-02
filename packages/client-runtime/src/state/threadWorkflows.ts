@@ -237,10 +237,27 @@ export function threadProviderSwitchAwaitsWorktree(
 }
 
 export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
+  projection: Pick<Projection, "thread" | "runs" | "messages">,
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
+  // Like the captain's conversation, its queue shows only messages the user wrote.
+  // Wait for attribution before offering a queued run for editing.
+  if (projection.thread.captain != null) {
+    const userMessageIds = new Set(
+      projection.messages
+        .filter(
+          (message) =>
+            message.createdBy === "user" &&
+            message.notification === undefined &&
+            message.delegatedCompletion === undefined,
+        )
+        .map((message) => message.id),
+    );
+    return projection.runs.filter(
+      (run) => run.status === "queued" && userMessageIds.has(run.userMessageId),
+    );
+  }
   const automaticCompletionMessageIds = new Set(
     projection.messages
       .filter(

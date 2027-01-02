@@ -20,19 +20,33 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
+  | "hasWorkingSideChat"
 >;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
-  return isThreadRunWorking(thread);
+  return threadIsWorking(thread, thread.hasWorkingSideChat === true);
 }
 
-/** Like `isThreadWorking`, but a pending guest request does not pause the run itself. */
+/**
+ * Like `isThreadWorking`, but a pending guest request does not pause the run itself, and
+ * a working side chat does not hold the thread.
+ */
 export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
+  return threadIsWorking(thread, false);
+}
+
+function threadIsWorking(thread: WorkingThreadInput, heldBySideChat: boolean): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
   if (thread.remoteWorking) return true;
-  if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
+  if (
+    !heldBySideChat &&
+    !threadRuntimeIsActive(thread.runtime) &&
+    thread.runtime?.status !== "idle"
+  ) {
+    return false;
+  }
   const run = thread.latestRun;
   const runSettled =
     run !== null &&
