@@ -212,6 +212,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
+  it.effect("ChatGPT sign-in events say which side receives the callback", () =>
+    Effect.gen(function* () {
+      const signIn = { flow: "direct", intent: "default", callbackMode: "client" };
+      const completed = { ...signIn, outcome: "succeeded", durationMs: 42 };
+      const batches = yield* sentBy((analytics) =>
+        Effect.gen(function* () {
+          yield* analytics.record("chatgpt.auth.started", signIn);
+          yield* analytics.record("chatgpt.auth.completed", completed);
+          yield* analytics.flush;
+        }),
+      );
+      assert.deepEqual(
+        batches.flatMap((batch) => batch.events.map((event) => event.properties)),
+        [signIn, completed],
+      );
+    }),
+  );
+
   it.effect("a drop from Full to Minimal removes the Full fields of queued events", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy(
