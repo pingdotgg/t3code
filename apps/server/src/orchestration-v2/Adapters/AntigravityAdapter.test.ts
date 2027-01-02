@@ -446,6 +446,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const transcriptFollowerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
+  let liveRuntimes = 0;
 
   const adapterOptions: AntigravityAdapterOptions = {
     instanceId,
@@ -503,7 +504,13 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           ...overrides,
         });
         controllers.push(fake.controller);
-        yield* Effect.addFinalizer(() => fake.controller.close());
+        liveRuntimes += 1;
+        yield* Effect.addFinalizer(() =>
+          Effect.andThen(
+            fake.controller.close(),
+            Effect.sync(() => void (liveRuntimes -= 1)),
+          ),
+        );
         return fake.attach(runtimeInput);
       }),
   };
@@ -572,6 +579,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     modelSelection,
     controller: () => controllers.at(-1)!,
     spawnCount: () => spawnCount,
+    liveRuntimes: () => liveRuntimes,
     send,
     offers,
     offered,
@@ -4836,7 +4844,11 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       yield* Deferred.await(promptStarted);
       yield* turn1.interrupt({ requestRuntimeRestart: true });
       assert.equal((yield* turn1.awaitTerminal()).status, "interrupted");
+      // agy keeps the thread's stdio MCP servers alive, so it must not wait for the next message.
+      assert.equal(agy.liveRuntimes(), 0);
+      assert.equal(agy.spawnCount(), 1);
       assert.equal((yield* agy.thread.turn("turn 2")).terminal.status, "completed");
+      assert.equal(agy.liveRuntimes(), 1);
       assert.equal(agy.spawnCount(), 2);
       assert.deepEqual(resumedSessions, [SESSION_ID]);
     }).pipe(Effect.provide(layerSession)),
