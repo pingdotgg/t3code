@@ -173,6 +173,34 @@ describe("buildThreadActionItems", () => {
     expect(found("node", dotted)).toContain("thread:environment-local:thread-1");
   });
 
+  it("prefers a root match for the query as typed over a submenu match without its period", () => {
+    const project = {
+      kind: "action" as const,
+      value: "go-api",
+      searchTerms: ["go-api"],
+      title: "go-api",
+      icon: null,
+      run: async () => undefined,
+    };
+    const found = (query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [{ value: "projects", label: "Projects", items: [project] }],
+        query,
+        isInSubmenu: true,
+        allOptions: { rootGroups: [], nestedItems: [] },
+        projectSearchItems: [],
+        threadSearchItems: buildThreadActionItems({
+          threads: [makeThread({ title: "Go.dev upgrade" })],
+          projectByKey: new Map(),
+          icon: null,
+          runThread: async () => undefined,
+        }),
+      }).flatMap((group) => group.items.map((item) => item.value));
+
+    expect(found("go.")).toEqual(["thread:environment-local:thread-1"]);
+    expect(found("go-a.")).toEqual(["go-api"]);
+  });
+
   it("labels a thread by its latest run, not only its last message", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-03-04T00:01:00.000Z"));

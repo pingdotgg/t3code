@@ -609,51 +609,64 @@ function scorePaletteItem(
   return match && (item.title === terms[0] ? match : { ...match, ranges: [] });
 }
 
+interface CommandPaletteFilterInput {
+  activeGroups: ReadonlyArray<CommandPaletteGroup>;
+  query: string;
+  isInSubmenu: boolean;
+  /** Submenu options join the root search, and a submenu with no match falls back to it. */
+  allOptions?: {
+    readonly rootGroups: ReadonlyArray<CommandPaletteGroup>;
+    readonly nestedItems: ReadonlyArray<CommandPaletteActionItem>;
+  };
+  projectSearchItems: ReadonlyArray<CommandPaletteActionItem>;
+  settingsSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
+  threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
+  /** Threads whose messages match, best first; threads already listed are skipped. */
+  threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+  /** After interaction, only phrases already shown above the other results can stay there. */
+  heldPhraseValues?: ReadonlySet<string> | undefined;
+  /** The value of the message item that leads; see `leadFor`. */
+  leadingMessageValue?: string | null;
+  now?: number;
+}
+
+const paletteNameQuery = (query: string) =>
+  foldSearchQuery(query.startsWith(">") ? query.slice(1) : query);
+
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
  * Exact message phrases go after names that hold the phrase and before weaker matches. The leading
  * message match joins the threads, above those matched only by project or environment name.
  */
 export function filterCommandPaletteGroups(
-  input: {
-    activeGroups: ReadonlyArray<CommandPaletteGroup>;
-    query: string;
-    isInSubmenu: boolean;
-    /** Submenu options join the root search, and a submenu with no match falls back to it. */
-    allOptions?: {
-      readonly rootGroups: ReadonlyArray<CommandPaletteGroup>;
-      readonly nestedItems: ReadonlyArray<CommandPaletteActionItem>;
-    };
-    projectSearchItems: ReadonlyArray<CommandPaletteActionItem>;
-    settingsSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
-    threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
-    /** Threads whose messages match, best first; threads already listed are skipped. */
-    threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
-    /** After interaction, only phrases already shown above the other results can stay there. */
-    heldPhraseValues?: ReadonlySet<string> | undefined;
-    /** The value of the message item that leads; see `leadFor`. */
-    leadingMessageValue?: string | null;
-    now?: number;
-  },
+  input: CommandPaletteFilterInput,
   resolve: MessageResolver = mSource,
+): CommandPaletteGroup[] {
+  // Around the whole search, the fallback from a submenu to the root included: a name that
+  // matches only without its period never replaces one that holds the query as typed.
+  return searchAsTypedOrSpoken(paletteNameQuery(input.query), (nameQuery) =>
+    filterGroupsByName(input, nameQuery, resolve),
+  );
+}
+
+function filterGroupsByName(
+  input: CommandPaletteFilterInput,
+  normalizedQuery: string,
+  resolve: MessageResolver,
 ): CommandPaletteGroup[] {
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
-    const scoped = filterCommandPaletteGroups(submenuInput, resolve);
+    const scoped = filterGroupsByName(submenuInput, normalizedQuery, resolve);
     if (scoped.length > 0 || input.query.trim().length === 0) return scoped;
-    return filterCommandPaletteGroups(
-      {
-        ...input,
-        activeGroups: allOptions.rootGroups,
-        isInSubmenu: false,
-      },
+    return filterGroupsByName(
+      { ...input, activeGroups: allOptions.rootGroups, isInSubmenu: false },
+      normalizedQuery,
       resolve,
     );
   }
 
   const isActionsFilter = input.query.startsWith(">");
   const searchQuery = isActionsFilter ? input.query.slice(1) : input.query;
-  const normalizedQuery = foldSearchQuery(searchQuery);
 
   if (normalizedQuery.length === 0) {
     if (isActionsFilter) {
@@ -726,10 +739,8 @@ export function filterCommandPaletteGroups(
       limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseValues.size,
     };
   });
-  const ranked = searchAsTypedOrSpoken(normalizedQuery, (nameQuery) =>
-    rankSearchGroups(rankedGroups, (item, options) =>
-      rankPaletteItem(item, nameQuery, now, options),
-    ),
+  const ranked = rankSearchGroups(rankedGroups, (item, options) =>
+    rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const namePhrases: CommandPaletteGroup[] = [];

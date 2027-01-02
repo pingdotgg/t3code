@@ -63,12 +63,13 @@ export function filterCommandPaletteItems(
   if (!normalizedQuery) return candidates.filter((item) => item.kind !== "project");
 
   const kinds = ["action", "thread", "project"] as const;
+  const kindGroups = kinds.map((kind) => ({
+    group: kind,
+    items: candidates.filter((item) => item.kind === kind),
+  }));
   const groups = searchAsTypedOrSpoken(normalizedQuery, (nameQuery) =>
     rankSearchGroups(
-      kinds.map((kind) => ({
-        group: kind,
-        items: candidates.filter((item) => item.kind === kind),
-      })),
+      kindGroups,
       (
         item,
         options,
