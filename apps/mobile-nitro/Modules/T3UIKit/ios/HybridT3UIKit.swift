@@ -1080,9 +1080,9 @@ final class ComposeTab: UIView, UITabBarDelegate {
       registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
         (bar: ComposeTab, _: UITraitCollection) in bar.applyPlacement()
       }
-      // UIKit sends hinge updates only on devices with a hinge, whatever their bars show.
+      // An unknown hinge can briefly appear on a nonfoldable device when it resumes.
       addInteraction(UIHingeInteraction { [weak self] _, update in
-        guard let self, update.hinge != nil, !Self.hasHinge else { return }
+        guard let self, let hinge = update.hinge, hinge.status != .unknown, !Self.hasHinge else { return }
         Self.hasHinge = true
         self.applyPlacement()
       })
