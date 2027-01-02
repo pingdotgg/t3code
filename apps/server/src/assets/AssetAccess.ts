@@ -150,6 +150,8 @@ const AssetClaimsSchema = Schema.Union([
     kind: Schema.Literal("media-file-exact"),
     filePath: Schema.String,
     download: Schema.optionalKey(Schema.Boolean),
+    /** The path an HTML page was opened by. Set when it may load files from its own folder. */
+    openedPath: Schema.optionalKey(Schema.String),
     device: Schema.String,
     inode: Schema.String,
     expiresAt: Schema.Number,
@@ -224,6 +226,8 @@ export type ResolvedAsset =
       readonly mimeType?: string;
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
+      /** The file can change while its signed URL stays the same. */
+      readonly revalidate?: boolean;
       readonly mcpAppDocumentProof?: string;
     }
   | {
@@ -411,10 +415,44 @@ const resolveCanonicalWorkspaceFileForRequest = (input: {
     Effect.orElseSucceed(() => null),
   );
 
+// Every refresh of an open preview mints a URL, so what needs the disk waits for an asset request.
+const mayLoadPreviewFolder = (requestedPath: string, canonicalFile: string, path: Path.Path) =>
+  /\.html?$/i.test(canonicalFile) &&
+  !isNetworkPath(requestedPath) &&
+  !isNetworkPath(canonicalFile) &&
+  !path.basename(canonicalFile).startsWith(".") &&
+  path.basename(requestedPath) === path.basename(canonicalFile);
+
+const directoryId = (info: FileSystem.File.Info) =>
+  info.type === "Directory" && Option.isSome(info.ino) && info.ino.value !== 0n
+    ? `${info.dev}:${info.ino.value}`
+    : undefined;
+
+// An absolute link can point anywhere. Don't turn a single page into a grant for
+// a whole drive or a home directory.
+const isBroadDirectory = Effect.fn("AssetAccess.isBroadDirectory")(function* (directory: string) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const parent = path.dirname(directory);
+  if (directory === parent) return true;
+  const info = yield* fs.stat(directory);
+  const id = directoryId(info);
+  if (!id || info.dev !== (yield* fs.stat(parent)).dev) return true;
+  // Compare identities so an alias for the home directory can't bypass the check.
+  let ancestor = yield* canonicalPath(yield* HostProcess.HomeDirectory);
+  while (true) {
+    if (directoryId(yield* fs.stat(ancestor)) === id) return true;
+    const next = path.dirname(ancestor);
+    if (next === ancestor) return false;
+    ancestor = next;
+  }
+});
+
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
     readonly requestedPath: string;
     readonly expectedCanonicalPath?: string;
+    readonly allowHtmlDependencies?: boolean;
     readonly workspaceRoot: string | undefined;
     readonly resource: AssetResource;
     readonly expiresAt: number;
@@ -484,12 +522,17 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         checkedPath: input.requestedPath,
       });
     }
+    const loadsFolder =
+      !download &&
+      input.allowHtmlDependencies === true &&
+      mayLoadPreviewFolder(requestedPath, canonicalFile, path);
     return {
       claims: {
         version: 1 as const,
         kind: "media-file-exact" as const,
         filePath: canonicalFile,
         ...(download ? { download: true } : {}),
+        ...(loadsFolder ? { openedPath: requestedPath } : {}),
         ...opened.identity,
         expiresAt: input.expiresAt,
       },
@@ -546,7 +589,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
       ),
     );
     if (!canonicalFile) {
-      // A link out of the root gets the single-file grant an absolute path would.
+      // A link out of the root only grants access to its target, even for HTML.
       const linkedFile = yield* resolveCanonicalFile(resolved.absolutePath).pipe(
         Effect.mapError(
           (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
@@ -647,7 +690,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,
       );
-      if (!path.isAbsolute(requestedPath)) {
+      const absolute = path.isAbsolute(requestedPath);
+      if (!absolute) {
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }
@@ -663,6 +707,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       }
       const finalized = yield* finalizeAbsoluteMediaFileAsset({
         requestedPath,
+        allowHtmlDependencies: absolute,
         workspaceRoot: input.workspaceRoot,
         resource: input.resource,
         expiresAt,
@@ -709,6 +754,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       if (path.isAbsolute(hostPath)) {
         const finalized = yield* finalizeAbsoluteMediaFileAsset({
           requestedPath: hostPath,
+          allowHtmlDependencies: true,
           workspaceRoot: draftWorkspaceRoot,
           resource: input.resource,
           expiresAt,
@@ -1158,7 +1204,34 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   if (decodedPath === null) return null;
   const path = yield* Path.Path;
   if (claims.kind === "media-file-exact") {
-    if (decodedPath !== path.basename(claims.filePath)) return null;
+    if (decodedPath !== path.basename(claims.filePath)) {
+      if (!claims.openedPath || !isPreviewDependencyPath(decodedPath, path)) return null;
+      const directory = path.dirname(claims.filePath);
+      // A page that is itself a link must not open up its target's folder.
+      const openedDirectory = yield* canonicalPath(path.dirname(claims.openedPath)).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (openedDirectory !== directory) return null;
+      if (yield* isBroadDirectory(directory).pipe(Effect.orElseSucceed(() => true))) return null;
+      // Only serve the folder while the signed page is still in it.
+      const pageExists = yield* openMediaFile(claims.filePath, claims).pipe(
+        Effect.map((file) => file !== null),
+        Effect.scoped,
+        Effect.orElseSucceed(() => false),
+      );
+      if (!pageExists) return null;
+      const dependency = yield* resolveCanonicalWorkspaceFileForRequest({
+        workspaceRoot: directory,
+        relativePath: decodedPath,
+        previewBaseRelativePath: ".",
+      });
+      // The folder itself may have become a link since the URL was signed.
+      if (!dependency || !isWithinRoot(path, dependency, directory)) return null;
+      const file = yield* openMediaFile(dependency).pipe(Effect.orElseSucceed(() => null));
+      return file
+        ? ({ kind: "file", path: dependency, file, revalidate: true } satisfies ResolvedAsset)
+        : null;
+    }
     const canonicalFile = yield* resolveCanonicalFile(claims.filePath).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical media path.", {
