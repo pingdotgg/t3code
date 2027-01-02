@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
@@ -477,45 +478,70 @@ it("attaches a file once when it is picked, pasted or shared again, and keeps a 
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000 } } },
   });
   const key = "repeat-draft";
-  const staged = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
-  const photo = (copy: string, contents: string, name = "IMG_0001.png") => {
-    const path = `composer-attachments/${copy}.png`;
+  const file = (copy: string, contents: string, name: string) => {
+    const path = `composer-attachments/${copy}`;
     fileContents.set(path, contents);
-    const size = { sizeBytes: 3, width: 0, height: 0 };
-    const attachment = { path, name, mimeType: "image/png", kind: "image", thumbnailPath: "" };
-    return { attachments: [{ ...attachment, ...size }], failedNames: [] };
+    const image = name.endsWith(".png");
+    const mimeType = image ? "image/png" : "application/pdf";
+    const size = { sizeBytes: 3, width: 0, height: 0, thumbnailPath: "" };
+    return { path, name, mimeType, kind: image ? "image" : "file", ...size };
   };
-  const pick = () =>
-    pickDraftAttachments({ key, environmentId, source: "files", readExistingCount: () => 0 });
-  const paths = () => readDraftAttachments(key).map(({ path }) => path);
+  type PickedFile = ReturnType<typeof file>;
+  const pick = (...attachments: PickedFile[]) => {
+    pickDocuments.mockResolvedValueOnce({ attachments, failedNames: [] });
+    return pickDraftAttachments({
+      key,
+      environmentId,
+      source: "files",
+      readExistingCount: () => 0,
+    });
+  };
+  // As native code does, only the files asked for are copied.
+  const copyAsked = (attachments: PickedFile[]) => {
+    importAttachmentFiles.mockImplementationOnce(
+      async (urls: string[], options: { selectionLimit: number }) => ({
+        attachments: attachments.slice(0, Math.min(urls.length, options.selectionLimit)),
+        failedNames: [],
+      }),
+    );
+    return attachments.map(({ name }) => `file:///tmp/${name}`);
+  };
+  const share = (...attachments: PickedFile[]) =>
+    addSharedAttachmentFiles({ key, environmentId, fileURLs: copyAsked(attachments) });
+  const paste = (existingCount: number, ...attachments: PickedFile[]) =>
+    addPastedImages({
+      key,
+      environmentId,
+      existingCount,
+      fileURLs: copyAsked(attachments),
+      providerFailed: false,
+      onFailure: () => {},
+    });
+  const added = () =>
+    readDraftAttachments(key).map(({ path }) => path.slice("composer-attachments/".length));
 
-  pickDocuments.mockResolvedValueOnce(photo("first", "red"));
-  await pick();
-  pickDocuments.mockResolvedValueOnce(photo("other", "sky"));
-  await pick();
-  expect(paths()).toEqual(["composer-attachments/first.png", "composer-attachments/other.png"]);
+  // Two photos can share a name, type and size, and two documents their contents.
+  await pick(file("red", "red", "IMG_0001.png"), file("sky", "sky", "IMG_0001.png"));
+  await pick(file("report", "pdf", "report.pdf"), file("copy", "pdf", "copy.pdf"));
+  const first = ["red", "sky", "report", "copy"];
+  expect(added()).toEqual(first);
 
+  // The names native code gives a pasted image on iOS and Android, and a shared file.
+  const uuid = (digit: string) => `${digit}F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B`;
   removeCacheFiles.mockClear();
-  pickDocuments.mockResolvedValueOnce(photo("picked", "red"));
-  await pick();
-  importAttachmentFiles.mockResolvedValueOnce(photo("shared", "sky"));
-  await addSharedAttachmentFiles({ key, environmentId, fileURLs: ["file:///tmp/a.png"] });
-  importAttachmentFiles.mockResolvedValueOnce(photo("pasted", "red", `${staged}-IMG_0001.png`));
-  await addPastedImages({
-    key,
-    environmentId,
-    existingCount: 0,
-    fileURLs: [`file:///tmp/${staged}-IMG_0001.png`],
-    providerFailed: false,
-    onFailure: () => {},
-  });
+  await pick(file("picked", "red", "IMG_0001.png"));
+  await paste(0, file("pasted-ios", "red", `pasted-${uuid("0")}.png`));
+  await paste(0, file("pasted-android", "sky", `paste-${uuid("1")}.png`));
+  await paste(0, file("pasted-document", "pdf", `${uuid("2")}-report.pdf`));
+  await share(file("shared-0", "sky", "0-IMG_0001.png"), file("shared-1", "pdf", "1-report.pdf"));
+  expect(added()).toEqual(first);
+  expect(removeCacheFiles.mock.calls.flat()).toHaveLength(6);
 
-  expect(paths()).toEqual(["composer-attachments/first.png", "composer-attachments/other.png"]);
-  expect(removeCacheFiles.mock.calls.flat()).toEqual([
-    "composer-attachments/picked.png",
-    "composer-attachments/shared.png",
-    "composer-attachments/pasted.png",
-  ]);
+  // A repeat does not take the last free place from the file after it.
+  const lastPlace = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - first.length - 1;
+  const repeat = file("repeat", "red", `pasted-${uuid("3")}.png`);
+  await paste(lastPlace, repeat, file("new", "new", `pasted-${uuid("4")}.png`));
+  expect(added()).toEqual([...first, "new"]);
 });
 
 const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);

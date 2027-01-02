@@ -840,6 +840,7 @@ async function contentDigest(path: string): Promise<string> {
  * Drops the files already in the draft or earlier in `picked`. A different photo or an edited file
  * can share the name, type and size, so the bytes decide. They are read only when those match
  * and the file fits in memory: a direct upload can be gigabytes, and a repeat of one stays.
+ * An image's name is not compared, because native code names each pasted one anew.
  */
 async function withoutDuplicates(
   key: string | undefined,
@@ -852,7 +853,7 @@ async function withoutDuplicates(
     const alike = [...draft, ...unique].filter(
       (other) =>
         file.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
-        other.name === file.name &&
+        (file.kind === "image" || other.name === file.name) &&
         other.mimeType === file.mimeType &&
         other.sizeBytes === file.sizeBytes,
     );
@@ -910,11 +911,12 @@ async function importPastedImages(
   const draftLimit = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
   const remaining = draftLimit - readDraftAttachments(input.key).length;
   if (remaining <= 0) return fail(mNow(ATTACHMENT_LIMIT_MESSAGE));
-  const files = input.fileURLs.slice(0, remaining);
+  // All of them, as a repeat takes no place; the draft's limit applies once those are out.
+  const files = input.fileURLs.slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     picker ??= new T3UIKit();
-    result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
+    result = await picker.importAttachmentFiles(files, pickerOptions(files.length));
   } catch {
     if (readTarget()) fail(mNow(msg("Try again.")));
     return;
@@ -928,7 +930,7 @@ async function importPastedImages(
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
-  if (input.fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  if (input.fileURLs.length > files.length) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
   const failedFiles = result.failedNames.flatMap((name) => pastedFileName(name) ?? []);
   if (
     input.providerFailed ||
@@ -1239,16 +1241,18 @@ async function importSharedAttachments(
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
   const warnings: string[] = [];
-  if (input.fileURLs.length > remaining) {
+  const files = input.fileURLs.slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  if (input.fileURLs.length > files.length) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
   }
   picker ??= new T3UIKit();
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
-    // The draft may move to a server that takes more, so its limit applies after the copy.
+    // The draft may move to a server that takes more, and a repeat takes no place, so the limits
+    // apply after the copy.
     result = await picker.importAttachmentFiles(
-      input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+      files,
+      pickerOptions(files.length, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };
@@ -1257,7 +1261,11 @@ async function importSharedAttachments(
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
   }
-  const attachments = await withoutDuplicates(readTarget()?.key, result.attachments);
+  const attachments = await withoutDuplicates(
+    readTarget()?.key,
+    // Native code stages a shared file as `<position>-<name>`.
+    result.attachments.map((file) => ({ ...file, name: file.name.replace(/^\d+-/, "") })),
+  );
   const target = readTarget();
   if (target === null) {
     discardAttachmentFiles(attachments);
