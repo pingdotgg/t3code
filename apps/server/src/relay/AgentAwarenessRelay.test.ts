@@ -1663,6 +1663,11 @@ describe("phone alert hold", () => {
       yield* show(finished("run-1", completedAt, { settledOverride: "settled" }));
       yield* pass("90 seconds");
       assert.deepEqual(phases(), ["running", "completed"]);
+      // Undoing the settle before the card clears must not announce the same result twice.
+      yield* show(finished("run-1", completedAt));
+      yield* pass("5 seconds");
+      assert.deepEqual(phases(), ["running", "completed"]);
+      yield* show(finished("run-1", completedAt, { settledOverride: "settled" }));
       yield* pass("5 seconds");
       assert.deepEqual(phases(), ["running", "completed", null]);
     }),

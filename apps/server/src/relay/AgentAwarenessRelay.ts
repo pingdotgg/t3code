@@ -1054,7 +1054,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
             new Map(publishedStates).set(
               threadId,
-              agentAwarenessPublishIdentity(alert, null, held.runId),
+              agentAwarenessPublishIdentity(completion, null, held.runId),
             ),
           );
           yield* schedulePublishConfirm(threadId);
