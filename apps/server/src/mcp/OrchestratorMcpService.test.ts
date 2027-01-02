@@ -3475,6 +3475,36 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           if (parentEnabled) {
+            const batch = { ...withPrompt, clientRequestId: "queued-follow-up" };
+            const created = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.isNotNull(created.runId);
+            const queued = yield* service.sendToThread(scope, {
+              threadId: created.threadId,
+              message: "Review the result next.",
+              mode: "queue",
+            });
+            assert.notEqual(queued.runId, created.runId);
+            const retry = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(retry.runId, created.runId);
+
+            // A steering restart keeps the run and puts the steering message in its place.
+            const { runs } = yield* orchestrator.getThreadProjection(created.threadId);
+            const firstRun = runs.find((run) => run.id === created.runId)!;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("event:steering-restart"),
+                  type: "run.updated",
+                  threadId: created.threadId,
+                  runId: firstRun.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...firstRun, userMessageId: MessageId.make("message:steering") },
+                },
+              ],
+            });
+            const restarted = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(restarted.runId, created.runId);
+
             const emojiAtLimit = yield* service.createThreads(scope, {
               threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",
@@ -3633,6 +3663,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         clientRequestId: "delegate-retry",
       };
       const first = yield* service.delegateTask(scope, request);
+      const changed = yield* service
+        .delegateTask(scope, { ...request, task: "Run the tests." })
+        .pipe(Effect.flip);
+      assert.equal(changed.code, "invalid_request");
+      assert.include(changed.message, "different task");
       providers[0] = snapshot("gpt-5.6");
 
       const retried = yield* service.delegateTask(scope, request);
@@ -4497,6 +4532,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
     it.effect.each([
       {
+        name: "no remote, only trunk",
+        remote: null,
+        remoteDefault: null,
+        refs: ["refs/heads/trunk"],
+        baseRef: "trunk",
+      },
+      {
         name: "no remote, only master",
         remote: null,
         remoteDefault: null,
@@ -4553,6 +4595,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   remote === null
                     ? Effect.fail(gitFailure(cwd, "No git remote is configured."))
                     : Effect.succeed(remote),
+                listLocalBranchNames: () =>
+                  Effect.succeed([
+                    "(HEAD detached at 1234567)",
+                    ...refs
+                      .filter((ref) => ref.startsWith("refs/heads/"))
+                      .map((ref) => ref.slice(11)),
+                  ]),
                 resolveDefaultBranchName: () => Effect.succeed(remoteDefault),
                 resolveCommit: ({ cwd, revision }) =>
                   refs.includes(revision)
