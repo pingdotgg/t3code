@@ -1,7 +1,7 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -20,6 +20,7 @@ import {
   markdownWithoutFileLinks,
   markdownWithWholeMath,
   preparedMarkdown,
+  rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -144,6 +145,8 @@ export type { MarkdownImage };
 
 export interface MarkdownProps {
   readonly text: string;
+  /** What the native renderer loads for the images inside its text; `renderImage` gets them as written. */
+  readonly imageUrls?: ReadonlyMap<string, string>;
   readonly mathScrollKey?: string | undefined;
   readonly streaming?: boolean;
   /** A link tapped, or opened from the default menu; without it, web links open in Safari. */
@@ -214,6 +217,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     ) : (
       <MarkdownText
         text={props.text}
+        imageUrls={props.imageUrls}
         mathScrollKey={props.mathScrollKey}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
@@ -254,6 +258,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <MarkdownText
             key={`md:${part.line}`}
             text={part.text}
+            imageUrls={props.imageUrls}
             mathScrollKey={props.mathScrollKey}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
@@ -277,6 +282,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
+  readonly imageUrls?: ReadonlyMap<string, string> | undefined;
   readonly mathScrollKey?: string | undefined;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
@@ -300,8 +306,13 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
+  const { imageUrls } = props;
+  const text = useMemo(
+    () => (imageUrls?.size ? rewriteInlineMarkdownImageUrls(props.text, imageUrls) : props.text),
+    [props.text, imageUrls],
+  );
   const { preparedText, fileLinks, mathJson } = preparedForRenderer(
-    props.text,
+    text,
     theme,
     props.variant,
     props.windowsDrivePaths,

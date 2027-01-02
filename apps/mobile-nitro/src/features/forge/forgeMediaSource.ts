@@ -1,5 +1,8 @@
 import { tappedImageIndex } from "@t3tools/client-runtime/markdown-images";
-import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
+import {
+  isPullRequestGalleryImage,
+  withHttpsScheme,
+} from "@t3tools/client-runtime/pull-request-references";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
   type PullRequestBodySegment,
@@ -7,13 +10,10 @@ import {
 } from "@t3tools/client-runtime/pull-request-markdown";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { videoMimeType } from "@t3tools/shared/video";
 
 import type { ImageGalleryItem } from "../../routes.ts";
 import type { AssetUrlState } from "../../state/assets.ts";
 import { extractInlineMarkdownImageUrls, markdownParts } from "../markdown/markdownDocument.ts";
-
-export const WEB_URL = /^(?:https?:)?\/\//i;
 
 export interface ForgeMediaLocation {
   readonly environmentId: EnvironmentId;
@@ -88,8 +88,7 @@ export function forgeImageGallery(
   };
   const addWritten = (href: string, alt?: string) => {
     const url = resolveUrl(href);
-    const isVideo = videoMimeType({ name: url.split(/[?#]/)[0]!, mimeType: "" }) !== null;
-    if (WEB_URL.test(url) && !isVideo) add(url, alt);
+    if (isPullRequestGalleryImage(url)) add(url, alt);
   };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {
     for (const seg of list) {

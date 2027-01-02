@@ -58,10 +58,10 @@ import {
   forgeMediaSource,
   forgeMediaUri,
   type ForgeMediaLocation,
-  WEB_URL,
 } from "./forgeMediaSource.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 
+const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
 
 export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
@@ -104,14 +104,14 @@ function useForgeMediaLocation(host: string | undefined): ForgeMediaLocation | n
       ? projectAtomOrNone(environmentId, params.projectId)
       : projectAtomOrNone(undefined as unknown as EnvironmentId, undefined),
   );
-  if (explicit !== null) return host ? { ...explicit, host } : explicit;
-  if (environmentId === undefined || project?.workspaceRoot === undefined) return null;
-  return {
-    environmentId,
-    cwd: project.workspaceRoot,
-    host,
-    ...(params?.repository ? { repository: params.repository } : {}),
-  };
+  const cwd = project?.workspaceRoot;
+  const repository = params?.repository;
+  // The segments' gallery is derived from it, so it keeps its identity across renders.
+  return useMemo(() => {
+    if (explicit !== null) return host ? { ...explicit, host } : explicit;
+    if (environmentId === undefined || cwd === undefined) return null;
+    return { environmentId, cwd, host, ...(repository ? { repository } : {}) };
+  }, [explicit, host, environmentId, cwd, repository]);
 }
 
 function useForgeMediaUrl(url: string, location: ForgeMediaLocation | null) {

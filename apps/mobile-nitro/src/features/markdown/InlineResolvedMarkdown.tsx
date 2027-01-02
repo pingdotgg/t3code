@@ -1,10 +1,9 @@
-import { hrefsBySignedUrl } from "@t3tools/client-runtime/markdown-images";
+import { writtenImageUrl } from "@t3tools/client-runtime/markdown-images";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useImageAssetUrlState } from "../../state/assets.ts";
 import { Markdown, type MarkdownProps } from "./Markdown.tsx";
-import { type MarkdownImage, rewriteInlineMarkdownImageUrls } from "./markdownDocument.ts";
 
 /** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
 function InlineImageAssetResolver(props: {
@@ -29,7 +28,7 @@ export interface InlineAssetEntry {
   readonly srcFragment: string;
 }
 
-/** Draws inline images by their signed URLs, while callbacks get the URLs the text was written with. */
+/** Draws inline images by their signed URLs, while a tap reports the URL the text was written with. */
 export function InlineResolvedMarkdown({
   environmentId,
   inlineAssets,
@@ -39,7 +38,11 @@ export function InlineResolvedMarkdown({
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
 }) {
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // Read only by a tap, so a newly signed URL rebinds no native listener.
+  const signed = useRef(new Map<string, string>());
   const onResolved = useCallback((href: string, signedUrl: string | null) => {
+    if (signedUrl === null) signed.current.delete(href);
+    else signed.current.set(href, signedUrl);
     setSignedByHref((prev) => {
       if (signedUrl === null) {
         if (!prev.has(href)) return prev;
@@ -54,20 +57,10 @@ export function InlineResolvedMarkdown({
     });
   }, []);
 
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
-  );
-  const hrefBySigned = useMemo(() => hrefsBySignedUrl(signedByHref), [signedByHref]);
-  const { onImagePress, renderImage } = props;
+  const { onImagePress } = props;
   const pressWritten = useCallback(
-    (url: string) => onImagePress?.(hrefBySigned.get(url) ?? url),
-    [onImagePress, hrefBySigned],
-  );
-  const renderWritten = useCallback(
-    (image: MarkdownImage, index: number) =>
-      renderImage?.({ ...image, url: hrefBySigned.get(image.url) ?? image.url }, index),
-    [renderImage, hrefBySigned],
+    (url: string) => onImagePress?.(writtenImageUrl(signed.current, url)),
+    [onImagePress],
   );
 
   return (
@@ -84,9 +77,8 @@ export function InlineResolvedMarkdown({
       ))}
       <Markdown
         {...props}
-        text={rewrittenText}
+        imageUrls={signedByHref}
         {...(onImagePress ? { onImagePress: pressWritten } : {})}
-        {...(renderImage ? { renderImage: renderWritten } : {})}
       />
     </>
   );

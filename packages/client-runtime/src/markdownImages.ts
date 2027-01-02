@@ -28,15 +28,12 @@ function renderedImageUrls(url: string): ReadonlyArray<string> {
   return [url, destination, decodeMarkdownString(destination)];
 }
 
-/** From each URL a renderer can report for a signed image to the URL the text was written with. */
-export function hrefsBySignedUrl(
-  signedByHref: ReadonlyMap<string, string>,
-): ReadonlyMap<string, string> {
-  const hrefs = new Map<string, string>();
+/** The URL a tapped image was written with, when the renderer drew it by a signed one. */
+export function writtenImageUrl(signedByHref: ReadonlyMap<string, string>, url: string): string {
   for (const [href, signed] of signedByHref) {
-    for (const url of renderedImageUrls(signed)) hrefs.set(url, href);
+    if (renderedImageUrls(signed).includes(url)) return href;
   }
-  return hrefs;
+  return url;
 }
 
 /** The gallery page of a tapped image. Exact URLs win, and spellings are compared only on a miss. */

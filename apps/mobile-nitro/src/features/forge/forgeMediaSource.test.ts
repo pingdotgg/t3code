@@ -1,4 +1,4 @@
-import { hrefsBySignedUrl, tappedImageIndex } from "@t3tools/client-runtime/markdown-images";
+import { tappedImageIndex, writtenImageUrl } from "@t3tools/client-runtime/markdown-images";
 import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
@@ -86,10 +86,10 @@ describe("forgeMediaSource", () => {
     const signed = new Map(urls.map((url, index) => [url, `https://env/signed/${index}`]));
     const taps = extractInlineMarkdownImageUrls(rewriteInlineMarkdownImageUrls(body, signed));
     expect(taps).toEqual([...signed.values()]);
-    const hrefs = hrefsBySignedUrl(signed);
-    expect(taps.map((url) => tappedImageIndex(gallery.indexByUrl, hrefs.get(url)!))).toEqual([
-      0, 1,
-    ]);
+    const pages = taps.map((url) =>
+      tappedImageIndex(gallery.indexByUrl, writtenImageUrl(signed, url)),
+    );
+    expect(pages).toEqual([0, 1]);
   });
 
   it("opens a tapped image that is not a gallery page on its own", () => {
