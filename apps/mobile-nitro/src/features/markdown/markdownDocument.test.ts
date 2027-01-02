@@ -33,6 +33,23 @@ it("locates the selected copy of repeated text across an image", () => {
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
 });
 
+it("resolves a reply's inline image and link across a standalone image", () => {
+  const text = [
+    "See [docs][d] and ![detail][zoom] here.",
+    "",
+    "![](https://example.com/overview.png)",
+    "",
+    "[zoom]: https://example.com/detail.png",
+    "[d]: https://example.com/docs",
+  ].join("\n");
+  const parts = markdownPartsWithTemplates(text);
+  expect(parts.map((part) => part.kind)).toEqual(["markdown", "image", "markdown"]);
+  const first = parts[0];
+  if (first?.kind !== "markdown") throw new Error("Missing first paragraph");
+  expect(extractInlineMarkdownImageUrls(first.text)).toEqual(["https://example.com/detail.png"]);
+  expect(first.text).toContain("[d]: https://example.com/docs");
+});
+
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {
   const directive =
     '::artifact-template{skill_name="artifact-template-memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';
