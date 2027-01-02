@@ -3336,6 +3336,54 @@ it.effect("auto-settle looks the thread up once and keeps a newer provider write
   }).pipe(Effect.provide(layer));
 });
 
+it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
+  "%s keeps a provider thread written just before it loads its records",
+  (type) => {
+    const loading = Deferred.makeUnsafe<void>();
+    const written = Deferred.makeUnsafe<void>();
+    const layer = makeTestLayer((store) => ({
+      ...store,
+      getThreadRecords: (threadId, parts, filter) =>
+        // Of the loads here, only the settlement one asks for rolled-back runs.
+        (filter?.runStatuses?.includes("rolled_back")
+          ? Effect.andThen(Deferred.succeed(loading, undefined), Deferred.await(written))
+          : Effect.void
+        ).pipe(Effect.andThen(store.getThreadRecords(threadId, parts, filter))),
+    }));
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:settle-race");
+      yield* finishedThreadToSettle(threadId, false);
+      const before = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+      const snapshotAt = before.thread.updatedAt;
+      const activeProviderThreadId = ProviderThreadId.make("provider-thread:settle-race:newer");
+      // Provider events are written from their own fiber without the command lock.
+      yield* Deferred.await(loading).pipe(
+        Effect.andThen(
+          projections.apply({
+            id: EventId.make("event:settle-race:newer-provider-thread"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: snapshotAt,
+            payload: { ...before.providerThreads[0]!, id: activeProviderThreadId, status: "idle" },
+          }),
+        ),
+        Effect.andThen(Deferred.succeed(written, undefined)),
+        Effect.forkChild,
+      );
+      const base = { commandId: CommandId.make("settle-race"), threadId };
+      yield* orchestrator.dispatch(
+        type === "thread.settle" ? { type, ...base } : { type, ...base, snapshotAt },
+      );
+      assert.deepInclude(yield* projections.getThread(threadId), {
+        activeProviderThreadId,
+        settledOverride: "settled",
+      });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("background work blocks settling when an automatic message is queued after it", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
