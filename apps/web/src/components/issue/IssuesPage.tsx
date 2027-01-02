@@ -427,7 +427,7 @@ export function IssuesPage() {
     return () => {
       activeList.current = null;
     };
-  }, [keys, list.readAnswers]);
+  });
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
@@ -445,7 +445,7 @@ export function IssuesPage() {
     rereadPages(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );
-  }, [held, readPage, rereadPages, setPages]);
+  });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
