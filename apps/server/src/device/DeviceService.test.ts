@@ -5,6 +5,7 @@ import {
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
   type DeviceSummary,
+  type DeviceServiceState,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts/device";
 import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
@@ -60,6 +61,8 @@ const minimalPng = Uint8Array.from([
   ...pngChunk("IHDR", 13),
   ...pngChunk("IEND", 0),
 ]);
+
+const noSimulators = { code: 0, stdout: '{"devices":{}}', stderr: "" };
 
 // regression: #30629 hosts with only Platform-Tools listed no connected phones
 it.effect.each([{ emulatorTooling: false, adbFails: false }])(
@@ -164,6 +167,7 @@ const fixture = Effect.fn("fixture")(function* (
   const discoveryErrors = yield* Ref.make<Array<{ message: string; error?: string }>>([]);
   const androidAvailable = yield* Ref.make(true);
   const iosAvailable = yield* Ref.make(true);
+  const simctlList = yield* Ref.make(noSimulators);
   const encoderResult = yield* Ref.make({ code: 0, stdout: " V....D libx264", stderr: "" });
   const screenshotBody = yield* Ref.make(minimalPng);
   const listing = {
@@ -295,7 +299,9 @@ const fixture = Effect.fn("fixture")(function* (
           )
         : command === "adb" && args.includes("sys.boot_completed")
           ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
-          : Ref.get(encoderResult);
+          : command === "xcrun" && args.includes("list")
+            ? Ref.get(simctlList)
+            : Ref.get(encoderResult);
   const hubDevices = makeDeviceHubOperations({
     hostId: LOCAL_DEVICE_HOST_ID,
     origin: "http://device.test",
@@ -417,6 +423,7 @@ const fixture = Effect.fn("fixture")(function* (
     devices,
     encoderResult,
     screenshotBody,
+    simctlList,
     discoveryErrors,
     androidAvailable,
     iosAvailable,
@@ -753,6 +760,56 @@ it.effect(
       expect(recovered.devices.map((device) => device.id)).toEqual(["Pixel_API_35"]);
       expect(recovered.hostStatuses.local).toEqual({ status: "ready" });
     }),
+);
+
+// regression: #16083 the hub leaves out simulators that were never booted
+it.effect("lists never-booted simulators and keeps them while simctl fails", () =>
+  Effect.gen(function* () {
+    const { service, devices, simctlList } = yield* fixture();
+    const used = {
+      id: DeviceId.make("used"),
+      name: "iPhone",
+      platform: "ios",
+      version: "iOS 27.0",
+      booted: true,
+      physical: false,
+    } as const;
+    const simctl = (id: string, state = "Shutdown") => ({ udid: id, name: "iPhone", state });
+    devices.push(used);
+    yield* Ref.set(simctlList, {
+      ...noSimulators,
+      stdout: JSON.stringify({
+        devices: {
+          "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [simctl("used", "Booted"), simctl("new")],
+          "com.apple.CoreSimulator.SimRuntime.watchOS-27-0": [simctl("watch")],
+        },
+      }),
+    });
+    yield* service.configure({ enabled: true });
+    const neverBooted = { ...used, id: "new", booted: false, hostId: LOCAL_DEVICE_HOST_ID };
+    const simulators = (state: DeviceServiceState) =>
+      state.devices.filter((device) => device.platform === "ios");
+    expect(simulators(yield* service.list)).toEqual([
+      { ...used, hostId: LOCAL_DEVICE_HOST_ID },
+      neverBooted,
+    ]);
+
+    devices.push({ ...used, id: DeviceId.make("used-since") });
+    yield* Ref.set(simctlList, { code: 1, stdout: "", stderr: "" });
+    const failed = yield* service.list;
+    expect(simulators(failed)).toContainEqual(neverBooted);
+    expect(new Set(simulators(failed).map((device) => device.id))).toEqual(
+      new Set(["used", "used-since", "new"]),
+    );
+    expect(failed.hostStatuses.local?.incompletePlatforms).toEqual(["ios"]);
+
+    // Without a runtime the list is empty but complete, so setup can say to install one.
+    devices.length = 0;
+    yield* Ref.set(simctlList, noSimulators);
+    const empty = yield* service.list;
+    expect(simulators(empty)).toEqual([]);
+    expect(empty.hostStatuses.local).toEqual({ status: "ready" });
+  }),
 );
 
 it.effect.each([
@@ -1165,7 +1222,8 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
   (hostId) =>
     Effect.gen(function* () {
       let enumeration = { code: 1, stdout: "private stdout", stderr: "private stderr" };
-      const run = () => Effect.sync(() => enumeration);
+      const run = (command: string) =>
+        Effect.sync(() => (command === "xcrun" ? noSimulators : enumeration));
       const hubDevices = [
         { id: "iphone", name: "iPhone", platform: "ios", physical: false },
         { id: "phone", name: "Pixel", platform: "android", physical: true },

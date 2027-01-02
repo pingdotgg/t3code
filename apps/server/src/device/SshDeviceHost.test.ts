@@ -362,7 +362,8 @@ it.effect("lists Android devices without probing the host again once it reports 
                 )
               : "";
           const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
-          modes.push(mode);
+          if (!command.args.some((arg) => typeof arg === "string" && arg.includes("simctl")))
+            modes.push(mode);
           output =
             mode === ""
               ? "Pixel_8\n"
