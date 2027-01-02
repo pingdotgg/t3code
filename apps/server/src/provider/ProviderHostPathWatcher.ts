@@ -5,13 +5,20 @@ import * as Stream from "effect/Stream";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-/** The desktop's shell PATH can arrive after drivers were built and checked against a bare one. */
+/** Rebuild providers when late desktop shell PATH or proxy-bypass snapshots arrive. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
     const providers = yield* ProviderRegistry.ProviderRegistry;
-    yield* receiver.pathChanges.pipe(
-      Stream.runForEach(() => providers.rebuildMissingAndRefresh),
+    yield* Stream.merge(
+      receiver.pathChanges.pipe(Stream.as("missing" as const)),
+      receiver.proxyBypassChanges.pipe(Stream.as("enabled" as const)),
+    ).pipe(
+      Stream.runForEach((scope) =>
+        scope === "enabled"
+          ? providers.rebuildEnabledAndRefresh
+          : providers.rebuildMissingAndRefresh,
+      ),
       Effect.forkScoped,
     );
   }),

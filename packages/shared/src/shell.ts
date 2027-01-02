@@ -18,7 +18,7 @@ import type { ShellEnvironmentPatch } from "@t3tools/contracts/resourceTelemetry
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
-const SHELL_ENV_NAME_PATTERN = /^[A-Z0-9_]+$/;
+const SHELL_ENV_NAME_PATTERN = /^[A-Za-z0-9_]+$/;
 const WINDOWS_PATH_DELIMITER = ";";
 const POSIX_PATH_DELIMITER = ":";
 const WINDOWS_SHELL_CANDIDATES = ["pwsh.exe", "powershell.exe"] as const;
@@ -1835,14 +1835,24 @@ function resolveKnownWindowsCliDirs(env: NodeJS.ProcessEnv): ReadonlyArray<strin
   ];
 }
 
-/** Keep one PATH spelling in copied Windows environment records. */
-export function setWindowsPath(env: NodeJS.ProcessEnv, value: string | null): void {
+/** Keep one case-insensitive spelling for a Windows environment variable in copied records. */
+export function setWindowsEnvVariable(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  value: string | null,
+): void {
+  const upper = name.toUpperCase();
   for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === "PATH") {
+    if (key.toUpperCase() === upper) {
       delete env[key];
     }
   }
-  if (value !== null) env.PATH = value;
+  if (value !== null) env[name] = value;
+}
+
+/** Keep one PATH spelling in copied Windows environment records. */
+export function setWindowsPath(env: NodeJS.ProcessEnv, value: string | null): void {
+  setWindowsEnvVariable(env, "PATH", value);
 }
 
 function mergeWindowsEnv(
@@ -1899,10 +1909,17 @@ export function applyShellEnvironment(
   patch: ShellEnvironmentPatch,
   platform: NodeJS.Platform,
 ): void {
+  const hasWindowsNoProxy =
+    platform === "win32" && (patch.NO_PROXY !== undefined || patch.no_proxy !== undefined);
   for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || (hasWindowsNoProxy && (key === "NO_PROXY" || key === "no_proxy")))
+      continue;
     if (key === "PATH" && platform === "win32") setWindowsPath(env, value);
     else if (value === null) delete env[key];
     else env[key] = value;
+  }
+  if (hasWindowsNoProxy) {
+    setWindowsEnvVariable(env, "NO_PROXY", patch.no_proxy ?? patch.NO_PROXY ?? null);
   }
 }
 
