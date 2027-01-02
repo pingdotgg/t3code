@@ -298,7 +298,7 @@ describe("extractKeybindingOverrides", () => {
     const reorderedNavigationBack = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+ü", command: "script.build.run" },
-        { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+        ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "navigation.back"),
       ]),
     );
     const extractedNavigationBack = extractKeybindingOverrides(reorderedNavigationBack);
@@ -318,7 +318,7 @@ describe("extractKeybindingOverrides", () => {
       mergedNavigationBack
         .filter((rule) => matchesKeybindingShortcut(germanBracketEvent, rule.shortcut, "MacIntel"))
         .map((rule) => rule.command),
-    ).toEqual(["script.build.run", "navigation.back"]);
+    ).toEqual(["script.build.run", "navigation.back", "navigation.back"]);
 
     const reorderedUsageDay = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
