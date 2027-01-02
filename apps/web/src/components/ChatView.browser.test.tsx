@@ -2051,18 +2051,20 @@ it("keeps large pastes folded after a late-prevented thread.jump.1 paste-as-text
   // after usePasteToFocusComposer's window keydown listener.
   await userEvent.keyboard(`{${modifier}>}{Shift>}`);
   try {
-    await expect.element(page.getByText(mac ? "⌘⇧V" : "Ctrl+Shift+V")).toBeVisible();
-    const keydown = new KeyboardEvent("keydown", {
-      key: "V",
-      code: "KeyV",
-      ctrlKey: !mac,
-      metaKey: mac,
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    document.body.dispatchEvent(keydown);
-    expect(keydown.defaultPrevented).toBe(true);
+    await expect.element(page.getByText(mac ? "⇧⌘V" : "Ctrl+Shift+V")).toBeVisible();
+    let defaultPrevented = false;
+    const observeKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "v") {
+        defaultPrevented = event.defaultPrevented;
+      }
+    };
+    window.addEventListener("keydown", observeKeyDown);
+    try {
+      await userEvent.keyboard("V");
+    } finally {
+      window.removeEventListener("keydown", observeKeyDown);
+    }
+    expect(defaultPrevented).toBe(true);
   } finally {
     await userEvent.keyboard(`{/Shift}{/${modifier}}`);
   }
