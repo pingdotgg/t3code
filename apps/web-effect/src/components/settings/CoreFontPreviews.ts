@@ -250,12 +250,21 @@ const DrawTerminalPreview = Mount.make(
         surface.write(TERMINAL_PREVIEW_TRANSCRIPT);
         let scheme = initial.theme;
         // The colors come from computed styles, which a palette or theme change rewrites on the
-        // root element without changing the light or dark scheme.
+        // root element without changing the light or dark scheme. Scroll locks and the like change
+        // the root's class and style too, leaving the colors alone, so compare before re-theming.
+        const colorsOf = () => {
+          const styles = getComputedStyle(node);
+          return `${scheme}\u0000${styles.backgroundColor}\u0000${styles.color}`;
+        };
+        let colors = colorsOf();
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const observer = new MutationObserver(() =>
-              surface.setTheme(previewTheme(node, scheme)),
-            );
+            const observer = new MutationObserver(() => {
+              const next = colorsOf();
+              if (next === colors) return;
+              colors = next;
+              surface.setTheme(previewTheme(node, scheme));
+            });
             observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
             return observer;
           }),
@@ -265,6 +274,7 @@ const DrawTerminalPreview = Mount.make(
           Effect.gen(function* () {
             if (next.theme !== scheme) {
               scheme = next.theme;
+              colors = colorsOf();
               surface.setTheme(previewTheme(node, scheme));
             }
             yield* Effect.promise(() => surface.setFont(terminalFont(next.family, next.size)));
