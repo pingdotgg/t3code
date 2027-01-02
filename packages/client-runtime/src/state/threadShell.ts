@@ -1206,8 +1206,8 @@ export function createEnvironmentThreadShellAtoms(input: {
             }
           }
         }
-        // Indicators read only ids, titles, the request and when it asked, so other
-        // shell updates keep the old array.
+        // Indicators read only ids, titles and the request, so other shell
+        // updates keep the old array.
         if (
           previous.length === next.length &&
           previous.every(
