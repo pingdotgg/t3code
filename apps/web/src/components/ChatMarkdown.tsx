@@ -72,7 +72,7 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
-import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { AttachedImagesContext, HostImageUrlContext } from "./chat/hostImageUrl";
@@ -2186,7 +2186,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   threadId: threadRef.threadId,
                   path: filePath,
                 },
-                onOpen: () => useRightPanelStore.getState().openFile(threadRef, filePath),
+                onOpen: () => {
+                  const relativePath = mediaFileReference(filePath, cwd).relativePath;
+                  useRightPanelStore
+                    .getState()
+                    .openFile(
+                      threadRef,
+                      resolvePanelFilePath(
+                        threadRef,
+                        relativePath !== undefined ? projectPanelPath(relativePath) : filePath,
+                        cwd,
+                      ),
+                    );
+                },
                 workspaceMutationId,
               }
             : imageSource._tag === "Direct"

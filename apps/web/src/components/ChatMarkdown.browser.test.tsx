@@ -1053,6 +1053,47 @@ describe("ChatMarkdown workspace file opens", () => {
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["packages/app/SRC/utils.ts", undefined]);
   });
+
+  it("opens inline audio files with workspace-relative panel paths and keeps host paths absolute", async () => {
+    setup();
+    const audioThread = { ...threadRef, threadId: ThreadId.make("audio-thread") };
+    const threadKey = `${audioThread.environmentId}:${audioThread.threadId}`;
+    const panel = () => useRightPanelStore.getState().byThreadKey[threadKey];
+    threadWorktrees.set(audioThread.threadId, "/repo");
+    useRightPanelStore.getState().openFile(audioThread, "assets/demo.mp3");
+    useRightPanelStore.getState().openFile(audioThread, "assets/other.mp3");
+    onTestFinished(() => {
+      useRightPanelStore.setState({ byThreadKey: {} });
+    });
+    await using screen = await renderText(
+      "![demo](assets/demo.mp3)\n\n![tilde](./~/demo.mp3)\n\n![outside](/tmp/outside.mp3)",
+      { cwd: "/repo", threadRef: audioThread },
+    );
+
+    const demoButtons = screen.getByRole("button", { name: "Preview demo.mp3" });
+    await demoButtons.first().click();
+    await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe("file:assets/demo.mp3"));
+    expect(panel()?.surfaces.map((surface) => surface.id)).toEqual([
+      "file:assets/demo.mp3",
+      "file:assets/other.mp3",
+    ]);
+
+    await demoButtons.nth(1).click();
+    await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe("file:./~/demo.mp3"));
+
+    await screen.getByRole("button", { name: "Preview outside.mp3" }).click();
+    await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe("file:/tmp/outside.mp3"));
+    expect(panel()?.surfaces.map((surface) => surface.id)).toEqual([
+      "file:assets/demo.mp3",
+      "file:assets/other.mp3",
+      "file:./~/demo.mp3",
+      "file:/tmp/outside.mp3",
+    ]);
+
+    threadWorktrees.set(audioThread.threadId, "/other");
+    await demoButtons.first().click();
+    await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe("file:/repo/assets/demo.mp3"));
+  });
 });
 
 describe("ChatMarkdown media previews", () => {
