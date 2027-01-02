@@ -122,6 +122,7 @@ import {
   attachmentSendBlockReason,
   type DraftAttachment,
   draftImportsPending,
+  draftPastePending,
   pickDraftAttachments,
   previewDraftAttachments,
   readDraftAttachments,
@@ -926,14 +927,13 @@ export const Composer = memo(function Composer(props: {
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
-  const loadingPasteRef = useRef(false);
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
     latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
       if (
         expectedDraftKey !== undefined &&
         (draftKey !== expectedDraftKey ||
-          loadingPasteRef.current ||
+          draftPastePending(draftKey) ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
           !sameComposerTrigger(
@@ -1004,13 +1004,10 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
-  const [loadingPaste, setLoadingPaste] = useState(false);
-  const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
+  const importsPending = useDraftImportsPending(draftKey);
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
-    !loadingPasteRef.current &&
-    !draftImportsPending(draftKey) &&
-    readDraftAttachments(draftKey) === attachments;
+    !draftImportsPending(draftKey) && readDraftAttachments(draftKey) === attachments;
   const uploadStatuses = useAttachmentUploadStatuses();
   const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -2316,22 +2313,16 @@ export const Composer = memo(function Composer(props: {
                       : undefined,
                   )
                 }
-                onPasteImages={(fileURLs, loading, providerFailed) => {
-                  if (
-                    (editable || dictation.sendQueued) &&
-                    (fileURLs.length > 0 || providerFailed)
-                  ) {
-                    void addPastedImages({
-                      key: draftKey,
-                      environmentId,
-                      existingCount: keptAttachments.length,
-                      fileURLs,
-                      providerFailed,
-                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
-                    });
-                  }
-                  loadingPasteRef.current = loading;
-                  setLoadingPaste(loading);
+                onPasteImages={(load) => {
+                  if (!editable && !dictation.sendQueued) return;
+                  void addPastedImages({
+                    key: draftKey,
+                    environmentId,
+                    readExistingCount: () =>
+                      readQueuedEditAttachmentCount(props.threadRef, draftKey),
+                    load,
+                    onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                  });
                 }}
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}

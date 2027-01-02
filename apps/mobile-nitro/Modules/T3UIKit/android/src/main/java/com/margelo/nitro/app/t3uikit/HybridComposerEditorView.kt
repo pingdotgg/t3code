@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -37,6 +39,7 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -181,7 +184,6 @@ private constructor(
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
   private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
-  private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
@@ -201,9 +203,6 @@ private constructor(
     }
     editor.onLargeTextPaste = { pastedText ->
       onPasteText?.callAndForget(pastedText, readDocument())
-    }
-    editor.onImagePaste = { urls, providerFailed ->
-      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -342,10 +341,13 @@ private constructor(
   }
 
   override fun setOnPasteImages(
-    listener: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
+    listener: Callback<(pasteId: Double, loading: Boolean, urls: Array<String>, providerFailed: Boolean) -> Unit>?,
   ) {
-    onPasteImages = listener
-    editor.hasImagePasteHandler = listener != null
+    editor.onImagePaste = listener?.let {
+      { pasteId, loading, urls, providerFailed ->
+        it.callAndForget(pasteId, loading, urls.toTypedArray(), providerFailed)
+      }
+    }
   }
 
   override fun setOnPasteText(
@@ -471,16 +473,26 @@ internal class ComposerChipSpan(
 }
 
 class ComposerEditText(context: Context) : EditText(context) {
+  companion object {
+    private val pasteIoExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "t3-composer-paste").apply { isDaemon = true }
+    }
+  }
+
   var applying = false
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
-  var hasImagePasteHandler = false
   var hasTextPasteHandler = false
   var onTextChanged: (() -> Unit)? = null
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
+  var onImagePaste: ((Double, Boolean, List<String>, Boolean) -> Unit)? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
+
+  // An IME revokes its content URIs once their payload is garbage collected, so hold it while copying.
+  private val loadingPastes = HashMap<Double, Any>()
+  private var lastPasteId = 0.0
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -501,7 +513,7 @@ class ComposerEditText(context: Context) : EditText(context) {
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
       val clip = payload.clip
-      if (pasteImages(clip)) return@setOnReceiveContentListener null
+      if (pasteImages(clip, retained = payload)) return@setOnReceiveContentListener null
       if (hasTextPasteHandler) {
         val text = (0 until clip.itemCount)
           .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
@@ -689,19 +701,26 @@ class ComposerEditText(context: Context) : EditText(context) {
     return false
   }
 
-  private fun pasteImages(clip: ClipData): Boolean {
-    if (!hasImagePasteHandler) return false
-    val urls = ArrayList<String>()
-    var failed = false
-    for (i in 0 until clip.itemCount) {
-      val uri = clip.getItemAt(i).uri ?: continue
-      val mime = context.contentResolver.getType(uri) ?: continue
-      if (!mime.startsWith("image/")) continue
-      val url = copyImageUriToTempFile(uri, mime)
-      if (url == null) failed = true else urls.add(url)
+  private fun pasteImages(clip: ClipData, retained: Any = clip): Boolean {
+    // The listener a paste starts with waits for it even if the editor has since gone away.
+    val listener = onImagePaste ?: return false
+    val images = (0 until clip.itemCount).mapNotNull { index ->
+      val uri = clip.getItemAt(index).uri ?: return@mapNotNull null
+      val mime = context.contentResolver.getType(uri) ?: return@mapNotNull null
+      if (mime.startsWith("image/")) uri to mime else null
     }
-    if (urls.isEmpty() && !failed) return false
-    onImagePaste?.invoke(urls, failed)
+    if (images.isEmpty()) return false
+    lastPasteId += 1
+    val pasteId = lastPasteId
+    loadingPastes[pasteId] = retained
+    listener(pasteId, true, emptyList(), false)
+    pasteIoExecutor.execute {
+      val urls = images.mapNotNull { (uri, mime) -> copyImageUriToTempFile(uri, mime) }
+      mainHandler.post {
+        loadingPastes.remove(pasteId)
+        listener(pasteId, false, urls, urls.size < images.size)
+      }
+    }
     return true
   }
 

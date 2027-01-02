@@ -30,6 +30,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
+  upgradeLegacyPastedImageDigests,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { selectDraftServerAttachments } from "./composerAttachmentLimits";
@@ -70,6 +71,10 @@ export function useComposerAttachmentActions(props: {
     prepared: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
+    await upgradeLegacyPastedImageDigests(
+      () => (operation.signal.aborted ? null : operation.draftKey()),
+      prepared,
+    );
     if (operation.signal.aborted) {
       await removeFiles(prepared);
       return { rejected: 0, problems: [] };

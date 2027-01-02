@@ -158,6 +158,7 @@ vi.mock("expo-file-system", () => ({
 
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
+  hashComposerAttachmentFile: async () => "bytes:raw",
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
@@ -239,6 +240,7 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  upgradeLegacyPastedImageDigests,
 } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
@@ -1034,6 +1036,21 @@ describe("mobile composer drafts", () => {
       appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
     ).toEqual(["red", "green", "legacy"]);
     await repeatCleanup.promise;
+
+    // A draft saved by an older version still recognizes the image when it is pasted again.
+    const savedKey = "new-task:environment-1:project-saved-pastes";
+    appendComposerDraftAttachments(savedKey, [makeStoredPaste("saved", "base64-text-digest")]);
+    const repeat = [makeStoredPaste("saved-2", "bytes:raw")];
+    const savedRepeatCleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementation(async () => {
+      savedRepeatCleanup.resolve();
+    });
+    await upgradeLegacyPastedImageDigests(() => savedKey, repeat);
+    appendComposerDraftAttachments(savedKey, repeat);
+    expect(
+      appAtomRegistry.get(composerDraftsAtom)[savedKey]?.attachments.map(({ id }) => id),
+    ).toEqual(["saved"]);
+    await savedRepeatCleanup.promise;
   });
 
   it("keeps shared attachment files until every draft releases them", async () => {

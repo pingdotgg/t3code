@@ -13,6 +13,11 @@ import {
 
 export type { ComposerChip, ComposerEditorState };
 
+export interface PastedFiles {
+  readonly fileURLs: ReadonlyArray<string>;
+  readonly providerFailed: boolean;
+}
+
 interface NativeProps extends SharedViewProps {
   placeholder?: string;
   placeholderHint?: string;
@@ -131,11 +136,8 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
   readonly onSubmit?: (alternate: boolean) => void;
-  readonly onPasteImages?: (
-    urls: ReadonlyArray<string>,
-    loading: boolean,
-    providerFailed: boolean,
-  ) => void;
+  /** Called as a paste starts; `load` settles once its images are staged, even after unmount. */
+  readonly onPasteImages?: (load: Promise<PastedFiles>) => void;
   readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
   readonly onChipPress?: (source: string, start: number, end: number) => void;
   readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
@@ -166,9 +168,16 @@ export function ComposerEditor(props: ComposerEditorProps) {
     });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
-    view.setOnPasteImages((urls, loading, providerFailed) =>
-      handlers.current.onPasteImages?.(urls, loading, providerFailed),
-    );
+    const loadingPastes = new Map<number, (files: PastedFiles) => void>();
+    view.setOnPasteImages((pasteId, loading, fileURLs, providerFailed) => {
+      if (loading) {
+        const load = new Promise<PastedFiles>((resolve) => loadingPastes.set(pasteId, resolve));
+        handlers.current.onPasteImages?.(load);
+        return;
+      }
+      loadingPastes.get(pasteId)?.({ fileURLs, providerFailed });
+      loadingPastes.delete(pasteId);
+    });
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>

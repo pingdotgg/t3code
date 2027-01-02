@@ -175,13 +175,38 @@ export async function fitComposerImage(image: {
   }
 }
 
-async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
+export async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
   try {
     const bytes = await readLocalImageHeaderBytes(uri);
     if (bytes !== null) return bytes;
     const { File } = await import("expo-file-system");
     return decodeBase64HeaderBytes(await new File(uri).base64());
   } catch {
+    return null;
+  }
+}
+
+/** Returns null to keep original bytes if they fit, use another format, or native rendering fails. */
+export async function fitPastedImageFile(image: {
+  readonly uri: string;
+  readonly mimeType: string;
+  readonly exceedsByteLimit: boolean;
+  readonly resize?: boolean;
+}): Promise<{ sizeBytes: number; uri: string } | null> {
+  if (image.resize === false && !image.exceedsByteLimit) return null;
+  const mimeType = downscalableImageMimeType(image.mimeType);
+  if (mimeType === null) return null;
+  try {
+    if (!image.exceedsByteLimit) {
+      const bytes = await readImageFileHeaderBytes(image.uri);
+      const dimensions = bytes && readImageDimensions(bytes);
+      if (!dimensions || fitImageAttachmentSize(dimensions) === null) return null;
+    }
+    return await renderPhotoFile(image.uri, mimeType === "image/png" ? "png" : "jpeg", {
+      resize: image.resize,
+    });
+  } catch (error) {
+    console.warn("[composer-images] could not scale an oversized image", error);
     return null;
   }
 }
