@@ -425,4 +425,16 @@ describe("summarizeToolGroup follow-on clauses", () => {
       "1 Befehl ausgeführt and code 1-mal durchsucht",
     );
   });
+
+  it.each([
+    ["İçerik 1 kez arandı", "içerik 1 kez arandı"],
+    ["T3 araçları 1 kez arandı", "T3 araçları 1 kez arandı"],
+    ["MCP sunucuları 1 kez kontrol edildi", "MCP sunucuları 1 kez kontrol edildi"],
+  ])("joins the Turkish clause %s", (label, clause) => {
+    const turkish: M = (message, options) => {
+      const english = mSource(message, options);
+      return (String(english) === "Searched code 1 time" ? label : english) as typeof english;
+    };
+    expect(summarizeToolGroup(entries, turkish, "tr").summary).toBe(`Ran 1 command and ${clause}`);
+  });
 });
