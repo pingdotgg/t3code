@@ -2958,6 +2958,11 @@ const make = Effect.gen(function* () {
   ) => Effect.Effect<void, StopDelegatedTasksError> = Effect.fn(
     "ThreadManagementService.stopRunningDelegatedTasks",
   )(function* (input, walk) {
+    if (input.remoteDispatch === undefined) {
+      return yield* orchestrator.withDelegatedTasksStopLock(input.threadId, (remoteDispatch) =>
+        stopRunningDelegatedTasks({ ...input, remoteDispatch }, walk),
+      );
+    }
     const { failures } = walk;
     const requestedAt = input.requestedAt ?? DateTime.formatIso(yield* DateTime.now);
     const { subagents, thread } = yield* orchestrator.getThreadRecords(input.threadId, [
@@ -3092,6 +3097,11 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
+    if (input.remoteDispatch === undefined) {
+      return yield* orchestrator.withDelegatedTasksStopLock(input.threadId, (remoteDispatch) =>
+        stopDelegatedTasks({ ...input, remoteDispatch }),
+      );
+    }
     const walk: Parameters<typeof stopRunningDelegatedTasks>[1] = {
       failures: [],
       finishedRemoteTasks: [],
@@ -3100,8 +3110,8 @@ const make = Effect.gen(function* () {
     // A coordinator can have thousands of these, enough to use up the time a Stop has, so they
     // come after everything still running. Each shares its command id with the stop it would get
     // while running: a retry then replays that one instead of stopping newer work there.
-    for (const { taskId, threadId, commandId, remoteDispatch } of walk.finishedRemoteTasks) {
-      yield* (remoteDispatch ?? dispatch)({
+    for (const { taskId, threadId, commandId } of walk.finishedRemoteTasks) {
+      yield* ((threadId === input.threadId ? input.remoteDispatch : undefined) ?? dispatch)({
         type: "delegated_task.remote.stop",
         commandId: CommandId.make(`${commandId}:stop:${taskId}`),
         parentThreadId: threadId,

@@ -148,6 +148,16 @@ describe("subagent shell events", () => {
     expect(subagents.has("new-child")).toBe(true);
   });
 
+  it("publishes a popped-out child's transcript once it leaves its parent", () => {
+    const subagents = new Set(["child"]);
+    expect(shouldPublishShellApplicationEvent(stored("child", "thread.detached"), subagents)).toBe(
+      true,
+    );
+    expect(
+      shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
+    ).toBe(true);
+  });
+
   it("follows a thread to and from the captain that runs it", () => {
     const subagents = new Set<string>();
     const moved = (relationshipToParent: string | null) =>

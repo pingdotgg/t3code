@@ -143,7 +143,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
-import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
+import { cjkSearchPairs, indexThreadMessages, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
@@ -1728,6 +1728,7 @@ export function applyToProjection(
     case "thread.unsettled":
     case "thread.snoozed":
     case "thread.unsnoozed":
+    case "thread.detached":
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
@@ -3733,6 +3734,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.unsettled":
             case "thread.snoozed":
             case "thread.unsnoozed":
+            case "thread.detached":
             case "thread.auto-settle-set":
             case "thread.pinned":
             case "thread.unpinned":
@@ -3849,6 +3851,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE thread_id = ${event.threadId} AND fork_run_ids_json IS NULL
                 `);
               }
+              if (event.type === "thread.detached") yield* indexThreadMessages(sql, event.threadId);
               break;
             }
             case "run.created":
@@ -4824,6 +4827,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.unsettled" &&
             event.type !== "thread.snoozed" &&
             event.type !== "thread.unsnoozed" &&
+            event.type !== "thread.detached" &&
             event.type !== "thread.auto-settle-set" &&
             event.type !== "thread.pinned" &&
             event.type !== "thread.unpinned" &&

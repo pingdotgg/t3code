@@ -49,6 +49,7 @@ Choose **Resume** in an empty composer after reset. If the provider gives a rese
 
 - **Delegated work** can wait up to five minutes for a known quota reset. For longer waits, the parent receives the limit and reset time. Settling or archiving the parent prevents automatic retries of its local subagents. A **Resume at reset** choice on the child still applies. Cancel a task you’ve replaced so it stays stopped.
 - **Workflow steps** follow the workflow’s retry policy. You can still choose **Resume at reset** on a specific step.
+- **Pop out a subagent**: Choose **Pop out to top level** from a delegated thread's menu or its row in the parent's **Lineage** (on mobile, in the thread header; under the overflow menu on Android). It keeps its history, model, and folder, gets its own sidebar row, and no longer reports to or stops with the parent. Available once the delegated task has finished and its result reached the parent; stop it first if you can't wait.
 
 ## Side chats
 
