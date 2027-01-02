@@ -1486,7 +1486,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "computer-enable",
-    title: msg("Enable Computer Use"),
+    title: msg("Computer Use"),
     to: "/settings/computer",
     targetId: "computer-enable",
     scope: "environment",

@@ -1,4 +1,4 @@
-import { SurfaceRoutingStrip, SurfaceStatusCard } from "./SurfaceSettingsChrome";
+import { SurfaceRoutingStrip } from "./SurfaceSettingsChrome";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
@@ -62,11 +62,7 @@ import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
-import {
-  previewEnvironment,
-  useAnyExternalBrowsersEnabled,
-  useExternalBrowserSnapshot,
-} from "~/state/preview";
+import { previewEnvironment, useAnyExternalBrowsersEnabled } from "~/state/preview";
 import { useServerConfigs } from "~/state/entities";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -1703,36 +1699,10 @@ export function BrowserSettingsPanel() {
   const showsExternalBrowsers = useAnyExternalBrowsersEnabled();
   const desktopOnly = !isElectron;
   const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
-  const scope = useSettingsScope();
-  const environmentId = scope.environment?.environmentId ?? null;
-  const settings = useScopedSettings();
-  const externalBrowser = useExternalBrowserSnapshot(environmentId);
-  const pairedCount = externalBrowser?.hosts.length ?? 0;
 
   return (
     <SettingsPageContainer>
       <SurfaceRoutingStrip active="browser" />
-      <SurfaceStatusCard
-        surface="browser"
-        tone={settings.enableAgentBrowserAccess ? "ready" : "off"}
-        badgeLabel={
-          !settings.enableAgentBrowserAccess
-            ? gt`Off`
-            : pairedCount > 0
-              ? gt`Ready · ${{ count: pairedCount }} external`
-              : gt`Ready · Built-in`
-        }
-        title={gt`Browser`}
-        description={
-          !settings.enableAgentBrowserAccess
-            ? gt`Turn on agent browser access below to let agents open and inspect web pages.`
-            : pairedCount > 0
-              ? gt`Agents can browse in the built-in preview or your connected browsers.`
-              : settings.externalBrowsersEnabled
-                ? gt`Built-in browser for web pages and previews. Connect your browser to share signed-in tabs.`
-                : gt`Built-in browser for web pages and previews.`
-        }
-      />
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
@@ -1774,39 +1744,9 @@ export function BrowserSettingsPanel() {
 }
 
 export function DevicesSettingsPanel() {
-  const gt = useGT();
-  const scope = useSettingsScope();
-  const environmentId = scope.environment?.environmentId ?? null;
-  const settings = useScopedSettings();
-  const { state: deviceState } = useDeviceState(environmentId);
-  const readiness = deviceHubReadiness(deviceState);
-  const enabled = settings.enableDeviceSupport;
-  const tone = !enabled
-    ? "off"
-    : readiness.ready
-      ? "ready"
-      : readiness.busy
-        ? "installing"
-        : "attention";
-
   return (
     <SettingsPageContainer>
       <SurfaceRoutingStrip active="device" />
-      <SurfaceStatusCard
-        surface="device"
-        tone={tone}
-        badgeLabel={
-          !enabled
-            ? gt`Off`
-            : readiness.ready
-              ? gt`Ready`
-              : readiness.busy
-                ? gt`Setting up`
-                : gt`Setup needed`
-        }
-        title={gt`Devices`}
-        description={gt`Control and stream iOS Simulators and Android Emulators in the Device panel.`}
-      />
       <DeviceIntegrationSettings />
     </SettingsPageContainer>
   );

@@ -7,18 +7,14 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
-  ClockIcon,
   GlobeIcon,
-  Loader2Icon,
   MonitorIcon,
   PlusIcon,
   ShieldCheckIcon,
   SmartphoneIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { computerEnvironment } from "../../state/computer";
@@ -31,97 +27,11 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-export type SurfaceStatusTone = "ready" | "installing" | "pending" | "attention" | "off";
-
-export interface SurfaceStatusCardProps {
-  readonly surface: SurfaceKind;
-  readonly tone: SurfaceStatusTone;
-  readonly badgeLabel: string;
-  readonly title: string;
-  readonly description: string;
-  readonly progress?:
-    | { readonly current: number; readonly total: number; readonly label: string }
-    | undefined;
-  readonly action?: ReactNode;
-}
-
 const SURFACE_ICONS = {
   browser: GlobeIcon,
   computer: MonitorIcon,
   device: SmartphoneIcon,
 } as const;
-
-const BADGE_VARIANTS: Readonly<
-  Record<SurfaceStatusTone, "success" | "info" | "warning" | "secondary">
-> = {
-  ready: "success",
-  installing: "info",
-  pending: "info",
-  attention: "warning",
-  off: "secondary",
-};
-
-/** Standardized top-of-page readiness & automatic-setup banner shared by Browser, Computer, and Devices. */
-export function SurfaceStatusCard({
-  surface,
-  tone,
-  badgeLabel,
-  title,
-  description,
-  progress,
-  action,
-}: SurfaceStatusCardProps) {
-  const Icon = SURFACE_ICONS[surface];
-  const percent =
-    progress && progress.total > 0
-      ? Math.min(100, Math.max(0, Math.round((progress.current / progress.total) * 100)))
-      : null;
-
-  return (
-    <div className="rounded-xl border border-border/80 bg-card/60 px-4 py-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background">
-            <Icon className="size-4 text-foreground" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-medium text-foreground">{title}</h2>
-              <Badge variant={BADGE_VARIANTS[tone]} size="sm">
-                {tone === "installing" ? (
-                  <Loader2Icon className="size-3 animate-spin" />
-                ) : tone === "pending" ? (
-                  <ClockIcon className="size-3" />
-                ) : tone === "ready" ? (
-                  <CheckCircle2Icon className="size-3" />
-                ) : tone === "attention" ? (
-                  <AlertCircleIcon className="size-3" />
-                ) : null}
-                <span>{badgeLabel}</span>
-              </Badge>
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
-          </div>
-        </div>
-        {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
-      </div>
-      {percent !== null && progress ? (
-        <div className="mt-3 space-y-1.5">
-          <div className="flex items-center justify-between text-2xs text-muted-foreground">
-            <span>{progress.label}</span>
-            <span className="tabular-nums">{percent}%</span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-[width] duration-200"
-              style={{ width: `${percent}%` }}
-            />
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 /** Compact 3-surface switcher strip showing the clean separation across Browser, Computer, and Devices. */
 export function SurfaceRoutingStrip({ active }: { readonly active: SurfaceKind }) {

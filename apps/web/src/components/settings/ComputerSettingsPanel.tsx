@@ -37,12 +37,7 @@ import {
 } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
-import {
-  SurfaceGrantsSection,
-  SurfaceRoutingStrip,
-  SurfaceStatusCard,
-  type SurfaceStatusTone,
-} from "./SurfaceSettingsChrome";
+import { SurfaceGrantsSection, SurfaceRoutingStrip } from "./SurfaceSettingsChrome";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 const formatJournalTime = (iso: string): string => {
@@ -58,73 +53,55 @@ const UNCHECKED_MAC_PERMISSIONS: DesktopMacPermissionStates = {
   accessibility: "denied",
 };
 
+type ComputerStatusTone = "ready" | "installing" | "pending" | "attention";
+
+const STATUS_BADGE_VARIANTS = {
+  ready: "success",
+  installing: "info",
+  pending: "info",
+  attention: "warning",
+} as const;
+
 const resolveInstallSummary = (
-  connected: boolean,
   hasSnapshot: boolean,
-  enabled: boolean,
   running: boolean,
   install: CuaInstallStatus | undefined,
   failure: string | undefined,
   macPermissions: MacPermissionsSummary | undefined,
   gt: ReturnType<typeof useGT>,
 ): {
-  readonly tone: SurfaceStatusTone;
+  readonly tone: ComputerStatusTone;
   readonly badge: string;
-  readonly description: string;
-  readonly progress?: { readonly current: number; readonly total: number; readonly label: string };
+  /** What is missing or under way. A working setup needs only its badge. */
+  readonly detail?: string;
 } => {
-  if (!connected) {
-    return {
-      tone: "off",
-      badge: gt`Disconnected`,
-      description: gt`Connect to this environment to manage Computer Use.`,
-    };
-  }
-  if (!enabled) {
-    return {
-      tone: "off",
-      badge: gt`Off`,
-      description: gt`Turn on Computer Use below to let agents see and control desktop apps.`,
-    };
-  }
   if (!hasSnapshot) {
     return {
       tone: "pending",
       badge: gt`Connecting`,
-      description: gt`Checking Computer Use status…`,
+      detail: gt`Checking Computer Use status…`,
     };
   }
   if (install?.state === "downloading") {
-    const current = install.downloadedBytes ?? 0;
-    const total = install.totalBytes ?? 0;
+    const current = formatBytes(install.downloadedBytes ?? 0);
     return {
       tone: "installing",
       badge: gt`Downloading`,
-      description: gt`Downloading desktop control…`,
-      ...(total > 0
-        ? {
-            progress: {
-              current,
-              total,
-              label: `${formatBytes(current)} / ${formatBytes(total)}`,
-            },
-          }
-        : {}),
+      detail: install.totalBytes ? `${current} / ${formatBytes(install.totalBytes)}` : current,
     };
   }
   if (install?.state === "extracting") {
     return {
       tone: "installing",
       badge: gt`Installing`,
-      description: gt`Finishing installation…`,
-      progress: { current: 100, total: 100, label: gt`Finishing setup…` },
+      detail: gt`Finishing installation…`,
     };
   }
   if (install?.state === "unsupported") {
     return {
       tone: "attention",
       badge: gt`Unsupported`,
-      description: install.detail ?? gt`Not available on this platform yet.`,
+      detail: install.detail ?? gt`Not available on this platform yet.`,
     };
   }
   // This desktop's own permission check is current; the server's last failure may predate it.
@@ -132,41 +109,39 @@ const resolveInstallSummary = (
     return {
       tone: "attention",
       badge: gt`Needs permissions`,
-      description: gt`Allow Screen Recording and Accessibility below so agents can see and control apps.`,
+      detail: gt`Allow Screen Recording and Accessibility below so agents can see and control apps.`,
     };
   }
   if (macPermissions === "restart-required") {
     return {
       tone: "attention",
       badge: gt`Restart required`,
-      description: gt`macOS applies the permissions you allowed after T3 Code restarts.`,
+      detail: gt`macOS applies the permissions you allowed after T3 Code restarts.`,
     };
   }
   if (failure || install?.state === "error") {
     return {
       tone: "attention",
       badge: gt`Needs attention`,
-      description: failure ?? install?.detail ?? gt`Desktop control could not start.`,
+      detail: failure ?? install?.detail ?? gt`Desktop control could not start.`,
     };
   }
   if (running) {
     return {
       tone: "ready",
       badge: gt`Ready`,
-      description: gt`Agents can view and control approved desktop apps. Watch or take over anytime.`,
     };
   }
   if (install?.state === "not-installed") {
     return {
       tone: "pending",
       badge: gt`Preparing`,
-      description: gt`Setting up desktop control in the background…`,
+      detail: gt`Setting up desktop control in the background…`,
     };
   }
   return {
     tone: "ready",
     badge: gt`Standby`,
-    description: gt`Ready. Starts when an agent uses an app or you open the live view.`,
   };
 };
 
@@ -270,16 +245,16 @@ export function ComputerSettingsPanel() {
         ? "restart-required"
         : "ready";
 
-  const summary = resolveInstallSummary(
-    environmentId !== null,
-    snapshot !== null,
-    enabled,
-    host?.running === true,
-    host?.install,
-    host?.failure,
-    macPermissionsSummary,
-    gt,
-  );
+  const summary = !enabled
+    ? null
+    : resolveInstallSummary(
+        snapshot !== null,
+        host?.running === true,
+        host?.install,
+        host?.failure,
+        macPermissionsSummary,
+        gt,
+      );
 
   const handleRelaunch = async () => {
     if (!window.desktopBridge?.relaunchForMacPermissions || relaunching) return;
@@ -362,58 +337,52 @@ export function ComputerSettingsPanel() {
     }
   };
 
+  const enableSetting = searchableSetting("computer-enable");
+  const installed = host?.install?.state === "installed";
+  // Turning it on installs it, so these only help when that did not work.
+  const setupAction =
+    summary?.tone !== "attention" ? null : macPermissionsSummary === "restart-required" ? (
+      <Button size="xs" disabled={relaunching} onClick={() => void handleRelaunch()}>
+        <RotateCwIcon className="size-3.5" />
+        <span>{gt`Restart T3 Code`}</span>
+      </Button>
+    ) : macPermissionsSummary === "missing" ||
+      host?.install?.state === "bundled" ||
+      host?.install?.state === "unsupported" ? null : (
+      <Button
+        size="xs"
+        variant={installed ? "outline" : "default"}
+        disabled={!canConfigure || isInstalling}
+        onClick={() => void handleInstall(installed)}
+      >
+        {installed ? <RefreshCwIcon className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
+        <span>{installed ? gt`Reinstall` : gt`Install`}</span>
+      </Button>
+    );
+
   return (
     <SettingsPageContainer>
       <SurfaceRoutingStrip active="computer" />
 
-      <SurfaceStatusCard
-        surface="computer"
-        tone={summary.tone}
-        badgeLabel={summary.badge}
-        title={gt`Computer Use`}
-        description={summary.description}
-        progress={summary.progress}
-        action={
-          enabled && macPermissionsSummary === "restart-required" ? (
-            <Button size="xs" disabled={relaunching} onClick={() => void handleRelaunch()}>
-              <RotateCwIcon className="size-3.5" />
-              <span>{gt`Restart T3 Code`}</span>
-            </Button>
-          ) : snapshot !== null &&
-            host?.install?.state !== "bundled" &&
-            host?.install?.state !== "unsupported" ? (
-            <Button
-              size="xs"
-              variant={host?.install?.state === "installed" ? "outline" : "default"}
-              disabled={!canConfigure || isInstalling}
-              onClick={() => void handleInstall(host?.install?.state === "installed")}
-            >
-              {host?.install?.state === "installed" ? (
-                <>
-                  <RefreshCwIcon className="size-3.5" />
-                  <span>{gt`Reinstall`}</span>
-                </>
-              ) : (
-                <>
-                  <DownloadIcon className="size-3.5" />
-                  <span>{gt`Install`}</span>
-                </>
-              )}
-            </Button>
-          ) : null
-        }
-      />
-
-      <SettingsSection
-        title={gt`Desktop control`}
-        description={gt`Let agents see and control native apps on this machine.`}
-      >
+      <SettingsSection title={gt`Desktop control`}>
         <SettingsRow
-          {...searchableSetting("computer-enable")}
+          {...enableSetting}
           serverScoped
           settingKeys={["enableCua"]}
-          title={gt`Enable Computer Use`}
+          title={
+            summary === null ? (
+              enableSetting.title
+            ) : (
+              <span className="flex flex-wrap items-center gap-2">
+                {enableSetting.title}
+                <Badge variant={STATUS_BADGE_VARIANTS[summary.tone]} size="sm">
+                  {summary.badge}
+                </Badge>
+              </span>
+            )
+          }
           description={gt`Let agents interact with desktop apps. Websites still use the browser.`}
+          status={summary?.detail}
           resetAction={
             enabled !== DEFAULT_SERVER_SETTINGS.enableCua ? (
               <SettingResetButton
@@ -425,15 +394,18 @@ export function ComputerSettingsPanel() {
             ) : null
           }
           control={
-            <ScopedSwitch
-              settingKeys={["enableCua"]}
-              checked={enabled}
-              disabled={!canConfigure}
-              onCheckedChange={(checked) => {
-                void updateSettings({ enableCua: checked });
-              }}
-              aria-label={gt`Enable Computer Use`}
-            />
+            <>
+              {setupAction}
+              <ScopedSwitch
+                settingKeys={["enableCua"]}
+                checked={enabled}
+                disabled={!canConfigure}
+                onCheckedChange={(checked) => {
+                  void updateSettings({ enableCua: checked });
+                }}
+                aria-label={gt`Computer Use`}
+              />
+            </>
           }
         />
 
