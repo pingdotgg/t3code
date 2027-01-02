@@ -1,10 +1,11 @@
+import type { DesktopSshTunnelClaim } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 type Renderer = Pick<Electron.WebContents, "on" | "removeListener" | "isDestroyed">;
 
 type Claim = {
-  readonly finish: (retain: boolean) => Effect.Effect<void>;
+  readonly finish: (retain: boolean, connectionId?: string) => Effect.Effect<void>;
   saving: boolean;
 };
 
@@ -62,7 +63,7 @@ export const finish = Effect.fn("desktop.sshOnboarding.finish")(function* (
 
 export const save = Effect.fn("desktop.sshOnboarding.save")(function* <E, R>(
   renderer: Renderer,
-  token: string,
+  { claim: token, connectionId }: DesktopSshTunnelClaim,
   write: Effect.Effect<boolean, E, R>,
 ) {
   const document = documents.get(renderer);
@@ -74,7 +75,7 @@ export const save = Effect.fn("desktop.sshOnboarding.save")(function* <E, R>(
     Effect.onExit((exit) =>
       Effect.gen(function* () {
         document?.delete(token);
-        yield* claim.finish(Exit.isSuccess(exit) && exit.value);
+        yield* claim.finish(Exit.isSuccess(exit) && exit.value, connectionId);
       }),
     ),
     Effect.uninterruptible,

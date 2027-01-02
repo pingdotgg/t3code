@@ -41,16 +41,16 @@ describe("desktop SSH onboarding claims", () => {
     Effect.gen(function* () {
       const { renderer, reload } = openRenderer();
       const document = Claims.watchDocument(renderer);
-      const settled = yield* Deferred.make<boolean>();
-      yield* Claims.track(renderer, document, "claim", (retain) =>
-        Deferred.succeed(settled, retain).pipe(Effect.asVoid),
+      const settled = yield* Deferred.make<readonly [boolean, string | undefined]>();
+      yield* Claims.track(renderer, document, "claim", (retain, connectionId) =>
+        Deferred.succeed(settled, [retain, connectionId]).pipe(Effect.asVoid),
       );
       const started = yield* Deferred.make<void>();
       const result = yield* Deferred.make<boolean>();
       const write = yield* Effect.forkChild(
         Claims.save(
           renderer,
-          "claim",
+          { claim: "claim", connectionId: "saved" },
           Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(result))),
         ),
       );
@@ -60,7 +60,7 @@ describe("desktop SSH onboarding claims", () => {
       expect(yield* Deferred.isDone(settled)).toBe(false);
       yield* Deferred.succeed(result, stored);
       expect(yield* Fiber.join(write)).toBe(stored);
-      expect(yield* Deferred.await(settled)).toBe(stored);
+      expect(yield* Deferred.await(settled)).toEqual([stored, "saved"]);
     }),
   );
 });

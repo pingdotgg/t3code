@@ -45,6 +45,7 @@ import {
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsListRefsResult } from "@t3tools/contracts/git";
+import type { DesktopSshTunnelClaim } from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -580,7 +581,7 @@ export interface CatalogBackend {
   readonly read: Effect.Effect<string | null, ConnectionTransientError>;
   readonly write: (
     raw: string,
-    sshTunnelClaim?: string,
+    sshTunnelClaim?: DesktopSshTunnelClaim,
   ) => Effect.Effect<void, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
 }
@@ -627,7 +628,7 @@ interface CatalogStore {
   readonly readStored: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
-    sshTunnelClaim?: string,
+    sshTunnelClaim?: DesktopSshTunnelClaim,
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
@@ -871,7 +872,9 @@ export const layer = Layer.effectContext(
           return catalog
             .update(
               (document) => registerConnectionInCatalog(document, registration, routes),
-              sshTunnelClaim,
+              sshTunnelClaim === undefined || registration._tag !== "SshConnectionRegistration"
+                ? undefined
+                : { claim: sshTunnelClaim, connectionId: registration.target.connectionId },
             )
             .pipe(Effect.mapError((cause) => persistenceError("register-connection", cause)));
         },

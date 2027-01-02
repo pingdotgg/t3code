@@ -1137,20 +1137,25 @@ describe("ssh tunnel scripts", () => {
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
         const alias = { alias: "devbox", hostname: "devbox", username: null, port: null };
-        const bob = { ...alias, username: "bob" };
-        yield* manager.ensureEnvironment(alias);
-        yield* manager.ensureEnvironment(bob);
+        yield* manager.ensureEnvironment(alias, { connectionId: "alice" });
         configUser = "bob";
-        yield* manager.disconnectEnvironment(alias);
+        const added = yield* manager.ensureEnvironment(alias, { claimTunnel: true });
+        assert(added.tunnelClaim !== undefined);
+        yield* manager.finishTunnelClaim(added.tunnelClaim, true, "bob");
+        yield* manager.disconnectEnvironment(alias, "alice");
         assert.deepStrictEqual(prompts, ["alice"]);
         assert.deepStrictEqual(stops, ["alice@devbox", "alice@devbox"]);
         assert.deepStrictEqual([...running], ["bob@devbox"]);
 
-        // The alias now shares bob's tunnel, which stays up until both are disconnected.
-        yield* manager.ensureEnvironment(alias);
-        yield* manager.disconnectEnvironment(alias);
+        // Removing a connection that is already off must not reach the other one.
+        yield* manager.disconnectEnvironment(alias, "alice");
         assert.deepStrictEqual([...running], ["bob@devbox"]);
-        yield* manager.disconnectEnvironment(bob);
+
+        // Now both use bob's tunnel, which stays up until both are disconnected.
+        yield* manager.ensureEnvironment(alias, { connectionId: "alice" });
+        yield* manager.disconnectEnvironment(alias, "alice");
+        assert.deepStrictEqual([...running], ["bob@devbox"]);
+        yield* manager.disconnectEnvironment(alias, "bob");
         assert.deepStrictEqual([...running], []);
         assert.strictEqual(stops.at(-1), "bob@devbox");
       }).pipe(Effect.provide(layer), Effect.scoped);

@@ -18,6 +18,7 @@ import {
   DesktopDiscoveredSshHostSchema,
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
+  DesktopSshEnvironmentDisconnectInputSchema,
   DesktopSshEnvironmentEnsureInputSchema,
   DesktopSshEnvironmentEnsureResultSchema,
   DesktopSshEnvironmentTargetSchema,
@@ -149,7 +150,8 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
       Effect.tap((bootstrap) => {
         const token = bootstrap.tunnelClaim;
         if (token === undefined) return Effect.void;
-        const finish = (retain: boolean) => sshEnvironment.finishTunnelClaim(token, retain);
+        const finish = (retain: boolean, connectionId?: string) =>
+          sshEnvironment.finishTunnelClaim(token, retain, connectionId);
         return renderer === undefined || document === undefined
           ? finish(false)
           : SshOnboardingClaims.track(renderer, document, token, finish);
@@ -176,11 +178,14 @@ export const releaseSshTunnelClaim = DesktopIpc.makeIpcMethod({
 
 export const disconnectSshEnvironment = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.DISCONNECT_SSH_ENVIRONMENT_CHANNEL,
-  payload: DesktopSshEnvironmentTargetSchema,
+  payload: DesktopSshEnvironmentDisconnectInputSchema,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.sshEnvironment.disconnectEnvironment")(function* (target) {
+  handler: Effect.fn("desktop.ipc.sshEnvironment.disconnectEnvironment")(function* ({
+    target,
+    connectionId,
+  }) {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
-    yield* sshEnvironment.disconnectEnvironment(target);
+    yield* sshEnvironment.disconnectEnvironment(target, connectionId);
   }),
 });
 

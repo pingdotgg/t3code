@@ -227,17 +227,19 @@ const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
 
-const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) =>
-  `${claimTunnel}:${sshTargetKey(target)}`;
+// Without a connection, the setup is for one being added, which holds a claim instead.
+const sshSetupKey = (target: DesktopSshEnvironmentTarget, connectionId: string | undefined) =>
+  `${connectionId ?? ""}:${sshTargetKey(target)}`;
 
 const ensureDesktopSshEnvironment = (
   bridge: DesktopBridge,
   target: DesktopSshEnvironmentTarget,
   claimTunnel: boolean,
+  connectionId: string | undefined,
 ) =>
   Effect.tryPromise({
     try: (signal) => {
-      const key = sshSetupKey(target, claimTunnel);
+      const key = sshSetupKey(target, connectionId);
       const pending = pendingSshSetups.get(key);
       if (pending?.signal.aborted) {
         pending.signal = signal;
@@ -247,6 +249,7 @@ const ensureDesktopSshEnvironment = (
         promise: bridge.ensureSshEnvironment(target, {
           issuePairingToken: true,
           ...(claimTunnel ? { claimTunnel } : {}),
+          ...(connectionId === undefined ? {} : { connectionId }),
         }),
         signal,
       };
@@ -272,10 +275,13 @@ export const provisionDesktopSshEnvironment = Effect.fn(
   target: DesktopSshEnvironmentTarget,
   expectedEnvironmentId?: EnvironmentId,
   claimTunnel = false,
+  connectionId?: string,
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel, connectionId),
+      );
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
@@ -358,6 +364,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   function* (
     bridge: DesktopBridge,
     input: {
+      readonly connectionId: string;
       readonly target: DesktopSshEnvironmentTarget;
       readonly expectedEnvironmentId: EnvironmentId;
       readonly bearerToken?: string;
@@ -367,7 +374,11 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
       const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
+        try: () =>
+          bridge.ensureSshEnvironment(input.target, {
+            issuePairingToken: false,
+            connectionId: input.connectionId,
+          }),
         catch: sshPreparationError,
       });
       // Check identity before sending saved credentials or pairing.
@@ -400,6 +411,8 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       bridge,
       input.target,
       input.expectedEnvironmentId,
+      false,
+      input.connectionId,
     );
     return { bootstrap: provisioned.bootstrap, bearerToken: provisioned.bearerToken };
   },
@@ -524,25 +537,27 @@ const layerCapabilities = Layer.effectContext(
         }
         return yield* prepareDesktopSshEnvironment(bridge, input);
       }),
-      disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(function* (target) {
-        const m = yield* Effect.promise(() => getMessages());
-        const bridge = window.desktopBridge;
-        if (bridge === undefined) {
-          return;
-        }
-        pendingSshSetups.delete(sshSetupKey(target, false));
-        pendingSshSetups.delete(sshSetupKey(target, true));
-        yield* Effect.tryPromise({
-          try: () => bridge.disconnectSshEnvironment(target),
-          catch: (cause) =>
-            new ConnectionTransientError({
-              reason: "remote-unavailable",
-              detail: m(
-                msg`Could not disconnect the SSH environment: ${{ cause: ipcErrorMessage(cause) }}`,
-              ),
-            }),
-        });
-      }),
+      disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(
+        function* (target, connectionId) {
+          const m = yield* Effect.promise(() => getMessages());
+          const bridge = window.desktopBridge;
+          if (bridge === undefined) {
+            return;
+          }
+          pendingSshSetups.delete(sshSetupKey(target, connectionId));
+          pendingSshSetups.delete(sshSetupKey(target, undefined));
+          yield* Effect.tryPromise({
+            try: () => bridge.disconnectSshEnvironment(target, connectionId),
+            catch: (cause) =>
+              new ConnectionTransientError({
+                reason: "remote-unavailable",
+                detail: m(
+                  msg`Could not disconnect the SSH environment: ${{ cause: ipcErrorMessage(cause) }}`,
+                ),
+              }),
+          });
+        },
+      ),
     });
 
     return Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(

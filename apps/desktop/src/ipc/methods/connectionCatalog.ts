@@ -1,3 +1,4 @@
+import { DesktopSshTunnelClaimSchema } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,7 +23,7 @@ export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
   payload: Schema.Union([
     Schema.String,
-    Schema.Struct({ catalog: Schema.String, sshTunnelClaim: Schema.String }),
+    Schema.Struct({ catalog: Schema.String, sshTunnelClaim: DesktopSshTunnelClaimSchema }),
   ]),
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.connectionCatalog.set")(function* (input, event) {

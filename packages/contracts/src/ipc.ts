@@ -442,7 +442,21 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   claimTunnel: Schema.optionalKey(Schema.Boolean),
+  /** The saved connection this is for. Connections can share a target or an alias. */
+  connectionId: Schema.optionalKey(Schema.String),
 });
+
+export const DesktopSshEnvironmentDisconnectInputSchema = Schema.Struct({
+  target: DesktopSshEnvironmentTargetSchema,
+  connectionId: Schema.String,
+});
+
+/** An onboarding tunnel and the connection being saved that keeps it. */
+export const DesktopSshTunnelClaimSchema = Schema.Struct({
+  claim: Schema.String,
+  connectionId: Schema.String,
+});
+export type DesktopSshTunnelClaim = typeof DesktopSshTunnelClaimSchema.Type;
 
 export type DesktopSshEnvironmentEnsureOptions =
   typeof DesktopSshEnvironmentEnsureOptionsSchema.Type;
@@ -1213,7 +1227,10 @@ export interface DesktopBridge {
   getClientSettings: () => Promise<ClientSettings | null>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
-  setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  setConnectionCatalog: (
+    catalog: string,
+    sshTunnelClaim?: DesktopSshTunnelClaim,
+  ) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
@@ -1239,7 +1256,10 @@ export interface DesktopBridge {
     options?: DesktopSshEnvironmentEnsureOptions,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   releaseSshTunnelClaim: (claim: string) => Promise<void>;
-  disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
+  disconnectSshEnvironment: (
+    target: DesktopSshEnvironmentTarget,
+    connectionId: string,
+  ) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,

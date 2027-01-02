@@ -271,13 +271,17 @@ describe("desktop SSH pairing", () => {
       const bridge = makeBridge(calls);
       const ensure = vi.spyOn(bridge, "ensureSshEnvironment");
       const prepared = yield* prepareDesktopSshEnvironment(bridge, {
+        connectionId: "connection-ssh",
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
         bearerToken: "saved-token",
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
-      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, {
+        issuePairingToken: false,
+        connectionId: "connection-ssh",
+      });
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
     }),
   );
@@ -289,6 +293,7 @@ describe("desktop SSH pairing", () => {
       const prepared = yield* prepareDesktopSshEnvironment(
         makeBridge(calls, { savedTokenRejected: true }),
         {
+          connectionId: "connection-ssh",
           target: TARGET,
           expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
           bearerToken: "saved-token",
@@ -309,6 +314,7 @@ describe("desktop SSH pairing", () => {
           savedTokenPermissions: ["orchestration:read", "orchestration:operate"],
         }),
         {
+          connectionId: "connection-ssh",
           target: TARGET,
           expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
           bearerToken: "saved-token",
@@ -325,6 +331,7 @@ describe("desktop SSH pairing", () => {
       const calls: string[] = [];
 
       const error = yield* prepareDesktopSshEnvironment(makeBridge(calls), {
+        connectionId: "connection-ssh",
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
         bearerToken: "saved-token",

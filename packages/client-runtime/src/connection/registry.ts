@@ -1134,7 +1134,7 @@ export const make = Effect.gen(function* () {
   });
 
   const disconnectSsh = (environmentId: EnvironmentId, profile: SshConnectionProfile) =>
-    ssh.disconnect(profile.target).pipe(
+    ssh.disconnect(profile.target, profile.connectionId).pipe(
       Effect.tapError((error) =>
         Effect.logWarning("Could not disconnect the managed SSH environment.", {
           environmentId,

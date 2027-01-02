@@ -70,9 +70,14 @@ export class DesktopSshEnvironment extends Context.Service<
       target: DesktopSshEnvironmentTarget,
       options?: DesktopSshEnvironmentEnsureOptions,
     ) => Effect.Effect<DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentOperationError>;
-    readonly finishTunnelClaim: (claim: string, retain: boolean) => Effect.Effect<void>;
+    readonly finishTunnelClaim: (
+      claim: string,
+      retain: boolean,
+      connectionId?: string,
+    ) => Effect.Effect<void>;
     readonly disconnectEnvironment: (
       target: DesktopSshEnvironmentTarget,
+      connectionId: string,
     ) => Effect.Effect<void, DesktopSshEnvironmentOperationError>;
     readonly closeAllTunnels: Effect.Effect<void>;
   }
@@ -207,8 +212,8 @@ export const make = Effect.gen(function* () {
     ),
     finishTunnelClaim: manager.finishTunnelClaim,
     disconnectEnvironment: Effect.fn("desktop.ssh.disconnectEnvironment")(
-      function* (target) {
-        return yield* manager.disconnectEnvironment(target);
+      function* (target, connectionId) {
+        return yield* manager.disconnectEnvironment(target, connectionId);
       },
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
