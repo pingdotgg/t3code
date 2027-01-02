@@ -4099,53 +4099,64 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps a failure when its steer was answered while the connection was lost", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ...steerSeq(STEER_ID, "steered"),
-          execFail({ type: "provider.unknown", message: "Execution failed" }),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...activeSeq(),
-          ...msgList(
-            [
-              idleMsg("msg_idle_gap", "succeeded", 6),
-              {
-                id: "msg_steer_reply",
-                time: { created: 5 },
-                type: "assistant",
-                agent: "build",
-                model: defaultModel,
-                content: [{ type: "text", text: "Steer processed" }],
-                finish: "stop",
-              },
-              userMsg(STEER_ID, "steered", 4),
-              idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
-              userMsg(PROMPT_ID, "hi"),
-            ],
-            { limit: "50" },
-          ),
-        ],
-        { processExit: Effect.never },
-      );
-      const turn = yield* thread.startTurn("hi");
-      yield* turn.steer("steered");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(
-        harness.events().flatMap((e) => {
-          if (e.type === "steer.updated") return [`steer ${e.status}`];
-          if (e.type !== "turn_item.updated") return [];
-          if (e.turnItem.type === "error") return [e.turnItem.failure.message];
-          return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
-            ? [e.turnItem.text]
-            : [];
-        }),
-        ["steer pending", "Execution failed", "steer completed", "Steer processed"],
-      );
-    }),
+  it.effect.each([{ read: "at once" }, { read: "only later" }])(
+    "keeps a failure when its steer was answered while the connection was lost, history read $read",
+    ({ read }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...steerSeq(STEER_ID, "steered"),
+            execFail({ type: "provider.unknown", message: "Execution failed" }),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...(read === "only later"
+              ? [
+                  ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+                  ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+                  ...activeSeq(),
+                ]
+              : []),
+            ...msgList(
+              [
+                idleMsg("msg_idle_gap", "succeeded", 6),
+                {
+                  id: "msg_steer_reply",
+                  time: { created: 5 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "Steer processed" }],
+                  finish: "stop",
+                },
+                userMsg(STEER_ID, "steered", 4),
+                idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+          ],
+          { processExit: Effect.never },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.steer("steered");
+        const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* Fiber.join(ended)).status, "completed");
+        assert.deepEqual(
+          harness.events().flatMap((e) => {
+            if (e.type === "steer.updated") return [`steer ${e.status}`];
+            if (e.type !== "turn_item.updated") return [];
+            if (e.turnItem.type === "error") return [e.turnItem.failure.message];
+            return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
+              ? [e.turnItem.text]
+              : [];
+          }),
+          ["steer pending", "Execution failed", "steer completed", "Steer processed"],
+        );
+      }),
   );
 
   it.effect("fails a turn when OpenCode goes idle with its steer unread", () =>
@@ -5064,7 +5075,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* Effect.promise(() => gate.waitForReached("late-permission"));
           gate.release("late-permission");
         }
-        yield* TestClock.adjust("2 minutes");
+        // A history read that outlasts its limit no longer holds up these requests.
+        yield* TestClock.adjust(source === "lists" ? "4 seconds" : "2 minutes");
         assert.equal(harness.requests().length, 0);
         yield* Deferred.succeed(resume, undefined);
         yield* turn.respond({
@@ -5084,6 +5096,417 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           maxSelections: 2,
         });
       }),
+  );
+
+  it.effect.each([
+    { history: "answers 500" },
+    { history: "never answers" },
+    { history: "takes 45 seconds a page" },
+    { history: "takes 6 seconds and its run goes on" },
+  ])(
+    "[#70636] ends other threads' turns after a reconnect while one thread's history $history",
+    ({ history }) =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        let reads = 0;
+        const failure = { status: 500, body: { message: "Broken" } };
+        const OTHER = "ses_other00000000000000000000";
+        const OTHER_PROMPT = "msg_other_prompt";
+        const list = (sid: string, res: unknown) =>
+          req("message.list", { sessionID: sid, order: "desc", limit: "50" }, res);
+        const answer = (id: string, text: string) => ({
+          id,
+          time: { created: 2, streamed: 3 },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content: [{ type: "text", text }],
+          finish: "stop",
+        });
+        const goesOn = history.endsWith("goes on");
+        const running = { [OTHER]: { type: "running" } };
+        const pages = [
+          [idleMsg("msg_idle", "succeeded", 4), answer("msg_other_last", "Last.")],
+          [answer("msg_other_gap", "Sent while down.")],
+          [userMsg(OTHER_PROMPT, "hi")],
+        ];
+        const whole = list(OTHER, { data: pages.flat(), cursor: {} });
+        const nextPage = (index: number) =>
+          req(
+            "message.list",
+            { sessionID: OTHER, limit: "50", cursor: `page-${index}` },
+            { data: pages[index], cursor: index === 2 ? {} : { next: `page-${index + 1}` } },
+          );
+        const lastOfOther = [textEnded("msg_other_last", "Last.", OTHER), execOk(OTHER)];
+        // Any event keeps the replayed stream open; a model change shows when it was handled.
+        const beat = (n: number) => modelSel(SESSION, `beat-${n}`, undefined, `beat-${n}`);
+        const { first, later, beats, reply } = {
+          "answers 500": {
+            first: list(OTHER, failure),
+            later: [...list(OTHER, failure), ...lastOfOther, ...activeSeq(), ...whole],
+            beats: 0,
+            reply: () => Effect.void,
+          },
+          "never answers": {
+            first: whole,
+            later: [beat(1), beat(2), beat(3), ...activeSeq(), ...whole],
+            beats: 3,
+            reply: (read: number) => (read === 1 ? Effect.never : Effect.void),
+          },
+          "takes 45 seconds a page": {
+            first: list(OTHER, { data: pages[0], cursor: { next: "page-1" } }),
+            later: [beat(1), ...nextPage(1), beat(2), ...nextPage(2), beat(3), beat(4)],
+            beats: 4,
+            reply: () => Effect.sleep("45 seconds"),
+          },
+          "takes 6 seconds and its run goes on": {
+            first: list(OTHER, { data: [...pages[1]!, ...pages[2]!], cursor: {} }),
+            later: lastOfOther,
+            beats: 0,
+            reply: () => Effect.sleep("6 seconds"),
+          },
+        }[history]!;
+        const gate = makeProviderReplayGate(
+          Array.from({ length: beats }, (_, index) => `beat-${index + 1}`),
+        );
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...[OTHER, SESSION].flatMap((id) =>
+              reqData("session.create", "<any>", sessionInfo({ id })),
+            ),
+            ...instructionsPut(OTHER),
+            ...promptSeq("<any>", OTHER_PROMPT, OTHER),
+            ...instructionsPut(SESSION),
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ ...(goesOn ? running : {}), [SESSION]: { type: "running" } }),
+            ...first,
+            ...list(SESSION, { data: [userMsg(PROMPT_ID, "hi")], cursor: {} }),
+            ...(goesOn ? openRequests([], [], OTHER) : []),
+            ...openRequests(),
+            textEnded(ASSISTANT, "Hello"),
+            execOk(),
+            ...later,
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) =>
+              path.endsWith(`${OTHER}/message`)
+                ? Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Effect.suspend(() => reply(++reads))),
+                  )
+                : Effect.void,
+          },
+        );
+        const ensure = (id: ThreadId) =>
+          harness.ensureThread({
+            threadId: id,
+            title: TITLE,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+        const other = yield* ensure(ThreadId.make("thread:opencode2-adapter:other"));
+        const healthy = yield* ensure(threadId);
+        const stuck = yield* other.startTurn("hi");
+        const turn = yield* healthy.startTurn("hi");
+        const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("6 seconds");
+        assert.equal((yield* Fiber.join(ended)).status, "completed");
+        assert.equal(asstTexts(harness)[0], "Hello");
+        const recovered = yield* stuck.awaitTerminal().pipe(Effect.forkScoped);
+        for (let n = 1; n <= beats; n += 1) {
+          yield* TestClock.adjust("30 seconds");
+          const handled = yield* harness
+            .awaitEventOf(
+              "provider_thread.updated",
+              (e) =>
+                e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/beat-${n}`,
+            )
+            .pipe(Effect.forkScoped);
+          gate.release(`beat-${n}`);
+          yield* Fiber.join(handled);
+        }
+        yield* TestClock.adjust("30 seconds");
+        assert.equal((yield* Fiber.join(recovered)).status, "completed");
+        assert.deepEqual(asstTexts(harness), ["Hello", "Sent while down.", "Last."]);
+        assert.lengthOf(harness.terminals(), 2);
+      }),
+  );
+
+  it.effect("[#70636] continues with a run OpenCode started while the history was being read", () =>
+    Effect.gen(function* () {
+      const offer =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const resume = yield* Deferred.make<void>();
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+          ...openRequests(),
+          ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+          textEnded(ASSISTANT, "First."),
+          execOk(),
+          execStart(),
+          textEnded("msg_next", "Next."),
+          execOk(),
+          // Shown at once, so its arrival proves the events before it are held.
+          ev("permission.asked", shellAsk),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/message") && ++reads === 2 ? Deferred.await(resume) : Effect.void,
+        },
+      ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.awaitRequest();
+      yield* Deferred.succeed(resume, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const next = yield* startContinuation(thread, yield* Deferred.await(offer));
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["First.", "Next."]);
+    }),
+  );
+
+  it.effect.each([{ run: "still going" }, { run: "already over" }])(
+    "[#70636] stops a turn whose history cannot be read after a reconnect, its run $run",
+    ({ run }) =>
+      Effect.gen(function* () {
+        const over = run === "already over";
+        const probed = yield* Deferred.make<void>();
+        let reads = 0;
+        const failed = req("message.list", "<any>", { status: 500, body: { message: "Broken" } });
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...failed,
+            ...openRequests(),
+            ...failed,
+            ...(over
+              ? [
+                  execOk(),
+                  // Shown only after the end before it was handled.
+                  ev("permission.asked", shellAsk),
+                  ...interruptSeq(SESSION, false),
+                  ...activeSeq(),
+                ]
+              : [...interruptSeq(), execInt()]),
+          ],
+          {
+            beforeResponse: (path) =>
+              path.endsWith("/message") && ++reads === 2
+                ? Deferred.succeed(probed, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(probed);
+        if (over) yield* turn.awaitRequest();
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.lengthOf(harness.terminals(), 1);
+      }),
+  );
+
+  it.effect("[#70636] fails a turn whose unread history turns out to be refused", () =>
+    Effect.gen(function* () {
+      const read = (status: number) =>
+        req("message.list", "<any>", { status, body: { message: "Broken" } });
+      const resubscribed = [
+        out("event.subscribe"),
+        ...activeSeq({ [SESSION]: { type: "running" } }),
+      ];
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          ...resubscribed,
+          ...read(500),
+          ...openRequests(),
+          ...read(401),
+          ...resubscribed,
+          ...read(401),
+        ],
+        { processExit: Effect.never },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* Fiber.join(ended)).status, "failed");
+    }),
+  );
+
+  it.effect.each([{ ended: "after" }, { ended: "before" }])(
+    "[#70636] keeps the output of a background subagent that failed $ended the reconnect",
+    ({ ended }) =>
+      Effect.gen(function* () {
+        const list = (sid: string, res: unknown) =>
+          req("message.list", { sessionID: sid, order: "desc", limit: "50" }, res);
+        const broken = { status: 500, body: { message: "Broken" } };
+        const gate = makeProviderReplayGate(["parent-end"]);
+        const probed = yield* Deferred.make<void>();
+        let reads = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+            ev("session.inbox.enqueued", {
+              inboxID: "msg_child_prompt",
+              sessionID: CHILD,
+              item: { type: "user", payload: { text: "work" }, delivery: "steer" },
+            }),
+            execStart(CHILD),
+            returnedRunning(),
+            ev("session.execution.succeeded", { sessionID: SESSION }, "parent-end"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(ended === "after" ? { [CHILD]: { type: "running" } } : {}),
+            ...list(CHILD, broken),
+            ...(ended === "after" ? openRequests([], [], CHILD) : []),
+            ...list(CHILD, broken),
+            ...(ended === "after"
+              ? [subagentReport("msg_report", "Subagent failed", { state: "error" })]
+              : []),
+            ...activeSeq(),
+            ...list(CHILD, {
+              data: [
+                idleMsg("msg_child_idle", "failed", 4),
+                {
+                  id: "msg_child",
+                  time: { created: 2, streamed: 3 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "Child text." }],
+                  finish: "stop",
+                },
+                userMsg("msg_child_prompt", "work"),
+              ],
+              cursor: {},
+            }),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) =>
+              path.endsWith(`${CHILD}/message`) && ++reads === 2
+                ? Deferred.succeed(probed, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Effect.promise(() => gate.waitForReached("parent-end"));
+        gate.release("parent-end");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const settled = yield* harness
+          .awaitEventOf("subagent.updated", (e) => e.subagent.status === "failed")
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(probed);
+        yield* TestClock.adjust("25 seconds");
+        yield* Fiber.join(settled);
+        assert.include(asstTexts(harness), "Child text.");
+      }),
+  );
+
+  it.effect("[#70636] keeps a turn open until its subagent's history can be read", () =>
+    Effect.gen(function* () {
+      const list = (sid: string, res: unknown) =>
+        req("message.list", { sessionID: sid, order: "desc", limit: "50" }, res);
+      const broken = { status: 500, body: { message: "Broken" } };
+      const answer = (id: string, content: ReadonlyArray<unknown>) => ({
+        id,
+        time: { created: 2, streamed: 3 },
+        type: "assistant",
+        agent: "build",
+        model: defaultModel,
+        content,
+        finish: "stop",
+      });
+      const running = { [SESSION]: { type: "running" }, [CHILD]: { type: "running" } };
+      const gate = makeProviderReplayGate(["parent-end"]);
+      const entries: ReadonlyArray<ProviderReplayEntry> = [
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...subagentStart(SESSION, "call-sub", CHILD, "Sleep", false),
+        ev("session.inbox.enqueued", {
+          inboxID: "msg_child_prompt",
+          sessionID: CHILD,
+          item: { type: "user", payload: { text: "work" }, delivery: "steer" },
+        }),
+        execStart(CHILD),
+        { type: "runtime_exit", status: "success" },
+        out("event.subscribe"),
+        ...activeSeq(running),
+        ...list(CHILD, broken),
+        ...openRequests(),
+        ...openRequests([], [], CHILD),
+        ...list(CHILD, broken),
+        execOk(CHILD),
+        ev(
+          "session.tool.success",
+          {
+            ...toolOf(SESSION, "call-sub"),
+            content: [{ type: "text", text: "Child done." }],
+            metadata: { sessionID: CHILD, status: "completed" },
+            executed: true,
+          },
+          undefined,
+          2,
+        ),
+        textEnded("msg_parent", "All done."),
+        ev("session.execution.succeeded", { sessionID: SESSION }, "parent-end"),
+        ...activeSeq(),
+        ...list(CHILD, {
+          data: [
+            idleMsg("msg_child_idle", "succeeded", 4),
+            answer("msg_child", [{ type: "text", text: "Child text." }]),
+            userMsg("msg_child_prompt", "work"),
+          ],
+          cursor: {},
+        }),
+        ...list(SESSION, {
+          data: [
+            idleMsg("msg_idle", "succeeded", 5),
+            answer("msg_parent", [{ type: "text", text: "All done." }]),
+            answer("msg_assistant", [
+              {
+                type: "tool",
+                id: "call-sub",
+                name: "subagent",
+                executed: true,
+                state: {
+                  status: "completed",
+                  input: { description: "Sleep", prompt: "work" },
+                  content: [{ type: "text", text: "Child done." }],
+                  metadata: { sessionID: CHILD, status: "completed" },
+                },
+                time: { created: 2, ran: 2, completed: 3 },
+              },
+            ]),
+            userMsg(PROMPT_ID, "hi"),
+          ],
+          cursor: {},
+        }),
+      ];
+      const { harness, thread } = yield* openResumed(entries, { replayGate: gate });
+      const turn = yield* thread.startTurn("hi");
+      yield* Effect.promise(() => gate.waitForReached("parent-end"));
+      gate.release("parent-end");
+      const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* Fiber.join(ended)).status, "completed");
+      assert.equal(harness.subagents()[0]?.status, "completed");
+      assert.sameMembers(asstTexts(harness), ["Child text.", "All done."]);
+    }),
   );
 
   it.effect("honors confirmed Stop during recovery and ignores its late backfill", () =>
