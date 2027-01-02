@@ -9446,6 +9446,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
         });
 
+        // Codex publishes the receipt before turn/completed. T3 tracks its own unreads.
+        yield* client.handleUnknownServerNotification(
+          Effect.fnUntraced(function* (method, params) {
+            if (method !== "thread/readState/changed") return;
+            const threadId = readCodexProtocolPath(params, "threadId");
+            const state = readCodexProtocolPath(params, "readState");
+            const expectedRevision = readCodexProtocolPath(state, "revision");
+            if (readCodexProtocolPath(state, "firstUnread", "type") !== "turn") return;
+            if (typeof threadId !== "string" || typeof expectedRevision !== "string") return;
+            if (!(yield* findActiveTurnByNativeThreadId(threadId))) return;
+            const update = { threadId, expectedRevision, operation: { type: "read" } };
+            yield* client.raw
+              .request("thread/readState/update", update)
+              .pipe(
+                Effect.timeout("5 seconds"),
+                Effect.ignore(),
+                Effect.forkIn(scope, { startImmediately: true }),
+              );
+          }),
+        );
+
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
             const compacted = yield* Ref.modify(threadsAwaitingContextRestore, (current) => {
