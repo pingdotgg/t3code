@@ -253,6 +253,14 @@ export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
 }
 
+/** The label of a generated file link for md4c, which keeps both characters of an escape inside a
+ * drive path. Character references keep it literal. `escaped` is `path` with Markdown escapes. */
+export function md4cFileLinkLabel(path: string, escaped: string): string {
+  return isWindowsDrivePath(path)
+    ? path.replace(/[\\[\]&|]/g, (char) => `&#${char.charCodeAt(0)};`)
+    : escaped;
+}
+
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const COUNTRY_HOSTNAME_TLDS = new Set([

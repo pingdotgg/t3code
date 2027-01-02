@@ -639,6 +639,12 @@ describe("markdownLinksJson", () => {
     expect(preparedMarkdown(markdown, false)).toContain(
       "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
     );
+    // iOS's md4c would show, and cite, an escaped drive path with doubled backslashes.
+    const drivePaths = "Saved C:\\src\\app.ts and `C:\\my\nfiles\\b.ts`";
+    expect(preparedMarkdown(drivePaths, true)).toBe(
+      "Saved [C:&#92;src&#92;app.ts](<C:\\\\src\\\\app.ts>) and " +
+        "[C:&#92;my files&#92;b.ts](<C:\\\\my files\\\\b.ts>)",
+    );
     const emphasized = "Saved **/home/user/report.md**.";
     expect(preparedMarkdown(emphasized, false, false)).toBe(
       "Saved **[/home/user/report.md](</home/user/report.md>)**.",
@@ -721,6 +727,11 @@ describe("a streaming reply", () => {
         "    10<sup>6</sup>",
         "[<sup>6</sup>]: /plot.png\n[10<sup>6</sup>]: https://example.com",
       ].join("\n\n"),
+    "Windows prose, a wrapped drive path, and HTML image fallback": [
+      "Saved C:\\Users\\me\\report.md.",
+      "Open `C:\\Program\nFiles\\app\\a.exe` now.",
+      'See <img src="/tmp/shot.png"> and C:\\src\\app.ts.',
+    ].join("\n\n"),
     "bare file paths": [
       "Saved /home/user/report.md and *file:///home/user/notes.md*.",
       "- then /tmp/out.json:3\n- and `/tmp/code.ts`",
@@ -737,7 +748,13 @@ describe("a streaming reply", () => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
         const whole = markdownWithProseFileLinks(
-          markdownWithMultilineFileLinks(markdownWithoutFileLinks(text, nativeAutolinks)),
+          markdownWithMultilineFileLinks(
+            markdownWithoutFileLinks(text, nativeAutolinks),
+            undefined,
+            nativeAutolinks,
+          ),
+          undefined,
+          nativeAutolinks,
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([

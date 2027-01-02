@@ -9,6 +9,7 @@ import {
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   mayHaveProseFilePath,
+  md4cFileLinkLabel,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -1190,7 +1191,7 @@ function transformNativeMarkdown(
         const edit = {
           start,
           end,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${md4cFileLinkLabel(code, escaped)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -1211,7 +1212,7 @@ function transformNativeMarkdown(
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escape(path)}](<${escape(href)}>)`,
+          content: `[${md4cFileLinkLabel(path, escape(path))}](<${escape(href)}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

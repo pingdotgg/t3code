@@ -6,6 +6,32 @@ import {
   expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
 import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
+import { markdownForNativeRendering } from "./markdownDocument";
+import {
+  parseEnrichedMarkdown,
+  type EnrichedMarkdownAstNode,
+} from "./parseEnrichedMarkdown.test-support";
+
+const renderedNativeText = (node: EnrichedMarkdownAstNode): string =>
+  node.content ?? node.children?.map(renderedNativeText).join("") ?? "";
+
+it.each([
+  [String.raw`C:\projects\app\plan.md`, true],
+  [String.raw`C:\projects\app\plan.md`, false],
+  [String.raw`C:\projects\draft[1]&copy;.md`, true],
+])("cites native text across a generated file link: %s (inline %s)", async (path, inline) => {
+  const source = inline ? `See \`${path}\` now.` : `See ${path} now.`;
+  const rendered = markdownForNativeRendering(source, inlineCodeFileLinkRegexFor(true));
+  const document = await parseEnrichedMarkdown(rendered, { preserveWindowsPaths: true });
+  const link = document.children?.[0]?.children?.find((node) => node.type === "Link");
+  expect(link?.attributes?.url).toBe(path);
+  const selected = renderedNativeText(document);
+  expect(selected).toBe(`See ${path} now.`);
+  const matches = collectMobileAssistantTextSelectors(source, "0:0", selected);
+  expect(matches).toHaveLength(1);
+  expect(matches[0]?.selector.text).toBe(selected);
+});
 
 it("offers distinct source choices within a block and maps recursive folds without merging occurrences", () => {
   const paragraph = `${"x".repeat(40)}**quote**${"x".repeat(40)}`;
