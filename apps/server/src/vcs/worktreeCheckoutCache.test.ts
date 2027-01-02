@@ -216,6 +216,12 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.isTrue(fixture.checkedOutWithGit("fallback"));
       assert.equal(fixture.cloneHooks.count, 1);
       assert.deepStrictEqual(snapshot(fallback), snapshot(stock));
+      // Files Git need not re-read carry a whole second; the fallback must keep that speedup.
+      const settled = (root: string) =>
+        NodeFS.statSync(NodePath.join(root, "README.md"), { bigint: true }).mtimeNs %
+          1_000_000_000n ===
+        0n;
+      assert.equal(settled(fallback), settled(stock));
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
