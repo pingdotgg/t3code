@@ -103,6 +103,23 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
   }).pipe(Effect.provide(sidebarApp)),
 );
 
+it.effect(
+  "holding Enter on a row menu's Snooze opens its presets without picking the first, as apps/web (#70129)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+      yield* play.keydown(HtmlLocator.role("menuitem", { name: "Snooze" }), "Enter");
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "In 1 hour" })).toExist();
+      yield* play.keydown(HtmlLocator.role("menuitem", { name: "In 1 hour" }), "Enter", {
+        repeat: true,
+      });
+      yield* play.expectIgnored();
+      yield* play.expect(row("Port the sidebar")).toExist();
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "In 1 hour" })).toExist();
+    }).pipe(Effect.provide(sidebarApp)),
+);
+
 const saved = Deferred.makeUnsafe<void>();
 
 it.effect("a confirmed rename keeps the new title while the server saves it (#62042)", () =>
