@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { createDeviceModelSlot, type DeviceModelSource } from "./model.ts";
+import { createDeviceModelSlot, resolveDeviceModelId, type DeviceModelSource } from "./model.ts";
 
 const pro: DeviceModelSource = { id: "iphone-18-pro", url: "/pro.glb" };
 const max: DeviceModelSource = { id: "iphone-18-pro-max", url: "/max.glb" };
@@ -41,4 +41,16 @@ it("cancels superseded downloads and releases a late decoded model without insta
   expect(latest.dispose).toHaveBeenCalledOnce();
   slot.dispose();
   expect(latest.dispose).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["ios", "iPhone Duo", "iphone-duo"],
+  ["ios", "iPhone 18 Pro", "iphone-18-pro"],
+  ["ios", "iPhone 18 Pro Max", "iphone-18-pro-max"],
+  ["ios", "iPad Pro 13-inch (M5)", "ipad-pro-13-m5"],
+  ["ios", "iPad Pro 13-inch (M5) (16GB)", "ipad-pro-13-m5"],
+  ["ios", "iPhone 18 Pro – ClimaDay 1.3", null],
+  ["android", "iPhone 18 Pro", null],
+] as const)("maps %s %s to %s", (platform, name, id) => {
+  expect(resolveDeviceModelId(platform, name)).toBe(id);
 });
