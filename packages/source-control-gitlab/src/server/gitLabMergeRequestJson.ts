@@ -532,13 +532,19 @@ export function decodePipelineStageChecksJson(
       if (job === null || job.retried === true) continue;
       // A trigger job reads as its downstream pipeline, as `decodeTriggerJobChecksJson` explains.
       const downstream = job.downstreamPipeline;
-      const status = toPipelineStatus(downstream ? downstream.status : job.status);
+      const status = withAllowedFailure(
+        toPipelineStatus(downstream ? downstream.status : job.status),
+        job.allowFailure,
+      );
       // Stage jobs also include external commit statuses and bridges with job-shaped URLs.
       // Only a native build has a trace and retry endpoint on the pipeline's project (possibly a fork).
       const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];
       checks.push({
         name: `${name} / ${trimmed(job.name)}`,
-        status: withAllowedFailure(status, job.allowFailure),
+        status,
+        ...(job.id && (status === "failure" || status === "cancelled")
+          ? { attemptId: job.id }
+          : {}),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
         url: link(
           downstream
@@ -2393,8 +2399,8 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
       headPipeline {
         id status
         succeeded: jobs(retried: false, statuses: [SUCCESS]) { count }
-        failed: jobs(retried: false, statuses: [FAILED]) { count }
-        stopped: jobs(retried: false, statuses: [CANCELED, SKIPPED]) { count }
+        failed: jobs(retried: false, statuses: [FAILED], first: 100) { count nodes { id } }
+        stopped: jobs(retried: false, statuses: [CANCELED, SKIPPED], first: 100) { count nodes { id } }
         jobs(jobKind: BRIDGE, retried: false, first: 100) {
           pageInfo { hasNextPage }
           nodes { name status downstreamPipeline { id status } }
@@ -2410,7 +2416,12 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
 }`;
 
 const PipelineIdentitySchema = Schema.Struct({ id: Schema.String, status: Schema.String });
-const JobCountSchema = Schema.NullOr(Schema.Struct({ count: Schema.Int }));
+const JobCountSchema = Schema.NullOr(
+  Schema.Struct({
+    count: Schema.Int,
+    nodes: Schema.optional(Schema.Array(Schema.NullOr(Schema.Struct({ id: Schema.String })))),
+  }),
+);
 // GitLab's connection `count` stops at its default limit and answers `limit + 1` above it.
 const JOB_COUNT_LIMIT = 1000;
 
@@ -2528,6 +2539,11 @@ export function decodeMergeRequestWatchFingerprintJson(
       pipeline?.id ?? "",
       pipeline?.status ?? "",
       jobCounts.map((count) => count ?? "").join("/"),
+      // A retry can start and fail between polls, leaving every count unchanged.
+      [pipeline?.failed, pipeline?.stopped]
+        .flatMap((jobs) => jobs?.nodes?.map((job) => job?.id) ?? [])
+        .toSorted()
+        .join(","),
       bridges,
     ].join(" "),
     remarks: [mr.userNotesCount ?? "", newestEdit, ...approvers].join(" "),

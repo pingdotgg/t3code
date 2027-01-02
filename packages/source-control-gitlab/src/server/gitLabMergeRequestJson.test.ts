@@ -191,6 +191,19 @@ describe("decodePipelineStageChecksJson", () => {
     });
   }
 
+  it("distinguishes a failed retry from the previous failure of the same job", () => {
+    const failure = (id: string) =>
+      expectSuccess(
+        decodePipelineStageChecksJson(
+          stagesJson([{ name: "test", jobs: { nodes: [{ name: "unit", status: "FAILED", id }] } }]),
+          "https://gitlab.com",
+        ),
+      )?.[0];
+    expect(failure("gid://gitlab/Ci::Build/11")?.attemptId).not.toBe(
+      failure("gid://gitlab/Ci::Build/12")?.attemptId,
+    );
+  });
+
   it("shows every job under its stage", () => {
     const checks = expectSuccess(
       decodePipelineStageChecksJson(
@@ -731,6 +744,19 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     expect(read({ userNotesCount: 3 })?.remarks).not.toBe(base?.remarks);
     // A target branch moving on leaves merge_status at can_be_merged on fast-forward projects.
     expect(read({ detailedMergeStatus: "NEED_REBASE" })?.status).not.toBe(base?.status);
+  });
+
+  it("rereads checks when a retry fails between polls without changing job counts", () => {
+    const retry = (id: string) =>
+      read({
+        headPipeline: {
+          ...pipeline("FAILED", "SUCCESS", 1),
+          failed: { count: 1, nodes: [{ id }] },
+        },
+      });
+    expect(retry("gid://gitlab/Ci::Build/11")?.status).not.toBe(
+      retry("gid://gitlab/Ci::Build/12")?.status,
+    );
   });
 
   // GitLab leaves approvals out of userNotesCount and ONLY_COMMENTS notes, but activity reports them.
