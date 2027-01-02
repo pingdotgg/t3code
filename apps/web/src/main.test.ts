@@ -2,7 +2,8 @@ import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
-vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
+const whenLocaleReady = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("./i18n/runtime", () => ({ whenLocaleReady }));
 vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
 
 // Boots the entry in a fresh page that shares the tab's sessionStorage, as a reload does.
@@ -34,4 +35,33 @@ it("reloads only once when a lazy chunk fails after every boot", async () => {
 
   expect(await bootThenFailLazyChunk(sessionStorage)).toHaveBeenCalledTimes(1);
   expect(await bootThenFailLazyChunk(sessionStorage)).not.toHaveBeenCalled();
+});
+
+it("holds the hosted connection while the app starts, then releases it", async () => {
+  vi.resetModules();
+  const startup = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const startHostedConnection = vi.fn(() => release);
+  vi.doMock("./connection/startHostedConnection", () => ({ startHostedConnection }));
+  whenLocaleReady.mockReturnValueOnce(startup.promise);
+  vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "latest");
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), { location: new URL("https://app.t3.codes/env/thread") }),
+  );
+  vi.stubGlobal("document", { getElementById: () => ({}) });
+  try {
+    const { boot } = await import("./bootstrap");
+    await vi.dynamicImportSettled();
+    expect(startHostedConnection).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    startup.resolve();
+    await boot;
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    startup.resolve();
+    vi.doUnmock("./connection/startHostedConnection");
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
