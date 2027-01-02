@@ -17,7 +17,10 @@ import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
-import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
+import {
+  BACKEND_QUIT_STOP_TIMEOUT,
+  DEFAULT_BACKEND_READINESS_TIMEOUT,
+} from "./DesktopBackendManager.ts";
 
 // The fields of the server's `server-runtime.json` that identify the owner of a T3 home.
 const HomeOwnerRuntimeState = Schema.Struct({
@@ -103,11 +106,11 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
 
 /**
  * The live owner once it has recorded itself. A starting server takes the lock first and writes its
- * record only when it serves HTTP, so a missing record under a held lock is given the grace to appear.
+ * record only when it serves HTTP, so a missing record under a held lock is given a server's startup time.
  */
 export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
   const deadline =
-    (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(DEFAULT_BACKEND_READINESS_TIMEOUT);
   while (true) {
     const owner = yield* readLiveHomeOwner();
     if (
@@ -231,13 +234,18 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
 /**
  * Whether this app can own its T3 home: the lock frees within the release grace, or its owner is
  * reclaimable from SSH. Reclaim is retried because an SSH server may record itself while we wait.
+ * An owner without a live record is still starting, so it gets a server's startup time instead.
  */
 export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable")(function* () {
-  const deadline =
-    (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+  const startedAt = yield* Clock.currentTimeMillis;
   while (yield* isHomeOwnershipLocked()) {
+    // Read before reclaiming, so a server that records itself in between is tried again.
+    const owner = yield* readLiveHomeOwner();
     if (yield* reclaimHomeFromSshServer()) return true;
-    if ((yield* Clock.currentTimeMillis) >= deadline) return false;
+    const limit = Option.isSome(owner)
+      ? HOME_OWNERSHIP_RELEASE_GRACE
+      : DEFAULT_BACKEND_READINESS_TIMEOUT;
+    if ((yield* Clock.currentTimeMillis) - startedAt >= Duration.toMillis(limit)) return false;
     yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
   }
   return true;

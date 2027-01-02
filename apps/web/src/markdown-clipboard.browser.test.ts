@@ -11,6 +11,21 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
+it("keeps <br> line breaks in a partial selection inside preformatted code", () => {
+  const pre = document.createElement("pre");
+  pre.innerHTML = "<code><span>npm install  <br></span><b>\tnpm test\n</b></code>";
+  document.body.append(pre);
+  try {
+    const selection = window.getSelection()!;
+    const first = pre.querySelector("span")!.firstChild!;
+    const last = pre.querySelector("b")!.firstChild!;
+    selection.setBaseAndExtent(first, 4, last, 4);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("install  \n\tnpm");
+  } finally {
+    pre.remove();
+  }
+});
+
 it("keeps checkbox states as text in the rich copy", () => {
   const root = document.createElement("div");
   root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li><li><p><input type="checkbox"> Test</p></li></ul>
@@ -44,6 +59,44 @@ it("keeps checkbox states as text in the rich copy", () => {
     root.remove();
   }
 });
+
+it.each(["- [x] **Parent**\n  - Child\n- Next", "- [x] Parent\n\n  - Child\n- Next"])(
+  "copies the parent task marker of %j only with its label",
+  (source) => {
+    const root = document.createElement("div");
+    root.innerHTML = toHtml(
+      wordsHast(source, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    document.body.append(root);
+    try {
+      const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const textNode = (text: string) => {
+        while (texts.nextNode()) {
+          const node = texts.currentNode as Text;
+          if (node.data.includes(text)) return node;
+        }
+        throw new Error(`No text node contains ${text}`);
+      };
+      const parent = textNode("Parent");
+      const next = textNode("Next");
+      const selection = window.getSelection()!;
+      const copyFrom = (node: Node, offset: number) => {
+        selection.setBaseAndExtent(node, offset, next, next.data.indexOf("Next") + 4);
+        return chatMarkdownClipboardPayload(selection)?.text;
+      };
+      expect(copyFrom(parent, parent.data.indexOf("Parent") + 6)).toBe("- - Child\n- Next");
+      expect(copyFrom(root.querySelector("input")!.nextSibling!, 0)).toContain("- [x] ");
+    } finally {
+      root.remove();
+    }
+  },
+);
 
 describe("restoring pasted Markdown links", () => {
   it.each([

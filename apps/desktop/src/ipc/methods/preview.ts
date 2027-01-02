@@ -281,7 +281,7 @@ export const startRecording = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.startRecording")(function* ({ tabId }) {
     const manager = yield* PreviewManager.PreviewManager;
     const store = yield* DesktopClientSettings.DesktopClientSettings;
-    const settings = yield* store.get;
+    const settings = yield* store.get.pipe(Effect.orElseSucceed(() => Option.none()));
     const options = Option.map(settings, (value) => ({
       showKeyPresses: value.browserRecordingShowKeyPresses,
       showMousePresses: value.browserRecordingShowMousePresses,

@@ -127,6 +127,21 @@ it("selects the native adapter without needing a portal or GNOME extension", asy
   expect(await NodeFSP.stat(NodePath.dirname(capturePath!)).catch(() => undefined)).toBeUndefined();
 });
 
+it.each([{ Err: "Window list unavailable" }, { Ok: { Windows: [{ id: 42 }] } }])(
+  "keeps only the image when the final window lookup fails with %j",
+  async (reply) => {
+    const handle = handler;
+    handler = async (request, socket) => {
+      if (request === "Windows") send(socket, reply);
+      else await handle(request, socket);
+    };
+
+    const snapshot = await captureLinuxWindow("com.t3tools.T3Code");
+    expect(snapshot?.png).toEqual(png);
+    expect(snapshot?.window).toBeUndefined();
+  },
+);
+
 it("does not activate T3 until requested, then matches PID and title", async () => {
   const snapshot = await captureNiriWindow(socketPath);
   expect(calls.some((call) => typeof call !== "string" && call.Action.FocusWindow)).toBe(false);
