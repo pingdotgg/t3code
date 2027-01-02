@@ -8,7 +8,10 @@ import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  derivePendingBackgroundWork,
+  pendingBackgroundTurnItems,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
@@ -99,6 +102,7 @@ export function idleCompactionWindow(
   readonly startMs: number;
   readonly endMs: number;
   readonly hasNativeBackgroundWork: boolean;
+  readonly hasDelegatedBackgroundWork: boolean;
 } | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
@@ -160,6 +164,9 @@ export function idleCompactionWindow(
     startMs: endMs - LEAD_MS,
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
+    hasDelegatedBackgroundWork: pendingBackgroundTurnItems({ runs, turnItems }).some(
+      (item) => item.type === "subagent" && item.origin === "app_owned",
+    ),
   };
 }
 

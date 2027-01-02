@@ -1,7 +1,12 @@
-import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
+  type IdleCompactionMode,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
@@ -21,6 +26,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
+type CompletedRun = Pick<OrchestrationV2Run, "id" | "userMessageId" | "freshContext">;
+
 function continuesThread(task: ScheduledTask, threadId: ThreadId): boolean {
   return task.enabled && task.threadId === threadId && scheduledTaskThreadMode(task) === "continue";
 }
@@ -35,7 +42,8 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
  * away after a scheduled run when the next task to continue it runs after expiry (Codex's cache
- * never expires). Timers live in memory, so a restart skips compactions still waiting.
+ * never expires). A scheduled run that delegated tasks waits for the expiry too, since their reports
+ * reuse the cache. Timers live in memory, so a restart skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -45,33 +53,44 @@ export const make = Effect.gen(function* () {
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
-  /** When the task behind this message next continues the thread, or null to not compact for it. */
+  /** When the task behind this run next continues the thread, or null to not compact for it. */
   const scheduledContinuation = Effect.fn("IdleCompactionService.scheduledContinuation")(function* (
     threadId: ThreadId,
-    userMessageId: MessageId,
+    completedRun: CompletedRun,
+    mode: IdleCompactionMode,
   ) {
-    const message = (yield* projections.getMessagesById(threadId, [userMessageId])).get(
-      userMessageId,
-    );
+    let run: CompletedRun | undefined = completedRun;
+    let message: OrchestrationV2ConversationMessage | undefined;
+    // A run that handles a delegated report belongs to the run that delegated the task. With
+    // beforeCacheExpires it compacts before expiry either way, so its origin does not matter.
+    while (true) {
+      if (run === undefined || run.freshContext) return null;
+      message = (yield* projections.getMessagesById(threadId, [run.userMessageId])).get(
+        run.userMessageId,
+      );
+      if (message?.delegatedCompletion === undefined || mode === "beforeCacheExpires") break;
+      // Report chains can be long, so follow one only in a thread that a task continues.
+      if (run === completedRun) {
+        const { tasks } = yield* scheduledTasks.list();
+        if (!tasks.some((task) => continuesThread(task, threadId))) return null;
+      }
+      run = yield* projections.getRun(threadId, message.delegatedCompletion.parentRunId);
+    }
     if (message?.scheduledTaskId === undefined) return null;
     const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
+    const handlesReport = run !== completedRun;
     // A one-time task can already be gone when its turn completes.
-    if (task === null) return { nextRunMs: null };
+    if (task === null) return { nextRunMs: null, handlesReport };
     if (!continuesThread(task, threadId)) return null;
     const nextRunMs = nextRunInThreadMs(task, threadId);
     // Only a one-time task is finished without a next run; a webhook can fire again at any time.
-    return nextRunMs === null && task.schedule.type !== "once" ? null : { nextRunMs };
+    return nextRunMs === null && task.schedule.type !== "once"
+      ? null
+      : { nextRunMs, handlesReport };
   });
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
-    function* (
-      threadId: ThreadId,
-      completedRun: {
-        readonly id: RunId;
-        readonly userMessageId: MessageId;
-        readonly freshContext?: boolean | undefined;
-      },
-    ) {
+    function* (threadId: ThreadId, completedRun: CompletedRun) {
       let run = completedRun;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
@@ -91,9 +110,7 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        const scheduled = run.freshContext
-          ? null
-          : yield* scheduledContinuation(threadId, run.userMessageId);
+        const scheduled = yield* scheduledContinuation(threadId, run, mode);
         if (mode !== "beforeCacheExpires" && scheduled === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
@@ -151,17 +168,23 @@ export const make = Effect.gen(function* () {
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
-        let compactNow =
+        let compactForSchedule =
           scheduled !== null &&
           (scheduled.nextRunMs === null || scheduled.nextRunMs > window.endMs) &&
           !window.hasNativeBackgroundWork;
-        if (compactNow) {
+        if (compactForSchedule) {
           // Another task may still reuse the warm cache, or be the only one left to continue.
           const { tasks } = yield* scheduledTasks.list();
           const nextRuns = tasks.flatMap((task) => nextRunInThreadMs(task, threadId) ?? []);
-          compactNow = nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
+          compactForSchedule =
+            nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
+        if (!compactForSchedule && recordsMode !== "beforeCacheExpires") return;
+        // Delegated reports reuse the warm cache, so keep it for as long as it lasts.
+        const compactNow =
+          compactForSchedule &&
+          !window.hasDelegatedBackgroundWork &&
+          scheduled?.handlesReport === false;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
