@@ -11,7 +11,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { Profiler } from "react";
+import { memo, Profiler, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -42,6 +42,7 @@ const state = vi.hoisted(() => ({
   search: null as Record<string, string> | null,
   listError: null as string | null,
   reload: vi.fn(),
+  renderedRows: [] as Array<string>,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -84,10 +85,20 @@ vi.mock(import("~/state/presentation"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
-  useProjects: () => [],
-}));
+vi.mock(import("~/state/entities"), async (original) => {
+  const projects: [] = [];
+  return { ...(await original()), useProjects: () => projects };
+});
+vi.mock(import("./IssueRow"), async (original) => {
+  const { IssueRow } = await original();
+  return {
+    // Compares the same props as the row it wraps, so it renders when the row does.
+    IssueRow: memo((props: ComponentProps<typeof IssueRow>) => {
+      state.renderedRows.push(props.entry.key);
+      return <IssueRow {...props} />;
+    }),
+  };
+});
 vi.mock(import("~/state/issues"), async (original) => {
   const actual = await original();
   return {
@@ -152,6 +163,7 @@ function setup() {
   state.detailAtomFactory = null;
   state.search = null;
   state.listError = null;
+  state.renderedRows = [];
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -275,6 +287,72 @@ describe("IssuesPage selection", () => {
     const edits = state.navigate.mock.calls.map(([options]) => options);
     expect(edits.at(-1)?.search).toMatchObject({ q: "abc", key: "7" });
     expect(edits.filter((options) => options.replace !== true).length).toBeLessThanOrEqual(1);
+  });
+
+  it("renders only the rows whose selection changes, and none while typing", async () => {
+    using setupState = setup();
+    const entries = ["7", "8", "9"].flatMap(
+      (key) => issuePage(key, `Listed issue ${key}`, "next").entries,
+    );
+    setupState.registry.set(answers, [
+      [environmentId, { ...issuePage("7", "Listed issue 7", "next"), entries }],
+    ]);
+    const listOnly = { who: "all", status: "open" };
+    state.search = listOnly;
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    // The typed query reaches the list after a delay, and its rows may all change then.
+    using _timers = fakeTimers();
+    const [, second, third] = screen
+      .getByRole("button", { name: /Listed issue/ })
+      .elements() as Array<HTMLButtonElement>;
+
+    state.renderedRows = [];
+    await act(() => second!.click());
+    await act(() => third!.click());
+    for (const q of ["l", "li"]) {
+      state.search = { ...listOnly, q };
+      await screen.rerender(ui());
+    }
+    expect(state.renderedRows, "an issue row that did not change rendered again").toEqual([
+      "8",
+      "8",
+      "9",
+    ]);
+    expect(third!.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("keeps the typed search when a row is pressed, and shows a refreshed title", async () => {
+    using setupState = setup();
+    setupState.registry.set(answers, [[environmentId, issuePage("8", "Crash on start", "next")]]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    state.search = { who: "all", status: "open" };
+    await using screen = await render(ui());
+    state.search = { who: "assigned", status: "all", q: "crash" };
+    await screen.rerender(ui());
+
+    await screen.getByRole("button", { name: /Crash on start/ }).click();
+    expect(state.navigate.mock.lastCall?.[0].search).toMatchObject({
+      who: "assigned",
+      status: "all",
+      q: "crash",
+      key: "8",
+    });
+
+    await act(() =>
+      setupState.registry.set(answers, [[environmentId, issuePage("8", "Crash fixed", "next")]]),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: /Crash fixed/ }))
+      .toHaveAttribute("aria-current", "true");
   });
 
   it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
