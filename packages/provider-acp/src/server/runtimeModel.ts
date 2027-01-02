@@ -964,9 +964,7 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 const T3_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
-// One command per tool (`mcp__t3_code_<tool>`), or one per server with the tool as its first argument.
-const T3_MCP_COMMAND_CALL =
-  /^\s*(?<program>mcp__[A-Za-z0-9_.-]+|mcp-t3[-_]?code [A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
+const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
 // The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
 const T3_MCP_COMMAND_PROXY_ARGS =
@@ -1108,7 +1106,7 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
   }
-  // Agents may expose MCP tools as shell commands (`mcp__t3_code_<tool> args`, `mcp-t3_code <tool> args`);
+  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
   const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {

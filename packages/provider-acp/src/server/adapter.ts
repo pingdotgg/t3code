@@ -138,7 +138,6 @@ import {
   type AcpPermissionRequest,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
-  type AcpMcpToolCallIdentity,
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
@@ -1548,34 +1547,9 @@ function withinRecoveredImageBudget(
   return output;
 }
 
-/**
- * A shell command that runs an MCP tool may cut what it prints, and report the tool's whole result
- * beside it in `details.toolCommands`.
- */
-function shellMcpToolResult(
-  rawOutput: Record<string, unknown>,
-  identity: AcpMcpToolCallIdentity,
-): Record<string, unknown> | undefined {
-  const calls = unknownRecord(rawOutput.details)?.toolCommands;
-  if (!Array.isArray(calls)) return undefined;
-  for (const call of calls) {
-    const result = unknownRecord(unknownRecord(call)?.inner);
-    if (
-      result?.serverName === identity.server &&
-      result.mcpToolName === identity.tool &&
-      Array.isArray(result.rawContent)
-    ) {
-      return { content: result.rawContent, ...(result.isError === true ? { isError: true } : {}) };
-    }
-  }
-  return undefined;
-}
-
-function acpMcpToolCallOutput(rawOutput: unknown, identity: AcpMcpToolCallIdentity): unknown {
+function acpMcpToolCallOutput(rawOutput: unknown): unknown {
   const record = unknownRecord(rawOutput);
   if (record === undefined) return rawOutput;
-  const shellResult = shellMcpToolResult(record, identity);
-  if (shellResult !== undefined) return shellResult;
   if (!("result" in record) && !("error" in record)) return rawOutput;
   const result = unknownRecord(record.result);
   const resultOutput = result === undefined ? undefined : mcpToolResultOutput(result);
@@ -5569,7 +5543,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         {},
                       ...(rawOutput === undefined
                         ? {}
-                        : { output: acpMcpToolCallOutput(rawOutput, mcpIdentity) }),
+                        : { output: acpMcpToolCallOutput(rawOutput) }),
                     }
                   : buildAcpStandardToolTurnItem({
                       base,
@@ -7373,8 +7347,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const toolName = `${mcpIdentity.server}.${mcpIdentity.tool}`;
             const input =
               mcpIdentity.input ?? unknownRecord(rawInputRecord?.arguments) ?? rawInputRecord ?? {};
-            let output =
-              rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput, mcpIdentity);
+            let output = rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput);
             const resolvedT3Tool = resolveT3McpToolId(toolName);
             const isHtmlRender = resolvedT3Tool === HTML_RENDER_TOOL_NAME;
             const isError =
@@ -7448,10 +7421,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // Antigravity replaces MCP results with summaries, including on repeated completions.
               const previousPage = htmlRenderFromToolItem({
                 toolName,
-                output: acpMcpToolCallOutput(
-                  previous?.data.rawOutput ?? previous?.data.content,
-                  mcpIdentity,
-                ),
+                output: acpMcpToolCallOutput(previous?.data.rawOutput ?? previous?.data.content),
               });
               const page = reportedPage
                 ? yield* mcpSessions.takeHtmlRender(context.input.threadId, input, reportedPage)

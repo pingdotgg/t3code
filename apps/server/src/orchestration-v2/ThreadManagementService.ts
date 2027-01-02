@@ -631,6 +631,12 @@ export interface ThreadManagementServiceShape {
     boolean,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /** Puts what a captain tells its user in its chat. */
+  readonly sendCaptainMessage: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly message: string;
+  }) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
   /** Asks a captain's user something its turn does not wait for. */
   readonly askCaptainUser: (input: {
     readonly threadId: ThreadId;
@@ -1353,6 +1359,12 @@ const make = Effect.gen(function* () {
       commandType,
       cause: "The captain has no active turn.",
     });
+  });
+
+  const sendCaptainMessage: ThreadManagementServiceShape["sendCaptainMessage"] = Effect.fn(
+    "ThreadManagementService.sendCaptainMessage",
+  )(function* (input) {
+    yield* orchestrator.dispatch({ type: "captain_message.record", ...input });
   });
 
   const askCaptainUser: ThreadManagementServiceShape["askCaptainUser"] = Effect.fn(
@@ -3207,6 +3219,7 @@ const make = Effect.gen(function* () {
     listProjectThreads,
     sendToThread,
     steerQueuedRun,
+    sendCaptainMessage,
     askCaptainUser,
     setCaptainStatus,
     submitRunOutput,

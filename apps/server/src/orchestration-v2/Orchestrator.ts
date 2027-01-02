@@ -112,6 +112,7 @@ import {
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { MESSAGE_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -1103,6 +1104,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.completion-delivery.dispose":
     case "thread.created.record":
       return command.parentThreadId;
+    case "captain_message.record":
     case "captain_question.record":
     case "captain_status.record":
     case "secret_request.record":
@@ -15509,6 +15511,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Shows the user what the captain sent, however its provider reports the call. */
+  const dispatchCaptainMessageRecord = Effect.fn("Orchestrator.dispatchCaptainMessageRecord")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "captain_message.record" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const { threadId } = command;
+      const { thread, runs } = yield* projectionStore
+        .getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["preparing", "starting", "running", "waiting"],
+          includeLatestExecutedRun: true,
+        })
+        .pipe(mapDispatchError(command));
+      // Work that outlives its turn can still have something to say.
+      const run = runs.find(isActiveRun) ?? latestExecutedRun(runs);
+      if (thread.captain == null || run === null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Cannot message the user without a captain turn.",
+        });
+      }
+      const { providerTurns } =
+        run.activeAttemptId === null
+          ? { providerTurns: [] }
+          : yield* projectionStore
+              .getThreadRecords(threadId, ["providerTurns"], {
+                providerTurnAttemptId: run.activeAttemptId,
+              })
+              .pipe(mapDispatchError(command));
+      const now = yield* DateTime.now;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`turn-item:captain-message:${command.commandId}`),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: run.providerThreadId,
+          providerTurnId: providerTurnForRun({ providerTurns, attempts: [] }, run)?.id ?? null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal({ thread }),
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "dynamic_tool",
+          toolName: `t3-code.${MESSAGE_USER_TOOL_NAME}`,
+          input: { message: command.message },
+          output: { sentMessage: command.message },
+        },
+      });
+    },
+  );
+
   /** Opens a question that waits for the user without holding up the captain's turn. */
   const dispatchCaptainQuestionRecord = Effect.fn("Orchestrator.dispatchCaptainQuestionRecord")(
     function* (
@@ -22768,6 +22835,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "captain_status.record":
         yield* dispatchCaptainStatusRecord(command, events);
+        break;
+      case "captain_message.record":
+        yield* dispatchCaptainMessageRecord(command, events);
         break;
       case "captain_question.record":
         yield* dispatchCaptainQuestionRecord(command, events);

@@ -11,15 +11,7 @@ describe("Spec: Captains", () => {
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
   });
   const captain = Thread.ref("captain");
-  const sent = (id: string, text: string) =>
-    Provider.turnItem(captain, {
-      type: "dynamic_tool",
-      id,
-      status: "completed",
-      toolName: "mcp__t3-code__message_user",
-      input: { message: text },
-      output: { sentMessage: text },
-    });
+  const sent = (text: string) => Thread.messageUser(captain, text);
 
   it.effect("briefs a promoted thread, keeps its private work quiet, and hands it back", () =>
     story(
@@ -51,7 +43,7 @@ describe("Spec: Captains", () => {
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
       Story.when(Thread.askUser(captain, "Ship iOS without it?", ["Yes", "No"])),
-      Story.emit(sent("told", "Android is on hold.")),
+      Story.when(sent("Android is on hold.")),
       Story.emit(Provider.turnCompleted(captain)),
       Story.shell(captain, (shell) => {
         assert.isFalse(shell?.latestRunQuiet ?? false);
@@ -150,7 +142,7 @@ describe("Spec: Captains", () => {
         Story.when(Thread.askUser(captain, "Which store first?", ["iOS", "Android"])),
         // The captain goes on, and the question outlives its turn.
         asks(true),
-        Story.emit(sent("asked", "Both builds are ready.")),
+        Story.when(sent("Both builds are ready.")),
         Story.emit(Provider.turnCompleted(captain)),
         Story.runs(captain, ["completed"]),
         asks(true),
@@ -245,12 +237,12 @@ describe("Spec: Captains", () => {
           driver: ProviderDriverKind.make("codex"),
         }),
       ),
-      Story.emit(sent("told", "On it.")),
+      Story.when(sent("On it.")),
       Story.emit(Provider.turnCompleted(captain)),
       Story.advance("1 second"),
       Story.when(Thread.send(captain, "and the docs")),
       Story.turnStarts(captain, /^and the docs\n[\s\S]*You are this thread's captain/),
-      Story.emit(sent("docs", "Docs too.")),
+      Story.when(sent("Docs too.")),
       Story.emit(Provider.turnCompleted(captain)),
       Story.when(Thread.send(captain, "thanks")),
       Story.turnStarts(captain, /^thanks\n(?![\s\S]*You are this thread's captain)/),
@@ -274,7 +266,7 @@ describe("Spec: Captains", () => {
       Story.when(Thread.create(captain, { captain: true })),
       Story.when(Thread.send(captain, "ship the release")),
       Story.turnStarts(captain, /You are this thread's captain/, { provider: codex }),
-      Story.emit(sent("ready", "On it.")),
+      Story.when(sent("On it.")),
       Story.emit(Provider.turnCompleted(captain)),
       Story.advance("1 minute"),
       Story.when(Thread.captain(captain, false)),
@@ -347,7 +339,7 @@ describe("Spec: Captains", () => {
       Story.when(Thread.create(captain, { captain: true })),
       Story.when(Thread.send(captain, "ship the release")),
       Story.turnStarts(captain),
-      Story.emit(sent("ready", "On it.")),
+      Story.when(sent("On it.")),
       Story.emit(Provider.turnCompleted(captain)),
     ] as const;
 
@@ -404,7 +396,7 @@ describe("Spec: Captains", () => {
         Story.when(Thread.moveToCaptain(thread, captain)),
         Story.when(Thread.send(captain, "watch it")),
         Story.turnStarts(captain, /assigned these threads to you/),
-        Story.emit(sent("watching", "Watching it.")),
+        Story.when(sent("Watching it.")),
         Story.emit(Provider.turnCompleted(captain)),
         Story.emit(Provider.assistantMessage(thread, "The crash is fixed.")),
         Story.emit(Provider.turnCompleted(thread)),
@@ -423,7 +415,7 @@ describe("Spec: Captains", () => {
           Story.when(Thread.moveToCaptain(thread, captain)),
           Story.when(Thread.send(captain, "watch it")),
           Story.turnStarts(captain, /assigned these threads to you/),
-          Story.emit(sent("watching", "Watching it.")),
+          Story.when(sent("Watching it.")),
           ...(idle ? [end] : []),
           Story.when(Thread.stop(captain)),
           Story.call(Provider.interruptTurn, { threadId: captain }),
@@ -675,7 +667,7 @@ describe("Spec: Captains", () => {
         Story.turnStarts(captain),
         Story.when(Thread.delegate(captain, "fix it", { as: worker })),
         Story.turnStarts(worker),
-        Story.emit(sent("started", "On it.")),
+        Story.when(sent("On it.")),
         Story.emit(Provider.turnCompleted(captain)),
         Story.emit(Provider.assistantMessage(worker, "Fixed locally.")),
         Story.emit(Provider.turnCompleted(worker)),
@@ -782,7 +774,7 @@ describe("Spec: Captains", () => {
         Story.turnStarts(captain),
         Story.when(Thread.delegate(captain, "fix it", { as: worker })),
         Story.turnStarts(worker),
-        Story.emit(sent("started", "On it.")),
+        Story.when(sent("On it.")),
         Story.emit(Provider.turnCompleted(captain)),
         ...settle,
 
@@ -800,7 +792,7 @@ describe("Spec: Captains", () => {
         Story.emit(Provider.turnCompleted(worker)),
         Story.turnStarts(captain, /It passes/),
         ...settled(true),
-        Story.emit(sent("done", "The login crash is fixed.")),
+        Story.when(sent("The login crash is fixed.")),
         ...settled(false),
         Story.when(followUp("clean up")),
         Story.turnStarts(worker, /clean up/),
@@ -847,7 +839,7 @@ describe("Spec: Captains", () => {
         ...startCaptain,
         Story.when(Thread.send(captain, "fix the login crash")),
         Story.turnStarts(captain),
-        Story.emit(sent("started", "Looking.")),
+        Story.when(sent("Looking.")),
         Story.when(
           Thread.queue(captain, "the signup fix is done", {
             createdBy: "agent",
@@ -876,7 +868,7 @@ describe("Spec: Captains", () => {
           const steer = messages.find(({ text }) => text === "and the logout one");
           assert.strictEqual(runs.find((run) => run.id === steer?.runId)?.status, "queued");
         }),
-        Story.emit(sent("done", "Both are fixed.")),
+        Story.when(sent("Both are fixed.")),
         ...settled(false),
       );
     });
@@ -892,7 +884,7 @@ describe("Spec: Captains", () => {
         ...startCaptain,
         Story.when(Thread.send(captain, "fix the login crash")),
         Story.turnStarts(captain),
-        Story.emit(sent("started", "Looking.")),
+        Story.when(sent("Looking.")),
         Story.advance("1 minute"),
         Story.when(Thread.settle(captain)),
         Story.reconcile("startup"),
@@ -900,7 +892,7 @@ describe("Spec: Captains", () => {
         Story.projection(captain, ({ thread }) => {
           assert.strictEqual(thread.settledOverride, "settled");
         }),
-        Story.emit(sent("done", "Fixed.")),
+        Story.when(sent("Fixed.")),
         Story.advance("0 seconds"),
         Story.advance("0 seconds"),
         Story.projection(captain, ({ thread }) => {
@@ -920,7 +912,7 @@ describe("Spec: Captains", () => {
         Story.turnStarts(login),
         Story.when(Thread.delegate(captain, "fix the logout", { as: logout })),
         Story.turnStarts(logout),
-        Story.emit(sent("started", "On it.")),
+        Story.when(sent("On it.")),
         Story.emit(Provider.turnCompleted(captain)),
         Story.advance("1 minute"),
         Story.when(Thread.settle(captain)),
@@ -953,7 +945,7 @@ describe("Spec: Captains", () => {
             Story.turnStarts(captain),
             Story.when(Thread.delegate(captain, "fix it and open a PR", { as: worker })),
             Story.turnStarts(worker),
-            Story.emit(sent("started", "On it.")),
+            Story.when(sent("On it.")),
             Story.emit(Provider.turnCompleted(captain)),
             Story.when(Thread.watchPr(worker, 7)),
             Story.emit(Provider.assistantMessage(worker, "Opened #7, waiting on its checks.")),

@@ -59,6 +59,14 @@ const makeHandlers = Effect.sync(() => {
             message: `Not sent. The user wrote while you were working:\n\n${said.slice(0, UNREAD_TEXT_LIMIT)}\n\nAccount for this message, then call \`message_user\` again.`,
           });
         }
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        yield* threads
+          .sendCaptainMessage({
+            threadId: thread.threadId,
+            commandId: yield* newCommandId(),
+            message: input.message,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
         if (input.question === undefined) {
           return {
             sentMessage: input.message,
@@ -66,7 +74,6 @@ const makeHandlers = Effect.sync(() => {
               "Sent to the user. If work remains, continue it and message again only if you have something new to report; otherwise update your status if it is no longer true and end your turn without another message.",
           };
         }
-        const threads = yield* ThreadManagementService.ThreadManagementService;
         yield* threads
           .askCaptainUser({
             threadId: thread.threadId,

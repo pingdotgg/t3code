@@ -4764,6 +4764,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
+  /** What a captain sent its user. Recorded here because a provider can hide or cut the call. */
+  Schema.Struct({
+    type: Schema.Literal("captain_message.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    message: Schema.String,
+  }),
   /** A captain's question for its user, who answers with a message while its agent goes on. */
   Schema.Struct({
     type: Schema.Literal("captain_question.record"),

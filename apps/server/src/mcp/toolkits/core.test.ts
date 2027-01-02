@@ -605,6 +605,7 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
 it.effect("holds a captain's message until it has seen what the user just wrote", () => {
   const captainScope = { ...scope, capabilities: new Set(["orchestration", "captain"] as const) };
   const message = "Both PRs are ready to merge.";
+  const recorded: Array<string> = [];
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const say = (as: McpInvocationContext.McpInvocationScope) =>
@@ -621,6 +622,8 @@ it.effect("holds a captain's message until it has seen what the user just wrote"
     const sent = yield* say(captainScope);
     expect(sent.isError).not.toBe(true);
     expect(sent.structuredContent).toMatchObject({ sentMessage: message });
+    // regression: #71581 the chat shows this record, not what the provider says about the call.
+    expect(recorded).toEqual([message]);
 
     // Every other thread's words are already on screen, so it is never offered the tool.
     expect(yield* say(scope).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidParams" });
@@ -633,6 +636,10 @@ it.effect("holds a captain's message until it has seen what the user just wrote"
           layerCoreSupport({
             seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
             wrapThreads: (real) => ({
+              sendCaptainMessage: (input) =>
+                Effect.sync(() => {
+                  recorded.push(input.message);
+                }),
               getThreadRecords: ((id, fields, filter) =>
                 filter?.turnItemStatuses?.includes("pending") === true
                   ? Effect.succeed({

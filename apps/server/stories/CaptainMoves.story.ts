@@ -31,15 +31,7 @@ describe("Spec: what a working captain hears of moved threads", () => {
   const docs = Thread.ref("docs");
   const payments = Thread.ref("payments");
 
-  const sent = (id: string, text: string) =>
-    Provider.turnItem(captain, {
-      type: "dynamic_tool",
-      id,
-      status: "completed",
-      toolName: "mcp__t3-code__message_user",
-      input: { message: text },
-      output: { sentMessage: text },
-    });
+  const sent = (text: string) => Thread.messageUser(captain, text);
   const reactorRuns = [Story.advance("0 seconds"), Story.advance("0 seconds")];
   const idleThread = (thread: ThreadId) => [
     ...Story.runningTurn(thread, `work on ${thread}`),
@@ -49,7 +41,7 @@ describe("Spec: what a working captain hears of moved threads", () => {
     Story.when(Thread.create(captain, { captain: true })),
     Story.when(Thread.send(captain, "ship the release")),
     Story.turnStarts(captain),
-    Story.emit(sent("ready", "On it.")),
+    Story.when(sent("On it.")),
   ];
   const give = (thread: ThreadId) => [
     Story.when(Thread.moveToCaptain(thread, captain)),
@@ -75,7 +67,7 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...[login, docs, payments].flatMap(give),
       ...turnEnds,
       Story.turnStarts(captain, /assigned these threads[\s\S]*login[\s\S]*docs[\s\S]*payments/),
-      Story.emit(sent("told", "I have all three.")),
+      Story.when(sent("I have all three.")),
       ...turnEnds,
       ...turnsStarted(2),
     ),
@@ -106,7 +98,7 @@ describe("Spec: what a working captain hears of moved threads", () => {
       }),
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
-      Story.emit(sent("told", "I have it.")),
+      Story.when(sent("I have it.")),
       ...turnEnds,
       ...turnsStarted(1),
     ),
@@ -120,10 +112,10 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...turnEnds,
       Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
       ...give(docs),
-      Story.emit(sent("one", "I have the login thread.")),
+      Story.when(sent("I have the login thread.")),
       ...turnEnds,
       Story.turnStarts(captain, /assigned these threads[\s\S]*docs/),
-      Story.emit(sent("two", "And the docs.")),
+      Story.when(sent("And the docs.")),
       ...turnEnds,
       ...turnsStarted(3),
     ),
@@ -132,7 +124,7 @@ describe("Spec: what a working captain hears of moved threads", () => {
   const hearsOfLogin = [
     ...give(login),
     Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
-    Story.emit(sent("first", "I have the login thread.")),
+    Story.when(sent("I have the login thread.")),
     ...turnEnds,
     Story.when(Thread.removeFromCaptain(login)),
   ];
@@ -148,7 +140,7 @@ describe("Spec: what a working captain hears of moved threads", () => {
       Story.emit(Provider.turnCompleted(login)),
       ...give(login),
       Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
-      Story.emit(sent("again", "The login thread has a test now.")),
+      Story.when(sent("The login thread has a test now.")),
       ...turnEnds,
       ...turnsStarted(3),
     ),

@@ -915,6 +915,20 @@ export const Thread = {
       }),
   }),
 
+  /** What a captain's `message_user` call does with its `message`. */
+  messageUser: (threadId: ThreadId, message: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `captain_message.record ${quote(message)}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "captain_message.record",
+        commandId: ctx.nextCommandId("message-user"),
+        threadId: tid,
+        message,
+      }),
+  }),
+
   /** What a captain's `message_user` call does with its `question`. */
   askUser: (
     threadId: ThreadId,

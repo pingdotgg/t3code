@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EventId,
   MessageId,
   NodeId,
   PlanId,
@@ -247,5 +248,82 @@ describe("ProviderEventIngestor progress writes", () => {
           .pipe(Stream.runCollect);
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("leaves a captain's message to the record message_user made of it", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const driver = ProviderDriverKind.make("acp");
+      const now = DateTime.makeUnsafe("2026-03-01T10:00:00Z");
+      const thread = yield* projections.getThread(threadId);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:ingest-captain"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, captain: { promotedAt: DateTime.formatIso(now) } },
+          },
+        ],
+      });
+      const report = (
+        toolName: string,
+        status: "running" | "completed" | "failed",
+        output?: unknown,
+      ) =>
+        ingestor
+          .ingestNormalized({
+            providerSessionId: ProviderSessionId.make("provider-session:ingest-captain"),
+            providerInstanceId: instanceId,
+            threadId,
+            event: {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                type: "dynamic_tool",
+                id: TurnItemId.make(`item:ingest-captain:${toolName}`),
+                threadId,
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status,
+                title: null,
+                toolName,
+                input: {},
+                ...(output === undefined ? {} : { output }),
+                startedAt: now,
+                completedAt: status === "running" ? null : now,
+                updatedAt: now,
+              },
+            },
+          })
+          .pipe(
+            Effect.map((stored) =>
+              stored.map(({ event }) =>
+                event.type === "turn-item.updated" && event.payload.type === "dynamic_tool"
+                  ? event.payload.output
+                  : event.type,
+              ),
+            ),
+          );
+      const result = { sentMessage: "Done.", threadId: "thread:worker" };
+      assert.deepEqual(yield* report("mcp__t3-code__message_user", "running"), []);
+      assert.deepEqual(yield* report("mcp__t3-code__message_user", "completed", result), []);
+      assert.deepEqual(yield* report("t3-code.message_user", "failed", { isError: true }), [
+        { isError: true },
+      ]);
+      // An OpenCode script that returns the result of its message_user call.
+      assert.deepEqual(yield* report("execute", "completed", JSON.stringify(result)), [
+        { threadId: "thread:worker" },
+      ]);
+    }).pipe(Effect.provide(layer)),
   );
 });

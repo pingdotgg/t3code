@@ -20,6 +20,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
@@ -32,6 +33,12 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  compactDynamicToolOutput,
+  MESSAGE_USER_TOOL_NAME,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -687,6 +694,23 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    /**
+     * `message_user` records what it sent, so the provider's report of the call would show it
+     * twice. A failed call, or one whose result the provider cut, stays as an ordinary step.
+     */
+    const withoutRecordedMessage = Effect.fnUntraced(function* (item: OrchestrationV2TurnItem) {
+      if (item.type !== "dynamic_tool") return item;
+      const isMessage = resolveT3McpToolId(item.toolName) === MESSAGE_USER_TOOL_NAME;
+      if (isMessage && isOrchestrationV2WorkActive(item.status)) return undefined;
+      if (sentMessageFromToolItem(item) === undefined) return item;
+      if (isMessage) return undefined;
+      // A script can return the result of the `message_user` call it made.
+      const thread = yield* projections.findThread(item.threadId);
+      if (thread?.captain == null) return item;
+      const { sentMessage: _sentMessage, ...output } = compactDynamicToolOutput(item.output) ?? {};
+      return { ...item, output };
+    });
+
     const normalize: (
       input: ProviderEventIngestInput,
       compareAtCommit?: boolean,
@@ -881,14 +905,14 @@ export const layer: Layer.Layer<
                 toolItems.set(outputKey, items);
                 if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
               }
+              const turnItem = yield* withoutRecordedMessage(input.event.turnItem);
+              if (turnItem === undefined) return [];
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: capToolItemForStorage(
-                    boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
-                    ),
+                    boundFileChangeForStorage(stripUnservedToolOutputImageBytes(turnItem)),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

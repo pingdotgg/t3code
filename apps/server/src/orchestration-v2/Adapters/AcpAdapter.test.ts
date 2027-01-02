@@ -66,7 +66,6 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -2202,63 +2201,6 @@ describe("AcpAdapter", () => {
         for (let t = 1; t <= 5; t++)
           assert.isTrue(ticks.some((i) => encodeJson(i).includes(`${word} ${t}`)));
       }
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  // regression: #71581 shapes captured from omp 19.9.2, which cuts each bash output line at 768 bytes.
-  it.effect.each([
-    { route: "a grouped command", program: "mcp-t3_code message_user", message: "It is 51." },
-    {
-      route: "a command with cut output",
-      program: "mcp__t3_code_message_user",
-      message: "Tides follow the Moon. ".repeat(50),
-    },
-  ])("keeps the captain reply omp sends through $route", ({ program, message }) =>
-    Effect.gen(function* () {
-      const command = `${program} "${message}"`;
-      const result = encodeJson({ sentMessage: message, message: "Sent to the user." });
-      const printed = result.length > 768 ? `${result.slice(0, 765)}…\n` : `${result}\n`;
-      const acp = yield* openAcpHarness({
-        runtime: {
-          onPrompt: Effect.fn("omp.onPrompt")(function* (_p, _o, ctrl) {
-            yield* emit(
-              ctrl,
-              u.tc("reply", `$ ${command}`, "execute", "pending", {
-                name: "bash",
-                rawInput: { command },
-              }),
-              u.done("reply", {
-                rawOutput: {
-                  content: [{ type: "text", text: printed }],
-                  details: {
-                    toolCommands: [
-                      {
-                        tool: "mcp__t3_code_message_user",
-                        mode: "execute",
-                        exitCode: 0,
-                        args: { message },
-                        inner: {
-                          serverName: "t3-code",
-                          mcpToolName: "message_user",
-                          isError: false,
-                          rawContent: [{ type: "text", text: result }],
-                        },
-                      },
-                    ],
-                  },
-                },
-              }),
-            );
-            return END_TURN;
-          }),
-        },
-      });
-      yield* acp.thread.turn("question");
-      const reply = acp.items().findLast((i) => i.nativeItemRef?.nativeId?.endsWith("reply"));
-      assert.equal(
-        reply?.type === "dynamic_tool" ? sentMessageFromToolItem(reply) : reply?.type,
-        message,
-      );
     }).pipe(Effect.provide(layerTest)),
   );
 
