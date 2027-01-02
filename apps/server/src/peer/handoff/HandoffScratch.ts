@@ -1,4 +1,8 @@
-import { OrchestratorMcpFailure, ThreadHandoffError } from "@t3tools/contracts";
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
+
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as IgnoreFile from "effect/IgnoreFile";
@@ -8,6 +12,8 @@ import * as Tar from "tar";
 
 import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
 
+const gzip = NodeUtil.promisify(NodeZlib.gzip);
+const gunzip = NodeUtil.promisify(NodeZlib.gunzip);
 const MAX_ENTRIES = 10_000;
 const tooLarge = new ThreadHandoffError({
   reason: "refused",
@@ -128,6 +134,31 @@ export const pack = Effect.fn("HandoffScratch.pack")(
   }),
 );
 
+const compress = (bytes: Uint8Array) =>
+  Effect.promise(() => gzip(bytes, { level: 1 }).catch(() => bytes));
+
+export const forUpload = Effect.fn("HandoffScratch.forUpload")(function* (
+  archive: Uint8Array,
+  acceptsGzip: boolean,
+) {
+  const raw = { bytes: archive, name: "scratch.tar", mimeType: "application/x-tar" };
+  if (!acceptsGzip) return raw;
+  // Skip the full pass if samples across a large archive save less than 1%.
+  if (archive.byteLength > 1024 * 1024) {
+    const sample = Buffer.concat(
+      [0.25, 0.5, 0.75].map((fraction) => {
+        const start = Math.floor(archive.byteLength * fraction);
+        return archive.subarray(start, start + 16 * 1024);
+      }),
+    );
+    if ((yield* compress(sample)).byteLength >= sample.byteLength * 0.99) return raw;
+  }
+  const bytes = yield* compress(archive);
+  return bytes.byteLength < archive.byteLength
+    ? { bytes, name: "scratch.tar.gz", mimeType: "application/gzip" }
+    : raw;
+});
+
 export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string, cwd: string) {
   const paths = new Set<string>();
   let bytes = 0;
@@ -137,11 +168,17 @@ export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string
     message: "The No project folder could not be unpacked safely.",
   });
   const fs = yield* FileSystem.FileSystem;
-  const archive = yield* fs.readFile(file).pipe(Effect.mapError(() => invalid));
-  // pack always starts with the "./" directory. Reject compression before tar can auto-detect it.
-  if (archive.byteLength > MAX_HANDOFF_BUNDLE_BYTES || archive[0] !== 0x2e || archive[1] !== 0x2f) {
-    return yield* invalid;
-  }
+  const upload = yield* fs.readFile(file).pipe(Effect.mapError(() => invalid));
+  if (upload.byteLength > MAX_HANDOFF_BUNDLE_BYTES) return yield* invalid;
+  const archive =
+    upload[0] === 0x1f && upload[1] === 0x8b
+      ? yield* Effect.tryPromise({
+          try: () => gunzip(upload, { maxOutputLength: MAX_HANDOFF_BUNDLE_BYTES }),
+          catch: () => invalid,
+        })
+      : upload;
+  // pack starts with "./". Never let tar auto-detect another layer of compression.
+  if (archive[0] !== 0x2e || archive[1] !== 0x2f) return yield* invalid;
   yield* Effect.callback<void, OrchestratorMcpFailure>((resume) => {
     const extractor = Tar.extract({
       cwd,

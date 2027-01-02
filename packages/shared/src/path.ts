@@ -2,6 +2,11 @@ export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:([/\\]|$)/.test(value);
 }
 
+/** Git Bash, which runs Claude Code's Bash tool on Windows, writes `C:\x` as `/c/x`. */
+export function gitBashPathToWindows(path: string): string {
+  return path.replace(/^\/([a-zA-Z])(?:\/|$)/, (_, drive: string) => `${drive.toUpperCase()}:/`);
+}
+
 export function isUncPath(value: string): boolean {
   return value.startsWith("\\\\");
 }
@@ -40,7 +45,7 @@ function isRootPath(value: string): boolean {
   return value === "/" || value === "\\" || /^[a-zA-Z]:[/\\]$/.test(value);
 }
 
-function trimTrailingPathSeparators(value: string): string {
+export function trimTrailingPathSeparators(value: string): string {
   if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
@@ -134,14 +139,20 @@ export function foldLatinLowercase(text: string): string {
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
 
-/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+/**
+ * `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ, and
+ * smart punctuation types a curly apostrophe where a name has a straight one.
+ */
 export function foldSearchText(text: string): string {
-  return foldLatinLowercase(text).replace(/ς/g, "σ");
+  return foldLatinLowercase(text)
+    .replace(/ς/g, "σ")
+    .replace(/[\u2018\u2019]/g, "'");
 }
 
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
     .toLowerCase()
+    .replace(/['‘’]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/, "")
     .slice(0, 64)
@@ -225,11 +236,6 @@ const QUOTED_PATH_AT_END =
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
-
-/** Decodes backslash escapes in an unquoted POSIX shell path. */
-export function unescapeShellPath(value: string): string {
-  return value.replace(SHELL_ESCAPE, "$1");
-}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {

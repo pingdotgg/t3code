@@ -1,6 +1,9 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  connectDeviceVerificationCode,
+} from "@t3tools/contracts/auth";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -261,6 +264,59 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(
             (yield* serverAuth.listPairingLinks()).some((link) => link.connectDeviceRequest),
           ).toBe(false);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("lists each T3 Connect client under the name it sent", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const admin = yield* serverAuth.issueSession({ label: "Owner" });
+        const names = ["T3 Code Desktop", "T3 Code Web"];
+        for (const label of names) {
+          const { thumbprint: proofKeyThumbprint } = makeDpopKey();
+          const { credential } = yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint,
+            requireApproval: false,
+          });
+          yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            credential,
+            undefined,
+            { ...requestMetadata, label },
+            { proofKeyThumbprint },
+          );
+        }
+
+        const listed = (yield* serverAuth.listClientSessions(admin.sessionId))
+          .filter((session) => session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT)
+          .map((session) => session.client.label);
+        expect(listed.toSorted()).toEqual(names);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "spreads T3 Connect lifetimes over devices, and keeps a device's newest login last",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const lifetime = ({ thumbprint: proofKeyThumbprint }: ReturnType<typeof makeDpopKey>) =>
+            serverAuth.issueConnectCredential({ proofKeyThumbprint, requireApproval: false }).pipe(
+              Effect.flatMap(({ credential }) =>
+                serverAuth.exchangeBootstrapCredentialForAccessToken(
+                  credential,
+                  undefined,
+                  requestMetadata,
+                  { proofKeyThumbprint },
+                ),
+              ),
+              Effect.map((login) => login.expires_in),
+            );
+          const devices = Array.from({ length: 20 }, makeDpopKey);
+          const first = yield* Effect.forEach(devices, lifetime);
+          expect(Math.min(...first)).toBeGreaterThanOrEqual(50 * 60);
+          expect(Math.max(...first)).toBeLessThanOrEqual(60 * 60);
+          expect(new Set(first).size).toBeGreaterThan(10);
+          // A shorter second login would close the device's socket while its app counts on the first.
+          expect(yield* Effect.forEach(devices, lifetime)).toEqual(first);
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
@@ -1051,6 +1107,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           },
         } as never;
         expect((yield* serverAuth.authenticateHttpRequest(request)).sessionId).toBeTypeOf("string");
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
+    it.effect("authenticates an RPC upgrade by its DPoP headers, bound to the key", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const key = makeDpopKey();
+        const other = makeDpopKey();
+        const { access_token: token } = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          ["orchestration:read"],
+          requestMetadata,
+          { proofKeyThumbprint: key.thumbprint },
+        );
+        const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+        const proof = { method: "GET", url: "http://192.168.1.50:3773/ws", token, iat };
+        const upgrade = (headers: Record<string, string>) =>
+          serverAuth.authenticateWebSocketUpgrade(
+            {
+              method: "GET",
+              url: "/ws?orchestrationProtocol=2",
+              cookies: {},
+              headers: { host: "192.168.1.50:3773", ...headers },
+            } as never,
+            "rpc",
+          );
+
+        const accepted = yield* upgrade({ authorization: `DPoP ${token}`, dpop: key.sign(proof) });
+        expect(accepted.proofKeyThumbprint).toBe(key.thumbprint);
+
+        const wrongKey = yield* Effect.flip(
+          upgrade({ authorization: `DPoP ${token}`, dpop: other.sign(proof) }),
+        );
+        expect(
+          wrongKey._tag === "ServerAuthInvalidCredentialError" && wrongKey.dpopFailureReason,
+        ).toBe("key_mismatch");
+        const noProof = yield* Effect.flip(upgrade({ authorization: `Bearer ${token}` }));
+        expect(
+          noProof._tag === "ServerAuthInvalidCredentialError" && noProof.dpopFailureReason,
+        ).toBe("invalid_proof");
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),

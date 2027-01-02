@@ -16,24 +16,28 @@ import {
 } from "react";
 
 import { copyThreadReference } from "../../lib/copyThreadReference";
+import { rootStackState } from "../../lib/root-stack-reset";
 
+import { workspaceTabRoutesOf } from "../layout/workspace-overlay-routes";
 import {
   firstWorkspaceDetailOpen,
   workspaceHasColumns,
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useQuietThreadShell } from "../../state/entities";
+import { threadArrangementOpenAtom } from "../../state/thread-order";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
 import {
   dispatchHardwareKeyboardCommand,
-  getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   parseActiveThreadPath,
   subscribeToHardwareKeyboardCommandRegistrations,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
+import { threadJumpHints } from "./threadKeyboardShortcuts";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
 const EMPTY_COPY_FEEDBACK: GitActionProgress = {
@@ -106,15 +110,16 @@ export function HardwareKeyboardCommandProvider({
     },
     [],
   );
-  const registrationVersion = useSyncExternalStore(
+  const registeredCommands = useSyncExternalStore(
     subscribeToHardwareKeyboardCommandRegistrations,
-    getHardwareKeyboardCommandRegistrationVersion,
-    getHardwareKeyboardCommandRegistrationVersion,
+    getRegisteredHardwareKeyboardCommands,
+    getRegisteredHardwareKeyboardCommands,
   );
   const enabledCommands = useMemo(() => {
-    const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
+    const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
     commands.add("commandPalette");
+    commands.add("arrangeThreads");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
@@ -129,14 +134,23 @@ export function HardwareKeyboardCommandProvider({
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
     return [...commands];
-    // oxlint-disable-next-line react/memo-dependencies -- registrationVersion invalidates the snapshot of the external keyboard-command registry.
-  }, [activeThreadRef, pathname, registrationVersion, navigation]);
+  }, [activeThreadRef, pathname, registeredCommands, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
       if (command === "commandPalette") {
         setPaletteOpen(true);
         return;
+      }
+      if (command === "focusSearch") {
+        // The list under a sheet or modal stays mounted with its search handler registered.
+        const state = rootStackState(navigation);
+        const routes = state?.routes.slice(0, state.index + 1) ?? [];
+        if (workspaceTabRoutesOf(routes).overlays.length > 0) return;
       }
       if (dispatchHardwareKeyboardCommand(command)) return;
 
@@ -162,6 +176,10 @@ export function HardwareKeyboardCommandProvider({
         return;
       }
 
+      if (command === "arrangeThreads") {
+        appAtomRegistry.set(threadArrangementOpenAtom, true);
+        return;
+      }
       if (command === "newTask") {
         navigation.dispatch(selectWorkspaceDetail({ name: "Thread", params: { draft: {} } }));
         return;

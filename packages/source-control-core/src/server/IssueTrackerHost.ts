@@ -2,7 +2,7 @@
  * What a standalone tracker package may ask of the server it runs in: the credential the user
  * saved in Settings. Git-host trackers never need it; their CLIs carry their own credentials.
  */
-import type { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts";
+import type { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts/issue";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

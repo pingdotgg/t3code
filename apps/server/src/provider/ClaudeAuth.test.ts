@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type ProviderAuthState, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -190,12 +191,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
   it.live("fails when the CLI exits 0 but auth status is signed out", () =>
     Effect.gen(function* () {
       const { controller, waiting, finished } = yield* makeHarness({ statusSaysSignedOut: true });
-      yield* controller.start(owner, Effect.void, "claudeai", undefined, "client");
+      let released = false;
+      yield* controller.start(
+        owner,
+        Effect.sync(() => {
+          released = true;
+        }),
+        "claudeai",
+        undefined,
+        "client",
+      );
       const prompt = yield* waiting;
       yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
       const done = yield* finished;
       assert.strictEqual(done.phase, "failed");
       assert.include(done.message, "did not report a signed-in account");
+      assert.isTrue(released);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

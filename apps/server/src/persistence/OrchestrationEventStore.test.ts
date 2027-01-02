@@ -1,12 +1,6 @@
-import {
-  EventId,
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+import { EventId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -87,6 +81,53 @@ layer("OrchestrationEventStore", (it) => {
         if (stored.event.payload.type !== "command_execution") return;
         assert.equal(stored.event.payload.input, input);
       }
+    }),
+  );
+
+  // regression: #67892 tool starts were stored without `input`, which stopped every later replay
+  it.effect("replays a stored tool start that has no input", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const afterSequence = yield* store.latestApplicationSequence;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:tool-without-input");
+      yield* store.appendAgentEvents({
+        events: [
+          {
+            id: EventId.make("event:tool-without-input"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("tool:without-input"),
+              type: "dynamic_tool",
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: "Read",
+              toolName: "Read",
+              input: undefined,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const [stored] = yield* store
+        .readAgentEvents({ threadId, afterSequence })
+        .pipe(Stream.runCollect);
+      assert.equal(stored?.event.type, "turn-item.updated");
+      if (stored?.event.type !== "turn-item.updated") return;
+      assert.equal(stored.event.payload.type, "dynamic_tool");
+      if (stored.event.payload.type !== "dynamic_tool") return;
+      assert.deepEqual(stored.event.payload.input, {});
     }),
   );
 

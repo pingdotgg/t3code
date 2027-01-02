@@ -1,7 +1,7 @@
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import * as Predicate from "effect/Predicate";
 
 import {
@@ -18,6 +18,11 @@ import {
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+/** How a captain speaks to the user; in its thread nothing else it writes is shown. */
+export const MESSAGE_USER_TOOL_NAME = "message_user";
+export const USER_STATUS_UPDATE_TOOL_NAME = "user_status_update";
+/** Starts the id of the timeline marker for a thread that became, or stopped being, a captain. */
+export const CAPTAIN_ROLE_ITEM_PREFIX = "turn-item:captain-role:";
 const HOME_WIDGET_SET_TOOL_NAME = "t3_widget_set";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
@@ -50,6 +55,8 @@ interface ResultEnvelope {
 interface CompactToolOutput {
   isError?: true;
   threadId?: string;
+  /** The link a call that wrote to or launched `threadId` returned, which names its environment. */
+  link?: string;
   messageId?: string;
   taskId?: string;
   scheduledTaskId?: string;
@@ -61,11 +68,18 @@ interface CompactToolOutput {
   linkedCount?: number;
   unlinkedCount?: number;
   created?: boolean;
+  watching?: boolean;
   state?: "open" | "closed" | "merged";
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
   homeWidgetId?: string;
+}
+
+/** MCP servers can send empty `structuredContent` beside the real result in `content`. */
+export function nonEmptyStructuredContent(value: unknown): unknown {
+  if (Array.isArray(value)) return value.length === 0 ? undefined : value;
+  return Predicate.isObject(value) && Object.keys(value).length === 0 ? undefined : value;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -98,7 +112,8 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     }
     let data: ResultEnvelope["data"];
     let failed = false;
-    for (const block of value) {
+    for (const entry of value) {
+      const block = Predicate.isObject(entry) && entry.type === "content" ? entry.content : entry;
       const text = Predicate.isObject(block) ? block.text : undefined;
       const result = readResult(
         Predicate.isObject(text) ? (text.text ?? text) : text,
@@ -120,7 +135,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   const terminal = typeof value.output === "string" ? value.output : "";
   const marker = terminal.indexOf(TERMINAL_OUTPUT_MARKER);
   const content =
-    value.structuredContent ??
+    nonEmptyStructuredContent(value.structuredContent) ??
     value.content ??
     (marker === -1 ? undefined : terminal.slice(marker + TERMINAL_OUTPUT_MARKER.length));
   if (content !== undefined) {
@@ -152,6 +167,14 @@ function readEntries<T>(
   return entries;
 }
 
+/** T3 tools whose call writes to, launches or stops one other thread. */
+export const THREAD_ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "t3_thread_send",
+  "t3_thread_send_attachments",
+  "t3_thread_launch",
+  "t3_thread_interrupt",
+]);
+
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
@@ -171,12 +194,20 @@ export function compactDynamicToolOutput(
       const id = boundedId(data[key]);
       if (id !== undefined) output[key] = id;
     }
+    if (
+      THREAD_ACTION_TOOLS.has(resolveT3McpToolId(toolName) ?? "") &&
+      typeof data.link === "string" &&
+      data.link.length <= 2048
+    ) {
+      output.link = data.link;
+    }
     if (data.status === "rolled_back") output.status = "rolled_back";
     for (const key of ["linkedCount", "unlinkedCount"] as const) {
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
     if (typeof data.created === "boolean") output.created = data.created;
+    if (typeof data.watching === "boolean") output.watching = data.watching;
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
     }
@@ -255,6 +286,7 @@ export function compactDynamicToolOutput(
   }
   delete output.threads;
   delete output.threadId;
+  delete output.link;
   delete output.status;
   delete output.guides;
   delete output.checks;
@@ -287,15 +319,17 @@ export function htmlRenderFromToolItem(item: {
   return output?.isError ? undefined : output?.htmlRender;
 }
 
-/** The text `send_to_user` showed the user, which clients render as the agent's own words. */
+const isSentMessageTool = (toolName: string | null | undefined): boolean => {
+  const id = resolveT3McpToolId(toolName);
+  return id === SEND_TO_USER_TOOL_NAME || id === MESSAGE_USER_TOOL_NAME;
+};
+
+/** The text `send_to_user` or `message_user` showed the user, which clients render as the agent's own words. */
 export function sentMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
-  ) {
+  if (item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME && !isSentMessageTool(item.toolName)) {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);
@@ -380,17 +414,17 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
-/** Whether a command failed. A reported exit code outranks text in its output. */
+/** A reported exit code or an explicit result outranks text in the output. */
 export function commandIndicatesFailure(command: {
   readonly exitCode?: number | undefined;
   readonly outputIndicatesFailure?: boolean | undefined;
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  if (command.outputIndicatesFailure !== undefined) return command.outputIndicatesFailure;
   const output = command.output ?? "";
   // Exit markers print last, so check the tail as well as the head.
   return (
-    command.outputIndicatesFailure === true ||
     toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
     (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );
@@ -445,11 +479,7 @@ export function mcpToolResultOutput(result: {
   readonly content?: unknown;
   readonly structuredContent?: unknown;
 }): unknown {
-  const structuredContent =
-    (Array.isArray(result.structuredContent) || Predicate.isObject(result.structuredContent)) &&
-    Object.keys(result.structuredContent).length === 0
-      ? undefined
-      : result.structuredContent;
+  const structuredContent = nonEmptyStructuredContent(result.structuredContent);
   if (structuredContent != null && toolOutputImages(result.content).length > 0) {
     return { content: result.content, structuredContent };
   }

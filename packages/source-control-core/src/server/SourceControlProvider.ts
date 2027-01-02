@@ -1,8 +1,9 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type {
-  RepositoryIdentity,
   ChangeRequest,
   ChangeRequestState,
   SourceControlProviderError,
@@ -10,7 +11,8 @@ import type {
   SourceControlProviderKind,
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -89,14 +91,14 @@ export function transportSafeSourceControlErrorValue(value: string): string {
 export function parseSourceControlOwnerRef(
   headSelector: string,
 ): SourceControlRefSelector | undefined {
-  const match = /^([^:/\s]+):(.+)$/u.exec(headSelector.trim());
-  const owner = match?.[1]?.trim();
-  const refName = match?.[2]?.trim();
+  const match = /^([^:/\s]+):([^\r\n]+)$/u.exec(trimAsciiWhitespace(headSelector));
+  const owner = match?.[1];
+  const refName = trimAsciiWhitespace(match?.[2] ?? "");
   return owner && refName ? { owner, refName } : undefined;
 }
 
 function normalizeSourceBranch(headSelector: string): string {
-  return parseSourceControlOwnerRef(headSelector)?.refName ?? headSelector.trim();
+  return parseSourceControlOwnerRef(headSelector)?.refName ?? trimAsciiWhitespace(headSelector);
 }
 
 export function sourceBranch(input: {
@@ -114,19 +116,42 @@ export function sourceControlRefFromInput(input: {
 }
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
-  const remote = url?.trim() ?? "";
-  const trimmed = /^(?:ssh|https?|git):\/\//iu.test(remote) ? remote.split(/[?#]/u, 1)[0]! : remote;
+  const remote = decodeGitRemotePathSeparators(url?.trim() ?? "");
+  const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
+    ? remote.split("?", 1)[0]!
+    : /^https?:\/\//iu.test(remote)
+      ? remote.split(/[?#]/u, 1)[0]!
+      : remote;
   if (trimmed.length === 0) {
     return null;
   }
 
-  const match =
-    /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/\s]+\/)((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
+  // Split the host first so a short path cannot backtrack into an IPv6 address.
+  const prefix =
+    /^(?:(?:ssh|https?|git):\/\/[^/\s]+\/|(?:[^/:\s]+@)?\[[^/\s[\]]+\]:\/?|[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?)/iu.exec(
       trimmed,
     );
+  if (!prefix) return null;
+  const match = /^((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
+    trimmed.slice(prefix[0].length),
+  );
   const path = match?.[1]?.trim() ?? "";
   return path.length > 0 ? path : null;
 }
+
+export interface CreatedChangeRequest extends ChangeRequest {
+  /** Whether the base is the repository's default branch; absent when the reply does not say. */
+  readonly intoDefaultBranch?: boolean;
+}
+
+/**
+ * Identifies one branch lookup. A provider may hand what `createsChangeRequestsIn` read from git to
+ * the listing that follows in the same lookup; null means every call reads git itself.
+ */
+export const BranchLookup = Context.Reference<object | null>(
+  "@t3tools/source-control-core/server/SourceControlProvider/BranchLookup",
+  { defaultValue: () => null },
+);
 
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
@@ -174,13 +199,14 @@ export class SourceControlProvider extends Context.Service<
     /**
      * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
      * context's remote, for a host whose tools let configuration outside the remotes name another
-     * repository. Absent means it does.
+     * repository. Absent means it does. Null when the target could not be read, which says
+     * nothing about `repository`.
      */
     readonly createsChangeRequestsIn?: (input: {
       readonly cwd: string;
       readonly context: SourceControlProviderContext;
       readonly repository: string | null;
-    }) => Effect.Effect<boolean>;
+    }) => Effect.Effect<boolean | null>;
     /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.
@@ -192,6 +218,11 @@ export class SourceControlProvider extends Context.Service<
     }) => Effect.Effect<void>;
     /** True when `createChangeRequest` opens the change request as a draft when asked. */
     readonly createsDraftChangeRequests?: boolean;
+    /**
+     * True when `createChangeRequest` fails and opens nothing while a change request from the same
+     * head into the same base is open, so a caller need not look for one first.
+     */
+    readonly refusesDuplicateChangeRequests?: boolean;
     /**
      * The private companion of the checkout's repository, made when it has none. The branch of
      * a private change request is pushed to `url` and never to the repository itself, which
@@ -236,7 +267,7 @@ export class SourceControlProvider extends Context.Service<
       readonly draft?: boolean;
       /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */
       readonly private?: boolean;
-    }) => Effect.Effect<ChangeRequest | void, SourceControlProviderError>;
+    }) => Effect.Effect<CreatedChangeRequest | void, SourceControlProviderError>;
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

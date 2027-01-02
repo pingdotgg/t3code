@@ -6,9 +6,18 @@ import {
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import { msg } from "gt-i18n";
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
@@ -287,10 +296,10 @@ function PreviewStreamDocumentView(
     if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
   };
   // A page dialog the user controls opens as a native alert; answering it updates control.
-  const shownDialog = useRef<PreviewStreamControl["dialog"]>(null);
+  const shownDialog = useRef<string | null>(null);
   const answerDialog = async (dialog: NonNullable<PreviewStreamControl["dialog"]>) => {
-    const dismiss = () =>
-      command({ type: "dialog", accept: false, authChallengeId: dialog.authChallengeId });
+    const { dialogId, authChallengeId } = dialog;
+    const dismiss = () => command({ type: "dialog", dialogId, accept: false, authChallengeId });
     if (dialog.type === "prompt") {
       const text = await prompt({
         title: dialog.message,
@@ -298,7 +307,7 @@ function PreviewStreamDocumentView(
         confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
       if (text === undefined) dismiss();
-      else command({ type: "dialog", accept: true, promptText: text });
+      else command({ type: "dialog", dialogId, accept: true, promptText: text });
       return;
     }
     if (dialog.type === "auth") {
@@ -315,8 +324,9 @@ function PreviewStreamDocumentView(
       else
         command({
           type: "dialog",
+          dialogId,
           accept: true,
-          authChallengeId: dialog.authChallengeId,
+          authChallengeId,
           username: values[0] ?? "",
           password: values[1] ?? "",
         });
@@ -326,17 +336,25 @@ function PreviewStreamDocumentView(
       { title: m(msg({ context: "rejects a page dialog" })`Dismiss`), style: "cancel" },
       { title: m(msg({ context: "accepts a page dialog" })`Accept`) },
     ]);
-    if (index === 1) command({ type: "dialog", accept: true });
+    if (index === 1) command({ type: "dialog", dialogId, accept: true });
     else dismiss();
   };
+  const openDialog = useEffectEvent(answerDialog);
 
   useEffect(() => {
-    const dialog = control?.controller === "you" && !compact ? control.dialog : null;
-    if (dialog === shownDialog.current) return;
-    shownDialog.current = dialog;
+    // The alert stays up while disconnected.
+    if (control === null) return;
+    const dialog = control.controller === "you" && !compact ? control.dialog : null;
+    const shown = dialog && (dialog.dialogId ?? dialog.message);
+    if (shown === shownDialog.current) return;
+    shownDialog.current = shown;
     if (dialog === null) return;
-    void answerDialog(dialog);
-  });
+    // Android drops the alert unanswered on rotation, so taking control again must ask again.
+    void openDialog(dialog).finally(() => {
+      if (shownDialog.current === shown) shownDialog.current = null;
+    });
+    // Not on every render: an answered dialog stays in `control` until the server replies.
+  }, [control, compact]);
 
   const onMessage = (data: string) => {
     if (!active.current || failed.current) return;

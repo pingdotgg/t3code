@@ -1,5 +1,5 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -16,6 +16,8 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly homeWidgets?: boolean;
+  /** Its brief comes with its messages, so it gets none of the general sections. */
+  readonly captain?: boolean;
 }
 
 const normalizeAvailability = (
@@ -43,23 +45,31 @@ export interface CodexRuntimeInfo {
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
-  const tools = toolInstructions(availability);
+  const captain = availability.captain === true;
+  const tools = captain ? "" : toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      t3CodeOrchestrationSections(availability.nativeSubagents, {
-        themeRouting: true,
-        widgetRouting: availability.homeWidgets === true,
-      }).map((section, index) => [
+      (captain
+        ? []
+        : t3CodeOrchestrationSections(availability.nativeSubagents, {
+            themeRouting: true,
+            widgetRouting: availability.homeWidgets === true,
+          })
+      ).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),
     ),
     t3_code_runtime: {
       kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
+      value: buildRuntimeInstructions({
+        harness: "Codex",
+        ...runtime,
+        pullRequestLinking: !captain,
+      }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };

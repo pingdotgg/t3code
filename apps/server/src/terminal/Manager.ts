@@ -4,6 +4,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResourceMonitorProcessTableEntry } from "@t3tools/contracts/resourceTelemetry";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -35,15 +38,11 @@ import {
   type TerminalOpenInput,
   type TerminalObserveInput,
   type TerminalResizeInput,
-  type ResourceMonitorProcessTableEntry,
   type TerminalSessionSnapshot,
   type TerminalSessionStatus,
   type TerminalSummary,
   type TerminalWriteInput,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -120,6 +119,8 @@ const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 // eCryptfs permits 143-byte names.
 const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
+// Reading a full history for the cursor position would block every client.
+const CURSOR_HISTORY_LENGTH = 64 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
@@ -421,6 +422,7 @@ type DrainProcessEventAction =
       sequence: number;
       history: BoundedTerminalHistory | null;
       data: string;
+      asksCursor: boolean;
     }
   | {
       type: "exit";
@@ -478,6 +480,7 @@ function terminalWireLabel(session: TerminalSessionState): string {
 function snapshot(
   session: TerminalSessionState,
   supportsSnapshotSequenceState = false,
+  maxHistoryBytes?: number,
 ): TerminalSessionSnapshot {
   return {
     threadId: session.threadId,
@@ -487,7 +490,7 @@ function snapshot(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
-    ...snapshotHistory(session, supportsSnapshotSequenceState),
+    ...snapshotHistory(session, supportsSnapshotSequenceState, maxHistoryBytes),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     label: terminalWireLabel(session),
@@ -568,7 +571,7 @@ function snapshotForAttach(
     input.maxHistoryBytes,
   );
   if (delta === null) {
-    return snapshot(session, input.supportsSnapshotSequenceState);
+    return snapshot(session, input.supportsSnapshotSequenceState, input.maxHistoryBytes);
   }
   return {
     threadId: session.threadId,
@@ -669,6 +672,45 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
+}
+
+/**
+ * Where the end of the history leaves the cursor, counted from its last absolute move, or from the
+ * bottom row when that is too far back. Relative moves are not followed and lines from before a
+ * resize keep their old rows. Null inside a full-screen program.
+ */
+function cursorPositionReport(session: TerminalSessionState): string | null {
+  const history = session.history.suffix(CURSOR_HISTORY_LENGTH);
+  const isCut = history.length === CURSOR_HISTORY_LENGTH;
+  if (history.lastIndexOf("\u001b[?1049h") > history.lastIndexOf("\u001b[?1049l")) return null;
+  let text = history.replace(/\u001b\[\?1049h[^]*?\u001b\[\?1049l/g, "");
+  // The start of a full-screen program may be cut off.
+  if (isCut) text = text.replace(/^[^]*\u001b\[\?1049l/, "");
+  const move = /^[^]*\u001b\[(\d*)(?:;(\d*))?H/.exec(text);
+  let row = Math.min(Number(move ? move[1] : isCut && session.rows) || 1, session.rows);
+  let column = Math.min(Number(move?.[2]) || 1, session.cols);
+  const output = text
+    .slice(move?.[0].length)
+    .replace(/\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[ -?]*[@-~]|[ -/]*[0-Z\\^-~])/g, "");
+  for (const char of output) {
+    if (char === "\n") row += 1;
+    else if (char === "\r") column = 1;
+    else if (char === "\t") column = Math.min(column + 8 - ((column - 1) % 8), session.cols);
+    else if (char >= " " && !/\p{M}/u.test(char)) {
+      const width =
+        /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]|\p{Emoji_Presentation}/u.test(
+          char,
+        )
+          ? 2
+          : 1;
+      if (column + width > session.cols + 1) {
+        row += 1;
+        column = 1;
+      }
+      column += width;
+    }
+  }
+  return `\u001b[${Math.min(row, session.rows)};${Math.min(column, session.cols)}R`;
 }
 
 /**
@@ -895,7 +937,12 @@ const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(func
   terminalShell: string | undefined,
 ) {
   // This is an executable path, not a command line; spaces belong to the path.
-  const configured = shellCandidateFromCommand(terminalShell?.trim() || null, platform);
+  const name = terminalShell?.trim();
+  // Windows node-pty checks the exact file name on PATH without appending .exe.
+  const configured = shellCandidateFromCommand(
+    platform === "win32" && name && !/[:.\\/]/.test(name) ? `${name}.exe` : name || null,
+    platform,
+  );
   const requested = shellCandidateFromCommand(
     yield* normalizeShellCommand(shellResolver(), platform),
     platform,
@@ -1396,19 +1443,23 @@ export class BoundedTerminalHistory {
     this.cachedValue = "";
   }
 
+  /** The final `length` UTF-16 code units, or everything when there are fewer. */
+  suffix(length: number): string {
+    const parts: string[] = [];
+    for (let index = this.chunks.length - 1; length > 0 && index >= this.start; index -= 1) {
+      const part = this.chunks[index]!.data.slice(-length);
+      parts.push(part);
+      length -= part.length;
+    }
+    return parts.toReversed().join("");
+  }
+
   persistenceUpdate(previous?: TerminalHistoryPersistenceCursor) {
     const offset = this.appendedLength;
     let data: string | undefined;
     if (previous?.generation === this.generation) {
-      let remaining = offset - previous.offset;
-      const tail: string[] = [];
-      for (let index = this.chunks.length - 1; remaining > 0 && index >= this.start; index -= 1) {
-        const chunk = this.chunks[index]!.data;
-        const suffix = chunk.slice(Math.max(0, chunk.length - remaining));
-        tail.push(suffix);
-        remaining -= suffix.length;
-      }
-      if (remaining === 0) data = tail.toReversed().join("");
+      const added = this.suffix(offset - previous.offset);
+      if (added.length === offset - previous.offset) data = added;
     }
     // Keep the on-disk log bounded while amortizing compaction across new output.
     // Readers already cap the plain-text tail by bytes and lines.
@@ -1428,6 +1479,53 @@ export class BoundedTerminalHistory {
     };
   }
 
+  private sequenceStateAt(endChunk: number): number {
+    let startChunk = this.start;
+    let state = this.sequenceState;
+    for (let index = endChunk - 1; index >= this.start; index -= 1) {
+      const data = this.chunks[index]!.data;
+      const escape = data.lastIndexOf("\u001b");
+      if (escape >= 0) {
+        state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, data, escape);
+        startChunk = index + 1;
+        break;
+      }
+    }
+    for (
+      let index = startChunk;
+      index < endChunk && state !== TERMINAL_SEQUENCE_GROUND;
+      index += 1
+    ) {
+      state = terminalSequenceStateAfter(state, this.chunks[index]!.data);
+    }
+    return state;
+  }
+
+  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
+  tail(maxBytes: number): { readonly history: string; readonly prefixState: number } {
+    if (this.cachedValue !== null || this.byteLength <= maxBytes) {
+      return { history: this.value(), prefixState: this.sequenceState };
+    }
+    if (maxBytes <= 0) {
+      return { history: "", prefixState: this.sequenceStateAt(this.chunks.length) };
+    }
+    let collected = 0;
+    let firstKept = this.chunks.length;
+    while (firstKept > this.start && collected < maxBytes) {
+      firstKept -= 1;
+      collected += this.chunks[firstKept]!.byteLength;
+    }
+    if (firstKept === this.start) {
+      return { history: this.value(), prefixState: this.sequenceState };
+    }
+    const prefixState = this.sequenceStateAt(firstKept);
+    const history = this.chunks
+      .slice(firstKept)
+      .map((chunk) => chunk!.data)
+      .join("");
+    return { history, prefixState };
+  }
+
   value(): string {
     if (this.cachedValue !== null) return this.cachedValue;
     this.cachedValue = this.chunks
@@ -1439,9 +1537,10 @@ export class BoundedTerminalHistory {
 }
 
 // Pop beyond Ghostty's eight-entry Kitty stacks on both screens before clearing
-// flags. A 1049 round trip preserves the main cursor, text, and scrollback.
+// flags. A 1047 round trip preserves the main cursor, text, and scrollback. 1049 would
+// also save the cursor, and Ghostty keeps every blank row above a saved cursor on shrink.
 const INHERITED_INPUT_RESET =
-  "\u001b[?1049h\u001b[<100u\u001b[=0;1u\u001b[?1049l" +
+  "\u001b[?1047h\u001b[<100u\u001b[=0;1u\u001b[?1047l" +
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
 
@@ -1668,6 +1767,7 @@ const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
+const CURSOR_QUERY = "\u001b[6n";
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -1704,26 +1804,45 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
-function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequenceState: boolean) {
-  const history = session.history.value();
+function snapshotHistory(
+  session: TerminalSessionState,
+  supportsSnapshotSequenceState: boolean,
+  maxHistoryBytes?: number,
+) {
   const held = String(session.pendingHistoryControlSequence);
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
+  const { history, prefixState } =
+    maxHistoryBytes === undefined
+      ? { history: session.history.value(), prefixState: TERMINAL_SEQUENCE_GROUND }
+      : session.history.tail(maxHistoryBytes);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
-  if (
+  const base =
     !supportsSnapshotSequenceState ||
     (!oversized && (held.length <= MAX_SNAPSHOT_SEQUENCE_LENGTH || held.startsWith("\u001b[")))
-  ) {
-    return { history: history + unfinishedSequenceReplay(held) };
+      ? { history: history + unfinishedSequenceReplay(held) }
+      : (() => {
+          const state = terminalSequenceStateAfter(
+            TERMINAL_SEQUENCE_GROUND,
+            held,
+            oversized ? 1 : 0,
+          );
+          // The omitted prefix's ESC may also have ended the preceding string in history.
+          const closedHistory =
+            terminalSequenceStateAfter(prefixState, history) === TERMINAL_SEQUENCE_GROUND
+              ? history
+              : history + STRING_TERMINATOR;
+          return state === TERMINAL_SEQUENCE_GROUND
+            ? { history: closedHistory }
+            : { history: closedHistory, historySequenceState: state };
+        })();
+  if (maxHistoryBytes === undefined) {
+    return base;
   }
-  const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, held, oversized ? 1 : 0);
-  // The omitted prefix's ESC may also have ended the preceding string in history.
-  const closedHistory =
-    terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history) === TERMINAL_SEQUENCE_GROUND
-      ? history
-      : history + STRING_TERMINATOR;
-  return state === TERMINAL_SEQUENCE_GROUND
-    ? { history: closedHistory }
-    : { history: closedHistory, historySequenceState: state };
+  const retained = retainTerminalSnapshotHistory(base.history, maxHistoryBytes, prefixState);
+  return {
+    ...base,
+    ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+  };
 }
 
 // An OSC, DCS, PM or APC string still waiting for its end, kept as the chunks it arrived in.
@@ -1731,7 +1850,9 @@ function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequence
 // concatenated string makes V8 flatten it.
 class HeldString {
   private readonly chunks: string[];
+  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private readonly isOsc: boolean;
+  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private lastCodeUnit: string;
   length: number;
 
@@ -2040,6 +2161,19 @@ function shouldExcludeTerminalEnvKey(key: string): boolean {
   return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
 }
 
+// `npx t3` exports the launching Node's own prefix as npm_config_prefix. In a terminal it makes nvm
+// refuse to switch, or sends global installs to that Node. Any other prefix is the user's choice.
+function launcherNpmPrefix(
+  baseEnv: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform === "win32") return undefined;
+  const execPath = baseEnv.npm_node_execpath;
+  if (!execPath) return undefined;
+  // Homebrew's Node runs from <prefix>/Cellar/<formula>/<version>/bin/node.
+  return execPath.replace(/(?:\/Cellar\/[^/]+\/[^/]+)?\/bin\/node$/u, "");
+}
+
 // Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
 // must not count as a change to the shell environment.
 function normalizedRuntimeUnsetEnv(
@@ -2062,10 +2196,12 @@ function createTerminalSpawnEnv(
 ): NodeJS.ProcessEnv {
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
   const unset = new Set(runtimeUnsetEnv.map(envName));
+  const npmPrefix = launcherNpmPrefix(baseEnv, platform);
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
     if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (key === "npm_config_prefix" && value === npmPrefix) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();
@@ -2099,10 +2235,6 @@ function createTerminalSpawnEnv(
     !Object.hasOwn(spawnEnv, "BROWSER")
   ) {
     spawnEnv.BROWSER = browserCommand;
-  }
-  // launchd starts the background service with no locale; shells in the C locale mismeasure non-ASCII prompts.
-  if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
-    spawnEnv.LC_CTYPE = "en_US.UTF-8";
   }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
@@ -2560,6 +2692,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const reservedSessions = new Set<TerminalSessionState>();
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
+  const sessionEventListeners = new Map<
+    string,
+    Set<(event: TerminalEvent) => Effect.Effect<void>>
+  >();
   const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
   const enqueueMetadataChange = (change: TerminalMetadataChange) => {
     for (const listener of metadataListeners) listener(change);
@@ -2669,6 +2805,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           threadId: event.threadId,
           terminalId: event.terminalId,
         });
+      }
+      const scopedListeners = sessionEventListeners.get(
+        toSessionKey(event.threadId, event.terminalId),
+      );
+      if (scopedListeners !== undefined) {
+        for (const listener of scopedListeners) {
+          yield* listener(event).pipe(Effect.ignoreCause({ log: true }));
+        }
       }
       for (const listener of terminalEventListeners) {
         yield* listener(event).pipe(Effect.ignoreCause({ log: true }));
@@ -3364,11 +3508,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         if (nextEvent.type === "output") {
           const omitted: string[] = [];
-          const sanitized = sanitizeTerminalHistoryChunk(
-            session.pendingHistoryControlSequence,
-            nextEvent.data,
-            omitted,
-          );
+          const held = session.pendingHistoryControlSequence;
+          const sanitized = sanitizeTerminalHistoryChunk(held, nextEvent.data, omitted);
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
@@ -3377,6 +3518,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
           }
+          // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
+          // that attaches later never gets the query, so without one the server answers it.
+          const asksCursor =
+            platform !== "win32" &&
+            omitted.at(-1) === CURSOR_QUERY &&
+            `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
+            /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
+            !terminalViewers.has(toSessionKey(session.threadId, session.terminalId));
           recordOutputDelta(
             session,
             eventStamp.sequence,
@@ -3391,6 +3540,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             sequence: eventStamp.sequence,
             history: sanitized.visibleText.length > 0 ? session.history : null,
             data: nextEvent.data,
+            asksCursor,
           } as const;
         }
 
@@ -3434,6 +3584,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (action.type === "output") {
         if (action.history !== null) {
           yield* queuePersist(action.threadId, action.terminalId, action.history);
+        }
+
+        if (action.asksCursor) {
+          // A program in the shell may never read an answer, which would then spoil the next command.
+          yield* fetchProcessTableSnapshot(CLOSE_IDLE_QUERY_TIMEOUT.posix).pipe(
+            Effect.timeoutOption(CLOSE_IDLE_QUERY_TIMEOUT.posix),
+            Effect.map((table) => {
+              if (
+                Option.isSome(table) &&
+                Result.isSuccess(table.value.snapshot) &&
+                !table.value.snapshot.success.childrenByParent.has(expectedPid) &&
+                session.outputDeltas.at(-1)?.sequence === action.sequence &&
+                session.pendingProcessEvents.length === 0
+              ) {
+                const report = cursorPositionReport(session);
+                if (report !== null) session.process?.write(report);
+              }
+            }),
+            // Writing fails only while the PTY closes, when nothing waits for the answer.
+            Effect.ignoreCause,
+            Effect.forkIn(workerScope),
+          );
         }
 
         yield* publishEvent({
@@ -3641,6 +3813,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
+    // Holds the managed installs on this terminal's PATH until its process exits.
+    const managedInstallScope = yield* Scope.make();
 
     const startResult = yield* Effect.result(
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
@@ -3664,6 +3838,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               session.threadId,
               options.browserCommand,
             );
+            // Services and containers can start without a locale; shells in the C locale mismeasure non-ASCII prompts.
+            if (!terminalEnv.LC_ALL && !terminalEnv.LC_CTYPE && !terminalEnv.LANG) {
+              if (platform === "darwin") {
+                terminalEnv.LC_CTYPE = "en_US.UTF-8";
+              } else if (
+                platform === "linux" &&
+                // perl and man warn on every start about a locale that is not installed.
+                (yield* fileSystem
+                  .exists("/usr/lib/locale/C.utf8/LC_CTYPE")
+                  .pipe(Effect.orElseSucceed(() => false)))
+              ) {
+                terminalEnv.LC_CTYPE = "C.UTF-8";
+              }
+            }
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
               options.managedBinaryCacheDir !== undefined &&
@@ -3677,6 +3865,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
+                Scope.provide(managedInstallScope),
                 withShellPreparationTimeout,
                 Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
               );
@@ -3701,6 +3890,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
+            if (options.managedBinaryToolsDir !== undefined) {
+              ptyProcess.onExit(() => {
+                runFork(Scope.close(managedInstallScope, Exit.void));
+              });
+            }
 
             const processPid = ptyProcess.pid;
             let eventsActivated = false;
@@ -3758,6 +3952,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const message = error.message;
       if (ptyProcess) {
         yield* startKillEscalation(ptyProcess, session.threadId, session.terminalId);
+      } else {
+        yield* Scope.close(managedInstallScope, Exit.void);
       }
 
       yield* modifyManagerState((state) => {
@@ -4235,12 +4431,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const openLocked = (
     input: TerminalOpenInput & LaunchEnvironmentUnset,
     supportsSnapshotSequenceState?: boolean,
+    maxHistoryBytes?: number,
   ) =>
     withTerminalLease(
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
-        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState)),
+        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState, maxHistoryBytes)),
       ),
     );
 
@@ -4287,7 +4484,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: input.cwd,
       });
       return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes),
       );
     }
 
@@ -4302,7 +4499,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: input.cwd,
       });
       return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes),
       );
     }
 
@@ -4339,6 +4536,31 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       terminalEventListeners.add(listener);
       const stop = () => {
         terminalEventListeners.delete(listener);
+      };
+      // Transfer ownership before an interrupt can discard the returned handle.
+      registerCleanup?.(stop);
+      return stop;
+    });
+
+  const subscribeSession = (
+    threadId: string,
+    terminalId: string,
+    listener: (event: TerminalEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+  ) =>
+    Effect.sync(() => {
+      const key = toSessionKey(threadId, terminalId);
+      let listeners = sessionEventListeners.get(key);
+      if (listeners === undefined) {
+        listeners = new Set();
+        sessionEventListeners.set(key, listeners);
+      }
+      listeners.add(listener);
+      const stop = () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          sessionEventListeners.delete(key);
+        }
       };
       // Transfer ownership before an interrupt can discard the returned handle.
       registerCleanup?.(stop);
@@ -4382,12 +4604,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       let deliverLive = false;
       let snapshotFloor: number | null = null;
 
-      yield* subscribe(
+      yield* subscribeSession(
+        input.threadId,
+        input.terminalId,
         (event) => {
           if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
             return Effect.void;
           }
-
           if (!deliverLive) {
             bufferedEvents.push(event);
             return Effect.void;
@@ -4419,7 +4642,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
       const initialSnapshot = yield* initial;
 
-      yield* listener(
+      yield* rawListener(
         initialSnapshot === null
           ? { type: "closed", threadId: input.threadId, terminalId: input.terminalId }
           : { type: "snapshot", snapshot: initialSnapshot },
@@ -4543,7 +4766,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       getSession(input.threadId, input.terminalId).pipe(
         Effect.map((session) =>
           Option.isSome(session)
-            ? snapshot(session.value, input.supportsSnapshotSequenceState)
+            ? snapshot(session.value, input.supportsSnapshotSequenceState, input.maxHistoryBytes)
             : null,
         ),
       ),
@@ -4772,6 +4995,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
+          if (viewerId === undefined) session.omittedQueries = [];
         },
         catch: writeError,
       });

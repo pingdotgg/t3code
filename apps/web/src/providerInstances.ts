@@ -1,18 +1,21 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  resolveReportedProviderEnabled,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerSettings,
-  type ServerProviderState,
-} from "@t3tools/contracts";
+  type ProviderDriverKind,
+} from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderState,
+} from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 import {
+  isProviderSnapshotHealthy,
+  isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
@@ -31,6 +34,8 @@ export interface ProviderInstanceEntry {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
+  /** Badge letters, set where settings are applied and only for an entry that shows a badge. */
+  readonly initials?: string | undefined;
   readonly accentColor?: string | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
@@ -49,36 +54,21 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
 }
 
-/**
- * Disabled instances may retain ready status until reconciliation. A warning still offers
- * the models of sub-providers that report no problem of their own.
- */
+const readinessSnapshot = ({ installed, models, snapshot, status }: ProviderInstanceEntry) => ({
+  ...snapshot,
+  installed,
+  models,
+  status,
+});
+
+/** Disabled instances may retain ready status until reconciliation. */
 function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
-  if (!entry.enabled || !entry.isAvailable) return false;
-  if (entry.status === "ready") return true;
-  if (entry.status !== "warning") return false;
-  const usable = new Set(
-    entry.snapshot.subProviders?.flatMap((subProvider) =>
-      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
-    ),
-  );
-  return entry.models.some(
-    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
-  );
+  return entry.enabled && entry.isAvailable && isProviderSnapshotHealthy(readinessSnapshot(entry));
 }
 
-/** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
-  if (isProviderInstanceHealthy(entry)) return true;
-  const { subProviders, auth, modelsRetained } = entry.snapshot;
-  if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
-  if (modelsRetained === true) return true;
-  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
-    entry.status === "warning" &&
-    entry.installed &&
-    auth.status === "authenticated" &&
-    entry.models.length > 0
+    entry.enabled && entry.isAvailable && isProviderSnapshotPickerReady(readinessSnapshot(entry))
   );
 }
 
@@ -127,13 +117,25 @@ export function deriveProviderEntriesByEnvironment(
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
     const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const entries = withInitials(
+      settings ? brandProviderInstanceEntries(derived, settings) : derived,
+    );
     byEnvironment.set(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
     );
   }
   return byEnvironment;
+}
+
+function withInitials(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ReadonlyArray<ProviderInstanceEntry> {
+  return entries.map((entry) =>
+    shouldShowInstanceBadge(entry, entries)
+      ? { ...entry, initials: resolveProviderInstanceInitials(entry, entries) }
+      : entry,
+  );
 }
 
 // The snapshot includes instances enabled by any project; machine settings alone do not.
@@ -150,13 +152,15 @@ export function applyProviderInstanceSettings(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return entries.map((entry) => {
-    const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
-    return applyProviderInstanceBranding(
-      enabled === entry.enabled ? entry : { ...entry, enabled },
-      settings,
-    );
-  });
+  return withInitials(
+    entries.map((entry) => {
+      const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
+      return applyProviderInstanceBranding(
+        enabled === entry.enabled ? entry : { ...entry, enabled },
+        settings,
+      );
+    }),
+  );
 }
 
 function applyProviderInstanceBranding(
@@ -192,7 +196,7 @@ export function providerInstanceEntriesFor(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return pipe(
+  return Function.pipe(
     deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     sortProviderInstanceEntries,

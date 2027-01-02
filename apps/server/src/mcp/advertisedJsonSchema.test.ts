@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
@@ -128,11 +128,30 @@ it("advertises instanceId as a required string wherever an agent picks a model",
   }
 });
 
+it("tells agents which attachment ids t3_thread_launch accepts", () => {
+  expect(advertisedOptions(ProjectToolkit.tools.t3_thread_launch, ["attachments"])).toMatchObject({
+    description: expect.stringContaining("t3_attachment_prepare_upload"),
+  });
+});
+
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
   const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
     properties: Record<string, unknown>;
   };
   expect(schema.properties.beforeRunId).toEqual({
     anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});
+
+it("advertises null for the nested model selection ids t3_thread_import accepts as null", () => {
+  expect(
+    advertisedOptions(ProjectToolkit.tools.t3_thread_import, ["modelSelection"]),
+  ).toMatchObject({
+    properties: {
+      provider: { anyOf: [{ type: "string" }, { type: "null" }] },
+      instanceId: { anyOf: [{ type: "string" }, { type: "null" }] },
+      model: { type: "string" },
+    },
+    required: ["model"],
   });
 });

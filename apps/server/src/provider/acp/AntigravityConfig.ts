@@ -1,4 +1,5 @@
-import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/sessionConfig";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -30,6 +31,37 @@ export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 export const antigravityServesT3Code = (version: string) => {
   const parsed = parseAntigravityVersion(version);
   return parsed === undefined || compareAntigravityVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
+};
+
+// 1.5.26 keeps each session's MCP headers apart, and 1.6.1 runs a resumed session's commands in its
+// new directory.
+const SHARED_PROCESS_RELEASE = [1, 6, 1] as const;
+// Opt-in: agy keeps some state per process, such as workspaces and MCP server names, so
+// sessions that share one can affect each other.
+const SWITCHED_ON = ["1", "true", "yes", "on"];
+
+/** Whether threads can share one `agy acp`. Windows has no shell shim for their variables. */
+export const antigravitySharesProcess = (input: {
+  readonly platform: NodeJS.Platform;
+  readonly authMethod: AntigravityAuthMethod;
+  readonly version: string | null;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
+}) => {
+  const parsed = parseAntigravityVersion(input.version);
+  const setting = input.environment.T3CODE_ANTIGRAVITY_SHARED_PROCESS?.trim().toLowerCase();
+  return (
+    SWITCHED_ON.includes(setting ?? "") &&
+    input.platform !== "win32" &&
+    // Its credentials once stopped working an hour after sign-in. Idle release hides that
+    // in a process of one thread, but not in a shared one, and nobody has tried it there yet.
+    input.authMethod !== "agent-platform" &&
+    // agy runs a command server until its process ends, not until the session closes. T3 runs most
+    // of them itself, behind a URL. Those that start with every session stay with agy.
+    !input.mcpServers.some((server) => "command" in server) &&
+    parsed !== undefined &&
+    compareAntigravityVersions(parsed, SHARED_PROCESS_RELEASE) >= 0
+  );
 };
 
 export function antigravitySessionMode(

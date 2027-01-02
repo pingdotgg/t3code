@@ -1,20 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import { SUPPORTED_LOCALES, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
-import {
-  type SelectedSplitDetail,
-  useSelectedSplitDetail,
-} from "../../navigation/rootNavigation.ts";
+import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import {
   selectSplitDetail,
   type SplitRole,
@@ -29,12 +27,13 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
 import { rem } from "../../ui/typography.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
+import { selectedSettingsRowId } from "./selectedSettingsRow.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
@@ -76,70 +75,6 @@ const openPage =
 const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) =>
   openPage("ServerSettings", { page });
 
-function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | null {
-  if (detail === null) return null;
-  switch (detail.name) {
-    case "Environments":
-    case "Environment":
-    case "AddEnvironment":
-      return "environments";
-    case "Notifications":
-      return "notifications";
-    case "General":
-    case "Language":
-      return "general";
-    case "Appearance":
-      return "appearance";
-    case "ThreadRows":
-      return "thread-rows";
-    case "NavigationTabs":
-      return "navigation-tabs";
-    case "Chat":
-      return "chat";
-    case "Keyboard":
-      return "keyboard";
-    case "Voice":
-    case "VoiceModels":
-    case "CloudVoice":
-      return "voice";
-    case "Providers":
-      return "providers";
-    case "ServerSettings":
-      return typeof detail.params.page === "string" ? detail.params.page : null;
-    case "ScheduledTasks":
-    case "ScheduledTask":
-      return "scheduled-tasks";
-    case "Tools":
-      return "tools";
-    case "HomeWidgets":
-      return "home-widgets";
-    case "Projects":
-    case "Project":
-      return "projects";
-    case "Labs":
-      return "labs";
-    case "About":
-    case "ClientStorage":
-    case "Diagnostics":
-    case "Licenses":
-    case "LicenseDetail":
-    case "Legal":
-      return "about";
-    case "Archive":
-      return "archive";
-    case "OverflowChats":
-      return "overflow-threads";
-    case "OverflowPullRequests":
-      return "overflow-pullRequests";
-    case "OverflowIssues":
-      return "overflow-issues";
-    case "OverflowUsage":
-      return "overflow-usage";
-    default:
-      return null;
-  }
-}
-
 const OVERFLOW_ROUTE: Readonly<
   Record<
     NavigationTab,
@@ -160,7 +95,6 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
-  readonly hasToolsSettings: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -214,6 +148,25 @@ function settingsSections(input: {
           open: openPage("Environments"),
         },
         {
+          id: "access",
+          icon: "person.2",
+          title: m(msg("Sharing & access")),
+          disabled: input.environmentCount === 0,
+          terms: [
+            msg({ context: "settings search keyword" })`pair`,
+            msg({ context: "settings search keyword" })`pairing link`,
+            msg({ context: "settings search keyword" })`QR code`,
+            msg({ context: "settings search keyword" })`authorized clients`,
+            msg({ context: "settings search keyword" })`devices`,
+            msg({ context: "settings search keyword" })`revoke`,
+            msg({ context: "settings search keyword" })`permissions`,
+            msg("Shared threads"),
+            msg({ context: "settings search keyword" })`guest link`,
+            msg({ context: "settings search keyword" })`stop sharing`,
+          ],
+          open: openPage("Access"),
+        },
+        {
           id: "notifications",
           icon: "bell.badge",
           title: m(msg("Notifications")),
@@ -236,10 +189,14 @@ function settingsSections(input: {
           terms: [
             msg({ context: "settings search keyword" })`language`,
             msg({ context: "settings search keyword" })`locale`,
+            ...languageSearchTerms(SUPPORTED_LOCALES),
             msg({ context: "settings search keyword" })`project grouping`,
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
             msg({ context: "settings search keyword" })`working section`,
+            msg({ context: "settings search keyword" })`boring sidebar`,
+            msg({ context: "settings search keyword" })`group by project`,
+            msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`use last project`,
             msg({ context: "settings search keyword" })`new threads`,
           ],
@@ -250,6 +207,11 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg({
+              context: "settings row for the typeface of code, diffs, and the terminal",
+            })`Monospace font`,
+            msg("Color scheme"),
+            msg("Themes"),
             msg({ context: "settings search keyword" })`show usage consumed`,
             msg({ context: "settings search keyword" })`usage limits`,
             msg({ context: "settings search keyword" })`usage bars`,
@@ -325,6 +287,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg("Opening threads"),
+            msg("Open threads at your last message"),
             msg({ context: "settings search keyword" })`attachments`,
             msg({ context: "settings search keyword" })`resize image attachments`,
             msg({ context: "settings search keyword" })`image resizing`,
@@ -356,11 +320,14 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Model memory"),
+            msg("Unload now"),
             msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
             msg({ context: "settings search keyword" })`transcription model`,
+            msg("Local model"),
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),
@@ -376,13 +343,28 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
+            msg("Show in Usage"),
+            msg("Native sessions"),
+            msg({ context: "settings field, the program a provider runs" })`Command`,
+            msg("Display name"),
+            msg("Config folder"),
+            msg("Account folder"),
+            msg("Name"),
+            msg("Automatic updates"),
+            msg("Status checks"),
+            msg("Compact idle threads"),
             msg({ context: "settings search keyword" })`provider accounts`,
             "codex",
             "claude",
             "cursor",
             "opencode",
+            "copilot",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
+            msg({ context: "settings search keyword" })`environment variables`,
+            msg({ context: "settings search keyword" })`API key`,
+            msg({ context: "settings search keyword" })`binary path`,
+            msg({ context: "settings search keyword" })`models`,
           ],
           open: openPage("Providers"),
         },
@@ -392,15 +374,23 @@ function settingsSections(input: {
           title: m(msg("Threads")),
           disabled: noServer,
           terms: [
+            msg("Auto-settle"),
+            msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,
+            msg("Agent browser access"),
             msg({ context: "settings search keyword" })`browser access`,
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`default model`,
+            msg({ context: "settings search keyword" })`fallback model`,
+            msg({ context: "settings search keyword" })`thread titles`,
+            msg({ context: "settings search keyword" })`new projects`,
+            msg("Base folder"),
           ],
           open: serverPage("threads"),
         },
@@ -417,26 +407,23 @@ function settingsSections(input: {
           ],
           open: openPage("ScheduledTasks"),
         },
-        ...(input.hasToolsSettings
-          ? [
-              {
-                id: "tools",
-                icon: "wrench.and.screwdriver",
-                title: m(msg("Tools")),
-                disabled: noServer,
-                terms: [
-                  "mcp",
-                  msg({ context: "settings search keyword" })`MCP servers`,
-                  msg({ context: "settings search keyword" })`sign in`,
-                  msg({ context: "settings search keyword" })`sign out`,
-                  "oauth",
-                  msg({ context: "settings search keyword" })`gateway`,
-                  msg({ context: "settings search keyword" })`connector`,
-                ],
-                open: openPage("Tools"),
-              },
-            ]
-          : []),
+        {
+          id: "tools",
+          icon: "wrench.and.screwdriver",
+          title: m(msg("Tools")),
+          disabled: noServer,
+          terms: [
+            msg("Found in your agents"),
+            "mcp",
+            msg({ context: "settings search keyword" })`MCP servers`,
+            msg({ context: "settings search keyword" })`sign in`,
+            msg({ context: "settings search keyword" })`sign out`,
+            "oauth",
+            msg({ context: "settings search keyword" })`gateway`,
+            msg({ context: "settings search keyword" })`connector`,
+          ],
+          open: openPage("Tools"),
+        },
         {
           id: "home-widgets",
           icon: "square.grid.2x2",
@@ -458,8 +445,11 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`overview`,
             msg({ context: "settings search keyword" })`checkouts`,
             msg({ context: "settings search keyword" })`delete project`,
+            msg("Remove project"),
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
+            msg("Archive project"),
+            msg("Unarchive project"),
           ],
           open: openPage("Projects"),
         },
@@ -469,8 +459,18 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Source control providers"),
             "git",
+            "jj jujutsu",
+            msg("Version control"),
+            msg("Accounts"),
             msg({ context: "settings search keyword" })`pull requests`,
+            msg("Commits & pull requests"),
+            msg("Conventional Commits"),
+            msg("PR templates"),
+            msg("Writing model"),
+            msg("Review guides"),
+            msg({ context: "settings search keyword" })`merge method`,
             msg({ context: "settings search keyword" })`agent credits`,
             msg({ context: "settings search keyword" })`default branch`,
             msg({ context: "settings search keyword" })`automatically pull`,
@@ -483,13 +483,34 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Worktree branch naming"),
+            msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
+            msg({ context: "settings search keyword" })`worktree cleanup`,
+            msg({ context: "settings search keyword" })`delete worktrees`,
+            msg("Worktree location"),
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
+            msg({ context: "settings search keyword" })`fast worktree checkout`,
+            msg({ context: "settings search keyword" })`clone cache`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "diffs",
+          icon: "file.diff",
+          title: m(msg("Diffs")),
+          terms: [
+            msg({ context: "settings search keyword" })`diffs`,
+            msg({ context: "settings search keyword" })`whitespace`,
+            msg({ context: "settings search keyword" })`collapse files`,
+            msg({ context: "settings search keyword" })`colorblind`,
+            msg({ context: "settings search keyword" })`review`,
+            msg("Diff colors"),
+          ],
+          open: openPage("Diffs"),
         },
       ],
     },
@@ -518,12 +539,10 @@ function settingsSections(input: {
           title: m(msg("Labs")),
           terms: [
             msg({ context: "settings search keyword" })`beta`,
-            msg({ context: "settings search keyword" })`boring sidebar`,
-            msg({ context: "settings search keyword" })`group by project`,
-            msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`linked environments`,
-            msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
+            msg("Fold background updates"),
+            msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),
         },
@@ -579,6 +598,7 @@ export function SettingsScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
     preferences.hiddenNavigationTabs,
@@ -589,7 +609,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback, hasToolsSettings } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -599,7 +619,6 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
-        hasToolsSettings,
         m,
       }),
     [
@@ -609,7 +628,6 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
-      hasToolsSettings,
       m,
     ],
   );
@@ -623,7 +641,11 @@ export function SettingsScreen() {
       <NavigationBar
         title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
         railCompose
-        search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
+        search={{
+          placeholder: m(msg("Search settings")),
+          onChange: setQuery,
+          field: searchField,
+        }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <ScrollPage

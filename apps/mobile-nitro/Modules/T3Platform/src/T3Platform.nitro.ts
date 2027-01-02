@@ -37,7 +37,10 @@ export interface AppShortcutItem {
 
 /** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
-  /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
+  /**
+   * `text`, `url`, `image`, `video`, `audio`, or `file`. Android also reports `too-large` for a file
+   * over the attachment limit, which it stops reading there and does not keep.
+   */
   readonly shareType: string;
   /** Shared text, URL string, or file:// URI. */
   readonly value: string;
@@ -90,7 +93,10 @@ export declare class T3Platform extends HybridObject {
   /** ES256 over `signingInput`, as the raw 64-byte `r‖s` pair. */
   signDpop(privateKey: ArrayBuffer, signingInput: ArrayBuffer): ArrayBuffer;
 
-  /** The cache file at `path` (relative to the app's cache directory), or `undefined`. Off the main thread. */
+  /**
+   * The text of the cache file at `path` (relative to the app's cache directory), decompressed if
+   * needed, or `undefined`. Off the main thread.
+   */
   readCacheFile(path: string): Promise<string | undefined>;
 
   /**
@@ -101,7 +107,28 @@ export declare class T3Platform extends HybridObject {
 
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
+  /**
+   * Same, but compressed on disk. Only for data that can be fetched again: an app version from
+   * before this cannot read it.
+   */
+  writeCompressedCacheFile(path: string, contents: string): Promise<void>;
   writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
+
+  /**
+   * The text of the file `name` in the app's documents directory, or `undefined`. The OS can purge
+   * the cache directory; it never purges this one. Off the main thread.
+   */
+  readDocumentFile(name: string): Promise<string | undefined>;
+
+  /** Writes the documents file `name` atomically. Off the main thread. */
+  writeDocumentFile(name: string, contents: string): Promise<void>;
+
+  /**
+   * Copies the cache files at `paths`, all directly under `composer-attachments/`, to the app's
+   * documents directory, which the OS never purges. Every call given such a path then uses that
+   * copy. Skips missing files and those already copied. Off the main thread.
+   */
+  keepCacheFiles(paths: string[]): Promise<void>;
 
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
@@ -130,7 +157,10 @@ export declare class T3Platform extends HybridObject {
   /** The installed binary's version and build, e.g. `1.0 (4)`. */
   appVersion(): string;
 
-  /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
+  /**
+   * Removes the cache file or directory at `path`, and its {@linkcode keepCacheFiles} copy; absent
+   * paths are fine. Off the main thread.
+   */
   removeCacheFiles(path: string): Promise<void>;
 
   /** The app's state: `active`, `inactive` or `background`. */
@@ -158,7 +188,13 @@ export declare class T3Platform extends HybridObject {
   /** Opens this app's page in the Settings app, e.g. after a permission was denied. */
   openAppSettings(): void;
 
-  /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
+  /** Asks the store for its rating sheet, which it may decline to show without saying so. */
+  requestReview(): Promise<void>;
+
+  /** The newer version code Google Play offers. Rejects when Play did not install the app. */
+  readPlayStoreUpdate(): Promise<number | undefined>;
+
+  /** Puts `text` on the clipboard, with a light haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
 
   /** The clipboard's text, or undefined when it holds none (iOS may ask the user first). */

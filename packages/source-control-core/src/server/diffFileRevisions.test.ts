@@ -126,6 +126,8 @@ describe("parseDiffFilePaths", () => {
         "+++ b/src/a.ts",
         "@@ -1 +1 @@",
         "--- a/not/a/header.ts",
+        "@@ -20 +20 @@",
+        "+++ b/not/a/header.ts",
         "diff --git a/added.md b/added.md",
         "new file mode 100644",
         "--- /dev/null",
@@ -163,5 +165,14 @@ describe("diffFileSection", () => {
     const patch = `${aToB}${bToA}${gone}`;
     assert.strictEqual(diffFileSection(patch, "a.ts"), bToA);
     assert.strictEqual(diffFileSection(patch, "gone.ts"), gone);
+    const link = patchOf(
+      "diff --git a/gone.ts b/gone.ts",
+      "new file mode 120000",
+      "--- /dev/null",
+      "+++ b/gone.ts",
+      "@@ -0,0 +1 @@",
+      "+target.ts",
+    );
+    assert.strictEqual(diffFileSection(gone + link + aToB, "gone.ts"), gone + link);
   });
 });

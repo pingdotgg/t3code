@@ -6,6 +6,7 @@ internal import Network
 internal import NitroModules
 internal import os
 internal import Security
+internal import StoreKit
 internal import UIKit
 internal import UserNotifications
 
@@ -132,7 +133,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      return try String(contentsOf: url, encoding: .utf8)
+      let data = try Data(contentsOf: url)
+      // LZFSE data starts with "bvx". A damaged compressed copy counts as missing; damaged plain
+      // text is an error, because it can hold drafts.
+      let packed = data.starts(with: "bvx".utf8)
+      let unpacked = packed ? try? (data as NSData).decompressed(using: .lzfse) as Data : nil
+      let text = String(bytes: unpacked ?? data, encoding: .utf8)
+      if text == nil, !packed { throw RuntimeError("Invalid text in \(path)") }
+      return text
     }
   }
 
@@ -142,6 +150,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
     return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
+  }
+
+  func writeCompressedCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      try Self.writeCacheData(path, (Data(contents.utf8) as NSData).compressed(using: .lzfse) as Data)
+    }
   }
 
   func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
@@ -156,6 +170,60 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     try data.write(to: url, options: .atomic)
   }
 
+  func readDocumentFile(name: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.documentURL(name)
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return try String(contentsOf: url, encoding: .utf8)
+    }
+  }
+
+  func writeDocumentFile(name: String, contents: String) throws -> any Promise<Void> {
+    return .async { try Data(contents.utf8).write(to: try Self.documentURL(name), options: .atomic) }
+  }
+
+  private static func documentURL(_ name: String) throws -> URL {
+    guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else {
+      throw RuntimeError("Invalid document name \(name)")
+    }
+    return try FileManager.default
+      .url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent(name)
+  }
+
+  func keepCacheFiles(paths: [String]) throws -> any Promise<Void> {
+    return .async {
+      var failure: (any Error)?
+      for path in paths {
+        // One file that cannot be copied does not hold up the rest.
+        do { try Self.keepCacheFile(path) } catch { failure = error }
+      }
+      if let failure { throw failure }
+    }
+  }
+
+  private static func keepCacheFile(_ path: String) throws {
+    guard let kept = try keptURL(path) else { throw RuntimeError("Cannot keep \(path)") }
+    let cached = try cachedURL(path)
+    let files = FileManager.default
+    keptFilesLock.lock()
+    defer { keptFilesLock.unlock() }
+    guard !files.fileExists(atPath: kept.path), files.fileExists(atPath: cached.path) else { return }
+    try files.createDirectory(
+      at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+    // Copied inside the cache, then renamed into place, so a kill during the copy leaves nothing in
+    // Documents.
+    let partial = cached.appendingPathExtension("partial")
+    try? files.removeItem(at: partial)
+    do {
+      try files.copyItem(at: cached, to: partial)
+      try files.moveItem(at: partial, to: kept)
+    } catch {
+      try? files.removeItem(at: partial)
+      throw error
+    }
+  }
+
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
@@ -165,6 +233,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
     return .async {
       let copy = try Self.cacheURL(destination)
+      try FileManager.default.createDirectory(
+        at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
       try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
       return copy.absoluteString
     }
@@ -221,9 +291,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   }
 
   func removeCacheFiles(path: String) throws -> any Promise<Void> {
-    return .async {
-      let url = try Self.cacheURL(path)
-      guard FileManager.default.fileExists(atPath: url.path) else { return }
+    return .async { try Self.removeCachedAndKept(path) }
+  }
+
+  private static func removeCachedAndKept(_ path: String) throws {
+    let urls = [try cachedURL(path), try keptURL(path)].compactMap { $0 }
+    keptFilesLock.lock()
+    defer { keptFilesLock.unlock() }
+    for url in urls where FileManager.default.fileExists(atPath: url.path) {
       try FileManager.default.removeItem(at: url)
     }
   }
@@ -242,6 +317,22 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func requestReview() throws -> any Promise<Void> {
+    return .async { @MainActor in
+      // TestFlight shows the sheet but cannot submit a rating from it.
+      guard Bundle.main.appStoreReceiptURL?.lastPathComponent != "sandboxReceipt",
+        let scene = UIApplication.shared.connectedScenes
+          .compactMap({ $0 as? UIWindowScene })
+          .first(where: { $0.activationState == .foregroundActive })
+      else { return }
+      AppStore.requestReview(in: scene)
+    }
+  }
+
+  func readPlayStoreUpdate() throws -> any Promise<Double?> {
+    return .async { nil }
+  }
+
   func pastedText() throws -> any Promise<String?> {
     return .async { @MainActor in UIPasteboard.general.string }
   }
@@ -249,7 +340,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func copyText(text: String) throws {
     DispatchQueue.main.async {
       UIPasteboard.general.string = text
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
   }
 
@@ -461,8 +552,28 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
-  /// Caches/t3code/<path>. The system may purge it, which only costs a refetch.
+  /// Holds a removal until a running copy is done, so the copy cannot outlive the removed file.
+  private static let keptFilesLock = NSLock()
+
+  /// Where `keepCacheFiles` puts the attachment at `path`; nil for every other cache path.
+  /// T3UIKit's CacheFilePreview resolves the same two locations.
+  private static func keptURL(_ path: String) throws -> URL? {
+    let components = path.split(separator: "/")
+    guard components.count == 2, components[0] == "composer-attachments" else { return nil }
+    return try documentURL(String(components[0])).appendingPathComponent(String(components[1]))
+  }
+
+  /// The kept copy of an attachment, or the cache file.
   private static func cacheURL(_ path: String) throws -> URL {
+    let cached = try cachedURL(path)
+    guard let kept = try keptURL(path), FileManager.default.fileExists(atPath: kept.path) else {
+      return cached
+    }
+    return kept
+  }
+
+  /// Caches/t3code/<path>. The system may purge it, which only costs a refetch.
+  private static func cachedURL(_ path: String) throws -> URL {
     let components = path.split(separator: "/")
     guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else {
       throw RuntimeError("Invalid cache path \(path)")

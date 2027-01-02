@@ -1,13 +1,15 @@
 import {
-  clientRpcRequiredScopes,
   sessionGrantsScope,
-  type EnvironmentId,
   type AuthSessionState,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopeRequiredError } from "../rpc/client.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -18,11 +20,10 @@ function makeCommandPermissions<R, E>(
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
   const requiredScopes = (input?: unknown) => clientRpcRequiredScopes(method, input);
-  const atomsByEnvironment = Atom.family((environmentId: EnvironmentId | null) =>
-    Atom.family((scopeKey: string) =>
+  const permissions = Atom.family(
+    ([environmentId, scopes]: readonly [EnvironmentId | null, readonly AuthEnvironmentScope[]]) =>
       Atom.make((get) => {
         if (environmentId === null) return false;
-        const scopes = scopeKey.split(",").filter(Boolean) as AuthEnvironmentScope[];
         if (scopes.length === 0) return true;
         const result = get(sessions.sessionStateAtom(environmentId));
         const session = AsyncResult.getOrElse(result, () => null);
@@ -32,10 +33,9 @@ function makeCommandPermissions<R, E>(
           scopes.every((scope) => sessionGrantsScope(session, scope))
         );
       }),
-    ),
   );
   const permissionAtom = (environmentId: EnvironmentId | null, input?: unknown) =>
-    atomsByEnvironment(environmentId)(requiredScopes(input).join(","));
+    permissions([environmentId, requiredScopes(input)]);
   const authorize = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,

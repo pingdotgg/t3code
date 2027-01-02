@@ -1,23 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  type McpServerConfig,
+  type ResolvedMcpServer,
+  McpServerName,
+} from "@t3tools/contracts/agentTools";
+import {
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  type McpServerConfig,
-  type ResolvedMcpServer,
   ProjectId,
-  McpServerName,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -25,7 +26,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
@@ -101,7 +104,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   readonly id: ThreadId;
   readonly providerThreadId?: ProviderThreadId;
   readonly providerSessionId?: ProviderSessionId;
-  readonly runningRun?: boolean;
+  readonly activeRun?: "starting" | "running";
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   yield* projections.apply({
@@ -158,7 +161,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
       },
     });
   }
-  if (options.runningRun) {
+  if (options.activeRun !== undefined) {
     const runId = RunId.make(`run:${options.id}`);
     const rootNodeId = NodeId.make(`node:${options.id}`);
     const attemptId = RunAttemptId.make(`attempt:${options.id}`);
@@ -178,9 +181,9 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
         userMessageId: MessageId.make(`msg:${options.id}`),
         rootNodeId,
         activeAttemptId: attemptId,
-        status: "running",
+        status: options.activeRun,
         requestedAt: now,
-        startedAt: now,
+        startedAt: options.activeRun === "running" ? now : null,
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
@@ -212,6 +215,52 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   }
 });
 
+/** A finished subagent of `threadId` whose provider thread can't be decoded. */
+const seedUnreadableSubagent = Effect.fn("seedUnreadableSubagent")(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const childThreadId = ThreadId.make("thread-subagent");
+  const childProviderThreadId = ProviderThreadId.make("provider-thread-subagent");
+  yield* seedThread({ id: childThreadId, providerThreadId: childProviderThreadId });
+  yield* projections.apply({
+    id: EventId.make("seed:subagent"),
+    type: "subagent.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: NodeId.make("node:subagent"),
+      threadId,
+      runId: null,
+      parentNodeId: NodeId.make("node:parent"),
+      origin: "provider_native",
+      createdBy: "agent",
+      driver,
+      providerInstanceId: claude,
+      providerThreadId: childProviderThreadId,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "Child work",
+      title: null,
+      model: null,
+      status: "completed",
+      result: "Done",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads
+    SET payload_json = '{"pendingBackgroundTasks":[{}]}' WHERE provider_thread_id = ${childProviderThreadId}`;
+  // The thread does see it: reading all of its provider threads fails.
+  yield* Effect.flip(projections.getThreadRecords(threadId, ["providerThreads"]));
+});
+
+const gatewayOffPolicy = {
+  organization: "Acme",
+  lockedSettings: [],
+  limits: { mcpGateway: false },
+};
+
 const withHarness = <A, E>(
   options: {
     readonly enabled: boolean;
@@ -231,6 +280,10 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** The thread has a finished subagent whose provider thread can't be decoded. */
+    readonly unreadableSubagent?: boolean;
+    /** The thread's own next turn is starting and has not marked the session busy yet. */
+    readonly turnStarting?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -266,18 +319,20 @@ const withHarness = <A, E>(
         }),
   };
   const layerDb = SqlitePersistence.layerMemory;
-  const layerSettings = ServerSettings.ServerSettingsService.layerTest({
-    providerInstances: { [claude]: { driver, enabled: true } },
-    mcpGatewayEnabled: options.enabled,
-    mcpServers: options.removed
-      ? {}
-      : {
-          logs: {
-            enabled: true,
-            transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+  const layerSettings = ServerSettings.ServerSettingsService.layerTest(
+    {
+      providerInstances: { [claude]: { driver, enabled: true } },
+      mcpServers: options.removed
+        ? {}
+        : {
+            logs: {
+              enabled: true,
+              transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+            },
           },
-        },
-  });
+    },
+    options.enabled ? undefined : gatewayOffPolicy,
+  );
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-sign-in" },
     ProviderAdapterRegistry.layerFromAdapters([
@@ -345,11 +400,16 @@ const withHarness = <A, E>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn);
+  const layerAll = Layer.mergeAll(layerDb, layerCore, layerGateway, layerSignIn);
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
-    yield* seedThread({ id: threadId, providerThreadId, providerSessionId });
+    yield* seedThread({
+      id: threadId,
+      providerThreadId,
+      providerSessionId,
+      ...(options.turnStarting ? { activeRun: "starting" as const } : {}),
+    });
     yield* providerSessions.open({
       threadId,
       providerSessionId,
@@ -361,7 +421,7 @@ const withHarness = <A, E>(
       },
     });
     if (options.othersWorking) {
-      yield* seedThread({ id: otherThreadId, runningRun: true });
+      yield* seedThread({ id: otherThreadId, activeRun: "running" });
       yield* providerSessions.open({
         threadId: otherThreadId,
         providerSessionId,
@@ -393,6 +453,7 @@ const withHarness = <A, E>(
         ),
       });
     }
+    if (options.unreadableSubagent) yield* seedUnreadableSubagent();
     const service = yield* McpSignIn.McpSignIn;
     return yield* body({ service, calls });
   }).pipe(Effect.provide(layerAll));
@@ -418,21 +479,23 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
   }),
 );
 
-it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the server in", () =>
-  Effect.gen(function* () {
-    for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
-      yield* withHarness(options, ({ service, calls }) =>
-        Effect.gen(function* () {
-          const started = yield* service.start(input);
-          assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
-          yield* service.complete({ ...input, callbackUrl });
-          assert.deepStrictEqual(calls.native, ["start", "complete"]);
-          assert.deepStrictEqual(calls.t3Completed, []);
-          assert.strictEqual(calls.released(), 0);
-        }),
-      );
-    }
-  }),
+it.effect(
+  "keeps the agent's own sign-in when the gateway is off or T3 can't sign the server in",
+  () =>
+    Effect.gen(function* () {
+      for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
+        yield* withHarness(options, ({ service, calls }) =>
+          Effect.gen(function* () {
+            const started = yield* service.start(input);
+            assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+            yield* service.complete({ ...input, callbackUrl });
+            assert.deepStrictEqual(calls.native, ["start", "complete"]);
+            assert.deepStrictEqual(calls.t3Completed, []);
+            assert.strictEqual(calls.released(), 0);
+          }),
+        );
+      }
+    }),
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
@@ -502,16 +565,56 @@ it.effect("checks the server against current settings, and spares a session alre
   }),
 );
 
-it.effect("keeps a provider session another thread still works on", () =>
-  withHarness({ enabled: true, othersWorking: true }, ({ service, calls }) =>
-    Effect.gen(function* () {
-      yield* service.start(input);
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-      assert.strictEqual(calls.released(), 0);
-    }),
-  ),
+it.effect.each([{ othersWorking: true }, { turnStarting: true }])(
+  "keeps a provider session a turn still needs (%o)",
+  (options) =>
+    withHarness({ enabled: true, ...options }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        assert.strictEqual(calls.released(), 0);
+      }),
+    ),
 );
+
+it.effect("signs in reading only the card's provider thread, not those of other subagents", () => {
+  const logs: Array<unknown> = [];
+  const logger = Logger.make(({ message }) => void logs.push(message));
+  return Effect.gen(function* () {
+    for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
+      yield* withHarness({ ...options, unreadableSubagent: true }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.native, ["start", "complete"]);
+        }),
+      );
+    }
+
+    const routed = { enabled: true, routed: true, unreadableSubagent: true };
+    yield* withHarness(routed, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        assert.deepStrictEqual(calls.reconnected, ["logs"]);
+      }),
+    );
+
+    // A failed reopen doesn't fail the sign-in, so it only shows in the log.
+    for (const options of [{ noReconnect: true }, { unrouted: true }]) {
+      yield* withHarness({ ...routed, ...options }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        }),
+      );
+    }
+    assert.notInclude(logs.flat(), "mcp-sign-in.reopen-failed");
+  }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+});
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
 const withToolsHarness = <A, E, R = never>(
@@ -543,49 +646,51 @@ const withToolsHarness = <A, E, R = never>(
     signedOut: [] as Array<ResolvedMcpServer>,
   };
   const layerDb = SqlitePersistence.layerMemory;
-  const layerSettings = ServerSettings.ServerSettingsService.layerTest({
-    providerInstances: { [claude]: { driver, enabled: true } },
-    mcpGatewayEnabled: enabled,
-    ...(options.projectSettingsOverrides === undefined
-      ? {}
-      : { projectSettingsOverrides: options.projectSettingsOverrides }),
-    mcpServers: {
-      logs: {
-        enabled: true,
-        transport: {
-          type: "http",
-          url: "https://logs.example/mcp",
-          headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
-          oauth: {
-            clientId: "client",
-            clientSecret: { value: "client-secret", sensitive: true },
+  const layerSettings = ServerSettings.ServerSettingsService.layerTest(
+    {
+      providerInstances: { [claude]: { driver, enabled: true } },
+      ...(options.projectSettingsOverrides === undefined
+        ? {}
+        : { projectSettingsOverrides: options.projectSettingsOverrides }),
+      mcpServers: {
+        logs: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://logs.example/mcp",
+            headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
+            oauth: {
+              clientId: "client",
+              clientSecret: { value: "client-secret", sensitive: true },
+            },
+          },
+        },
+        docs: {
+          enabled: true,
+          transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+        },
+        old: {
+          enabled: false,
+          transport: { type: "http", url: "https://old.example/mcp", headers: [] },
+        },
+        plain: {
+          enabled: true,
+          transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
+        },
+        ...options.extraServers,
+        files: {
+          enabled: true,
+          transport: {
+            type: "stdio",
+            command: "files-mcp",
+            args: [],
+            env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
           },
         },
       },
-      docs: {
-        enabled: true,
-        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
-      },
-      old: {
-        enabled: false,
-        transport: { type: "http", url: "https://old.example/mcp", headers: [] },
-      },
-      plain: {
-        enabled: true,
-        transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
-      },
-      ...options.extraServers,
-      files: {
-        enabled: true,
-        transport: {
-          type: "stdio",
-          command: "files-mcp",
-          args: [],
-          env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
-        },
-      },
     },
-  });
+    enabled ? undefined : gatewayOffPolicy,
+  );
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-sign-in-tools" },
     ProviderAdapterRegistry.layerFromAdapters([makeSessionAdapter({})]),
@@ -663,7 +768,7 @@ const withToolsHarness = <A, E, R = never>(
   const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
+    yield* seedThread({ id: threadId, providerThreadId, activeRun: "running" });
     const service = yield* McpSignIn.McpSignIn;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const readNotices = projections
@@ -737,7 +842,7 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
         // Only that server's relays end.
         assert.deepStrictEqual(calls.serverChanged, ["logs"]);
 
-        // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
+        // Nothing to sign in for a command server, plain HTTP off this machine, or with the gateway off.
         for (const name of ["files", "plain"]) {
           const error = yield* Effect.flip(
             service.gatewaySignInStart({ server: McpServerName.make(name) }),
@@ -748,7 +853,7 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
     );
     yield* withToolsHarness(false, {}, ({ service: off }) =>
       Effect.gen(function* () {
-        assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
+        assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Acme's policy");
         assert.strictEqual(
           (yield* off.gatewayServers({})).servers.find((s) => s.name === "logs")?.unavailable,
           "labs-off",

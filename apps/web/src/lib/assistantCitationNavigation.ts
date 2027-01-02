@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import { citationFromViewedThread } from "@t3tools/client-runtime/citation-source";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { pipe } from "effect/Function";
-import { Atom } from "effect/reactivity";
-import type {
-  AssistantCitation,
-  OrchestrationV2ThreadShell,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Function from "effect/Function";
+import * as Atom from "effect/reactivity/Atom";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   useRouter,
   type AnyRouter,
@@ -30,6 +29,7 @@ import {
   revealThreadPopout,
   showThreadPopoutCitation,
 } from "../threadPopoutStore";
+import { readThreadShell, readThreadTurnItems } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import { randomUUID } from "./utils";
 
@@ -54,7 +54,7 @@ export function assistantCitationFromLocation(href: string) {
   const hash = href.slice(hashIndex + 1);
   if (!hash.startsWith(CITATION_HASH_PREFIX) || hash.length > MAX_CITATION_HASH_LENGTH) return null;
   try {
-    return pipe(
+    return Function.pipe(
       hash.slice(CITATION_HASH_PREFIX.length),
       Base64Url.decodeString,
       Result.getOrThrow,
@@ -147,21 +147,28 @@ export function assistantCitationNavigation(
 }
 
 /**
- * Goes to a clicked quote's source. A thread in its own window takes the quote and comes forward,
- * and the window of the click stays where it is: the route of such a thread is a placeholder in
- * the main window, and its tab on a parent is one too.
+ * Goes to a clicked quote's source, in `viewedThreadRef` when that thread holds it. A thread in
+ * its own window takes the quote and comes forward, and the window of the click stays where it is:
+ * the route of such a thread is a placeholder in the main window, and its tab on a parent is one too.
  */
 export function openAssistantCitation(
   navigate: ReturnType<typeof useNavigate>,
-  citation: AssistantCitation,
-  parentThreadId: ThreadId | null,
+  quote: AssistantCitation,
+  viewedThreadRef: ScopedThreadRef | null,
 ) {
+  const citation = citationFromViewedThread(
+    quote,
+    viewedThreadRef,
+    viewedThreadRef ? readThreadTurnItems(viewedThreadRef) : [],
+  );
   const threadRef = scopeThreadRef(citation.environmentId, citation.threadId);
   if (revealThreadPopout(threadRef)) {
     showThreadPopoutCitation(threadRef, { citation, activation: randomUUID() });
     return;
   }
-  void navigate(assistantCitationNavigation(citation, parentThreadId));
+  void navigate(
+    assistantCitationNavigation(citation, sideChatParentId(readThreadShell(threadRef))),
+  );
 }
 
 /**

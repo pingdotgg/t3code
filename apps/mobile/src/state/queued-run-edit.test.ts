@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   ComposerContextId,
-  MessageId,
-  RunId,
-  type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
@@ -134,6 +133,25 @@ describe("resolveQueuedEditPayload", () => {
 });
 
 describe("beginQueuedRunEdit", () => {
+  it("keeps a changed edit when another queued message asks to be edited", () => {
+    const threadKey = "env-switch:thread-changed";
+    const first = edit([]);
+    const second = { ...edit([]), runId: RunId.make("run-2"), originalText: "second" };
+    const runs = Atom.make([
+      { id: first.runId, status: "queued" },
+      { id: second.runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, first, runs);
+    setComposerDraftText(queuedEditDraftKey(threadKey, first.runId), "changed");
+
+    beginQueuedRunEdit(threadKey, second, runs);
+
+    expect(getQueuedRunEdit(threadKey)?.runId).toBe(first.runId);
+    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, first.runId)).text).toBe(
+      "changed",
+    );
+  });
+
   it("silently drops an untouched edit when its run starts", () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");
@@ -169,6 +187,26 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started. Your edit is back in the composer.",
     );
+  });
+
+  it("keeps an edit whose only change is an image still importing, and the image follows", async () => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = "env-exit:thread-importing";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, edit([]), runs);
+    const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId));
+    paste.startAttachmentImport();
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("original");
+    expect(paste.signal.aborted).toBe(false);
+    expect(paste.draftKey()).toBe(threadKey);
+    paste.finish();
   });
 
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
