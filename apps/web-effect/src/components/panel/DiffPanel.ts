@@ -916,8 +916,8 @@ const patchArgs = (
   const restoring = restoringTop?.line == null ? null : restoringTop.path;
   return diff.files.flatMap((file) =>
     asked.has(file.path) ||
-    model.collapsed[`${model.scope}:${file.path}`] === false ||
-    restoring === `${model.scope}:${file.path}`
+    model.collapsed[fileIdOf(model, file.path)] === false ||
+    restoring === fileIdOf(model, file.path)
       ? [
           {
             environmentId: props.environmentId,
@@ -1477,11 +1477,13 @@ export const DiffPanelNoDeps = Html.component({
           : undefined,
       onChange: () => DiffPanelMessage.ObservedRepositories(),
     },
-    // Whether the thread's folder is a Git repository of its own.
+    // Whether the thread's folder is a Git repository of its own; its remote is not needed.
     vcsStatus: {
       query: LiveVcsStatus,
       args: ({ props }) =>
-        props.cwd.length > 0 ? { environmentId: props.environmentId, cwd: props.cwd } : undefined,
+        props.cwd.length > 0
+          ? { environmentId: props.environmentId, cwd: props.cwd, includeRemote: false }
+          : undefined,
       onChange: () => DiffPanelMessage.ObservedRepositories(),
     },
     // apps/web lists a worktree's task folder, or a project's tracked repositories when it tracks
@@ -2262,7 +2264,10 @@ export const DiffPanelNoDeps = Html.component({
     const sectionName = (key: string) =>
       sections.find((section) => section.key === key)?.name ?? threadFolderName;
     // Two pickers leave no room for these in a phone-width panel.
-    const narrowHidden = sections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
+    const hasRepositoryPicker =
+      sections.length > 0 ||
+      (gitSourceOf(model.scope) !== null && reached.gitRepositories.length > 0);
+    const narrowHidden = hasRepositoryPicker ? "@max-[30rem]/diff-header:hidden" : undefined;
     const testCount = inRepository.filter((file) => isTestChangedFile(file.patch.path)).length;
     // apps/web's totals count hidden test files too; a git scope's count its whole source.
     const counted = gitSourceOf(model.scope) !== null ? all : inRepository;
@@ -2379,6 +2384,7 @@ export const DiffPanelNoDeps = Html.component({
             .attr("data-workspace-focus-default", "")
             .class("max-w-full")
             .class(headerSha !== null ? "min-w-0 shrink" : undefined)
+            .class(hasRepositoryPicker ? "min-w-14 shrink" : undefined)
             .children(
               h.span.class("truncate").attr("dir", textDirection(label)).children(label),
               lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
@@ -2949,13 +2955,17 @@ export const DiffPanelNoDeps = Html.component({
       view: () =>
         h.div
           .class(
-            "@container/diff-header mb-3 flex h-7 min-h-7 shrink-0 items-center justify-between gap-2 border-b border-b-transparent bg-background px-2",
+            // apps/web: a header too narrow for both pickers wraps its actions to a second row.
+            "@container/diff-header mb-3 flex min-h-7 shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-b-transparent bg-background px-2",
           )
           .children(
             h.div
-              .class("@container/diff-refs flex min-w-0 flex-1 items-center gap-3")
+              .class(
+                "@container/diff-refs flex min-w-0 flex-1 items-center gap-3",
+                hasRepositoryPicker ? (basePicker !== null ? "basis-64" : "basis-40") : undefined,
+              )
               .children(scopeMenu, gitRepositoryMenu, repositoryMenu, basePicker),
-            h.div.class("flex shrink-0 items-center gap-1").children(
+            h.div.class("ms-auto flex shrink-0 items-center gap-1").children(
               visible.length > 0 || (gitSourceOf(model.scope) !== null && all.length > 0)
                 ? h.span
                     .class(narrowHidden)
@@ -3892,11 +3902,23 @@ const commentDraftView = (
       ),
     );
 
+/**
+ * apps/web's collapseScopeKey: a Git scope's folds belong to its checkout, so the same file in
+ * two repositories folds apart. The checkout carries no `:`, which separates scope from path.
+ */
+const foldScopeOf = (model: Pick<DiffPanelModel, "scope" | "gitRepositoryPath">) =>
+  model.gitRepositoryPath === null || gitSourceOf(model.scope) === null
+    ? model.scope
+    : `${model.scope}@${encodeURIComponent(model.gitRepositoryPath)}`;
+
+const fileIdOf = (model: Pick<DiffPanelModel, "scope" | "gitRepositoryPath">, path: string) =>
+  `${foldScopeOf(model)}:${path}`;
+
 function activeFiles(
   model: DiffPanelModel,
   diff: ShownDiff | null,
 ): ReadonlyArray<{ readonly id: string; readonly patch: PatchFile }> {
-  return (diff?.files ?? []).map((patch) => ({ id: `${model.scope}:${patch.path}`, patch }));
+  return (diff?.files ?? []).map((patch) => ({ id: fileIdOf(model, patch.path), patch }));
 }
 
 export const DiffPanel = DiffPanelNoDeps.pipe(

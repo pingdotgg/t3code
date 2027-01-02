@@ -55,10 +55,14 @@ export type DiffViewChange = {
   readonly collapsedFolders?: ReadonlyArray<string>;
 };
 
-/** A file id's scope and path: the scope is `branch`, `unstaged` or `<kind>:<id>`. */
+/**
+ * A file id's scope and path: the scope is `branch`, `unstaged` or `<kind>:<id>`, a Git scope's
+ * followed by `@<checkout>`.
+ */
 const scopeOf = (id: string) => {
   const parts = id.split(":");
-  const length = parts[0] === "branch" || parts[0] === "unstaged" ? 1 : 2;
+  const kind = parts[0]?.split("@")[0];
+  const length = kind === "branch" || kind === "unstaged" ? 1 : 2;
   return parts.length <= length
     ? null
     : { scope: parts.slice(0, length).join(":"), path: parts.slice(length).join(":") };

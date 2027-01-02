@@ -20,6 +20,15 @@ import {
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 
+const queryArgs = (
+  s: {
+    readonly current: {
+      readonly queryInfo: () => ReadonlyArray<{ readonly name: string; readonly args: unknown }>;
+    };
+  },
+  name: string,
+) => s.current.queryInfo().find((info) => info.name === name)?.args;
+
 it.effect("opens a commit dialog's changed file in the editor the card picked", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(RepositoryRow, {
@@ -36,7 +45,18 @@ it.effect("opens a commit dialog's changed file in the editor the card picked", 
       workspaceRevision: null,
       editor: "zed",
     });
+    // As apps/web: every row reads its local status; an expanded row's actions read the remote.
+    assert.deepStrictEqual(queryArgs(s, "status"), {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      cwd: "/workspace/api",
+      includeRemote: false,
+    });
+    assert.deepStrictEqual(queryArgs(s, "remoteStatus"), {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      cwd: "/workspace/api",
+    });
     s.shared(I18n, { locale: "en" })
+      .keepPending("remoteStatus")
       .keepPending("access")
       .loaded("config", serverConfig({ availableEditors: ["cursor", "zed"] }))
       .loaded("status", {
@@ -93,6 +113,8 @@ it.effect("a tracked repository's Changes row opens its uncommitted changes, as 
       editor: null,
     });
     const changes = HtmlLocator.role("button", { name: /^Changes/ });
+    // No actions shown: nothing reads this checkout's remote.
+    assert.isUndefined(queryArgs(s, "remoteStatus"));
     s.shared(I18n, { locale: "en" })
       .shared(FailedCommits, null)
       .keepPending("access")
