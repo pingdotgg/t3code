@@ -121,3 +121,28 @@ describe("prompt-controlled reasoning", () => {
     ).toEqual({ prompt: "solve it", modelOptions: [{ id: "effort", value: "ultracode" }] });
   });
 });
+
+describe("plan agent", () => {
+  const agent = {
+    id: "agent",
+    label: "Agent",
+    type: "select" as const,
+    currentValue: "build",
+    options: [
+      { id: "build", label: "Build", isDefault: true },
+      { id: "plan", label: "Plan" },
+    ],
+  };
+  const offered = (value: string) =>
+    resolveProviderOptionDescriptors({
+      capabilities: { optionDescriptors: [agent] },
+      selections: [{ id: "agent", value }],
+    }).flatMap((descriptor) =>
+      descriptor.type === "select" ? descriptor.options.map((option) => option.id) : [],
+    );
+
+  it("is offered only while the thread is already on it", () => {
+    expect(offered("build")).toEqual(["build"]);
+    expect(offered("plan")).toEqual(["build", "plan"]);
+  });
+});

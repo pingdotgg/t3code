@@ -2,7 +2,12 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
+import {
+  buildModelOptions,
+  groupByProvider,
+  type ModelOption,
+  optionDescriptors,
+} from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -90,5 +95,30 @@ describe("buildModelOptions", () => {
       ["acpRegistry_devin", iconUrl],
       ["codex", null],
     ]);
+  });
+});
+
+describe("plan agent", () => {
+  const agent = {
+    id: "agent",
+    label: "Agent",
+    type: "select" as const,
+    currentValue: "build",
+    options: [
+      { id: "build", label: "Build", isDefault: true },
+      { id: "plan", label: "Plan" },
+    ],
+  };
+  const offered = (value: string) =>
+    optionDescriptors(
+      { capabilities: { optionDescriptors: [agent] } } as unknown as ModelOption,
+      { options: [{ id: "agent", value }] } as unknown as ModelSelection,
+    ).flatMap((descriptor) =>
+      descriptor.type === "select" ? descriptor.options.map((option) => option.id) : [],
+    );
+
+  it("is offered only while the thread is already on it", () => {
+    expect(offered("build")).toEqual(["build"]);
+    expect(offered("plan")).toEqual(["build", "plan"]);
   });
 });

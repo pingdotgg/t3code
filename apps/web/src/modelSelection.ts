@@ -1,3 +1,4 @@
+import { selectsPlanAgent } from "@t3tools/client-runtime/model-traits";
 import { resolveTextGenerationProvider } from "@t3tools/client-runtime/provider-instance-settings";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -421,10 +422,6 @@ export function getTextGenerationModelOptionsByInstance(
       ),
     ]),
   );
-}
-
-export function selectsPlanAgent(options: ModelSelection["options"]): boolean {
-  return options?.some((option) => option.id === "agent" && option.value === "plan") ?? false;
 }
 
 export function resolveAppModelSelectionState(

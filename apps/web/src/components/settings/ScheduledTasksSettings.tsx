@@ -98,7 +98,8 @@ import {
 } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
-import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
+import { selectsPlanAgent } from "@t3tools/client-runtime/model-traits";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";

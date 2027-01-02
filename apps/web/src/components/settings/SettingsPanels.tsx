@@ -1,3 +1,4 @@
+import { selectsPlanAgent } from "@t3tools/client-runtime/model-traits";
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -81,7 +82,6 @@ import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
-  selectsPlanAgent,
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";

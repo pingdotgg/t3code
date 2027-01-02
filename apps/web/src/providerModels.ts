@@ -1,3 +1,4 @@
+import { withoutPlanAgentOption } from "@t3tools/client-runtime/model-traits";
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -100,27 +101,6 @@ export function getProviderModelCapabilities(
     return caps;
   }
   return withoutPlanAgentOption(caps);
-}
-
-function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
-  return {
-    ...caps,
-    optionDescriptors: (caps.optionDescriptors ?? []).flatMap((descriptor) => {
-      if (descriptor.type !== "select" || descriptor.id !== "agent") {
-        return [descriptor];
-      }
-      const options = descriptor.options.filter((option) => option.id !== "plan");
-      if (options.length === 0) {
-        return [];
-      }
-      const { currentValue: storedValue, ...rest } = descriptor;
-      const currentValue =
-        storedValue && options.some((option) => option.id === storedValue)
-          ? storedValue
-          : options.find((option) => option.isDefault)?.id;
-      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
-    }),
-  };
 }
 
 export function getDefaultServerModel(

@@ -1,3 +1,4 @@
+import { selectsPlanAgent, withoutPlanAgentOption } from "@t3tools/client-runtime/model-traits";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
   createProviderInstanceBadgeResolver,
@@ -209,9 +210,14 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
 
 /** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
 export function optionDescriptors(option: ModelOption | null, selection: ModelSelection | null) {
-  return option?.capabilities
-    ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
-    : [];
+  if (!option?.capabilities) return [];
+  return getProviderOptionDescriptors({
+    // A selection that already holds the plan agent still shows it.
+    caps: selectsPlanAgent(selection?.options)
+      ? option.capabilities
+      : withoutPlanAgentOption(option.capabilities),
+    selections: selection?.options,
+  });
 }
 
 /** `selection` with option `id` set to `value`. Other options the model cannot run with it move. */

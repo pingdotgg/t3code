@@ -1,4 +1,4 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
@@ -175,4 +175,30 @@ export function buildTraitsTriggerDisplay(
     }
   }
   return { label: labels.join(" · "), speedIcon, ultracode };
+}
+
+export function selectsPlanAgent(options: ModelSelection["options"] | null): boolean {
+  return options?.some((option) => option.id === "agent" && option.value === "plan") ?? false;
+}
+
+/** The plan agent is not offered: a thread on it never edits files. */
+export function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
+  return {
+    ...caps,
+    optionDescriptors: (caps.optionDescriptors ?? []).flatMap((descriptor) => {
+      if (descriptor.type !== "select" || descriptor.id !== "agent") {
+        return [descriptor];
+      }
+      const options = descriptor.options.filter((option) => option.id !== "plan");
+      if (options.length === 0) {
+        return [];
+      }
+      const { currentValue: storedValue, ...rest } = descriptor;
+      const currentValue =
+        storedValue && options.some((option) => option.id === storedValue)
+          ? storedValue
+          : options.find((option) => option.isDefault)?.id;
+      return [{ ...rest, options, ...(currentValue ? { currentValue } : {}) }];
+    }),
+  };
 }

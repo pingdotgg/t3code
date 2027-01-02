@@ -1,4 +1,8 @@
-import { replaceDescriptorCurrentValue } from "@t3tools/client-runtime/model-traits";
+import {
+  replaceDescriptorCurrentValue,
+  selectsPlanAgent,
+  withoutPlanAgentOption,
+} from "@t3tools/client-runtime/model-traits";
 import type {
   ModelCapabilities,
   ProviderOptionDescriptor,
@@ -21,7 +25,10 @@ export function resolveProviderOptionDescriptors(input: {
     return [];
   }
   return getProviderOptionDescriptors({
-    caps: input.capabilities,
+    // A selection that already holds the plan agent still shows it.
+    caps: selectsPlanAgent(input.selections)
+      ? input.capabilities
+      : withoutPlanAgentOption(input.capabilities),
     selections: withImplicitFastModeDefault(input.capabilities, input.selections),
   });
 }
