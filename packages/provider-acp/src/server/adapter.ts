@@ -2113,6 +2113,7 @@ export interface AcpPromptSteerBoundary {
     readonly previousPromptSettled: boolean;
     readonly hasPendingSteers: boolean;
     readonly hasAssistantReply: boolean;
+    readonly hasBackgroundWork: boolean;
   }) => "finalize_prior_reply" | "defer" | "none";
   /** Called for each root-session update before projection. */
   readonly onSessionUpdate: (input: {
@@ -2121,6 +2122,8 @@ export interface AcpPromptSteerBoundary {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
     readonly isKnownToolCall: boolean;
+    /** Work that can wake the agent later. Includes any running command, also one it still awaits. */
+    readonly hasBackgroundWork: boolean;
   }) =>
     | "mark_reply_complete"
     | "release_deferred"
@@ -2133,12 +2136,23 @@ export interface AcpPromptSteerBoundary {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
     readonly isKnownToolCall: boolean;
+    readonly hasBackgroundWork: boolean;
   }) => "release_deferred" | "none";
   /** Called before emitting a non-permission user-input request (e.g. `elicitation/create`). */
   readonly onUserInputRequest?: (input: {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
+    readonly hasBackgroundWork: boolean;
   }) => "release_deferred" | "none";
+  /**
+   * Called when a prompt settles while background work or a pending reply keeps its turn open.
+   * `onReplyResumed` follows when a reply is pending. `mark_reply_complete` means the settled step
+   * ended in tools, so the pending reply answers the deferred steers.
+   */
+  readonly onPromptSettled?: (input: {
+    readonly hasPendingSteers: boolean;
+    readonly hasBackgroundWork: boolean;
+  }) => "mark_reply_complete" | "none";
   /**
    * Called when the adapter learns another provider reply is pending or resuming, with the
    * permission request when answering one is what lets the agent go on.
@@ -4932,6 +4946,53 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        // Wider than `hasDeferredBackgroundWork`: work the turn does not wait for can still wake the
+        // agent. An agent request on an open prompt belongs to that prompt and does not count.
+        const hasSteerBackgroundWork = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          options?: {
+            readonly excludeCurrentAgentRequest?: boolean;
+            readonly excludeToolCallId?: string | undefined;
+            readonly excludeSubagentTaskId?: string | undefined;
+            readonly promptSettled?: boolean;
+          },
+        ) {
+          const promptSettled = options?.promptSettled ?? context.promptSettled;
+          const includeAgentRequests =
+            promptSettled &&
+            (options?.excludeCurrentAgentRequest === true ? agentRequests.size > 1 : true);
+          if (includeAgentRequests && flavor.wakeOnDetachedRequest && agentRequests.size > 0) {
+            return true;
+          }
+          const outlives = flavor.toolOutlivesPrompt;
+          if (
+            outlives !== undefined &&
+            context.tools
+              .values()
+              .some(
+                (tool) =>
+                  tool.toolCallId !== options?.excludeToolCallId &&
+                  toolStatus(tool.status) === "running" &&
+                  (!context.unawaitedToolCallIds.has(tool.toolCallId) ||
+                    !holdExpiredCommandIds.has(tool.toolCallId)) &&
+                  outlives(tool),
+              )
+          ) {
+            return true;
+          }
+          for (const [taskId, subagent] of context.subagents) {
+            if (
+              taskId !== options?.excludeSubagentTaskId &&
+              acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
+            ) {
+              return true;
+            }
+          }
+          return yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
+            excludeHoldExpired: true,
+          });
+        });
+
         const applySteerBoundaryUpdate = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           notification: EffectAcpSchema.SessionNotification,
@@ -4955,18 +5016,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           const boundary = context.steerBoundary;
           if (boundary === undefined) return;
-          const isKnownToolCall =
-            (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-            context.tools.has(update.toolCallId);
+          const isToolUpdate =
+            update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update";
+          const isKnownToolCall = isToolUpdate && context.tools.has(update.toolCallId);
+          // Projection runs after this hook, so completing tools and failed launches are still running.
+          const failedToolCallId =
+            isToolUpdate && (update.status === "failed" || update.status === "cancelled")
+              ? update.toolCallId
+              : undefined;
+          const endedToolCallId =
+            isToolUpdate && update.status === "completed" ? update.toolCallId : failedToolCallId;
           const action = boundary.onSessionUpdate({
             notification,
             ingestsOutput: acpRootSessionUpdateIngestsOutput(notification),
             hasPendingSteers: context.pendingPromptSteers.length > 0,
             hasCompletedPreSteerReply: context.completedPreSteerStep !== null,
             isKnownToolCall,
+            hasBackgroundWork: yield* hasSteerBackgroundWork(context, {
+              excludeToolCallId: endedToolCallId,
+              excludeSubagentTaskId: failedToolCallId,
+            }),
           });
           if (action === "mark_reply_complete") {
-            const reply = lastAssistantReply(context);
+            // Text still open when a tool ends the step is that tool's narration, not a reply.
+            const reply = isToolUpdate ? null : lastAssistantReply(context);
             context.completedPreSteerStep = {
               reply: reply !== null && reply.text.trim().length > 0 ? reply : null,
             };
@@ -4997,6 +5070,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             hasPendingSteers: context.pendingPromptSteers.length > 0,
             hasCompletedPreSteerReply: context.completedPreSteerStep !== null,
             isKnownToolCall: context.tools.has(request.toolCall.toolCallId),
+            hasBackgroundWork: yield* hasSteerBackgroundWork(context, {
+              excludeCurrentAgentRequest: true,
+            }),
           });
           if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
@@ -5011,6 +5087,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const action = boundary.onUserInputRequest({
             hasPendingSteers: context.pendingPromptSteers.length > 0,
             hasCompletedPreSteerReply: context.completedPreSteerStep !== null,
+            hasBackgroundWork: yield* hasSteerBackgroundWork(context, {
+              excludeCurrentAgentRequest: true,
+            }),
           });
           if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
@@ -13038,6 +13117,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     if (!pendingReply && !pendingSteerReply) {
                       yield* settlePendingPromptSteers(context, status);
                     }
+                    const settledStep = context.steerBoundary?.onPromptSettled?.({
+                      hasPendingSteers: context.pendingPromptSteers.length > 0,
+                      hasBackgroundWork: yield* hasSteerBackgroundWork(context),
+                    });
+                    if (settledStep === "mark_reply_complete") {
+                      context.completedPreSteerStep = { reply: null };
+                    }
                     yield* closeTextStreams(context);
                     yield* schedulePostSettleHoldExpiry(context);
                     if (pendingReply || pendingSteerReply) {
@@ -13878,6 +13964,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         existingReply !== null &&
                         existingReply.finalAnswer !== true &&
                         existingReply.text.trim().length > 0,
+                      hasBackgroundWork: yield* hasSteerBackgroundWork(context, {
+                        promptSettled: previousPromptSettled || wasPromptSettled,
+                      }),
                     });
                     if (decision === "finalize_prior_reply" && existingReply !== null) {
                       // Close and mark the finished prior reply before the steer prompt launches

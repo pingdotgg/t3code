@@ -1537,99 +1537,143 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
  * follow-up reply within the same turn.
  */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
-  let replyOpen = false;
-  // The first reply after a steer that ends in text answers it; later tool calls must not fold it.
-  let answeringSteer = false;
-  let replyEndsInText = false;
-  // That answer is final, so the adapter no longer reports it as a reply a new steer follows.
-  let answeredSteer = false;
-  // `usage_update` precedes the tool calls of its own model step, so a reply that ended in text is
-  // complete only once the next step starts without one.
-  let awaitingOwnToolCall = false;
+  // `usage_update` precedes the tool calls of its own model step, so a text reply that background
+  // work can follow is complete only once the next step starts without one. No `usage_update`
+  // follows those tools, so a step that is only tools ends when the last of them does.
+  type Step =
+    | {
+        readonly _tag: "ended";
+        readonly awaitsOwnToolCall: boolean;
+        readonly nextReplyPending: boolean;
+      }
+    | { readonly _tag: "open"; endsInText: boolean; readonly openToolCallIds: Set<string> };
+  let step: Step = { _tag: "ended", awaitsOwnToolCall: false, nextReplyPending: false };
+  // An answered steer's reply is final, so the adapter no longer reports it as a prior reply.
+  let steer: "none" | "answering" | "answered" = "none";
+  // Background work can wake the agent after it ends, and the wakeup's tools would fold a steer's
+  // answer. Without it, text that a tool call follows is narration or a draft a Stop hook rejected.
+  let sawBackgroundWork = false;
+
+  const enterStep = (input: {
+    readonly hasPendingSteers: boolean;
+    readonly hasCompletedPreSteerReply: boolean;
+    readonly hasBackgroundWork: boolean;
+  }) => {
+    if (step._tag === "ended") {
+      // Without a steer to answer, this step is the wakeup that earlier work could cause.
+      if (!input.hasPendingSteers && steer !== "answering") sawBackgroundWork = false;
+      step = { _tag: "open", endsInText: false, openToolCallIds: new Set() };
+    }
+    // The agent may be awaiting a command that is still open in this step.
+    if (step.openToolCallIds.size === 0) sawBackgroundWork ||= input.hasBackgroundWork;
+    const releases = input.hasCompletedPreSteerReply && input.hasPendingSteers;
+    if (releases) steer = "answering";
+    else if (steer === "answered") steer = "none";
+    return { open: step, action: releases ? "release_deferred" : "none" } as const;
+  };
+
   return {
-    onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
-      if (!replyOpen && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
-        answeringSteer = true;
-        return "finalize_prior_reply";
-      }
-      if (replyOpen || hasPendingSteers || !previousPromptSettled) {
-        return "defer";
-      }
-      answeringSteer = true;
-      return "none";
-    },
-    onSessionUpdate: ({
-      notification,
-      ingestsOutput,
+    onSteerQueued: ({
+      previousPromptSettled,
       hasPendingSteers,
-      hasCompletedPreSteerReply,
-      isKnownToolCall,
+      hasAssistantReply,
+      hasBackgroundWork,
     }) => {
+      if (step._tag === "open" || step.nextReplyPending || hasPendingSteers) return "defer";
+      const followsReply = hasAssistantReply || steer === "answered";
+      if (!followsReply && !previousPromptSettled) return "defer";
+      step = { _tag: "ended", awaitsOwnToolCall: false, nextReplyPending: false };
+      steer = "answering";
+      sawBackgroundWork ||= hasBackgroundWork;
+      return followsReply ? "finalize_prior_reply" : "none";
+    },
+    onSessionUpdate: (input) => {
+      const { notification, ingestsOutput, hasPendingSteers, isKnownToolCall, hasBackgroundWork } =
+        input;
       const update = notification.update;
+      const previousReplyComplete = step._tag === "ended" && step.awaitsOwnToolCall;
       if (update.sessionUpdate === "usage_update") {
-        replyOpen = false;
-        const answered = replyEndsInText;
-        replyEndsInText = false;
-        const previousReplyComplete = awaitingOwnToolCall && !answered;
-        awaitingOwnToolCall = answered;
-        if (hasPendingSteers) return "mark_reply_complete";
-        if (previousReplyComplete) return "finalize_substantive_reply";
-        if (!answeringSteer || !answered) return "none";
-        answeringSteer = false;
-        answeredSteer = true;
-        return "finalize_reply";
-      }
-      if (
-        !ingestsOutput ||
-        isAntigravityForwardedChildToolUpdate(notification) ||
-        ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-          isKnownToolCall)
-      ) {
-        return "none";
-      }
-      replyOpen = true;
-      answeredSteer = false;
-      if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
-      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-        replyEndsInText = false;
-      }
-      const previousReplyComplete =
-        awaitingOwnToolCall &&
-        (update.sessionUpdate === "agent_message_chunk" ||
-          update.sessionUpdate === "agent_thought_chunk");
-      awaitingOwnToolCall = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) {
+        sawBackgroundWork ||= hasBackgroundWork;
+        const mayBeFolded = step._tag === "open" && step.endsInText && sawBackgroundWork;
+        const answersSteer = mayBeFolded && steer === "answering" && !hasPendingSteers;
+        step = {
+          _tag: "ended",
+          awaitsOwnToolCall: mayBeFolded && !answersSteer,
+          nextReplyPending: false,
+        };
+        if (hasPendingSteers) {
+          steer = "none";
+          return "mark_reply_complete";
+        }
+        if (answersSteer) {
+          steer = "answered";
+          return "finalize_reply";
+        }
         return previousReplyComplete ? "finalize_substantive_reply" : "none";
       }
-      answeringSteer = true;
-      return "release_deferred";
+      if (!ingestsOutput || isAntigravityForwardedChildToolUpdate(notification)) return "none";
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        const isOpen = step._tag === "open" && step.openToolCallIds.has(update.toolCallId);
+        if (isKnownToolCall && !isOpen) return "none";
+        const { open, action } = enterStep(input);
+        open.endsInText = false;
+        if (
+          update.status === "completed" ||
+          update.status === "failed" ||
+          update.status === "cancelled"
+        ) {
+          open.openToolCallIds.delete(update.toolCallId);
+        } else {
+          open.openToolCallIds.add(update.toolCallId);
+        }
+        if (open.openToolCallIds.size > 0) return action;
+        sawBackgroundWork ||= hasBackgroundWork;
+        // The model still has to reply to the tools' results.
+        step = { _tag: "ended", awaitsOwnToolCall: false, nextReplyPending: true };
+        if (action === "release_deferred" || !hasPendingSteers) return action;
+        steer = "none";
+        return "mark_reply_complete";
+      }
+      const isText = update.sessionUpdate === "agent_message_chunk";
+      if (!isText && update.sessionUpdate !== "agent_thought_chunk") return enterStep(input).action;
+      // The model is writing again, so tools still open run in the background.
+      if (step._tag === "open") step.openToolCallIds.clear();
+      const { open, action } = enterStep(input);
+      open.endsInText ||= isText;
+      return action === "none" && previousReplyComplete ? "finalize_substantive_reply" : action;
     },
-    onPermissionRequest: ({
-      request,
-      hasPendingSteers,
-      hasCompletedPreSteerReply,
-      isKnownToolCall,
-    }) => {
+    onPermissionRequest: (input) => {
+      const { toolCall, sessionId } = input.request;
       if (
-        isKnownToolCall ||
-        antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
+        input.isKnownToolCall ||
+        antigravityChildToolSessionId(toolCall.toolCallId, sessionId) !== undefined
       ) {
         return "none";
       }
-      replyOpen = true;
-      answeredSteer = false;
-      awaitingOwnToolCall = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
-      return "release_deferred";
+      const { open, action } = enterStep(input);
+      open.endsInText = false;
+      if (!isAntigravityUserInputRequest(input.request)) {
+        open.openToolCallIds.add(toolCall.toolCallId);
+      }
+      return action;
     },
-    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
-      replyOpen = true;
-      answeredSteer = false;
-      awaitingOwnToolCall = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
-      return "release_deferred";
+    onUserInputRequest: (input) => {
+      const { open, action } = enterStep(input);
+      open.endsInText = false;
+      return action;
+    },
+    onPromptSettled: ({ hasPendingSteers, hasBackgroundWork }) => {
+      sawBackgroundWork ||= hasBackgroundWork;
+      // Tools still open when the prompt settles run in the background.
+      const endsToolStep = step._tag === "open" && step.openToolCallIds.size > 0;
+      step = {
+        _tag: "ended",
+        awaitsOwnToolCall: step._tag === "ended" && step.awaitsOwnToolCall,
+        nextReplyPending: false,
+      };
+      if (!endsToolStep || !hasPendingSteers) return "none";
+      steer = "none";
+      return "mark_reply_complete";
     },
     onReplyResumed: (answeredRequest) => {
       // Answering a background subagent's request resumes that subagent, not this reply.
@@ -1642,8 +1686,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ) {
         return;
       }
-      replyOpen = true;
-      answeredSteer = false;
+      if (step._tag === "open") return;
+      step = { ...step, nextReplyPending: true };
+      if (steer === "answered") steer = "none";
     },
   };
 }
