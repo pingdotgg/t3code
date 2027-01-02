@@ -99,10 +99,10 @@ function QuestionBody({
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draftKey = userInputDraftKey(environmentId, threadId, pending.requestId);
+  const draftAnswers = usePendingUserInputAnswers((state) => state[draftKey]);
+  // The queued answer is what will be sent, even when this tab holds another draft.
   const stored =
-    usePendingUserInputAnswers((state) => state[draftKey]) ??
-    withQueuedAnswerDrafts({}, queued, pending.questions)[draftKey] ??
-    NO_ANSWERS;
+    withQueuedAnswerDrafts({}, queued, pending.questions)[draftKey] ?? draftAnswers ?? NO_ANSWERS;
   const index = usePendingUserInputQuestionIndex((state) => state[draftKey] ?? 0);
   const answers = seedUserInputDraftAnswers(pending.questions, stored);
   const progress = derivePendingUserInputProgress(pending.questions, answers, index);

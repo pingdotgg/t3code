@@ -207,11 +207,13 @@ export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
     scope.environmentId,
     scope.activePendingUserInput?.requestId,
   );
+  const draftAnswers = usePendingUserInputAnswers((state) => state[requestKey]);
+  // The queued answer is what will be sent, even when this tab holds another draft.
   const storedPendingAnswerDrafts =
-    usePendingUserInputAnswers((state) => state[requestKey]) ??
     withQueuedAnswerDrafts({}, queuedAnswer, scope.activePendingUserInput?.questions ?? [])[
       requestKey
     ] ??
+    draftAnswers ??
     EMPTY_PENDING_USER_INPUT_ANSWERS;
   const activePendingQuestionIndex = usePendingUserInputQuestionIndex(
     (state) => state[requestKey] ?? 0,
