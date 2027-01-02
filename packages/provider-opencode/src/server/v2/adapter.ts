@@ -324,6 +324,9 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  // Scripts that already reported. The result that names a script's job can be
+  // routed later, from a held wake, after the report itself was consumed.
+  readonly reportedScripts: Set<string>;
   /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
   readonly awaitedShellReports: Set<string>;
   /** Work that died with the server, on the root thread until the agent is told. */
@@ -1314,6 +1317,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
+      reportedScripts: new Set(),
       awaitedShellReports: new Set(),
       lostTasks: [],
       imageJobs: new Map(),
@@ -1902,10 +1906,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (tool.name === "execute" && status === "completed") {
         // A fast script can enqueue its result before the tool returns its job ID.
         const id = stringField(result?.metadata, "jobID");
-        if (
-          id !== undefined &&
-          ![...state.reports.values()].some((entry) => entry.childId === id)
-        ) {
+        if (id !== undefined && !state.reportedScripts.has(id)) {
           state.scriptJobs.add(id);
           yield* syncRosterAncestors(state);
         }
@@ -4462,6 +4463,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
         state.scriptJobs.delete(id);
+        state.reportedScripts.add(id);
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
           inboxId,
