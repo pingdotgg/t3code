@@ -4831,7 +4831,7 @@ describe("UsageService", () => {
           // Wide scan caches the file while its mtime is still 2026-08-01.
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(wideWindow)), 5);
 
-          // Simulate Windows NTFS open-handle appends: size grows with recent turns while mtime stays frozen.
+          // As on Windows, the file grows while its mtime stays frozen.
           yield* Effect.promise(async () => {
             await NodeFSP.appendFile(
               rollout,
@@ -4850,10 +4850,13 @@ describe("UsageService", () => {
           );
           yield* service.awaitPersisted;
 
-          // Restarting with tight retention must keep the file while its records are still inside retention.
+          // After a restart, pruning must keep the entry while its records are inside retention.
           const config = yield* ServerSettings.ServerSettingsService;
           yield* config.updateSettings({ usageHistoryRetentionDays: 2 });
           const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(narrowHourly)), 24);
+          // Without the file, only the saved entry can supply the usage.
+          yield* Effect.promise(() => NodeFSP.rm(rollout));
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(narrowHourly)), 24);
         }).pipe(
           Effect.scoped,

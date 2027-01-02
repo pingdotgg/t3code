@@ -92,7 +92,6 @@ import {
   readDirectoryVolumeId,
   readPhysicalSourceId,
   readTranscriptRecords,
-  type TranscriptFile,
   type TranscriptParseResult,
 } from "./usageTranscriptReader.ts";
 import {
@@ -341,14 +340,14 @@ function getFileMeta(entry: CachedFile): FileMeta {
   return meta;
 }
 
-// Windows NTFS can leave an open transcript's mtime frozen while writes continue,
-// so window and retention checks must consider parsed record timestamps too.
-function latestEntryTimestampMs(entry: CachedFile): number {
-  let latest = Math.max(entry.mtimeMs, getFileMeta(entry).maxTimestampMs);
-  for (const timestampMs of entry.malformedRecords) {
-    if (timestampMs > latest) latest = timestampMs;
-  }
-  return latest;
+// Once a program sets a file time through its open handle, Windows stops updating mtime for writes
+// on that handle. An open transcript can look days old, so its records count too.
+function hasActivitySince(entry: CachedFile, sinceMs: number): boolean {
+  return (
+    entry.mtimeMs >= sinceMs ||
+    getFileMeta(entry).maxTimestampMs >= sinceMs ||
+    entry.malformedRecords.some((timestampMs) => timestampMs >= sinceMs)
+  );
 }
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
@@ -587,6 +586,9 @@ export const make = Effect.gen(function* () {
   const correctedBatch = (records: readonly UsageRecord[]) =>
     records.some((record) => resolvedRecords.has(record)) ? records.map(correctedRecord) : records;
   const sourceCache = new Map<string, typeof CachedSource.Type>();
+  // Files pruned with no activity since the cutoff. Archiving one renews its ctime, so without this
+  // every scan on Windows would read it again.
+  const prunedFiles = new Map<string, { readonly size: number; readonly cutoffMs: number }>();
   // Earliest window start a complete scan read each transcript directory from.
   const coveredSince = new Map<string, number>();
   // Recent completed disk scans per transcript directory (widest + latest) for `maxStaleMs` reuse.
@@ -1029,7 +1031,7 @@ export const make = Effect.gen(function* () {
             .some(
               ([filePath, entry]) =>
                 entry.provider === provider &&
-                latestEntryTimestampMs(entry) >= retentionCutoffMs &&
+                hasActivitySince(entry, retentionCutoffMs) &&
                 ((entry.indexed?.count ?? entry.records.length) + entry.tailRecords.length > 0 ||
                   entry.malformedRecords.length > 0) &&
                 roots.some((root) => isWithinDirectory(filePath, root)),
@@ -2020,33 +2022,30 @@ export const make = Effect.gen(function* () {
       Effect.forEach(reads, (read) => Effect.promise(() => read), { discard: true }),
     );
     const signal = yield* Effect.abortSignal;
-    const shouldInclude = (
-      file: TranscriptFile,
-      timestamps: { readonly ctimeMs: number; readonly birthtimeMs: number },
-    ): boolean => {
-      const previous = fileCache.get(file.path);
-      if (previous?.provider === provider) {
-        if (file.size !== previous.size || latestEntryTimestampMs(previous) >= windowStartMs) {
-          return true;
-        }
-        const fileId = savedFileId(previous);
-        return fileId !== undefined && !isSameInode(fileId, file.inode);
-      }
-      // Windows NTFS can leave an open file's mtime at open time while ctime advances on write.
-      // Exclude backdated copies whose mtime precedes birthtime.
-      return (
-        hostPlatform === "win32" &&
-        timestamps.ctimeMs >= windowStartMs &&
-        timestamps.ctimeMs > file.mtimeMs &&
-        timestamps.birthtimeMs > 0 &&
-        file.mtimeMs >= timestamps.birthtimeMs - 1_000
-      );
-    };
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
       listTranscriptFiles(
         presentRoots.map(({ root }) => root),
         windowStartMs,
-        { signal, shouldInclude, ...(fileName === undefined ? {} : { fileName }) },
+        {
+          signal,
+          ...(fileName === undefined ? {} : { fileName }),
+          includeStale: (filePath, stats) => {
+            const previous = fileCache.get(filePath);
+            if (previous?.provider === provider) {
+              return stats.size !== previous.size || hasActivitySince(previous, windowStartMs);
+            }
+            const pruned = prunedFiles.get(filePath);
+            if (pruned?.size === stats.size && pruned.cutoffMs <= windowStartMs) return false;
+            // ctime still advances on each write. A copy that kept an old mtime also has a new
+            // ctime, but its mtime is before its creation.
+            return (
+              hostPlatform === "win32" &&
+              stats.ctimeMs >= windowStartMs &&
+              stats.birthtimeMs > 0 &&
+              stats.mtimeMs >= stats.birthtimeMs - 1_000
+            );
+          },
+        },
       ),
     );
     const scan = { reads, signal, claude: new Map<string, UsageRecord>() };
@@ -2575,7 +2574,7 @@ export const make = Effect.gen(function* () {
           for (const [filePath, entry] of fileCache) {
             if (
               entry.provider !== provider ||
-              latestEntryTimestampMs(entry) < retainedSinceMs ||
+              !hasActivitySince(entry, retainedSinceMs) ||
               livePaths.has(filePath) ||
               !isRetained(filePath)
             )
@@ -3035,7 +3034,8 @@ export const make = Effect.gen(function* () {
           if (settings.usageHistoryRetentionDays === currentSettings.usageHistoryRetentionDays) {
             let pruned = 0;
             for (const [filePath, entry] of fileCache) {
-              if (latestEntryTimestampMs(entry) < retentionCutoffMs && deleteFileCache(filePath)) {
+              if (!hasActivitySince(entry, retentionCutoffMs) && deleteFileCache(filePath)) {
+                prunedFiles.set(filePath, { size: entry.size, cutoffMs: retentionCutoffMs });
                 pruned += 1;
                 scanFileCacheVersion += 1;
               }

@@ -92,10 +92,8 @@ export async function listTranscriptFiles(
   options?: {
     readonly fileName?: string;
     readonly signal?: AbortSignal;
-    readonly shouldInclude?: (
-      file: TranscriptFile,
-      timestamps: { readonly ctimeMs: number; readonly birthtimeMs: number },
-    ) => boolean;
+    /** Keeps a file whose mtime is before `sinceMs`. */
+    readonly includeStale?: (path: string, stats: NodeFS.Stats) => boolean;
   },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
@@ -190,22 +188,11 @@ export async function listTranscriptFiles(
       try {
         const stats = await statFile(path);
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
-        if (stats.isFile()) {
-          const file: TranscriptFile = {
-            path,
-            size: stats.size,
-            mtimeMs: stats.mtimeMs,
-            inode: stats.ino,
-          };
-          if (
-            stats.mtimeMs >= sinceMs ||
-            options?.shouldInclude?.(file, {
-              ctimeMs: stats.ctimeMs,
-              birthtimeMs: stats.birthtimeMs,
-            }) === true
-          ) {
-            found[index] = file;
-          }
+        if (
+          stats.isFile() &&
+          (stats.mtimeMs >= sinceMs || options?.includeStale?.(path, stats) === true)
+        ) {
+          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
         }
       } catch (error) {
         if (!isMissing(error)) failedPaths += 1;
