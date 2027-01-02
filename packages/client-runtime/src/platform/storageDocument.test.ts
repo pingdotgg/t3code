@@ -136,6 +136,11 @@ describe("ConnectionCatalogDocument", () => {
         read: Effect.succeed([]),
         write: () => Effect.void,
       });
+      const relay = (relayUrl: string) => ({
+        target: new RelayConnectionTarget({ ...RELAY_TARGET, relayUrl }),
+        profile: Option.none(),
+        enabled: true,
+      });
       const entries = [
         {
           target: new PrimaryConnectionTarget({
@@ -147,7 +152,7 @@ describe("ConnectionCatalogDocument", () => {
           profile: Option.none(),
           enabled: true,
         },
-        { target: RELAY_TARGET, profile: Option.none(), enabled: true },
+        relay("https://relay.example.test"),
         {
           enabled: true,
           target: new SshConnectionTarget({
@@ -169,6 +174,10 @@ describe("ConnectionCatalogDocument", () => {
         expect(yield* permissions.get(entry)).toBe("off");
         yield* permissions.set(entry, "read");
         expect(yield* permissions.get(entry)).toBe("read");
+        if (entry.target._tag === "RelayConnectionTarget") {
+          expect(yield* permissions.get(relay("https://RELAY.example.test:443/"))).toBe("read");
+          expect(yield* permissions.get(relay("https://relay.example.test:8443"))).toBe("off");
+        }
         yield* permissions.set(entry, "off");
         expect(yield* permissions.get(entry)).toBe("off");
       }

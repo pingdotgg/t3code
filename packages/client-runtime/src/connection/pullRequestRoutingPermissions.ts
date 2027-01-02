@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,7 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
 
 export const PullRequestRoutingPermission = Schema.Literals(["off", "read", "read-write"]);
@@ -34,19 +35,25 @@ export function pullRequestRoutingConnectionKey(entry: ConnectionCatalogEntry): 
     const profile = Option.getOrNull(route.profile);
     return !(profile?._tag === "BearerConnectionProfile" && profile.learned === true);
   });
-  if (routes.length === 1) return routeConnectionKey(routes[0]!.target, routes[0]!.profile);
-  const keys = routes.map((route) => routeConnectionKey(route.target, route.profile));
+  const keyFor = (route: ConnectionRoute) => routeConnectionKey(route, entry.relayOrigin);
+  if (routes.length === 1) return keyFor(routes[0]!);
+  const keys = routes.map(keyFor);
   return keys.every((key) => key !== null) ? JSON.stringify([...keys].sort()) : null;
 }
 
 function routeConnectionKey(
-  target: ConnectionCatalogEntry["target"],
-  routeProfile: ConnectionCatalogEntry["profile"],
+  { target, profile: routeProfile }: ConnectionRoute,
+  relayOrigin: string | undefined,
 ): string | null {
-  const entry = { profile: routeProfile };
-  if (target._tag === "RelayConnectionTarget")
-    return JSON.stringify([target._tag, target.environmentId]);
-  const profile = Option.getOrNull(entry.profile);
+  if (target._tag === "RelayConnectionTarget") {
+    // Another window can replace the catalog while revocation is blocked.
+    // A legacy grant for just the id cannot establish which relay it trusted.
+    const origin =
+      target.relayUrl === undefined ? relayOrigin : normalizeSecureRelayUrl(target.relayUrl);
+    if (!origin || (relayOrigin !== undefined && origin !== relayOrigin)) return null;
+    return JSON.stringify([target._tag, target.environmentId, origin]);
+  }
+  const profile = Option.getOrNull(routeProfile);
   if (target._tag === "SshConnectionTarget") {
     if (profile?._tag !== "SshConnectionProfile") return null;
     const { alias, hostname, username, port } = profile.target;

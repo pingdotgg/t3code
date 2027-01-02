@@ -58,6 +58,8 @@ export interface ConnectionCatalogEntry {
   readonly target: ConnectionTarget;
   readonly profile: Option.Option<ConnectionProfile>;
   readonly alternateRoutes?: ReadonlyArray<ConnectionRoute>;
+  /** Configured relay for this session. Never persisted as a saved route's issuer. */
+  readonly relayOrigin?: string;
   readonly enabled: boolean;
   readonly pinned?: boolean;
   readonly unsupportedReason?: string;

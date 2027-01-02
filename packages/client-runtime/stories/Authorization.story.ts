@@ -345,6 +345,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         dpopEnabled: true,
       });
       return Story.make({ name: "desktop-relay-migration", hosts: [local, other, late] })(
+        Story.Client.registerRelay(local),
+        Story.Connection.setPrRoutingPermission(local, "read-write"),
         Story.do(
           "load the old desktop catalog before discovery comes online",
           ({ storage, relay }) => {
@@ -361,13 +363,16 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
                 }),
               ]);
             }
-            storage.pinnedEnvs.add(other.environmentId);
-            // These grants are stored separately from the imported catalog.
-            storage.prRoutingPermissions = [local, other].map(({ environmentId }) => ({
-              environmentId,
-              connectionKey: JSON.stringify(["RelayConnectionTarget", environmentId]),
-              permission: "read-write",
-            }));
+            if (!replaced) storage.pinnedEnvs.add(other.environmentId);
+            // Older grants identified the machine without naming the relay.
+            storage.prRoutingPermissions = [
+              ...storage.prRoutingPermissions,
+              {
+                environmentId: other.environmentId,
+                connectionKey: JSON.stringify(["RelayConnectionTarget", other.environmentId]),
+                permission: "read-write",
+              },
+            ];
           },
         ),
         ...(replaced ? [] : [saveConnectPairing(other.environmentId)]),
@@ -416,31 +421,48 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           }
           relay.listFails = false;
         }),
+        Story.Relay.refreshDiscovery(),
         ...(replaced
           ? [
-              Story.Relay.refreshDiscovery(),
+              Story.settle(12),
               Auth.expectRegistryState({ present: [local], absent: [other] }),
-              Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
-            ]
-          : []),
-        Story.Relay.refreshDiscovery(),
-        Story.Client.awaitConnected(other, { minGeneration: 1 }),
-        Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
-        ...(replaced
-          ? []
-          : [
-              Story.do("the new account does not inherit the old pairing", ({ storage }) => {
-                expect(storage.credentials.has("via-connect")).toBe(false);
+              Story.do("restart with the old grant still on disk", ({ storage, relay }) => {
+                expect(
+                  storage.prRoutingPermissions.find((p) => p.environmentId === other.environmentId)
+                    ?.permission,
+                ).toBe("read-write");
+                relay.listFails = true;
               }),
-              // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
-              Story.Connection.setPinned(other, true),
+              Story.Client.restart(),
+              Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
+              Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
+              Story.Connection.setPrRoutingPermission(other, "read"),
+            ]
+          : [
+              Story.Client.awaitConnected(other, { minGeneration: 1 }),
+              Story.do(
+                "the new account does not inherit the old pairing or grant",
+                ({ storage }) => {
+                  expect(storage.credentials.has("via-connect")).toBe(false);
+                  expect(
+                    storage.prRoutingPermissions.some(
+                      (p) => p.environmentId === other.environmentId,
+                    ),
+                  ).toBe(false);
+                },
+              ),
             ]),
+        // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
+        Story.Connection.setPinned(other, true),
         Story.do("restart before the next listing", (state) => {
           state.relay.listFails = true;
         }),
         Story.Client.restart(),
         Auth.expectRegistryState({ present: [local, other] }),
-        Story.Connection.expectEntry(other, { pinned: true, prRoutingPermission: "off" }),
+        Story.Connection.expectEntry(other, {
+          pinned: true,
+          prRoutingPermission: replaced ? "read" : "off",
+        }),
         Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
         Story.Client.awaitConnected(local, { minGeneration: 1 }),

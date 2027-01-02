@@ -18,7 +18,10 @@
 - A legacy desktop route saved on a different relay is already out of scope at startup.
   Before dialing, drop that route, its pull request routing permission and pairings
   made with codes from the old account. Keep independent pairings. The current relay
-  can list the machine again without inheriting the old permission.
+  can list the machine again without inheriting the old permission. Bind routing
+  grants to the relay origin, including its port. Relay grants that name only the
+  machine need fresh approval. Never infer a missing issuer from the current relay
+  when saving the catalog.
 - Exclude connecting or retrying `alwaysOn: false` machines from fleet waits when another host
   can connect. Keep explicit opens and blocked connections visible.
   Missing means always on for waits. Automatic downloads require explicit true.

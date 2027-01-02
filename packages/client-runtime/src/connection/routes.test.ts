@@ -50,7 +50,11 @@ function direct(id: string, httpBaseUrl: string): ConnectionRoute {
 }
 
 const RELAY: ConnectionRoute = {
-  target: new RelayConnectionTarget({ environmentId: ENVIRONMENT_ID, label: "Desk" }),
+  target: new RelayConnectionTarget({
+    environmentId: ENVIRONMENT_ID,
+    label: "Desk",
+    relayUrl: "https://relay.example.test",
+  }),
   profile: Option.none(),
 };
 const LAN = direct("lan", "http://192.168.1.10:3773/");
@@ -329,9 +333,9 @@ describe("learned routes", () => {
       profile: learned[0]!.profile,
       alternateRoutes: learned.slice(1),
     };
-    expect(pullRequestRoutingConnectionKey(withLearned)).toBe(
-      pullRequestRoutingConnectionKey(relayOnly),
-    );
+    const trusted = pullRequestRoutingConnectionKey(relayOnly);
+    expect(trusted).not.toBeNull();
+    expect(pullRequestRoutingConnectionKey(withLearned)).toBe(trusted);
   });
 
   it("keeps the T3 Connect credential when learning over a learned T3 Connect route", () => {

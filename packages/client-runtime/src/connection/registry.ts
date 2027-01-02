@@ -121,10 +121,9 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
-     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
-     * route takes the registration's label, the name its server reported.
+     * Returns `false` for platform environments and routes from another relay.
+     * `adopt` skips saved or removed environments and listings from before sign-out.
+     * `knownAddressOnly` fails like `assertKnownAddress`. All routes take the reported label.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -307,6 +306,10 @@ export const make = Effect.gen(function* () {
     );
 
   const relayUrl = normalizeSecureRelayUrl((yield* ManagedRelayClient).relayUrl);
+  // A grant must name the relay the client will dial. Keep the configured
+  // origin in memory. It cannot establish who issued an old saved route.
+  const withRelayOrigin = (entry: ConnectionCatalogEntry): ConnectionCatalogEntry =>
+    relayUrl !== null && hasRelayRoute(entry) ? { ...entry, relayOrigin: relayUrl } : entry;
   let persistedTargets = yield* storage.list;
   // An older desktop saved the relay that knew this id. Changing relays
   // ends that account's access, including pairings issued through it.
@@ -391,7 +394,7 @@ export const make = Effect.gen(function* () {
     });
     const routes = usable.length > 0 ? usable : loaded.slice(0, 1);
     const first = routes[0]!;
-    return entryWithRoutes(
+    const entry = entryWithRoutes(
       {
         target: first.target,
         profile: first.profile,
@@ -400,6 +403,7 @@ export const make = Effect.gen(function* () {
       },
       routes,
     );
+    return withRelayOrigin(entry);
   });
   const persistedRoutesByEnvironment = new Map<EnvironmentId, Array<ConnectionTarget>>();
   for (const target of persistedTargets) {
@@ -756,7 +760,7 @@ export const make = Effect.gen(function* () {
    * reach a different server, so both are dropped and the next connection decides.
    */
   const withRoutes = (previous: ConnectionCatalogEntry, routes: ReadonlyArray<ConnectionRoute>) => {
-    const next = entryWithRoutes(previous, routes);
+    const next = withRelayOrigin(entryWithRoutes(previous, routes));
     if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
@@ -905,7 +909,8 @@ export const make = Effect.gen(function* () {
     registration: ConnectionRegistration,
     options?: RegistrationOptions,
   ) {
-    const registered = connectionRegistrationCatalogEntry(registration);
+    if (fromOtherRelay(registration.target)) return false;
+    const registered = withRelayOrigin(connectionRegistrationCatalogEntry(registration));
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     // A registration's label is the name the server reported.
