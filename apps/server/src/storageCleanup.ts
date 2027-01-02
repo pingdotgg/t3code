@@ -2575,9 +2575,12 @@ const make = Effect.gen(function* () {
           (eligible
             ? !deleted &&
               (yield* isManagedWorktreePath(worktreePath)) &&
-              (yield* git
-                .findWorktreePath(project.workspaceRoot, worktreePath)
-                .pipe(Effect.orElseSucceed(() => null))) !== null
+              (yield* Effect.forEach([project.workspaceRoot, worktreePath], (cwd) =>
+                Effect.flatMap(worktreeRepository(cwd), canonical),
+              ).pipe(
+                Effect.map(([projectRepository, repository]) => projectRepository === repository),
+                Effect.orElseSucceed(() => false),
+              ))
             : settings.worktreeOnMerge);
         const keepChanged = Effect.gen(function* () {
           // A deleted owner cannot follow, so its remaining subagents stay on its branch.

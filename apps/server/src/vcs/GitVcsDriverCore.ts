@@ -11853,13 +11853,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       : {};
 
-    // Both reads leave the repository alone, so they share one round trip before the checkout.
-    const [configuredCheckoutWorkers, base] = yield* Effect.all(
+    // A removed worktree with a saved HEAD comes back to its own folder, so no other may take it.
+    const isSaved = (worktreePath: string) =>
+      findSavedWorktreeHead({ cwd: input.cwd, path: worktreePath }).pipe(
+        Effect.map((saved) => saved !== null),
+      );
+    const basePath = path.resolve(input.cwd, rawWorktreePath);
+    const savedBefore = savedHeads;
+    // These reads leave the repository alone, so they share one round trip before the checkout.
+    const [configuredCheckoutWorkers, base, baseIsSaved] = yield* Effect.all(
       [
         readConfigValue(input.cwd, "checkout.workers"),
         input.newRefName && input.baseRefName
           ? resolveBranchBase(input.cwd, input.baseRefName)
           : Effect.succeed(null),
+        input.path == null ? isSaved(basePath) : Effect.succeed(false),
       ],
       { concurrency: "unbounded" },
     );
@@ -11897,13 +11905,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         // Later steps run git inside the worktree, so resolve a relative path the way
         // worktree add does.
-        let worktreePath = path.resolve(input.cwd, rawWorktreePath);
+        let worktreePath = basePath;
         if (input.path == null) {
           // The name is stable per branch, so a folder left by an earlier worktree must not block it.
-          const basePath = worktreePath;
           for (
             let suffix = 2;
-            yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
+            (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false))) ||
+            // A removal since the read above may have saved this one.
+            (worktreePath === basePath && savedHeads === savedBefore
+              ? baseIsSaved
+              : yield* isSaved(worktreePath));
             suffix++
           ) {
             worktreePath = `${basePath}-${suffix}`;
@@ -12647,6 +12658,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.map((key) => `refs/t3/removed-worktrees/${key}/`),
     );
 
+  /** How many removals have saved a HEAD, so a worktree being created can tell that one has. */
+  let savedHeads = 0;
   const findSavedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["findSavedWorktreeHead"] =
     Effect.fn("GitVcsDriver.findSavedWorktreeHead")(function* (input) {
       const prefix = yield* savedHeadPrefix(input.path);
@@ -12906,6 +12919,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         `${yield* savedHeadPrefix(input.path)}${name}`,
         "HEAD",
       ]);
+      savedHeads++;
     });
     return yield* saveHead.pipe(
       Effect.andThen(removal(headState)),

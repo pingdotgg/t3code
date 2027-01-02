@@ -1000,6 +1000,27 @@ const make = Effect.gen(function* () {
       return true;
     });
 
+  /** Whether a removed task folder at `root` has a checkout that comes back on a saved HEAD. */
+  const comesBackTo = Effect.fnUntraced(function* (root: string) {
+    const recorded = yield* store.findContaining(root);
+    if (recorded === null || (yield* comparable(recorded.root)) !== (yield* comparable(root)))
+      return false;
+    const checkouts = [
+      { repositoryPath: recorded.projectRoot, worktreePath: recorded.projectPath },
+      ...recorded.repositories,
+    ];
+    for (const { repositoryPath: cwd, worktreePath } of checkouts) {
+      const saved = yield* (
+        gitDriver
+          .findSavedWorktreeHead({ cwd, path: worktreePath })
+          // A plain project folder, or a repository that is gone, has nothing to bring back.
+          .pipe(Effect.orElseSucceed(() => null))
+      );
+      if (saved !== null) return true;
+    }
+    return false;
+  });
+
   const allocateRoot = Effect.fn("TaskFolders.allocateRoot")(function* (
     taskPlan: TaskFolderPlan,
     branch: string,
@@ -1048,7 +1069,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(allocateFailed),
       );
-      if (claimed) return root;
+      if (!claimed) continue;
+      if (!(yield* comesBackTo(root))) return root;
+      yield* removeEmptyDirectory(root).pipe(Effect.mapError(allocateFailed));
     }
   });
 

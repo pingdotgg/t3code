@@ -1438,6 +1438,17 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ]);
       expect(yield* fs.exists(adminDir)).toBe(false);
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
+
+      // The thread comes back to this folder, so a later one on the same branch name gets another.
+      for (const cwd of [repo, api.path, web.path]) yield* command(cwd, ["branch", "-D", "task"]);
+      const later = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      expect(later.taskFolder.root).toBe(`${root}-2`);
     }),
   ),
 );
