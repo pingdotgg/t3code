@@ -1,4 +1,5 @@
 import {
+  createCanvas,
   encodeCanvasOnThisThread,
   fitImageToMaxEdge,
   type ImageSize,
@@ -40,11 +41,10 @@ function readAsDataUrl(blob: Blob): Promise<string> {
 async function encodeBitmap(task: Extract<ImageWorkerTask, { kind: "encode" }>) {
   const { bitmap, colorSpace, mimeType, quality } = task;
   try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const context = canvas.getContext("2d", { colorSpace });
-    if (!context) throw new Error("2D canvas unavailable");
-    context.drawImage(bitmap, 0, 0);
-    return await encodeCanvasOnThisThread(canvas, colorSpace, quality, mimeType);
+    const surface = createCanvas(bitmap.width, bitmap.height, colorSpace);
+    if (!surface) throw new Error("2D canvas unavailable");
+    surface.context.drawImage(bitmap, 0, 0);
+    return await encodeCanvasOnThisThread(surface.canvas, colorSpace, quality, mimeType);
   } finally {
     bitmap.close();
   }
