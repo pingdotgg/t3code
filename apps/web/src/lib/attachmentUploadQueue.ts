@@ -13,6 +13,7 @@ import {
   attachmentUploadAdvice,
   attachmentUploadError,
   createAttachmentUploadRegistry,
+  isFreshAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   deletePendingAttachmentUpload,
@@ -22,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { create } from "zustand";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -70,6 +72,9 @@ interface HeldUpload {
   readonly release: () => void;
   readonly stopWatchingConnection: () => void;
 }
+
+/** When each upload finished, by its ready state. */
+const uploadFinishedAt = new WeakMap<AttachmentUploadState, number>();
 
 const heldUploads = new Map<string, HeldUpload>();
 const jobKey = (job: UploadJob) => `${job.environmentId}:${job.image.id}`;
@@ -325,11 +330,13 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       }),
   });
   if (result.status === "uploaded") {
-    setUploadState(job.image.id, {
+    const ready = {
       status: "ready",
       environmentId: job.environmentId,
       attachmentId: result.attachmentId,
-    });
+    } as const;
+    uploadFinishedAt.set(ready, yield* Clock.currentTimeMillis);
+    setUploadState(job.image.id, ready);
     stampDraftFileUpload(job, result.attachmentId);
     if (job.previous) {
       deletePendingUpload(job.previous.environmentId, job.previous.attachmentId);
@@ -495,17 +502,31 @@ export function startAttachmentUpload(input: {
 }
 
 /**
- * Uploads an image before it joins its draft. A draft moved to another machine since then is left
- * alone: its images upload to that machine once they join.
+ * Uploads an image before it joins its draft. Once the draft moves to another machine the upload
+ * stops, queued or running: its images upload to that machine when they join.
  */
 export function startPreparedImageUpload(input: {
   readonly environmentId: EnvironmentId;
   readonly image: ComposerImageAttachment;
   readonly draftTarget: ComposerThreadTarget;
 }): void {
-  const draft = useComposerDraftStore.getState().getDraftThread(input.draftTarget);
-  if (draft && draft.environmentId !== input.environmentId) return;
+  const { draftTarget, environmentId, image } = input;
+  const draftMoved = () => {
+    // Only an unsent draft can move; a thread stays on its machine.
+    if (typeof draftTarget !== "string") return false;
+    const draft = useComposerDraftStore.getState().getDraftSession(draftTarget);
+    return draft !== null && draft.environmentId !== environmentId;
+  };
+  if (draftMoved()) return;
   startAttachmentUpload(input);
+  const held = heldUploads.get(image.id);
+  if (!held) return;
+  const stopWatchingDraft = useComposerDraftStore.subscribe(() => {
+    const current = heldUploads.get(image.id) === held;
+    if (current && !draftMoved()) return;
+    stopWatchingDraft();
+    if (current) releaseAttachmentUpload(image.id);
+  });
 }
 
 function cancelAttachmentUpload(imageId: string): void {
@@ -614,6 +635,7 @@ export async function refreshExpiredAttachmentUploads(input: {
     input.images.map(async (image) => {
       const upload = readAttachmentUpload(image.id);
       if (upload?.status !== "ready" || upload.environmentId !== input.environmentId) return;
+      if (Effect.runSync(isFreshAttachmentUpload(uploadFinishedAt.get(upload)))) return;
       if (!canVerify) {
         if (image.file) {
           startAttachmentUpload({

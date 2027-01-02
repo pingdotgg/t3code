@@ -248,6 +248,13 @@ export interface FittedImage {
   thumbnail: Blob | null;
 }
 
+export async function imageExceedsMaxEdge(file: Blob): Promise<boolean> {
+  const header = readImageDimensions(
+    new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
+  );
+  return header !== null && fitImageAttachmentSize(header) !== null;
+}
+
 /** Decoding is most of the work for a full-size photo, so one decode serves both results. */
 export async function fitImageWithThumbnail(
   file: Blob,
@@ -255,20 +262,23 @@ export async function fitImageWithThumbnail(
   quality: number,
   encode: EncodeCanvas,
 ): Promise<FittedImage> {
-  const header = readImageDimensions(
-    new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
-  );
   const colorSpace = await readImageColorSpace(file);
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
-    const thumbnail = await renderThumbnailFromBitmap(bitmap, colorSpace, encode);
-    const imageSize = header && fitImageAttachmentSize(bitmap);
-    const target = imageSize && createCanvas(imageSize.width, imageSize.height, colorSpace);
-    if (!imageSize || !target) return { fitted: null, thumbnail };
-    target.context.imageSmoothingQuality = "high";
-    target.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
-    const blob = await encode(target.canvas, colorSpace, quality, mimeType);
-    return { fitted: blob && { blob, imageSize }, thumbnail };
+    const fit = async () => {
+      const imageSize = fitImageAttachmentSize(bitmap);
+      const target = imageSize && createCanvas(imageSize.width, imageSize.height, colorSpace);
+      if (!imageSize || !target) return null;
+      target.context.imageSmoothingQuality = "high";
+      target.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
+      const blob = await encode(target.canvas, colorSpace, quality, mimeType);
+      return blob && { blob, imageSize };
+    };
+    const [thumbnail, fitted] = await Promise.all([
+      renderThumbnailFromBitmap(bitmap, colorSpace, encode),
+      fit(),
+    ]);
+    return { fitted, thumbnail };
   } finally {
     bitmap.close();
   }

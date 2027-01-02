@@ -15,6 +15,7 @@ import {
   encodeCanvasOnThisThread,
   fitImageWithThumbnail,
   iccProfileIsDisplayP3,
+  imageExceedsMaxEdge,
   type ImageSize,
   MAX_IMAGE_METADATA_BYTES,
   readImageColorSpace,
@@ -330,9 +331,8 @@ async function renderComposerImageThumbnail(file: File, resize = true): Promise<
   if (isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
-  if (resize && downscalableImageMimeType(file.type)) {
-    return (await fitImageFileToMaxEdge(file))?.thumbnail ?? null;
-  }
+  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
+  if (fitted) return fitted.thumbnail;
   try {
     const inWorker = await runInImageWorker({ kind: "thumbnail", file });
     if (inWorker) return inWorker.value;
@@ -523,14 +523,17 @@ function inDecodeTurn<T>(work: () => Promise<T>): Promise<T> {
 }
 
 interface FittedImageFile {
-  /** `null` when the image already fits. */
+  /** `null` when the browser cannot draw or encode it. */
   fitted: { file: File; imageSize: ImageSize } | null;
   thumbnail: string | null;
 }
 
 const fittedImageFiles = new WeakMap<File, Promise<FittedImageFile | null>>();
 
-/** Shared by an image's tile and its attachment. `null` when the image could not be processed. */
+/**
+ * Shared by an image's tile and its attachment. `null` when the image already fits, as a saved
+ * draft's do, or could not be processed; neither waits for a decode turn.
+ */
 function fitImageFileToMaxEdge(file: File): Promise<FittedImageFile | null> {
   const cached = fittedImageFiles.get(file);
   if (cached) return cached;
@@ -538,9 +541,18 @@ function fitImageFileToMaxEdge(file: File): Promise<FittedImageFile | null> {
   if (!mimeType || !canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return Promise.resolve(null);
   }
-  const fitting = inDecodeTurn(() => renderFittedImageFile(file, mimeType)).catch(() => null);
+  const fitting = isOversizedImage(file)
+    .then((oversized) =>
+      oversized ? inDecodeTurn(() => renderFittedImageFile(file, mimeType)) : null,
+    )
+    .catch(() => null);
   fittedImageFiles.set(file, fitting);
   return fitting;
+}
+
+async function isOversizedImage(file: File): Promise<boolean> {
+  const inWorker = await runInImageWorker({ kind: "oversized", file });
+  return inWorker ? inWorker.value : imageExceedsMaxEdge(file);
 }
 
 async function renderFittedImageFile(file: File, mimeType: string): Promise<FittedImageFile> {

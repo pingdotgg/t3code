@@ -650,9 +650,9 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   const queue = uploads();
   const key = uploadKey(request.environmentId, request.attachment.id);
   // An upload that finished earlier can outlive the server's pending-upload sweep.
-  const finishedEarlier = queue.status(key)?.status === "ready";
+  const mayHaveExpired = yield* queue.mayHaveExpired(key);
   const uploadedId = yield* queue.upload(request);
-  if (!finishedEarlier) return uploadedId;
+  if (!mayHaveExpired) return uploadedId;
   const verification = yield* verifyPersistedAttachmentUpload({
     registry: appAtomRegistry,
     createAssetUrl: assetEnvironment.createUrl,

@@ -313,9 +313,9 @@ export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.upl
     const request = { environmentId, attachment };
     const key = composerAttachmentUploadKey(environmentId, attachment.id);
     // An upload that finished earlier can outlive the server's pending-upload sweep.
-    const finishedEarlier = uploads.status(key)?.status === "ready";
+    const mayHaveExpired = yield* uploads.mayHaveExpired(key);
     const uploadedId = yield* uploads.upload(request);
-    if (!finishedEarlier) return uploadedId;
+    if (!mayHaveExpired) return uploadedId;
     const verification = yield* verifyPersistedAttachmentUpload({
       registry: appAtomRegistry,
       createAssetUrl: assetEnvironment.createUrl,

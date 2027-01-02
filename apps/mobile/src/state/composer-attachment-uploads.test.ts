@@ -2,6 +2,7 @@ import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contract
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 type UploadOptions = {
@@ -339,7 +340,8 @@ it.effect("uploads again at send time when the server swept a finished upload", 
     const queue = worker();
     yield* Effect.promise(() => queue.settled());
     expect(uploadState()).toEqual({ status: "ready" });
-    // The server sweeps pending uploads nothing claimed, here while the draft sat unsent.
+    // The server sweeps pending uploads nothing claimed, here while the draft sat unsent for a day.
+    yield* TestClock.setTime(Number.MAX_SAFE_INTEGER);
     native.server.delete("pending-1");
 
     const message = queuedMessage();

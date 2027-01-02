@@ -400,7 +400,7 @@ describe("attachment max edge", () => {
 
   it.each([false, true])("attaches a small PNG only if it decodes: %s", async (decodes) => {
     const { decode } = stubDecoder({ width: 800, height: 600 });
-    if (!decodes) decode.mockRejectedValue(new Error("The source image could not be decoded."));
+    if (!decodes) decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
     const original = new File([new Uint8Array(pngHeader(800, 600))], "shot.png", {
       type: "image/png",
     });

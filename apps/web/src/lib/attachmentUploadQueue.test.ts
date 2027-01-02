@@ -251,6 +251,7 @@ describe("attachmentUploadQueue", () => {
       releaseAttachmentUpload(imageId);
     }
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("reuploads an expired image while retaining other ready images", async () => {
@@ -282,6 +283,8 @@ describe("attachmentUploadQueue", () => {
           ? { _tag: "Failure", error: { _tag: "AssetAttachmentNotFoundError" } }
           : { _tag: "Success", value: {} },
     );
+    // Long after the uploads finished, when the server may have dropped them.
+    vi.setSystemTime("2100-01-01T00:00:00.000Z");
     const refreshing = refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images });
     await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
     TestXmlHttpRequest.requests[2]!.complete();
@@ -346,7 +349,7 @@ describe("attachmentUploadQueue", () => {
     );
   });
 
-  it("never uploads a photo to the machine its draft left while the photo was prepared", () => {
+  it("never uploads a photo to the machine its draft left while its batch was prepared", async () => {
     const draftTarget = DraftId.make("draft-moved-machine");
     const store = useComposerDraftStore.getState();
     const project = (environmentId: EnvironmentId) =>
@@ -361,11 +364,18 @@ describe("attachmentUploadQueue", () => {
         draftTarget,
       });
 
-    upload("before");
+    for (const id of ["sending-1", "sending-2", "sending-3", "queued"]) upload(id);
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
     store.setDraftThreadContext(draftTarget, { projectRef: project(secondEnvironment) });
     upload("after");
+    for (const request of TestXmlHttpRequest.requests) request.complete();
+    // A later upload gets its turn only after any that were still queued ahead of it.
+    startAttachmentUpload({ environmentId: firstEnvironment, image: makeImage("other") });
+    await vi.waitFor(() => expect(readAttachmentUpload("other")?.status).toBe("uploading"));
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(4));
 
-    expect(readAttachmentUpload("before")?.environmentId).toBe(firstEnvironment);
+    expect(TestXmlHttpRequest.requests[3]?.url).toContain("other.png");
+    expect(readAttachmentUpload("queued")).toBeUndefined();
     expect(readAttachmentUpload("after")).toBeUndefined();
   });
 

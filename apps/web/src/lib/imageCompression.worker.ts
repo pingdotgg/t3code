@@ -1,6 +1,7 @@
 import {
   encodeCanvasOnThisThread,
   fitImageWithThumbnail,
+  imageExceedsMaxEdge,
   type ImageSize,
   renderThumbnail,
 } from "./imageCanvas";
@@ -13,12 +14,14 @@ export type ImageWorkerTask =
       mimeType: string;
       quality: number;
     }
+  | { kind: "oversized"; file: Blob }
   | { kind: "fit"; file: Blob; mimeType: string; quality: number }
   | { kind: "thumbnail"; file: Blob }
   | { kind: "decode"; file: Blob };
 
 export interface ImageWorkerResults {
   encode: Blob | null;
+  oversized: boolean;
   fit: { fitted: { blob: Blob; imageSize: ImageSize } | null; thumbnail: string | null };
   thumbnail: string | null;
   decode: boolean;
@@ -56,6 +59,8 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
   switch (task.kind) {
     case "encode":
       return encodeBitmap(task);
+    case "oversized":
+      return imageExceedsMaxEdge(task.file);
     case "fit": {
       const { file, mimeType, quality } = task;
       const { fitted, thumbnail } = await fitImageWithThumbnail(
