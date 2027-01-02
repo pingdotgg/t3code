@@ -1566,7 +1566,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   // A bundle that predates them leaves the inputs on the Activity theme.
   private fun applyTextInputColors(config: String) {
     fun color(json: JSONObject, key: String): Int? =
-      json.optString(key).takeIf { it.isNotEmpty() }?.let(HybridComposerEditorView::parseColor)
+      json.optString(key).takeIf { it.isNotEmpty() }?.let(::parseCssColor)
     val json = runCatching { JSONObject(config) }.getOrNull() ?: return
     T3MenuStyle.update(json)
     val text = color(json, "inputText") ?: return
