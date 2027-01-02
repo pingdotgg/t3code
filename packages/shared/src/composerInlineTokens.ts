@@ -76,10 +76,12 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
   const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
   let code = markdownCodeRanges(source);
   // Inline code still open at the last item may close on a later line of its paragraph.
-  if (lineEnd !== -1 && hasBacktickOutside(source, code, last.start)) {
+  const paragraphStart = text.lastIndexOf("\n\n", last.start) + 1;
+  if (lineEnd !== -1 && hasBacktickOutside(source, code, paragraphStart, last.start)) {
     const rest = text.slice(lineEnd);
     const paragraphEnd = rest.search(/\n[ \t\r]*\n/);
-    code = markdownCodeRanges(source + (paragraphEnd === -1 ? rest : rest.slice(0, paragraphEnd)));
+    const tail = paragraphEnd === -1 ? rest : rest.slice(0, paragraphEnd);
+    if (tail.includes("`")) code = markdownCodeRanges(source + tail);
   }
   return excludeOverlappingRanges(items, code);
 }

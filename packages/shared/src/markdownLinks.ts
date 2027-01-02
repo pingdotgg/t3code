@@ -853,47 +853,66 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
-/** Whether a backtick before `end` is in none of `ranges`, which are in text order. */
+interface SourceRange {
+  start: number;
+  end: number;
+}
+
+/** Whether `text` has a backtick in `from`..`to` that is in none of the sorted `ranges`. */
 export function hasBacktickOutside(
   text: string,
-  ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>,
-  end = text.length,
+  ranges: ReadonlyArray<SourceRange>,
+  from = 0,
+  to = text.length,
 ): boolean {
-  let tick = text.indexOf("`");
+  let tick = text.indexOf("`", from);
   for (const range of ranges) {
     if (tick === -1 || tick < range.start) break;
     if (tick < range.end) tick = text.indexOf("`", range.end);
   }
-  return tick !== -1 && tick < end;
+  return tick !== -1 && tick < to;
+}
+
+/** The `ranges` that overlap none of `others`. Both are in text order. */
+function withoutOverlaps(ranges: SourceRange[], others: SourceRange[]): SourceRange[] {
+  let index = 0;
+  return ranges.filter(({ start, end }) => {
+    while (index < others.length && others[index]!.end <= start) index += 1;
+    return index === others.length || others[index]!.start >= end;
+  });
 }
 
 /** Fenced and indented code lines, and inline code, in text order and without overlaps. */
 export function markdownCodeRanges(text: string) {
-  const ranges: Array<{ start: number; end: number }> = [];
+  const ranges: SourceRange[] = [];
   if (!/`|~~~| {4}|\t/.test(text)) return ranges;
   const markdown = normalizeLoneCarriageReturns(text);
-  const addLineSpans = (line: string, start: number) =>
+  const codeLines: SourceRange[] = [];
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) {
+      const range = { start, end: start + line.length };
+      ranges.push(range);
+      codeLines.push(range);
+      return;
+    }
     visitLineCodeSpans(line, (open, close, ticks) => {
       ranges.push({ start: start + open, end: start + close + ticks });
     });
-  visitMarkdownLines(markdown, (line, start, code) => {
-    if (code) ranges.push({ start, end: start + line.length });
-    else addLineSpans(line, start);
   });
   // Only a backtick left without a pair on its line can open code that runs over a line break.
-  if (!hasBacktickOutside(markdown, ranges)) return ranges;
-  ranges.length = 0;
-  visitMarkdownLines(
-    markdown,
-    (line, start, code, boundary) => {
-      // Only HTML comment lines are both code and a start; they hold text that may quote code.
-      if (code && boundary === "start") addLineSpans(line, start);
-      else if (code) ranges.push({ start, end: start + line.length });
-    },
-    true,
-  );
-  for (const [start, end] of inlineCodeRanges(markdown)) ranges.push({ start, end });
-  return ranges.sort((a, b) => a.start - b.start);
+  if (!markdown.includes("\n") || !hasBacktickOutside(markdown, ranges)) return ranges;
+  // Such code also shifts the pairs after it on the line it closes on. Other lines stay as read.
+  const spans: SourceRange[] = [];
+  let lineEnd = 0;
+  for (const [start, end] of inlineCodeRanges(markdown)) {
+    if (markdown.slice(start, end).includes("\n")) {
+      lineEnd = markdown.indexOf("\n", end);
+      if (lineEnd === -1) lineEnd = markdown.length;
+    }
+    if (start < lineEnd) spans.push({ start, end });
+  }
+  const shifted = withoutOverlaps(spans, codeLines);
+  return [...withoutOverlaps(ranges, shifted), ...shifted].sort((a, b) => a.start - b.start);
 }
 
 /**

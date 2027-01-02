@@ -49,6 +49,7 @@ describe("collectComposerInlineTokens", () => {
     "Why does `echo $deploy now` fail?",
     "Why does `echo $deploy &&\necho done` fail?",
     "<!-- delimiter: ` -->\nWhy does `echo $deploy now` fail?",
+    "Explain `a\nb`.\n\nExample <!-- `echo $deploy now` -->",
     ">     echo $deploy now",
   ])("takes no variable in code for a skill, only one in prose: %s", (code) => {
     expect(collectComposerInlineTokens(code)).toEqual([]);
