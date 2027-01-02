@@ -55,6 +55,26 @@ export function resolveLocale(
   return resolveLocaleSelection(language, systemLocales, supported, fallback).catalogLocale;
 }
 
+const REGION_SUBTAG = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2}|\d{3})(?=-|$)/i;
+
+/**
+ * `en` on a `fi-FI` device formats as `en-FI`: English words, Finnish date order. Chinese is left
+ * alone because a Taiwan, Hong Kong or Macau region would switch it to Traditional.
+ */
+function withSystemRegion(locale: string, systemLocales: ReadonlyArray<string>): string {
+  if (REGION_SUBTAG.test(locale) || locale.toLowerCase().startsWith("zh")) return locale;
+  let firstRegion: string | undefined;
+  for (const tag of systemLocales) {
+    const normalized = tag.trim().replaceAll("_", "-");
+    const region = REGION_SUBTAG.exec(normalized)?.[1]?.toUpperCase();
+    if (!region) continue;
+    // Spanish on a phone set to `en-US, es-ES` is Spain's, not `es-US`.
+    if (normalized.split("-")[0]?.toLowerCase() === locale) return `${locale}-${region}`;
+    firstRegion ??= region;
+  }
+  return firstRegion ? `${locale}-${firstRegion}` : locale;
+}
+
 /** Keep the matching system tag for regional formats while loading a supported catalog. */
 export function resolveLocaleSelection(
   language: string,
@@ -62,10 +82,12 @@ export function resolveLocaleSelection(
   supported: ReadonlyArray<string>,
   fallback: string,
 ): { readonly catalogLocale: string; readonly formattingLocale: string } {
-  if (supported.includes(language)) return { catalogLocale: language, formattingLocale: language };
+  if (supported.includes(language)) {
+    return { catalogLocale: language, formattingLocale: withSystemRegion(language, systemLocales) };
+  }
   for (const tag of systemLocales) {
     const match = matchSupportedLocale(tag, supported);
     if (match) return { catalogLocale: match, formattingLocale: tag.trim().replaceAll("_", "-") };
   }
-  return { catalogLocale: fallback, formattingLocale: fallback };
+  return { catalogLocale: fallback, formattingLocale: withSystemRegion(fallback, systemLocales) };
 }
