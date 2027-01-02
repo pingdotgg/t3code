@@ -582,6 +582,8 @@ function PullRequestCodeTab({
     range: SelectedLineRange;
   } | null>(null);
   const [draft, setDraft] = useState<DraftAnchor | null>(null);
+  // Put back from an earlier visit; its box must not take the keyboard as it appears.
+  const [restoredDraft, setRestoredDraft] = useState<DraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
   const [orphansOpen, setOrphansOpen] = useState(false);
   // Scope slices before reset to prevent using a previous pull request's data or cursor.
@@ -1149,6 +1151,7 @@ function PullRequestCodeTab({
     );
     if (item !== undefined && sourceContentVersion(item.fileDiff) === unsent.draft.fileVersion) {
       setDraft(unsent.draft);
+      setRestoredDraft(unsent.draft);
       if (selectedLines === null) setSelectedLines({ id: item.id, range: unsent.draft.range });
     }
   }
@@ -1530,6 +1533,7 @@ function PullRequestCodeTab({
         {draft && canSelectLines ? (
           <PullRequestDraftCommentAnnotation
             draft={draft}
+            focusOnMount={draft !== restoredDraft}
             scopeKey={scopeKey}
             environmentId={environmentId}
             projectId={reference.projectId}

@@ -195,8 +195,14 @@ describe("diff comment drafts", () => {
     await click("Comment on first.ts");
     await click("Cancel");
 
+    // The box appears by itself, so it leaves the keyboard where the user is typing.
+    const message = document.createElement("textarea");
+    document.body.append(message);
+    using _message = { [Symbol.dispose]: () => message.remove() };
+    message.focus();
     await screen.rerender(view([other, commented]));
     expect(editor().value).toBe("Finish this later");
+    expect(document.activeElement).toBe(message);
     expect(container.querySelector("mark")?.textContent).toBe("Line 1");
     await click("Cancel");
     await screen.rerender(view([other, commented], "reopened"));

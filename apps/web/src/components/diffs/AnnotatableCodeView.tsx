@@ -58,6 +58,7 @@ const unsentDiffComments = createUnsentLineCommentStore<{
 interface DiffCommentDraftComposerProps {
   readonly entryId: string;
   readonly unsentKey: string;
+  readonly focusOnMount: boolean;
   readonly onTextChange: (entryId: string, text: string) => void;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | null | undefined;
@@ -70,6 +71,7 @@ interface DiffCommentDraftComposerProps {
 function DiffCommentDraftComposer({
   entryId,
   unsentKey,
+  focusOnMount,
   onTextChange,
   environmentId,
   projectId,
@@ -93,6 +95,7 @@ function DiffCommentDraftComposer({
       projectId={projectId}
       ownerKey={ownerKey}
       kind="draft"
+      focusOnMount={focusOnMount}
       rangeLabel={rangeLabel}
       text={text}
       onTextChange={handleTextChange}
@@ -223,6 +226,8 @@ export function AnnotatableCodeView({
     previousFilePath: string;
     fileVersion: number;
     comment: ReviewCommentContext;
+    /** Put back from an earlier visit; its box must not take the keyboard as it appears. */
+    restored?: true;
   } | null>(null);
   const unsentEnvironment = environmentId ?? "";
   const unsentKey = JSON.stringify([composerDraftTarget, sectionId]);
@@ -277,6 +282,7 @@ export function AnnotatableCodeView({
         previousFilePath: resolveFileDiffPreviousPath(file.fileDiff),
         fileVersion: file.fileVersion,
         comment,
+        restored: true,
       });
       setSelectedLines({ id: file.fileKey, range: comment.selection });
     }
@@ -502,6 +508,7 @@ export function AnnotatableCodeView({
                     key={entry.id}
                     entryId={entry.id}
                     unsentKey={unsentKey}
+                    focusOnMount={draft?.restored !== true}
                     onTextChange={saveDraftText}
                     environmentId={environmentId}
                     projectId={projectId}

@@ -45,7 +45,11 @@ export function GuideFileDiff({
   const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
-  const { draft, setDraft, unsentKey } = useGuideCommentDraft(commenting, `file:${path}`, file);
+  const { draft, setDraft, unsentKey, focusDraft } = useGuideCommentDraft(
+    commenting,
+    `file:${path}`,
+    file,
+  );
   // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
   // as a patch, so this view expands a copy of its own.
   const expandable = cloneFileDiffMetadata(file);
@@ -127,6 +131,7 @@ export function GuideFileDiff({
                 file={file}
                 draft={draft}
                 unsentKey={unsentKey}
+                focusOnMount={focusDraft}
                 commenting={commenting}
                 onClose={() => setDraft(null)}
               />

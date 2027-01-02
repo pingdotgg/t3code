@@ -100,6 +100,8 @@ export function useGuideCommentDraft(
   file: FileDiffMetadata | null,
 ) {
   const [draft, setDraft] = useState<CommentDraft | null>(null);
+  // Put back from an earlier visit; its box must not take the keyboard as it appears.
+  const [restored, setRestored] = useState<CommentDraft | null>(null);
   const unsentKey = commenting === null ? null : `${commenting.draftScope.key}:${view}`;
   const unsent =
     draft === null && commenting !== null && unsentKey !== null && file !== null
@@ -107,8 +109,9 @@ export function useGuideCommentDraft(
       : undefined;
   if (unsent && file !== null && unsent.fileVersion === buildFileDiffContentVersion(file)) {
     setDraft(unsent.draft);
+    setRestored(unsent.draft);
   }
-  return { draft, setDraft, unsentKey };
+  return { draft, setDraft, unsentKey, focusDraft: draft !== restored };
 }
 
 type ExcerptSlice = NonNullable<ReturnType<typeof excerptSlice>>;
@@ -151,7 +154,7 @@ export function GuideExcerpt({
 }) {
   const m = useMessages();
   // Keep selections outside ExcerptDiff to survive head reloads.
-  const { draft, setDraft, unsentKey } = useGuideCommentDraft(
+  const { draft, setDraft, unsentKey, focusDraft } = useGuideCommentDraft(
     commenting,
     `excerpt:${excerpt.path}:${excerpt.side}:${excerpt.start}-${excerpt.end}`,
     file,
@@ -173,6 +176,7 @@ export function GuideExcerpt({
           draft={draft}
           setDraft={setDraft}
           unsentKey={unsentKey}
+          focusDraft={focusDraft}
           loadDiffFiles={loadDiffFiles}
           notes={notes}
           commenting={commenting}
@@ -210,6 +214,7 @@ function ExcerptDiff({
   draft,
   setDraft,
   unsentKey,
+  focusDraft,
   loadDiffFiles,
   notes,
   commenting,
@@ -221,6 +226,7 @@ function ExcerptDiff({
   draft: CommentDraft | null;
   setDraft: (draft: CommentDraft | null) => void;
   unsentKey: string | null;
+  focusDraft: boolean;
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
@@ -337,6 +343,7 @@ function ExcerptDiff({
                 file={file}
                 draft={draft}
                 unsentKey={unsentKey}
+                focusOnMount={focusDraft}
                 commenting={commenting}
                 onClose={() => setDraft(null)}
               />
@@ -397,6 +404,7 @@ export function GuideCommentDraft({
   file,
   draft,
   unsentKey,
+  focusOnMount,
   commenting,
   onClose: closeDraft,
 }: {
@@ -404,6 +412,7 @@ export function GuideCommentDraft({
   file: FileDiffMetadata;
   draft: CommentDraft;
   unsentKey: string;
+  focusOnMount: boolean;
   commenting: ExcerptCommenting;
   onClose: () => void;
 }) {
@@ -441,6 +450,7 @@ export function GuideCommentDraft({
   return (
     <DiffCommentAnnotation
       kind="draft"
+      focusOnMount={focusOnMount}
       rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
       text={text}
       onTextChange={(next) => {

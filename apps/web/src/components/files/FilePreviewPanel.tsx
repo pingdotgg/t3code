@@ -1286,6 +1286,8 @@ function EditableFileSurface({
   );
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
   const unsentKey = JSON.stringify([composerDraftTarget, cwd, relativePath]);
+  // Put back from an earlier visit; its box must not take the keyboard as it appears.
+  const [restoredCommentId] = useState(() => unsentFileComments.get(environmentId, unsentKey)?.id);
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
     restoreUnsentFileComment(
       restoreFileCommentAnnotations(reviewComments, relativePath, contents),
@@ -1695,6 +1697,7 @@ function EditableFileSurface({
                         {...annotationProps}
                         unsentKey={unsentKey}
                         entry={entry}
+                        focusOnMount={entry.id !== restoredCommentId}
                         secondaryAction={{
                           label: gt({
                             context: "verb, quotes selected code into the prompt",
