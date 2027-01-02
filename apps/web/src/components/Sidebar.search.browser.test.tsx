@@ -91,6 +91,22 @@ it("keeps the search query and results after opening a result", async () => {
   await expect.element(threads).toHaveLength(2);
 });
 
+it("selects the query with Shift+Arrow instead of moving through the results", async () => {
+  const { app, search, results } = await openSearchApp();
+  await using _app = app;
+  await userEvent.fill(search, "search-");
+  await expect.element(results.getByRole("option")).toHaveLength(2);
+  const input = search.element() as HTMLInputElement;
+  const active = input.getAttribute("aria-activedescendant");
+
+  await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, "search-".length]);
+  expect(input.getAttribute("aria-activedescendant")).toBe(active);
+
+  await userEvent.keyboard("{ArrowDown}");
+  await vi.waitFor(() => expect(input.getAttribute("aria-activedescendant")).not.toBe(active));
+});
+
 it("finds threads by the project group's name their rows show", async () => {
   const repositoryIdentity = {
     canonicalKey: "github.com/acme/render",

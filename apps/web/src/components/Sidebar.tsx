@@ -1865,6 +1865,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     const count = searchResultKeys.length;
+    // Modified arrows select text or move the caret. Alt+Down still opens a closed list.
+    if (
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      (event.shiftKey || event.ctrlKey || event.metaKey || (event.altKey && count > 0))
+    )
+      return;
     if (count === 0) {
       if (event.key === "Enter" && isSearchingThreads)
         useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
