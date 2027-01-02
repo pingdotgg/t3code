@@ -12449,6 +12449,102 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(Effect.ensuring(dropFetchedRef));
   });
 
+  const diffAddedAndRemovedPaths = (cwd: string, from: string, to: string) =>
+    executeGit(
+      "GitVcsDriver.diffAddedAndRemovedPaths",
+      cwd,
+      ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--diff-filter=AD", from, to],
+      {
+        // Every path has to be checked, and a cap would keep a large import from ever arriving.
+        maxOutputBytes: Number.POSITIVE_INFINITY,
+        // The default decoder can turn a name that is not UTF-8 into another file's name.
+        decodeStdout: (bytes) => lenientUtf8Decoder.decode(bytes),
+      },
+    );
+
+  // Status hides ignored files, and read-tree replaces one at a path the target starts to track.
+  // The checkout is clean, so whatever is there and not tracked now is ignored.
+  const wouldReplaceIgnoredFile = Effect.fn("GitVcsDriver.wouldReplaceIgnoredFile")(function* (
+    root: string,
+    diff: Effect.Success<ReturnType<typeof diffAddedAndRemovedPaths>>,
+  ) {
+    // A name that is not UTF-8 cannot be looked up from here.
+    if (diff.stdout.includes("\uFFFD")) return true;
+    const fields = diff.stdout.split("\0");
+    const added: Array<{ readonly name: string; readonly isSubmodule: boolean }> = [];
+    const removed = new Set<string>();
+    const removedByLowerCase = new Map<string, string>();
+    for (let index = 0; index + 1 < fields.length; index += 2) {
+      const name = fields[index + 1]!;
+      const [, mode, , , status] = fields[index]!.split(" ");
+      if (status === "A") added.push({ name, isSubmodule: mode === "160000" });
+      else {
+        removed.add(name);
+        removedByLowerCase.set(name.toLowerCase(), name);
+      }
+    }
+    const lookUpFailed = (cause: unknown) =>
+      new GitCommandError({
+        operation: "GitVcsDriver.wouldReplaceIgnoredFile.lookUp",
+        command: "look up files",
+        cwd: root,
+        detail: "Could not check for ignored files before moving the checkout.",
+        cause,
+      });
+    const lookUp = (name: string) =>
+      Effect.try({
+        try: () =>
+          NodeFS.lstatSync(path.join(root, name), { bigint: true, throwIfNoEntry: false }) ?? null,
+        catch: lookUpFailed,
+      });
+    // Compared by file, since a rename that only changes case finds the tracked file on some disks.
+    const isRemoved = Effect.fnUntraced(function* (name: string) {
+      if (removed.has(name)) return true;
+      const tracked = removedByLowerCase.get(name.toLowerCase());
+      if (tracked === undefined) return false;
+      const [file, other] = [yield* lookUp(name), yield* lookUp(tracked)];
+      return file !== null && file.ino === other?.ino && file.dev === other.dev;
+    });
+    // Read from disk because a Git pathspec would have to match the folder's own spelling.
+    const holdsIgnoredFile = Effect.fnUntraced(function* (folder: string) {
+      const folders = [folder];
+      for (const current of folders) {
+        const entries = yield* Effect.tryPromise({
+          try: () => NodeFS.promises.readdir(path.join(root, current), { withFileTypes: true }),
+          catch: lookUpFailed,
+        });
+        for (const entry of entries) {
+          const name = `${current}/${entry.name}`;
+          // A folder that is itself removed is a submodule, whose contents Git handles.
+          if (yield* isRemoved(name)) continue;
+          if (!entry.isDirectory()) return true;
+          folders.push(name);
+        }
+      }
+      return false;
+    });
+    const isFolder = new Map<string, boolean>();
+    for (const { name, isSubmodule } of added) {
+      // Stops at the first part of the path that is not a folder: nothing can be below it.
+      let end = 0;
+      let blocked = false;
+      while (!blocked && end < name.length) {
+        const slash = name.indexOf("/", end + 1);
+        end = slash === -1 ? name.length : slash;
+        const part = name.slice(0, end);
+        if (!isFolder.has(part)) {
+          const info = yield* lookUp(part);
+          if (info !== null && !info.isDirectory() && !(yield* isRemoved(part))) return true;
+          isFolder.set(part, info?.isDirectory() ?? false);
+        }
+        blocked = !isFolder.get(part);
+      }
+      // Git leaves what is in the folder of a submodule it adds.
+      if (!blocked && !isSubmodule && (yield* holdsIgnoredFile(name))) return true;
+    }
+    return false;
+  });
+
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
     Effect.fn("refreshCheckedOutBranch")(function* (input) {
       const readHeadRef = executeGit(
@@ -12470,6 +12566,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (yield* readHeadRef) === branchRef;
         return { headCommit, moved: false, onTarget };
       }
+
+      // Runs beside the status below, so a refresh does not wait for it on top.
+      const pathChanges = yield* Effect.forkChild(
+        diffAddedAndRemovedPaths(input.cwd, headCommit, input.targetCommit),
+      );
 
       const isClean = (args: readonly string[]) =>
         runGitStdoutWithOptions(
@@ -12524,14 +12625,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: "Git index is locked by another command.",
           cause,
         });
+      const gitPaths = (yield* runGitStdout(
+        "GitVcsDriver.refreshCheckedOutBranch.indexPath",
+        input.cwd,
+        ["rev-parse", "--show-toplevel", "--git-path", "index"],
+      )).trimEnd();
+      const rootEnd = gitPaths.lastIndexOf("\n");
+      const root = gitPaths.slice(0, rootEnd);
       // Git's relative paths use the physical cwd, even when the project uses a symlink.
       const indexPath = path.resolve(
         yield* fileSystem.realPath(input.cwd).pipe(Effect.mapError(lockFailed)),
-        yield* runGitStdout("GitVcsDriver.refreshCheckedOutBranch.indexPath", input.cwd, [
-          "rev-parse",
-          "--git-path",
-          "index",
-        ]).pipe(Effect.map((stdout) => stdout.trim())),
+        gitPaths.slice(rootEnd + 1),
       );
       const lockPath = `${indexPath}.lock`;
       let lockHeld = false;
@@ -12559,6 +12663,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (input.branch !== undefined && headRef !== `refs/heads/${input.branch}`)
         ) {
           return { headCommit: lockedHead, moved: false, onTarget: false };
+        }
+        if (yield* wouldReplaceIgnoredFile(root, yield* Fiber.join(pathChanges))) {
+          return { headCommit, moved: false, onTarget: false };
         }
 
         if (!isAncestor) {
