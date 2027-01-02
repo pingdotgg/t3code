@@ -24,7 +24,10 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
-export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
+export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime, {
+  createActivationToken: async () =>
+    (await window.desktopBridge?.createActivationToken?.()) ?? null,
+});
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
 

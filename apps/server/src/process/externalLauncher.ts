@@ -768,7 +768,7 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
 });
 
 const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
-  function* (target: string) {
+  function* (target: string, activationToken: string | undefined) {
     const env = yield* readCommandLookupEnv;
     if (!(yield* isCommandAvailable("gdbus", { env }))) return false;
 
@@ -789,7 +789,8 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
           "org.freedesktop.FileManager1.ShowItems",
           // File URLs percent-encode the double quotes and backslashes GVariant would interpret.
           `["${uri.href}"]`,
-          "",
+          // Quoted, because gdbus would read some bare tokens as GVariant text.
+          activationToken === undefined ? "" : `"${activationToken.replace(/["\\]/g, "\\$&")}"`,
         ],
         {
           stdin: "ignore",
@@ -1150,7 +1151,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
     if (
       platform === "linux" &&
       launch.command === "xdg-open" &&
-      (yield* tryRevealLinuxItem(launch.target))
+      (yield* tryRevealLinuxItem(launch.target, input.activationToken))
     ) {
       return;
     }
@@ -1187,7 +1188,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
       }
     }
   }
-  yield* launchEditorProcess(launch);
+  yield* launchEditorProcess(launch, input.activationToken);
 });
 
 const GRAPHICAL_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
@@ -1341,6 +1342,7 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (
   launch: EditorLaunch,
+  activationToken: string | undefined,
 ): Effect.fn.Return<
   void,
   ExternalLauncherError,
@@ -1366,7 +1368,10 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
       options: {
         detached: launch.detached ?? true,
         shell: spawnCommand.shell,
-        env: yield* readGraphicalSessionEnv(),
+        env: {
+          ...(yield* readGraphicalSessionEnv()),
+          ...(activationToken === undefined ? {} : { XDG_ACTIVATION_TOKEN: activationToken }),
+        },
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
