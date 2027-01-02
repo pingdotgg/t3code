@@ -14,6 +14,8 @@ import * as NodeEvents from "node:events";
 import * as NodeModule from "node:module";
 import { vi } from "vite-plus/test";
 
+const openPath = vi.hoisted(() => vi.fn<(path: string) => Promise<string>>());
+
 // electron-updater requires Electron natively, outside vi.mock's reach, and builds its
 // autoUpdater singleton as soon as it is imported.
 const nativeUpdater = vi.hoisted(() => {
@@ -35,6 +37,7 @@ const nativeUpdater = vi.hoisted(() => {
       once: () => undefined,
     },
     autoUpdater: new NodeEvents.EventEmitter(),
+    shell: { openPath },
   };
   require.cache[electronPath] = electronModule;
   return electronModule.exports.autoUpdater as InstanceType<typeof NodeEvents.EventEmitter>;
@@ -188,7 +191,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
   "ElectronUpdater Windows install",
   () => {
     // Antivirus can hold a fresh installer; spawning it then throws EBUSY.
-    const installWith = (attempts: ReadonlyArray<"locked" | "starts">) =>
+    const installWith = (
+      attempts: ReadonlyArray<"locked" | "missing" | "starts">,
+      options: { readonly openPathProblem?: string; readonly downloaded?: boolean } = {},
+    ) =>
       Effect.gen(function* () {
         const quit = vi.fn();
         const spawned: Array<string> = [];
@@ -198,18 +204,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
         Object.assign(autoUpdater, {
           app: { quit },
           quitAndInstallCalled: false,
-          downloadedUpdateHelper: {
-            file: "C:/updates/T3-Code-1.0.1.exe",
-            downloadedFileInfo: { isAdminRightsRequired: false },
-          },
+          downloadedUpdateHelper:
+            options.downloaded === false
+              ? null
+              : {
+                  file: "C:/updates/T3-Code-1.0.1.exe",
+                  downloadedFileInfo: { isAdminRightsRequired: false },
+                },
         });
+        openPath.mockResolvedValue(options.openPathProblem ?? "");
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             childProcess.spawn = (command) => {
               const outcome = attempts[Math.min(spawned.length, attempts.length - 1)];
               spawned.push(command);
-              if (outcome === "locked") {
-                throw Object.assign(new Error("spawn EBUSY"), { code: "EBUSY" });
+              if (outcome !== "starts") {
+                const code = outcome === "locked" ? "EBUSY" : "ENOENT";
+                throw Object.assign(new Error(`spawn ${code}`), { code });
               }
               return Object.assign(new NodeEvents.EventEmitter(), {
                 pid: 42,
@@ -236,6 +247,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
         assert.equal(result.quits, 0);
         assert.equal(result.exit, "Failure");
         assert.equal(result.onError.mock.calls.length, 1);
+      }),
+    );
+
+    it.live("fails when there is no downloaded installer to start", () =>
+      Effect.gen(function* () {
+        const result = yield* installWith(["starts"], { downloaded: false });
+        assert.equal(result.exit, "Failure");
+        assert.equal(result.quits, 0);
+      }),
+    );
+
+    it.live("quits only if the shell opens an installer that could not be spawned", () =>
+      Effect.gen(function* () {
+        const opened = yield* installWith(["missing"]);
+        assert.equal(opened.exit, "Success");
+        assert.equal(opened.quits, 1);
+        const refused = yield* installWith(["missing"], { openPathProblem: "File not found" });
+        assert.equal(refused.exit, "Failure");
+        assert.equal(refused.quits, 0);
       }),
     );
 

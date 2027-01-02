@@ -170,17 +170,24 @@ const installNsisThenQuit = async (
         ...LOCKED_INSTALLER_RETRY,
         while: ({ cause }) => (cause as NodeJS.ErrnoException).code === "EBUSY",
       }),
-      // electron-updater picks its fallback from the original error's code.
-      Effect.catch(({ cause }) => Effect.die(cause)),
+      // electron-updater picks its fallback from the error's code. It does not wait for the
+      // ENOENT one, which opens the installer through the shell, so that runs here instead.
+      Effect.catch(({ cause }) =>
+        (cause as NodeJS.ErrnoException).code === "ENOENT"
+          ? Effect.promise(() => Electron.shell.openPath(args[0])).pipe(
+              Effect.flatMap((problem) =>
+                problem === "" ? Effect.succeed(true) : Effect.die(new Error(problem)),
+              ),
+            )
+          : Effect.die(cause),
+      ),
       Effect.runPromise,
     );
     return launch;
   };
   try {
-    // A refusal before the launch is already reported through the updater's error event.
     if (!updater.install(isSilent, isForceRunAfter)) {
-      updater.quitAndInstallCalled = false;
-      return;
+      throw new Error("The downloaded update could not be installed.");
     }
     for (;;) {
       const current = launch;
