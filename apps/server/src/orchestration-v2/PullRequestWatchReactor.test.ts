@@ -1733,7 +1733,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           effects: [],
         });
       });
-      const read = (headSha: string, wake?: string, checksPendingBefore?: boolean) =>
+      const read = (
+        headSha: string,
+        wake?: string,
+        checksPendingBefore?: boolean,
+        includesRemarks?: boolean,
+      ) =>
         orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
           commandId: CommandId.make(`${threadId}-read-${wake ?? headSha}`),
@@ -1748,6 +1753,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 wake: {
                   messageId: MessageId.make(`${threadId}-${wake}`),
                   text: "Checks failed",
+                  ...(includesRemarks && { includesRemarks }),
                   notification: {
                     source: { kind: "monitor" as const },
                     outcome: "updated" as const,
@@ -1759,7 +1765,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
       yield* send("work");
       yield* read("aaaaaaaaaa", "wake");
-      yield* send("later");
+      // A user's message would go first anyway; a comment wake stays behind this one.
+      yield* read("aaaaaaaaaa", "later", undefined, true);
       assert.equal((yield* runOf("wake"))?.status, "queued");
       // The agent pushes and ends its turn before the watch reads the new head.
       yield* orchestrator.dispatch({
