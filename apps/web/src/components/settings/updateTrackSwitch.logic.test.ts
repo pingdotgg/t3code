@@ -60,4 +60,15 @@ describe("prepareLocalTrackSwitch", () => {
     // The saved track is intent; "Switch them" retries without re-picking it.
     expect(stale.saved).toEqual(["latest"]);
   });
+
+  it("says why the desktop refused, without Electron's own words", async () => {
+    const reason =
+      "Cannot change the desktop update channel to latest while an update download action is in progress.";
+    const refused = fakeBridge(
+      new Error(
+        `Error invoking remote method 'desktop:update-set-channel': DesktopUpdateActionInProgressError: ${reason}`,
+      ),
+    );
+    expect(await prepare(refused.bridge)).toEqual({ ok: false, message: reason });
+  });
 });
