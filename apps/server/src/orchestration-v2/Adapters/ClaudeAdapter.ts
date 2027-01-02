@@ -9373,6 +9373,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               tasks.push({
                 taskId: entry.task_id,
                 kind: "background_task",
+                // An idle session's roster is stored without a run, so name the launching one here.
+                ...(registered.task.runId === null ? {} : { runId: registered.task.runId }),
                 ...(registered.task.title ? { description: registered.task.title } : {}),
               });
             }
@@ -9384,6 +9386,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly nativeThreadId: string;
           readonly providerThread: OrchestrationV2ProviderThread;
           readonly status?: OrchestrationV2ProviderThread["status"];
+          readonly sessionScoped?: boolean;
         }) {
           const roster = rosterForNativeThread(
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
@@ -9423,6 +9426,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             driver: CLAUDE_PROVIDER,
             providerThread,
             pendingBackgroundWork: owedWakeTasks.length > 0,
+            ...(input.sessionScoped === true ? { sessionScoped: true } : {}),
           });
         });
 
@@ -13753,8 +13757,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* offerWakeContinuation(wakeInput.nativeThreadId);
           // Before the subagent's outcome, so a delegated task waits for the continuation's run.
+          // Session-scoped: the launching run's subscriber cannot store it once a newer run ended.
           if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
-            yield* emitRosterUpdate(wakeInput.nativeThreadId, null);
+            yield* emitRosterUpdate(wakeInput.nativeThreadId, null, true);
           }
         });
 
@@ -13870,8 +13875,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const providerThread = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
             nativeThreadId,
           );
-          if (providerThread !== undefined)
-            yield* emitProviderThreadRoster({ nativeThreadId, providerThread });
+          if (providerThread !== undefined) {
+            // Clears a subagent's owed wake the way the idle notification stored it.
+            const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+            yield* emitProviderThreadRoster({
+              nativeThreadId,
+              providerThread,
+              sessionScoped:
+                (yield* Ref.get(activeTurn)) === null &&
+                [...retiredTaskIds].some((taskId) => subagents.has(taskId)),
+            });
+          }
           if (latch.end === undefined) {
             // A lifecycle result closes the root frames before it without opening the wake's turn.
             const sinceLifecycleResult = retired.slice(
@@ -13987,6 +14001,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const emitRosterUpdate = Effect.fnUntraced(function* (
           nativeThreadId: string,
           activeContext: ActiveClaudeTurnContext | null,
+          sessionScoped = false,
         ) {
           const baseThread =
             activeContext?.input.providerThread ??
@@ -14004,6 +14019,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
             providerThread: baseThread,
             status,
+            sessionScoped,
           });
         });
 

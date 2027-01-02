@@ -1114,6 +1114,8 @@ export const layer: Layer.Layer<
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
+                  ...(input.event.type === "provider_thread.updated" &&
+                    input.event.sessionScoped === true && { keepNewerRunClaim: true }),
                   ...(input.keepLaterEnd === true && {
                     onlyIf: endedAfterSnapshot(input).pipe(
                       Effect.map((ended) => !ended),

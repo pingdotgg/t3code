@@ -2333,6 +2333,28 @@ describe("EventSinkV2 background roster before a newer turn", () => {
       });
       assert.isFalse((yield* writeFromOldRun("late", [task])).committed);
       assert.deepEqual((yield* stored)?.pendingBackgroundTasks, []);
+
+      // An idle session has no run to check, and still must not take the row back.
+      const fromIdleSession = (suffix: string, lastRunOrdinal: number) =>
+        eventSink.write({
+          keepNewerRunClaim: true,
+          events: [
+            providerThreadUpdatedEvent(`event:roster-before-turn:${suffix}`, {
+              ...claimed,
+              status: "idle",
+              lastRunOrdinal,
+              pendingBackgroundTasks: [task],
+            }),
+          ],
+        });
+      yield* fromIdleSession("idle-stale", 1);
+      const kept = yield* stored;
+      assert.deepEqual(kept?.pendingBackgroundTasks, [task]);
+      assert.equal(kept?.lastRunOrdinal, 2);
+      assert.equal(kept?.status, "active");
+
+      yield* fromIdleSession("idle-current", 2);
+      assert.equal((yield* stored)?.status, "idle");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });
