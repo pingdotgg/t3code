@@ -111,11 +111,24 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import type * as Rpc from "effect/rpc/Rpc";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMessage from "effect/rpc/RpcMessage";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
+import * as Socket from "effect/socket/Socket";
+import {
+  decodeSocketFrames,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+  SOCKET_ZSTD_ACCEPTED,
+} from "@t3tools/shared/socketFrameCodec";
+import {
+  joinSocketFrameParts,
+  SOCKET_FRAME_PART_BYTES,
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+} from "@t3tools/shared/socketFrameParts";
+import { openNodeZstdDecoder } from "../testkit/SocketFrameDecoders.ts";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -1718,7 +1731,8 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-const serveWebSocketRoute = (subject: string) =>
+/** A real `ws` server on the socket route, with authentication answering as `subject`. */
+const serveWsRoute = <A, E, R>(subject: string, route: Layer.Layer<A, E, R>) =>
   Effect.gen(function* () {
     const services = Layer.mergeAll(
       overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1737,7 +1751,6 @@ const serveWebSocketRoute = (subject: string) =>
       }),
       layerTestAnalytics,
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
     const context = yield* Layer.build(
       HttpRouter.serve(route, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1754,6 +1767,12 @@ const serveWebSocketRoute = (subject: string) =>
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     return `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
   });
+
+const serveWebSocketRoute = (subject: string) =>
+  serveWsRoute(
+    subject,
+    Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS)),
+  );
 
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "" },
@@ -1789,17 +1808,21 @@ it.live.each([
   }).pipe(Effect.scoped),
 );
 
-// Pings over one plain and one compressed socket each time it reads a line.
+// Pings over a plain, a deflated and a zstd socket each time it reads a line.
 const PING_CLIENT = `
 import { WebSocket } from "@effect/platform-node/NodeWS";
-const open = (perMessageDeflate) => new Promise((resolve, reject) => {
-  const socket = new WebSocket(process.argv[1], { perMessageDeflate });
+const open = (perMessageDeflate, query = "") => new Promise((resolve, reject) => {
+  const socket = new WebSocket(process.argv[1] + query, { perMessageDeflate });
   socket.once("open", () => resolve(socket));
   socket.once("error", reject);
 });
-Promise.all([open(false), open(true)]).then((sockets) => {
+Promise.all([open(false), open(true), open(false, "&frameCodecs=zstd")]).then((sockets) => {
   const ping = () => sockets.forEach((socket) => {
-    socket.once("message", () => console.log(socket.extensions || "plain"));
+    const onMessage = (data, binary) => {
+      if (String(data).startsWith("\\u001f")) return socket.once("message", onMessage);
+      console.log(socket.extensions || (binary ? "zstd" : "plain"));
+    };
+    socket.once("message", onMessage);
     socket.send('{"_tag":"Ping"}');
   });
   process.stdin.on("data", ping);
@@ -1829,8 +1852,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       client.stdout.on("data", (chunk) =>
         Queue.offerAllUnsafe(pongs, String(chunk).trim().split("\n")),
       );
-      const takePongs = Queue.takeN(pongs, 2).pipe(Effect.map((names) => names.toSorted()));
-      assert.deepEqual(yield* takePongs, ["permessage-deflate", "plain"]);
+      const takePongs = Queue.takeN(pongs, 3).pipe(Effect.map((names) => names.toSorted()));
+      assert.deepEqual(yield* takePongs, ["permessage-deflate", "plain", "zstd"]);
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -1849,8 +1872,103 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       );
       client.stdin.write("\n");
       const blocked = yield* takePongs.pipe(Effect.timeoutOption("2 seconds"));
-      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain"]);
+      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain", "zstd"]);
     }).pipe(Effect.scoped),
+);
+
+const ZstdFrameRpcs = RpcGroup.make(Rpc.make("zstdFrameText", { success: Schema.String }));
+// Several frame parts of text that barely compresses.
+const zstdFrameText = Array.from({ length: 40_000 }, (_, index) =>
+  (Math.imul(index + 1, 2654435761) >>> 0).toString(36),
+).join("é");
+
+it.live.each([
+  { client: "an old client", extension: true, zstd: false },
+  { client: "a client that offers zstd", offer: "zstd", extension: true, zstd: true },
+  { client: "zstd behind a tunnel", offer: "br,zstd", extension: false, zstd: true },
+  { client: "desktop's own backend", offer: "zstd", extension: true, desktop: true, zstd: false },
+] satisfies ReadonlyArray<{
+  readonly client: string;
+  readonly offer?: string;
+  /** False stands for a tunnel whose edge removes the extension offer. */
+  readonly extension: boolean;
+  readonly desktop?: boolean;
+  readonly zstd: boolean;
+}>)("zstd frames for $client: $zstd", ({ offer, extension, desktop = false, zstd }) =>
+  Effect.gen(function* () {
+    const url = new URL(
+      yield* serveWsRoute(
+        desktop ? "desktop-bootstrap" : "one-time-token",
+        Ws.makeWsRoute(() =>
+          RpcServer.make(ZstdFrameRpcs, WS_RPC_SERVER_OPTIONS).pipe(
+            Effect.provide(
+              ZstdFrameRpcs.toLayer({ zstdFrameText: () => Effect.succeed(zstdFrameText) }),
+            ),
+          ),
+        ),
+      ),
+    );
+    url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    if (offer !== undefined) url.searchParams.set(SOCKET_FRAME_CODECS_QUERY_PARAM, offer);
+    const frames: Array<{
+      readonly binary: boolean;
+      readonly bytes: number;
+      readonly deflated: boolean;
+    }> = [];
+    let negotiated: string | undefined;
+    let accepted: string | undefined;
+    const layerSocket = Layer.effect(
+      Socket.Socket,
+      Effect.map(Effect.service(Socket.Socket), (socket) =>
+        joinSocketFrameParts(decodeSocketFrames(socket, openNodeZstdDecoder, () => undefined)),
+      ),
+    ).pipe(
+      Layer.provide(Socket.layerWebSocket(url.toString())),
+      Layer.provide(
+        Layer.succeed(Socket.WebSocketConstructor, (socketUrl) => {
+          const socket = new WebSocket(socketUrl, {
+            origin: "t3code://app",
+            perMessageDeflate: extension,
+          });
+          socket.once("open", () => {
+            negotiated = socket.extensions;
+          });
+          socket.on("message", (data: Buffer, binary: boolean) => {
+            if (frames.length === 0 && !binary) accepted = data.toString();
+            // ws keeps the RSV1 bit of the message it is delivering on its receiver.
+            const receiver = (socket as unknown as { _receiver: { _compressed: boolean } })
+              ._receiver;
+            frames.push({ binary, bytes: data.byteLength, deflated: receiver._compressed });
+          });
+          return socket as unknown as globalThis.WebSocket;
+        }),
+      ),
+    );
+    const protocol = yield* Layer.build(
+      RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(layerSocket),
+        Layer.provide(RpcSerialization.layerJson),
+      ),
+    );
+    const client = yield* RpcClient.make(ZstdFrameRpcs).pipe(Effect.provide(protocol));
+
+    assert.strictEqual(yield* client.zstdFrameText(), zstdFrameText);
+    // The extension stays for the frames the client sends.
+    const extensionNegotiated = extension && !desktop;
+    assert.strictEqual(negotiated, extensionNegotiated ? "permessage-deflate" : "");
+    const parts = Math.ceil(Buffer.byteLength(zstdFrameText) / SOCKET_FRAME_PART_BYTES);
+    assert.isAtLeast(frames.length, parts);
+    if (!zstd) {
+      assert.isTrue(frames.every((frame) => !frame.binary));
+      assert.isTrue(frames.every((frame) => frame.deflated === extensionNegotiated));
+      return;
+    }
+    assert.strictEqual(accepted, SOCKET_ZSTD_ACCEPTED);
+    assert.isTrue(frames.slice(1).every((frame) => frame.binary));
+    // zstd frames are never compressed a second time.
+    assert.isTrue(frames.slice(1).every((frame) => !frame.deflated));
+    assert.isAtMost(Math.max(...frames.map((frame) => frame.bytes)), SOCKET_FRAME_PART_BYTES + 32);
+  }).pipe(Effect.scoped),
 );
 
 it.effect.each([

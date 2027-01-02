@@ -4138,7 +4138,10 @@ export const OrchestrationV2Command = Schema.Union([
     until: Schema.optional(PullRequestWatchUntil),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
-    /** The caller could not tell the agent the checks status at the start, so a pass is news. */
+    /**
+     * The caller could not tell the agent the checks status at the start, so a pass or failure is
+     * news. Without this or `checksPending`, the link's last sync decides.
+     */
     checksUnknown: Schema.optional(Schema.Boolean),
     /**
      * With `watching`, the start time of the link's last ended watch (null: none) when the caller
