@@ -100,6 +100,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
 import { Badge } from "~/components/ui/badge";
+import { DesktopPageDialog } from "~/browser/DesktopPageDialog";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
 import {
@@ -1203,6 +1204,13 @@ export function PreviewView({
               className="absolute inset-0 h-full w-full"
             >
               {pageOverlays}
+              {visible && !isUnreachable && desktopOverlay?.dialog ? (
+                <DesktopPageDialog
+                  key={desktopOverlay.dialog.id}
+                  tabId={runtimeTabId}
+                  dialog={desktopOverlay.dialog}
+                />
+              ) : null}
             </BrowserSurfaceSlot>
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">

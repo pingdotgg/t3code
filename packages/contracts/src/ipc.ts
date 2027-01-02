@@ -596,6 +596,13 @@ export interface DesktopPreviewFavicon {
   capturedAt: number;
 }
 
+export interface DesktopPreviewDialog {
+  confirm: boolean;
+  id: number;
+  origin: string;
+  message: string;
+}
+
 export interface DesktopPreviewTabState {
   tabId: string;
   webContentsId: number | null;
@@ -613,6 +620,8 @@ export interface DesktopPreviewTabState {
   capturing: boolean;
   /** A streamed viewer's panel size, which a fill tab takes while no desktop window shows it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
+  /** A page dialog waiting for an answer; the guest stays blocked until the client or an agent answers. */
+  dialog?: DesktopPreviewDialog;
   favicon?: DesktopPreviewFavicon;
   updatedAt: string;
 }
@@ -1041,6 +1050,12 @@ export const DesktopPreviewSetAudioMutedInputSchema = Schema.Struct({
   audioMuted: Schema.Boolean,
 });
 
+export const DesktopPreviewAnswerDialogInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  dialogId: Schema.Number,
+  accept: Schema.Boolean,
+});
+
 export const DesktopPreviewSetShownInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   shown: Schema.Boolean,
@@ -1430,6 +1445,7 @@ export interface DesktopPreviewBridge {
   hardReload: (tabId: string) => Promise<void>;
   setColorScheme: (tabId: string, colorScheme: DesktopPreviewColorScheme) => Promise<void>;
   setAudioMuted: (tabId: string, audioMuted: boolean) => Promise<void>;
+  answerDialog: (tabId: string, dialogId: number, accept: boolean) => Promise<void>;
   findInPage: (
     tabId: string,
     text: string,
