@@ -3896,3 +3896,96 @@ it("fills a secret request field that holds only whitespace from a composer past
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
 });
+
+describe("MessagesTimeline send from history", () => {
+  function SendTimeline({
+    entries: initialEntries,
+    routeThreadKey,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const [entries, setEntries] = useState(initialEntries);
+    const [anchor, setTimelineAnchor] = useState<{
+      readonly threadKey: string | null;
+      readonly messageId: MessageId | null;
+    }>({ threadKey: routeThreadKey, messageId: null });
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: anchor.messageId,
+      setTimelineAnchor,
+    });
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          anchorMessageId={anchor.messageId}
+          onAnchorReady={follow.onTimelineAnchorReadyStable}
+          onAnchorSizeChanged={follow.onTimelineAnchorSizeChangedStable}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        <button
+          onClick={() => {
+            const id = MessageId.make("sent-from-history");
+            follow.anchorNewTurn(routeThreadKey, id);
+            setEntries((current) => [...current, message("Sent from history", {}, id)]);
+          }}
+        >
+          Send
+        </button>
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it("goes to a message sent from more than one screen above the end", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-send-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `send-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `send-assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <SendTimeline entries={entries} routeThreadKey={routeThreadKey} />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(1_000);
+      expect(distanceFromEnd()).toBeLessThanOrEqual(1);
+    });
+
+    await userEvent.wheel(viewport, { delta: { y: -1_000 } });
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    expect(distanceFromEnd()).toBeGreaterThan(viewport.clientHeight);
+
+    await click(screen.button("Send"));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(1));
+  });
+});
