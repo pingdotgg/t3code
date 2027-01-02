@@ -1757,23 +1757,33 @@ describe("pullCurrentBranch", () => {
   it.effect.each([
     {
       outcome: "catches up after a crash blanks a tracking ref",
+      file: "damaged",
       contents: "\0".repeat(41),
       packs: 3,
       behindCount: 4,
     },
     {
       outcome: "keeps one failed download while a tracking ref is damaged",
+      file: "damaged",
       contents: "damaged\n",
       packs: 1,
       behindCount: 0,
     },
-  ])("background fetch $outcome", ({ contents, packs, behindCount }) =>
+    {
+      outcome: "keeps one download while a ref is locked",
+      file: "main.lock",
+      contents: "",
+      packs: 1,
+      behindCount: 0,
+    },
+  ])("background fetch $outcome", ({ file, contents, packs, behindCount }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const { cwd, updater } = yield* cloneBehindRemote;
       yield* git(cwd, ["config", "fetch.unpackLimit", "1"]);
-      const damaged = path.join(cwd, ".git", "refs", "remotes", "origin", "damaged");
-      NodeFS.writeFileSync(damaged, contents);
+      // Newer Git creates a missing origin/HEAD on the first fetch, which counts as a moved ref.
+      yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+      NodeFS.writeFileSync(path.join(cwd, ".git/refs/remotes/origin", file), contents);
       const driver = yield* GitVcsDriver.GitVcsDriver;
 
       let lastBehindCount = -1;

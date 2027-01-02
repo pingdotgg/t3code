@@ -243,9 +243,16 @@ const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
 const STATUS_FETCH_HOOK = [
   "#!/bin/sh",
   'test "$1" = prepared || exit 0',
-  "read -r _ || exit 0",
+  "from=${T3CODE_FETCHED_OBJECTS:?} to=${T3CODE_REPOSITORY_OBJECTS:?} moves=",
+  // Git also lists a ref it could not lock, which does not move. The lock Git took holds the new
+  // value, except for a symbolic ref or a deletion.
+  "while read -r _ new ref; do",
+  '  held=$new lock="${to%/*}/$ref.lock"',
+  '  case $new in ref:*) ;; *[!0]*) test -e "$lock" && read -r held < "$lock" ;; esac',
+  '  test "$held" = "$new" && moves=1 && break',
+  "done",
+  'test "$moves" || exit 0',
   "cat >/dev/null",
-  "from=${T3CODE_FETCHED_OBJECTS:?} to=${T3CODE_REPOSITORY_OBJECTS:?}",
   ': > "$from/refs-moved" || exit 1',
   'cd "$from" || exit 1',
   // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
