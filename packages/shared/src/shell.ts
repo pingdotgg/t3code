@@ -1299,7 +1299,11 @@ export const withPathScanIndex = Effect.fnUntraced(function* <A, E, R>(
   const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") {
-    return yield* Effect.provideService(scan, WindowsScan, yield* makeWindowsScan);
+    return yield* scan.pipe(
+      Effect.provideService(WindowsScan, yield* makeWindowsScan),
+      // A command installed after its directory was listed must be visible on the next scan.
+      Effect.provideService(CommandResolutionCache, new Map()),
+    );
   }
   if (platform !== "linux" || isWsl) return yield* scan;
   return yield* Effect.provideService(scan, PathScanIndex, yield* makePathScanIndex);
