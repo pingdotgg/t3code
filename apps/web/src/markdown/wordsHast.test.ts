@@ -3,6 +3,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
+  FILE_MARKDOWN,
   markdownMathRanges,
   markdownReferenceDefinitions,
   wordsBlocks,
@@ -320,6 +321,23 @@ describe("wordsHast", () => {
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400" data-standalone>\n</p>\n<ul dir="ltr">\n<li>\none\ntwo\n</li>\n</ul>',
     );
+  });
+
+  it("keeps single tildes in agent replies", () => {
+    expect(wordsHtml("About ~4.5L, then (~£500). 2~3 days. ~~gone~~")).toBe(
+      '<p dir="ltr">About ~4.5L, then (~£500). 2~3 days. <del>gone</del></p>',
+    );
+    // The second range is in bold, which a strikethrough between the two would break.
+    expect(wordsHtml("长度为 1.8~2.0 m，**请复核频率范围（1~600 MHz）**。")).toBe(
+      '<p dir="ltr">长度为 1.8~2.0 m，<strong>请复核频率范围（1~600 MHz）</strong>。</p>',
+    );
+  });
+
+  it("strikes single-tilde runs in file previews, as GitHub renders a README", () => {
+    const markdown = "~obsolete~ and ~~gone~~";
+    const html = '<p dir="ltr"><del>obsolete</del> and <del>gone</del></p>';
+    expect(wordsHtml(markdown, { extensions: FILE_MARKDOWN })).toBe(html);
+    expect(toHtml(wordsBlocks(markdown, false).hast(0, 1))).toBe(html);
   });
 
   it("keeps the composer's tildes and list numbers in user messages", () => {

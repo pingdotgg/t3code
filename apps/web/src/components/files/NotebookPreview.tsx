@@ -6,7 +6,7 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { AttachedImagesContext } from "~/components/chat/hostImageUrl";
-import type { MarkdownExtensions } from "~/markdown/wordsHast";
+import { FILE_MARKDOWN, type MarkdownExtensions } from "~/markdown/wordsHast";
 import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
@@ -22,7 +22,7 @@ const savedPositions = createPositionMemory<{
 const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div > section");
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
-const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
+const NOTEBOOK_MARKDOWN: MarkdownExtensions = { ...FILE_MARKDOWN, inert: true };
 const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
 const FORMAT_TO_EXTENSION = new Map<string, string>();

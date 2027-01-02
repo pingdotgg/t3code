@@ -45,8 +45,8 @@ import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } fro
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: a written list number that breaks the sequence stays, so the bubble
+   * shows what the composer showed.
    */
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
@@ -75,6 +75,8 @@ export interface MarkdownExtensions {
   readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
+  /** Markdown written for GitHub, as forge text or a file: a pair of single `~` strikes through. */
+  readonly singleTilde?: boolean;
   /**
    * Chunked Markdown footnote rendering mode:
    * - `"omit"` hides the per-chunk `<section data-footnotes>`.
@@ -83,6 +85,9 @@ export interface MarkdownExtensions {
    */
   readonly footnotes?: "omit" | "omit-seeded" | "only";
 }
+
+/** A file's Markdown: a pair of single `~` strikes through, as GitHub renders a README. */
+export const FILE_MARKDOWN: MarkdownExtensions = { singleTilde: true };
 
 export interface WordsHastOptions {
   /** `$…$`, `$$…$$` and `math` code blocks render as SVG. */
@@ -2010,7 +2015,8 @@ function wordsOptions(options: WordsHastOptions): RenderOptions {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    // Agents write `~4L` and `2~3 days`; a pair of single `~` would strike the text between.
+    singleTilde: extensions.singleTilde === true,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,
@@ -2114,7 +2120,7 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
     breaks: false,
     escapeHtml: false,
     insights: false,
-    extensions: {},
+    extensions: FILE_MARKDOWN,
   };
   const source = markdownHtml(markdown, wordsOptions(options));
   const renders = new Map<

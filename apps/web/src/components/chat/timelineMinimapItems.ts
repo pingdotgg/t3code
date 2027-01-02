@@ -247,25 +247,25 @@ function markdownNodeText(node: Nodes, chips?: ModelChips, chipped = false): str
     : text;
 }
 
+/** Markdown parsed as the chat reads it: a single `~` stays text. */
+function chatMarkdownTree(markdown: string, options?: { escapeHtml?: boolean }) {
+  return markdownTree(renderCodexDirectivesForCopy(markdown), { ...options, singleTilde: false });
+}
+
 /** Markdown as one line of the text it renders, without markup or link targets. */
-export function markdownPlainText(
-  markdown: string,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-): string {
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
-    .replace(/\s+/g, " ")
-    .trim();
+export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
+  return markdownNodeText(chatMarkdownTree(markdown, options)).replace(/\s+/g, " ").trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
 function markdownMinimapPreview(
   markdown: string | null,
   catalog: (() => KnowsModel) | undefined,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
+  options?: { escapeHtml?: boolean },
 ) {
   if (markdown === null) return null;
   const end = splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500;
-  const tree = markdownTree(renderCodexDirectivesForCopy(markdown.slice(0, end)), options);
+  const tree = chatMarkdownTree(markdown.slice(0, end), options);
   const unfinished =
     markdown.length > end
       ? tree.children.findLast(
@@ -290,10 +290,7 @@ function userMessagePreview(text: string, catalog: (() => KnowsModel) | undefine
   let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
-  const preview = markdownMinimapPreview(markdown, catalog, {
-    escapeHtml: true,
-    singleTilde: false,
-  });
+  const preview = markdownMinimapPreview(markdown, catalog, { escapeHtml: true });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
   return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
 }
