@@ -11,7 +11,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
   type ThreadStructure,
@@ -56,6 +56,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  sideChatRowExpandedAtom,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -820,31 +821,32 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
-  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
-  if (
-    (accessory === "side-chats" && !canShowSideChats) ||
-    (accessory === "background" && !canShowBackground)
-  ) {
-    setAccessory(null);
-  }
+  const [sideChatsExpanded, setSideChatsExpanded] = useAtom(sideChatRowExpandedAtom(threadRef));
+  const [showBackground, setShowBackground] = useState(false);
+  if (showBackground && !canShowBackground) setShowBackground(false);
+  const showSideChats = hasComposer && sideChats.length > 0 && sideChatsExpanded && !showBackground;
+  const hideSideChats = useCallback(() => setSideChatsExpanded(false), [setSideChatsExpanded]);
   // A refused message says to press Stop, which only the background line has.
   const refusedRunId = canShowBackground ? backgroundWorkRefusedRunId(shell) : null;
   const [seenRefusedRunId, setSeenRefusedRunId] = useState<string | null>(null);
   if (refusedRunId !== seenRefusedRunId) {
     setSeenRefusedRunId(refusedRunId);
-    if (refusedRunId !== null) setAccessory("background");
+    if (refusedRunId !== null) setShowBackground(true);
   }
-  const showBackgroundWork = useCallback(() => setAccessory("background"), []);
-  const hideAccessory = useCallback(() => setAccessory(null), []);
+  const showBackgroundWork = useCallback(() => setShowBackground(true), []);
+  const hideBackground = useCallback(() => setShowBackground(false), []);
   const activityMenuItems = [
-    ...(canShowSideChats
+    ...(canShowSideChats || showSideChats
       ? [
           {
             id: "thread-side-chats",
             title: m(msg("Side chats")),
             icon: "bubble.left.and.bubble.right",
-            selected: accessory === "side-chats",
-            onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+            selected: showSideChats,
+            onPress: () => {
+              setShowBackground(false);
+              setSideChatsExpanded(!showSideChats);
+            },
           },
         ]
       : []),
@@ -854,8 +856,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-background-work",
             title: m(msg("Background work")),
             icon: "terminal",
-            selected: accessory === "background",
-            onPress: () => setAccessory(accessory === "background" ? null : "background"),
+            selected: showBackground,
+            onPress: () => setShowBackground((shown) => !shown),
           },
         ]
       : []),
@@ -1319,7 +1321,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         )
       : { title, subtitle };
 
-  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
+  const sideChatsShown = showSideChats ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
     () =>
       canUseInspectorColumn
@@ -1398,15 +1400,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
-            onClose={accessory === "side-chats" ? hideAccessory : null}
+            onClose={showSideChats ? hideSideChats : null}
           />
         ) : null}
         {backgroundTasks.length > 0 ? (
           <BackgroundWorkLines
             threadRef={threadRef}
             canOperate={canOperate}
-            showBackground={accessory === "background"}
-            onClose={accessory === "background" ? hideAccessory : null}
+            showBackground={showBackground}
+            onClose={showBackground ? hideBackground : null}
           />
         ) : null}
         <QueuedPill target={threadRef} count={runControls.queuedCount} />
@@ -1444,7 +1446,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       </>
     ),
     [
-      accessory,
       approval,
       backgroundTasks.length,
       canOperate,
@@ -1454,11 +1455,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       userInput,
       environmentId,
       guestShare,
-      hideAccessory,
+      hideBackground,
+      hideSideChats,
       missingWorkspace,
       openThreadReview,
       runControls.queuedCount,
       shell,
+      showBackground,
+      showSideChats,
       sideChatsShown,
       threadRef,
     ],
