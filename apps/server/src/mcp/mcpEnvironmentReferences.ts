@@ -40,24 +40,31 @@ export function expandEnvironmentReferences(
   const missing: string[] = [];
   const expanded = servers.flatMap((server): ReadonlyArray<ResolvedMcpServer> => {
     const unset = new Set<string>();
-    const expand = (value: string) =>
+    const expandWith = (find: (name: string) => string | undefined) => (value: string) =>
       value.replace(REFERENCE, (_match, name: string, fallback: string | undefined) => {
-        const variable = lookup(name);
+        const variable = find(name);
         // As in a shell, a default also stands in for an empty variable.
         if (fallback !== undefined)
           return variable === undefined || variable === "" ? fallback : variable;
         if (variable === undefined) unset.add(name);
         return variable ?? "";
       });
+    const expand = expandWith(lookup);
     const variables = (list: ReadonlyArray<McpServerVariable>) =>
       list.map((variable) => ({ ...variable, value: expand(variable.value) }));
+    const ownEnv = server.transport.type === "stdio" ? variables(server.transport.env) : [];
+    // The started process sees its own env, so its args do too. The command is found by the
+    // launcher, which doesn't have that env, so it reads only the host's.
+    const expandArg = expandWith(
+      (name) => ownEnv.find((variable) => variable.name === name)?.value ?? lookup(name),
+    );
     const transport =
       server.transport.type === "stdio"
         ? {
             ...server.transport,
             command: expand(server.transport.command),
-            args: server.transport.args.map(expand),
-            env: variables(server.transport.env),
+            args: server.transport.args.map(expandArg),
+            env: ownEnv,
           }
         : {
             ...server.transport,
