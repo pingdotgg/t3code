@@ -22,8 +22,15 @@ import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { HiddenThreadContext } from "./backgroundThread";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -155,6 +162,21 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
+  const view = useOwnerWindow();
+  const connected = useConnectedEnvironmentIds().includes(environmentId);
+  const target = !use(HiddenThreadContext) && connected && rows.length ? environmentId : null;
+  const read = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const check = useEffectEvent(() => {
+    if (view.document.visibilityState !== "visible" || !view.document.hasFocus()) return;
+    const request = { environmentId, input: { limitsOnly: true, fresh: false } };
+    void refreshUsageLimits(environmentId, () => read(request), true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the shared minute clock only while the sidebar shows limits
+  useEffect(() => {
+    if (!target) return;
+    check();
+    return minuteTick.subscribe(check);
+  }, [target]);
   if (!resolved && quotas.length === 0) return null;
 
   return (
