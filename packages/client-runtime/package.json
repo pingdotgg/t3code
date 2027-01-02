@@ -9,6 +9,7 @@
     "./access-matrix": "./src/accessMatrix.ts",
     "./shared-threads": "./src/sharedThreads.ts",
     "./access-settings": "./src/accessSettings.ts",
+    "./account-label": "./src/accountLabel.ts",
     "./scoped-switch": "./src/scopedSwitch.ts",
     "./hidden-settings": "./src/hiddenSettings.ts",
     "./machine-symbols": "./src/machineSymbols.ts",

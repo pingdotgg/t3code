@@ -1,3 +1,4 @@
+import { labelNamesEmail } from "@t3tools/client-runtime/account-label";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -26,7 +27,13 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
     : driver;
 }
 
-function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
+function AccountSummary({
+  account,
+  showEmail = false,
+}: {
+  readonly account: UsageLimitsReport["accounts"][number];
+  readonly showEmail?: boolean;
+}) {
   const gt = useGT();
   const label = accountLabel(account);
   return (
@@ -44,6 +51,16 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
         label
       )}
       {account.plan ? ` · ${account.plan}` : null}
+      {showEmail && account.email && !labelNamesEmail(label, account.email) ? (
+        <RedactedSensitiveText
+          key={account.email}
+          value={account.email}
+          ariaLabel={gt`Toggle account email visibility`}
+          revealTooltip={gt`Click to reveal email`}
+          hideTooltip={gt`Click to hide email`}
+          className="w-fit"
+        />
+      ) : null}
     </>
   );
 }
@@ -183,6 +200,8 @@ function UsageLimitsBannerBody({
                   input={resetCreditInput}
                   credits={account.limits.resetCredits}
                   now={now}
+                  provider={providerClients.get(account.driver)?.label ?? String(account.driver)}
+                  account={<AccountSummary account={account} showEmail />}
                 />
               ) : null}
             </div>

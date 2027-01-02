@@ -2,11 +2,11 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import {
   deriveProviderInstanceEntries,
   resolveProviderInstanceInitials,
@@ -87,4 +87,45 @@ it.each([
     default: await popoverBadge(/12% left/, "12%"),
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
+});
+
+it("keeps a clicked account's popover when the pointer crosses another account", async () => {
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: {
+                  providers: [
+                    claude("claudeAgent", 88, "2026-01-03T00:00:00.000Z"),
+                    claude("claudeAgent_2", 0, "2026-01-07T00:00:00.000Z"),
+                  ],
+                },
+              },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  const panel = () => page.getByRole("dialog").query()?.querySelector("[data-current]");
+
+  await screen
+    .getByRole("button", { name: /12% left/ })
+    .first()
+    .click();
+  await vi.waitFor(() => expect(panel()?.textContent).toContain("12%"));
+
+  using _timers = fakeTimers();
+  await screen
+    .getByRole("button", { name: /100% left/ })
+    .first()
+    .hover();
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(panel()?.textContent).toContain("12%");
 });

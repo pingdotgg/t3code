@@ -261,9 +261,11 @@ export function ResetCredits(props: {
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
+  readonly provider: string;
+  readonly account: string;
   readonly dense?: boolean;
 }) {
-  const { environmentId, input, credits, now, dense = false } = props;
+  const { environmentId, input, credits, now, provider, account, dense = false } = props;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const consume = useAtomCommand(serverEnvironment.consumeResetCredit, {
     reportFailure: false,
@@ -289,10 +291,14 @@ export function ResetCredits(props: {
 
   const confirm = (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    Dialog.alert(m(msg("Use a reset credit?")), choice.confirmDescription, [
-      { text: m(msg("Cancel")), style: "cancel" },
-      { text: m(msg("Use credit")), onPress: () => void redeem(choice) },
-    ]);
+    Dialog.alert(
+      m(msg`Use a reset credit on ${{ provider }}?`),
+      `${account}\n\n${choice.confirmDescription}`,
+      [
+        { text: m(msg("Cancel")), style: "cancel" },
+        { text: m(msg("Use credit")), onPress: () => void redeem(choice) },
+      ],
+    );
   };
 
   return (
