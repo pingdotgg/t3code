@@ -29,6 +29,14 @@ export const AgentSessionProjectGit = Schema.Struct({
 });
 export type AgentSessionProjectGit = typeof AgentSessionProjectGit.Type;
 
+/** A history folder that several enabled instances use, so its conversations could go to any of them. */
+export const AgentSessionSharedHistory = Schema.Struct({
+  provider: AgentSessionSource,
+  // The first one gets the conversations unless the import names another.
+  providerInstanceIds: Schema.Array(ProviderInstanceId),
+});
+export type AgentSessionSharedHistory = typeof AgentSessionSharedHistory.Type;
+
 export const AgentSessionProjectCandidate = Schema.Struct({
   path: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
@@ -38,20 +46,13 @@ export const AgentSessionProjectCandidate = Schema.Struct({
   lastActiveAt: Schema.NullOr(IsoDateTime),
   alreadyImported: Schema.Boolean,
   git: Schema.optionalKey(Schema.NullOr(AgentSessionProjectGit)),
+  // The shared history folders that hold this project's recent conversations.
+  sharedHistories: Schema.optional(Schema.Array(AgentSessionSharedHistory)),
 });
 export type AgentSessionProjectCandidate = typeof AgentSessionProjectCandidate.Type;
 
-/** A history folder that several enabled instances use, so its conversations could go to any of them. */
-export const AgentSessionSharedHistory = Schema.Struct({
-  provider: AgentSessionSource,
-  // The first one gets the conversations unless the import names another.
-  providerInstanceIds: Schema.Array(ProviderInstanceId),
-});
-export type AgentSessionSharedHistory = typeof AgentSessionSharedHistory.Type;
-
 export const AgentSessionScanResult = Schema.Struct({
   candidates: Schema.Array(AgentSessionProjectCandidate),
-  sharedHistories: Schema.optional(Schema.Array(AgentSessionSharedHistory)),
   scannedAt: IsoDateTime,
   truncated: Schema.optional(Schema.Boolean),
 });

@@ -1444,6 +1444,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
           const codexHomePath = yield* makeTempDir("t3code-codex-home-");
           const workspace = yield* makeTempDir("t3code-workspace-");
+          const otherHomePath = yield* makeTempDir("t3code-codex-other-");
+          const otherWorkspace = yield* makeTempDir("t3code-workspace-other-");
           const overlay = ProviderInstanceId.make("codex");
           const subscription = ProviderInstanceId.make("codex-subscription");
           const filePath = path.join(codexHomePath, "sessions/2026/08/24/rollout-shared.jsonl");
@@ -1461,12 +1463,31 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ].join("\n"),
             mtimeMs: nowMs,
           });
+          const cwdOnly = (id: string, cwd: string) =>
+            encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd } });
+          yield* writeTranscript({
+            filePath: path.join(otherHomePath, "sessions/2026/08/24/rollout-other.jsonl"),
+            contents: cwdOnly("other-session", otherWorkspace),
+            mtimeMs: nowMs,
+          });
+          // Too old to import, so it leaves nothing to choose an instance for.
+          yield* writeTranscript({
+            filePath: path.join(codexHomePath, "sessions/2026/07/01/rollout-old.jsonl"),
+            contents: cwdOnly("old-session", otherWorkspace),
+            mtimeMs: nowMs - 31 * 24 * 60 * 60 * 1000,
+          });
 
           yield* Effect.gen(function* () {
             const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-            expect((yield* scanner.scan).sharedHistories).toEqual([
-              { provider: "codex", providerInstanceIds: [subscription, overlay] },
-            ]);
+            const { candidates } = yield* scanner.scan;
+            expect(
+              new Map(candidates.map((project) => [project.path, project.sharedHistories])),
+            ).toEqual(
+              new Map([
+                [workspace, [{ provider: "codex", providerInstanceIds: [subscription, overlay] }]],
+                [otherWorkspace, undefined],
+              ]),
+            );
             const importWith = (
               completed: ReadonlyArray<AgentSessionImportSource>,
               picked: ReadonlyArray<ProviderInstanceId>,
@@ -1502,6 +1523,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                       homePath: codexHomePath,
                       shadowHomePath: yield* makeTempDir("t3code-codex-api-key-"),
                     },
+                  },
+                  [ProviderInstanceId.make("codex-other")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: otherHomePath },
                   },
                   [subscription]: {
                     driver: ProviderDriverKind.make("codex"),

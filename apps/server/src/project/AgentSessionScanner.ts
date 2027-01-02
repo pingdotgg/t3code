@@ -9,6 +9,7 @@ import {
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
+  type AgentSessionSharedHistory,
 } from "@t3tools/contracts/agentSessions";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
@@ -2519,14 +2520,15 @@ export const make = Effect.gen(function* () {
     const homesBySource = yield* resolveHomes();
     cachedCandidates = yield* collectCandidates(homesBySource);
     const { candidates: raw, truncated } = cachedCandidates;
-    const sharedHistories = Array.from(homesBySource).flatMap(([provider, homes]) =>
-      homes.flatMap(({ homePath, instanceIds }) =>
-        instanceIds.length > 1 &&
-        raw.some((candidate) => candidate.source === provider && candidate.homePath === homePath)
-          ? [{ provider, providerInstanceIds: instanceIds }]
-          : [],
-      ),
-    );
+    const scannedAt = yield* DateTime.now;
+    const cutoffMs = DateTime.toEpochMillis(scannedAt) - RECENT_THREAD_WINDOW_MS;
+    // Older conversations are not imported, so they leave nothing to choose an instance for.
+    const sharedHomeOf = ({ source, homePath, lastActiveAtMs }: RawCandidate) =>
+      lastActiveAtMs === null || lastActiveAtMs < cutoffMs
+        ? undefined
+        : homesBySource
+            .get(source)
+            ?.find((home) => home.homePath === homePath && home.instanceIds.length > 1);
 
     const merged = new Map<
       string,
@@ -2536,6 +2538,7 @@ export const make = Effect.gen(function* () {
         threadCount: number;
         lastActiveAtMs: number | null;
         git: AgentSessionProjectGit | null;
+        sharedHistories: Map<HistoryHome, AgentSessionSharedHistory>;
       }
     >();
     const directoryProjects = yield* resolveDirectoryProjects(
@@ -2552,6 +2555,11 @@ export const make = Effect.gen(function* () {
       const project = directoryProjects.get(path.resolve(expanded));
       if (project === undefined || project === null) continue;
 
+      const sharedHome = sharedHomeOf(candidate);
+      const sharedHistory = sharedHome && {
+        provider: candidate.source,
+        providerInstanceIds: sharedHome.instanceIds,
+      };
       const existing = merged.get(project.key);
       if (!existing) {
         merged.set(project.key, {
@@ -2560,9 +2568,11 @@ export const make = Effect.gen(function* () {
           threadCount: candidate.threadCount,
           lastActiveAtMs: candidate.lastActiveAtMs,
           git: project.git,
+          sharedHistories: new Map(sharedHistory && [[sharedHome, sharedHistory]]),
         });
         continue;
       }
+      if (sharedHistory) existing.sharedHistories.set(sharedHome, sharedHistory);
       if (existing.path !== existing.path.trim()) existing.path = project.path;
       if (!existing.sources.includes(candidate.source)) {
         existing.sources.push(candidate.source);
@@ -2605,6 +2615,9 @@ export const make = Effect.gen(function* () {
             : DateTime.formatIso(DateTime.makeUnsafe(entry.lastActiveAtMs)),
         alreadyImported: importedProject !== undefined,
         git: entry.git,
+        ...(entry.sharedHistories.size > 0
+          ? { sharedHistories: Array.from(entry.sharedHistories.values()) }
+          : {}),
       });
     }
 
@@ -2617,8 +2630,7 @@ export const make = Effect.gen(function* () {
 
     return {
       candidates,
-      ...(sharedHistories.length > 0 ? { sharedHistories } : {}),
-      scannedAt: DateTime.formatIso(yield* DateTime.now),
+      scannedAt: DateTime.formatIso(scannedAt),
       ...(truncated ? { truncated: true } : {}),
     };
   });

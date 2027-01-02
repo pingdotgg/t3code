@@ -31,7 +31,6 @@ const state = vi.hoisted(() => ({
   providers: null as unknown,
   config: null as unknown,
   candidates: null as unknown,
-  sharedHistories: undefined as unknown,
   createProject: vi.fn(),
   importThreads: vi.fn(),
   refreshProviders: vi.fn(),
@@ -144,9 +143,7 @@ vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
         state.scan({ environmentId });
         return {
           environmentId,
-          data: (state.scanPending
-            ? null
-            : { candidates, sharedHistories: state.sharedHistories, truncated: false }) as never,
+          data: (state.scanPending ? null : { candidates, truncated: false }) as never,
           isPending: state.scanPending,
           error: state.scanError,
           refresh: state.refreshScan,
@@ -352,7 +349,6 @@ function setup() {
     candidate("/projects/first"),
     candidate("/projects/second"),
   ]).pipe(Atom.keepAlive);
-  state.sharedHistories = undefined;
   state.createProject
     .mockReset()
     .mockImplementation(async (input: CreateProjectInput) => recordProject(input));
@@ -407,22 +403,40 @@ it("reads no agent history until Find my projects is pressed, which can also all
   await vi.waitFor(() => button("Import 2 projects and start"));
 });
 
-it("imports shared history into the instance picked on the page", async () => {
+it("asks for an instance only while a project with shared history is selected", async () => {
   using _now = setup();
   const shared = ["codex-subscription", "codex"].map((id) => ProviderInstanceId.make(id));
-  state.sharedHistories = [{ provider: "codex", providerInstanceIds: shared }];
-  appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first")]);
+  appAtomRegistry.set(candidatesAtom(), [
+    candidate("/projects/shared", {
+      sharedHistories: [{ provider: "codex", providerInstanceIds: shared }],
+    }),
+    candidate("/projects/own"),
+  ]);
   await using _screen = await mountWelcome();
-  const picker = document.querySelector<HTMLElement>('[aria-label="Import Codex threads into"]');
-  if (!picker) throw new Error("Missing instance picker");
-  expect(picker.textContent).toBe("Codex Subscription");
-
+  const picker = page.getByRole("combobox", { name: "Import Codex threads into" });
+  await expect.element(picker).toHaveTextContent("Codex Subscription");
   await userEvent.click(picker);
   await userEvent.click(page.getByRole("option", { name: "Codex", exact: true }));
-  await vi.waitFor(() => expect(picker.textContent).toBe("Codex"));
-  await click("Import 1 project and start");
-  await vi.waitFor(() => expect(state.importThreads).toHaveBeenCalledOnce());
-  expect(state.importThreads.mock.calls[0]![0].input.providerInstanceIds).toEqual(["codex"]);
+  await expect.element(picker).not.toHaveTextContent("Subscription");
+
+  await userEvent.click(page.getByRole("button", { name: /^Review all/ }));
+  const sharedProject = page.getByRole("checkbox", { name: /shared/ });
+  await userEvent.click(sharedProject);
+  await expect.element(picker).not.toBeInTheDocument();
+  await userEvent.click(sharedProject);
+  await expect.element(picker).not.toHaveTextContent("Subscription");
+
+  await click("Import 2 projects and start");
+  await vi.waitFor(() => expect(state.importThreads).toHaveBeenCalledTimes(2));
+  expect(
+    state.importThreads.mock.calls.map(([{ input }]) => [
+      input.expectedWorkspaceRoot,
+      input.providerInstanceIds,
+    ]),
+  ).toEqual([
+    ["/projects/shared", ["codex"]],
+    ["/projects/own", undefined],
+  ]);
 });
 
 it("completes accepted imports when permission is revoked after the final server write", async () => {

@@ -1197,19 +1197,15 @@ function ProjectsSection({
         ) : null}
       </div>
       {canWrite
-        ? sharedHistories
-            .filter(({ provider }) =>
-              selected.some((candidate) => candidate.sources.includes(provider)),
-            )
-            .map((history) => (
-              <SharedHistoryOwner
-                key={history.providerInstanceIds.join()}
-                environmentId={environmentId}
-                history={history}
-                disabled={isImporting}
-                onOwnerChange={(instanceId) => setHistoryOwner(history, instanceId)}
-              />
-            ))
+        ? sharedHistories.map((history) => (
+            <SharedHistoryOwner
+              key={history.providerInstanceIds.join()}
+              environmentId={environmentId}
+              history={history}
+              disabled={isImporting}
+              onOwnerChange={(instanceId) => setHistoryOwner(history, instanceId)}
+            />
+          ))
         : null}
       {reviewing && canWrite ? (
         // The negative margin lines the list's checkboxes up with the one above it.
@@ -1802,10 +1798,7 @@ function useProjectImport({
       providerInstanceIds: importSelection?.providerInstanceIds,
     });
   const pickedOwners = importSelection?.providerInstanceIds ?? [];
-  const sharedHistories = resolveSharedHistoryOwners(
-    scans.flatMap((scan) => scan.data?.sharedHistories ?? []),
-    pickedOwners,
-  );
+  const sharedHistories = resolveSharedHistoryOwners(selected, pickedOwners);
   const setHistoryOwner = (history: AgentSessionSharedHistory, owner: ProviderInstanceId) =>
     onImportSelectionChange({
       knownKeys: candidates.map((candidate) => candidate.key),
@@ -1931,14 +1924,13 @@ function useProjectImport({
           stopForDeniedAccess();
           return false;
         }
+        const owners = resolveSharedHistoryOwners([candidate], pickedOwners);
         const threadImportResult = await importThreads({
           environmentId,
           input: {
             projectId,
             expectedWorkspaceRoot: candidate.path,
-            ...(sharedHistories.length > 0
-              ? { providerInstanceIds: sharedHistories.map(({ owner }) => owner) }
-              : {}),
+            ...(owners.length > 0 ? { providerInstanceIds: owners.map(({ owner }) => owner) } : {}),
           },
         });
         if (importGeneration !== importGenerationRef.current) return false;
