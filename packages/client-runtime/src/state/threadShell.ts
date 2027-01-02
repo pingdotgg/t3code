@@ -30,6 +30,7 @@ import {
 } from "./models.ts";
 import type { CaptainWorker, ListedCaptain } from "./captain.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
+import { partitionProjectionSubagents } from "./threadSubagents.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
@@ -570,7 +571,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
   readonly subagentsSourceAtom?: (
     ref: ScopedThreadRef,
-  ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
+  ) => Atom.Atom<Pick<ThreadStructure, "runs" | "subagents"> | null>;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
@@ -1448,11 +1449,11 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
 
-  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // Shells leave out older settled threads, so a missing one is gone only once a live destination
-  // removed it or reads its family without it. Resyncs and pending reads keep the last answer,
-  // which idle TTL 0 forgets once the continuation is listed. Otherwise the copy stays reachable.
-  const continuationGoneAtom = Atom.family((key: string) => {
+  // Whether a thread missing from its environment's shell was archived or deleted. Shells leave out
+  // older settled threads, so a missing one is gone only once its live environment removed it or
+  // reads its family without it. Resyncs and pending reads keep the last answer, which idle TTL 0
+  // forgets once the thread is listed. Otherwise what stands for it here stays reachable.
+  const threadGoneAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
       const shell = get(input.shellStateAtom(environmentId));
@@ -1468,6 +1469,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       );
     }).pipe(Atom.setIdleTTL(0));
   });
+  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
@@ -1485,7 +1487,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(continuationGoneAtom(threadKey(handoff)))
+          get(threadGoneAtom(threadKey(handoff)))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
@@ -1743,19 +1745,20 @@ export function createEnvironmentThreadShellAtoms(input: {
     Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
   );
 
+  // Local children by thread ID, linked ones by thread key.
   // A replacement family can lag parent detail. Remember only children already known to be
   // missing, so new children that finished offline can show before the family catches up.
   const excludedSubagentIds = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
-    return Atom.make((get): ReadonlySet<ThreadId> | null => {
+    return Atom.make((get): ReadonlySet<string> | null => {
       if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
       const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
-      const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+      const previous = Option.getOrNull(get.self<ReadonlySet<string> | null>());
       const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
       const source = get(input.subagentsSourceAtom(ref));
       if (!source?.subagents.length) return read === "settled" ? null : previous;
       const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
-      const excluded = new Set<ThreadId>();
+      const excluded = new Set<string>();
       for (const { childThreadId, status } of source.subagents) {
         if (
           childThreadId !== null &&
@@ -1764,6 +1767,22 @@ export function createEnvironmentThreadShellAtoms(input: {
           !isOrchestrationV2WorkActive(status)
         ) {
           excluded.add(childThreadId);
+        }
+      }
+      const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+      // Each check can cost a read, so skip rows it cannot change: a claim alone decides its row.
+      for (const { remoteChild, status } of partitionProjectionSubagents(source).eligible) {
+        if (
+          remoteChild === undefined ||
+          remoteChild.claimId !== undefined ||
+          !enabled.has(remoteChild.environmentId) ||
+          isOrchestrationV2WorkActive(status)
+        ) {
+          continue;
+        }
+        const childKey = threadKey(remoteChild);
+        if (get(quietThreadShellAtomFamily(childKey)) === null && get(threadGoneAtom(childKey))) {
+          excluded.add(childKey);
         }
       }
       return excluded.size > 0 ? excluded : null;
