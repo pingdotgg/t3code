@@ -533,6 +533,68 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runs(parent, ["completed", "completed"]),
     );
   });
+
+  it.effect("[#71819] a parent hears both answers when it queues a job behind the first", () => {
+    const parent = Thread.ref("queued-second-parent");
+    const child = Thread.ref("queued-second-child");
+    return story(
+      Story.runningTurn(parent, "delegate two jobs"),
+      Story.when(Thread.delegate(parent, "first job", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /first job/),
+      Story.when(
+        Thread.queue(child, "second job", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parent,
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "FIRST_ANSWER")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(child, /second job/),
+      Story.emit(Provider.assistantMessage(child, "SECOND_ANSWER")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent),
+      Story.projection(parent, (p) => {
+        const results = p.subagents.map((task) => task.result ?? "").join("\n");
+        assert.include(results, "SECOND_ANSWER");
+        assert.include(results, "FIRST_ANSWER");
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
+  it.effect("[#71819] a parent hears a queued job that runs after the first one's retry", () => {
+    const parent = Thread.ref("queued-retry-parent");
+    const child = Thread.ref("queued-retry-child");
+    const fromParent = {
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: parent,
+    } as const;
+    return story(
+      Story.runningTurn(parent, "delegate two jobs"),
+      Story.when(Thread.delegate(parent, "first job", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /first job/),
+      Story.when(Thread.queue(child, "second job", fromParent)),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.stop(child)),
+      Story.turnInterrupts(child),
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(child, "try again", fromParent)),
+      Story.turnStarts(child, /try again/),
+      Story.emit(Provider.assistantMessage(child, "RETRY_ANSWER")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /RETRY_ANSWER/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(child, /second job/),
+      Story.emit(Provider.assistantMessage(child, "SECOND_ANSWER")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /SECOND_ANSWER/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
 });
 
 /**
