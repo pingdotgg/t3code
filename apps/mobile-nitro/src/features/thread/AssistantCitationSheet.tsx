@@ -88,9 +88,12 @@ const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.ke
 let sheet: ViewController | undefined;
 let native: T3UIKit | undefined;
 let sessions = 0;
+/** What the open sheet's comment field holds, once edited, for a swipe to save. */
+let typedComment: string | null = null;
 const uikit = () => (native ??= new T3UIKit());
 
 function presentCitationSheet(target: CitationSheetTarget, title: string) {
+  typedComment = null;
   appAtomRegistry.set(sheetTargetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -108,8 +111,12 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
     true,
     () => {},
     () => {
-      if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
-        appAtomRegistry.set(sheetTargetAtom, null);
+      if (appAtomRegistry.get(sheetTargetAtom)?.session !== target.session) return;
+      appAtomRegistry.set(sheetTargetAtom, null);
+      // A swipe saves like the buttons, which clear the target before they dismiss.
+      if (target.kind !== "view" || typedComment === null) return;
+      if (typedComment.trim() !== (target.citation.comment ?? "")) {
+        target.onCommentChange?.(typedComment);
       }
     },
   );
@@ -416,9 +423,10 @@ function AssistantCitationSheetContent(props: {
               multiline
               defaultValue={comment}
               placeholder={m(msg("Add an optional comment…"))}
-              onTextChanged={(change) =>
-                setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
-              }
+              onTextChanged={(change) => {
+                typedComment = change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH);
+                setComment(typedComment);
+              }}
               layout={{ minHeight: 84, height: undefined }}
             />
             {commentTooLong ? (
