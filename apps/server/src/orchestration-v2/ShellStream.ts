@@ -1,3 +1,4 @@
+import * as ProgressBuffer from "./ProgressBuffer.ts";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -36,7 +37,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
+import { bufferLatestLiveStream, estimateSerializedBytes } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
 import type { ShellChanges } from "./ShellChangeLog.ts";
 
@@ -86,14 +87,17 @@ const sendableShellChanges = Effect.fnUntraced(function* <E, R>(
 export const planShellResume = Effect.fnUntraced(function* <E, R>(
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "holdsCursor"
+    "recent" | "shellChangesAfter" | "holdsCursor"
   >,
   afterSequence: number,
   headSequence: number,
   listActiveSubagentThreadIds: Effect.Effect<ReadonlyArray<ThreadId>, E, R>,
   eventLogId?: string,
 ) {
-  if (!events.holdsCursor({ sequence: afterSequence, eventLogId })) {
+  if (
+    afterSequence <= events.recent.shellRejectedThrough ||
+    !events.holdsCursor({ sequence: afterSequence, eventLogId })
+  ) {
     return { kind: "snapshot" } satisfies ShellResumePlan;
   }
   // A cursor at the head missed nothing, even where pruning has passed the head.
@@ -110,19 +114,10 @@ export const planShellResume = Effect.fnUntraced(function* <E, R>(
       return { kind: "changes", ...changes } satisfies ShellResumePlan;
     }
   }
-  if (replayGap <= SHELL_RESUME_MAX_GAP && afterSequence >= (yield* events.prunedThroughSequence)) {
-    const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
-    if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
+  if (replayGap <= SHELL_RESUME_MAX_GAP) {
+    const replay = events.recent.all(afterSequence, headSequence);
+    if (replay && estimateSerializedBytes(replay) <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES)
       return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
-    }
-    yield* Effect.logDebug("orchestration replay over its payload budget", {
-      afterSequence,
-      headSequence,
-      replayGap,
-      eventCount: stats.eventCount,
-      payloadBytes: stats.rawPayloadBytes,
-      payloadBudgetBytes: SHELL_REPLAY_PAYLOAD_BUDGET_BYTES,
-    });
   }
   // Past the event caps, one current row per changed project or thread still catches up. The log
   // must hold the head read above: a commit it never recorded could be pruned before the tail
@@ -140,11 +135,7 @@ export const planShellResume = Effect.fnUntraced(function* <E, R>(
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R, E2, R2>(input: {
   readonly events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    | "prunedThroughSequence"
-    | "getReplayStats"
-    | "shellChangesAfter"
-    | "holdsCursor"
-    | "latestApplicationSequence"
+    "recent" | "shellChangesAfter" | "holdsCursor" | "latestApplicationSequence"
   >;
   readonly resumeFrom: number | undefined;
   readonly eventLogId: string | undefined;
@@ -562,6 +553,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     readonly options: ShellSubscriberOptions;
   }) {
     const trims = input.options.omitIdleSubagents || input.options.omitOlderSettled;
+    const snapshotSequence = yield* input.latestSequence;
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
@@ -572,11 +564,11 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
             facts: selection?.facts,
             decodeThreads: yield* input.readThreads(selection?.ids),
             projects: yield* input.listProjects,
-            snapshotSequence: yield* input.latestSequence,
+            snapshotSequence,
           };
         }),
       )
-      .pipe(NodeSqliteClient.readOnly);
+      .pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(input.sql));
     const base = buildActiveShellSnapshot({
       projects: read.projects,
       threads: yield* read.decodeThreads,
@@ -606,15 +598,16 @@ export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotPa
   readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E3>;
   readonly latestSequence: Effect.Effect<number, E4>;
 }) {
+  const snapshotSequence = yield* input.latestSequence;
   const read = yield* input.sql
     .withTransaction(
       Effect.all({
         decodeThreads: input.readThreads,
         projects: input.listProjects,
-        snapshotSequence: input.latestSequence,
+        snapshotSequence: Effect.succeed(snapshotSequence),
       }),
     )
-    .pipe(NodeSqliteClient.readOnly);
+    .pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(input.sql));
   return {
     projects: read.projects,
     threads: yield* read.decodeThreads,
@@ -638,6 +631,7 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
     ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
     readonly latestSequence: Effect.Effect<number, E4>;
   }) {
+    const snapshotSequence = yield* input.latestSequence;
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
@@ -646,11 +640,11 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
             listed,
             decodeThreads:
               listed.threadIds.length === 0 ? null : yield* input.readThreads(listed.threadIds),
-            snapshotSequence: yield* input.latestSequence,
+            snapshotSequence,
           };
         }),
       )
-      .pipe(NodeSqliteClient.readOnly);
+      .pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(input.sql));
     const threads = read.decodeThreads === null ? [] : (yield* read.decodeThreads).threads;
     const order = new Map(read.listed.threadIds.map((threadId, index) => [threadId, index]));
     return {

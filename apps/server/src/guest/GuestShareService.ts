@@ -1,3 +1,4 @@
+import { isReplayGap } from "../orchestration-v2/RecentEvents.ts";
 import {
   CommandId,
   GuestMessageId,
@@ -594,7 +595,7 @@ const make = Effect.gen(function* () {
    * The thread as the owner's thread subscription sends it: a bounded snapshot, then the same
    * wire events, batched the same way. Only the share's own state is added.
    */
-  const stream = Effect.fn("GuestShareService.stream")(function* (
+  const openStream = Effect.fn("GuestShareService.stream")(function* (
     session: string,
     options?: {
       readonly compactTurnItems?: boolean;
@@ -635,7 +636,7 @@ const make = Effect.gen(function* () {
 
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
-    const liveThreadItems: Stream.Stream<OrchestrationV2ThreadStreamItem> = orchestrator
+    const liveThreadItems = orchestrator
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
       .pipe(
         Stream.map(threadStreamEventItem),
@@ -653,9 +654,6 @@ const make = Effect.gen(function* () {
             ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
             : item;
         }),
-        // A failed read closes the response without `ended`: the browser reconnects, and
-        // `authorize` decides whether the link still works.
-        Stream.catchCause(() => Stream.empty),
       );
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
@@ -691,7 +689,7 @@ const make = Effect.gen(function* () {
         ? Stream.suspend(() => Stream.map(compacted, makeLiveBodyDeduper()))
         : compacted;
     };
-    const live: Stream.Stream<GuestStreamEvent> = Stream.succeed(openingSnapshot).pipe(
+    const live = Stream.succeed(openingSnapshot).pipe(
       Stream.concat(liveThreadItems),
       withWireEncoding,
       // `openingSnapshot` is emitted in `opening` below; passing it through here seeds delta/dedupe state.
@@ -756,6 +754,18 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.andThen(viewers.view(thread.id)), Effect.as(events)),
     );
   });
+
+  const stream: GuestShareService["Service"]["stream"] = (session, options) =>
+    openStream(session, options).pipe(
+      Effect.map((events) =>
+        events.pipe(
+          // Release the previous subscription and authorize again on a replay gap.
+          Stream.catchIf(isReplayGap, () => Stream.unwrap(openStream(session, options))),
+          // Closing without ended prompts a reconnect and a fresh authorization.
+          Stream.catchCause(() => Stream.empty),
+        ),
+      ),
+    );
 
   const unavailable = new GuestShareAccessError({ reason: "unavailable" });
 
@@ -833,7 +843,7 @@ const make = Effect.gen(function* () {
     yield* authorize(session, "session");
     const endsShare = endsShareFor(share.id);
     const shareEnded = orchestrator
-      .streamStoredEventsFrom({ threadId: thread.id, afterSequence })
+      .streamStoredEventsFrom({ threadId: thread.id, afterSequence, lifecycleOnly: true })
       .pipe(
         Stream.filter((stored) => endsShare(stored.event)),
         Stream.runHead,
