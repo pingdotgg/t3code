@@ -64,10 +64,10 @@ internal sealed class MarkdownSegment {
   abstract fun sameContent(other: MarkdownSegment): Boolean
 }
 
-/** `blockImages` are the images that fill their line, which need its width before they are measured. */
+/** `images` are the segment's images, which need the line width before they are measured. */
 internal class TextSegment(
   val text: CharSequence,
-  val blockImages: Array<MarkdownImageSpan>,
+  val images: Array<MarkdownImageSpan>,
   val hasMath: Boolean,
 ) : MarkdownSegment() {
   @Volatile private var cachedLayout: StaticLayout? = null
@@ -108,8 +108,8 @@ internal class TextSegment(
       ) {
         return recheck
       }
-      if (blockImages.isNotEmpty()) {
-        for (image in blockImages) image.availablePx = availablePx
+      if (images.isNotEmpty()) {
+        for (image in images) image.availablePx = availablePx
       }
       val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
       paint.density = density

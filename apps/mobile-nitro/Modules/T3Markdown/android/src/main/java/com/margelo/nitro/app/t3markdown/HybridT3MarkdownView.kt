@@ -201,7 +201,7 @@ private constructor(
     if (
       cached != null &&
       !cached.missingImages &&
-      (widthPx == 0 || cached.segments.all { it !is TextSegment || it.blockImages.isNotEmpty() || it.hasCachedLayout(widthPx) })
+      (widthPx == 0 || cached.segments.all { it !is TextSegment || it.images.isNotEmpty() || it.hasCachedLayout(widthPx) })
     ) {
       return
     }
@@ -214,7 +214,7 @@ private constructor(
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
           when (segment) {
-            is TextSegment -> if (widthPx > 0 && segment.blockImages.isEmpty() && segment.text.isNotEmpty()) {
+            is TextSegment -> if (widthPx > 0 && segment.images.isEmpty() && segment.text.isNotEmpty()) {
               val segWidth = (widthPx - segment.quoteDepth * quoteIndent).coerceAtLeast(1)
               segment.layoutFor(segWidth, textSizePx, style, density, exact = false)
             }
@@ -978,22 +978,19 @@ private constructor(
           for (level in quoteStarts.indices) {
             applyQuote(level, quoteStarts[level].coerceAtMost(sb.length), sb.length)
           }
-          var blockImages = NO_IMAGES
-          val images = sb.getSpans(0, sb.length, MarkdownImageSpan::class.java)
-          if (images.any { it.block }) {
-            blockImages = images.filter { it.block }.toTypedArray()
-            for (image in blockImages) {
-              // What the line loses to the quotes and the list item around the image.
-              val at = sb.getSpanStart(image)
-              var margin = 0
-              for (span in sb.getSpans(at, at + 1, LeadingMarginSpan::class.java)) {
-                margin += span.getLeadingMargin(false)
-              }
-              image.leadingPx = margin
+          val foundImages = sb.getSpans(0, sb.length, MarkdownImageSpan::class.java)
+          val images = if (foundImages.isEmpty()) NO_IMAGES else foundImages
+          for (image in images) {
+            // What the line loses to the quotes and the list item around the image.
+            val at = sb.getSpanStart(image)
+            var margin = 0
+            for (span in sb.getSpans(at, at + 1, LeadingMarginSpan::class.java)) {
+              margin += span.getLeadingMargin(false)
             }
+            image.leadingPx = margin
           }
           val hasMath = context.math?.expand(sb) == true
-          emit(TextSegment(SpannedString(sb), blockImages, hasMath))
+          emit(TextSegment(SpannedString(sb), images, hasMath))
         }
         pendingTop = carriedTop
         pendingBars = carriedBars
@@ -2376,7 +2373,8 @@ internal class TaskCheckboxSpan(
 
 /**
  * An image the text draws. One that is all of its paragraph or list item fills the line, up to
- * `maxHeightPx`, at its own aspect ratio; one beside text is an icon of the line's height.
+ * `maxHeightPx`, at its own aspect ratio; one beside text matches the line's height and clamps to
+ * the line width while preserving its aspect ratio.
  */
 internal class MarkdownImageSpan(
   val url: String,
@@ -2403,37 +2401,41 @@ internal class MarkdownImageSpan(
     textPaint.textSize = 12f * density
   }
 
-  private fun inlineTop(baseline: Int, paint: Paint): Float =
-    baseline + (paint.ascent() + paint.descent() - inlineSizePx) / 2f
+  private fun inlineTop(baseline: Int, paint: Paint, height: Float): Float =
+    baseline + (paint.ascent() + paint.descent() - height) / 2f
 
   fun containsPoint(layout: Layout, offset: Int, x: Float, y: Float): Boolean {
     if (!rect.isEmpty) return rect.contains(x, y)
     // A table can rebind between touch events, before its new inline images have drawn.
     val width = displayWidth()
+    val height = displayHeight(width)
     val left = layout.getPrimaryHorizontal(offset) - if (layout.isRtlCharAt(offset)) width.roundToInt() else 0
-    val top = inlineTop(layout.getLineBaseline(layout.getLineForOffset(offset)), layout.paint)
-    return x >= left && x < left + width && y >= top && y < top + inlineSizePx
+    val top = inlineTop(layout.getLineBaseline(layout.getLineForOffset(offset)), layout.paint, height)
+    return x >= left && x < left + width && y >= top && y < top + height
   }
 
   private fun loaded(): Bitmap? = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
 
   private fun lineWidth(): Float {
-    val line = availablePx - leadingPx
-    return if (line > 0) line.toFloat() else 280f * density
+    if (availablePx <= 0) return 280f * density
+    return (availablePx - leadingPx).coerceAtLeast(1).toFloat()
   }
 
   private fun displayWidth(): Float {
     val bmp = loaded()
-    if (!block) return if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height
-    if (bmp == null) return min(lineWidth(), 160f * density)
     val width = lineWidth()
+    if (!block) {
+      val raw = if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height
+      // Keep a pixel of slack so rounding never overflows the line edge.
+      return min((width - 1f).coerceAtLeast(1f), raw)
+    }
+    if (bmp == null) return min(width, 160f * density)
     return min(width, maxHeightPx * bmp.width / bmp.height)
   }
 
   private fun displayHeight(width: Float): Float {
-    if (!block) return inlineSizePx
-    val bmp = loaded() ?: return 40f * density
-    return width * bmp.height / bmp.width
+    val bmp = loaded() ?: return if (block) 40f * density else inlineSizePx
+    return (width * bmp.height / bmp.width).coerceAtLeast(1f)
   }
 
   override fun getSize(
@@ -2469,7 +2471,7 @@ internal class MarkdownImageSpan(
     val width = displayWidth()
     val height = displayHeight(width)
     // An icon is centred on its line's text; a block image stands on the baseline.
-    val drawTop = if (block) y - height else inlineTop(y, paint)
+    val drawTop = if (block) y - height else inlineTop(y, paint, height)
     rect.set(x, drawTop, x + width, drawTop + height)
     val bmp = loaded()
     if (bmp != null) {
