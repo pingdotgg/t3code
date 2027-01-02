@@ -5,6 +5,8 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
@@ -21,6 +23,10 @@ const createdProject = {
   _tag: "Success",
   value: { projectId: "project-created", workspaceRoot: "/workspace/new-project" },
 } as const;
+
+const operateSessionAtom = Atom.make(
+  AsyncResult.success({ authenticated: true, permissions: ["orchestration:operate"] }),
+);
 
 const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
@@ -180,6 +186,7 @@ vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
   useEnvironmentScope: (_environmentId: unknown, scope: string) => scope !== scopes.denied,
   readEnvironmentScope: () => true,
+  environmentSession: { sessionStateAtom: () => operateSessionAtom },
 }));
 vi.mock("../state/filesystem", async (original) => ({
   ...(await original<typeof import("../state/filesystem")>()),

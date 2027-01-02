@@ -12,18 +12,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { environmentCatalog } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import {
-  connectedEnvironmentIdsAtom,
-  environmentOperateScopesAtom,
-  environmentServerConfigsAtom,
-} from "./threadList.ts";
+import { environmentSession } from "./server.ts";
+import { connectedEnvironmentIdsAtom, environmentServerConfigsAtom } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /** Where a new thread opens when the user named `project` but not a machine. */
 export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
-  const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
   return resolveNewThreadProject({
     project,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
@@ -33,8 +29,8 @@ export function readNewThreadProject(project: EnvironmentProject): EnvironmentPr
     },
     hasReadyProvider: ({ environmentId, id }) =>
       projectHasReadyProvider(
-        connectedIds.includes(environmentId) &&
-          operateScopes.get(environmentId)?.canOperate === true,
+        connectedIds.includes(environmentId),
+        appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
         configs.get(environmentId),
         id,
       ),
