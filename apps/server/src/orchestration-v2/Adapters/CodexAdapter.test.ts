@@ -8559,6 +8559,105 @@ describe("CodexAdapter native goals", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["worker wake", "new goal", "operator pause", "Stop during wake"] as const)(
+    "recovers an early quota failure according to how the goal was paused (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const firstTurnFailed = yield* Deferred.make<void>();
+        const returnTurnStart = yield* Deferred.make<void>();
+        const newGoal = scenario === "new goal";
+        const stopped = scenario === "Stop during wake";
+        const resumesGoal = !stopped && scenario !== "operator pause";
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `goal-limited-before-start-${scenario}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              const { threadId, status } = params as { threadId: string; status: string };
+              if (method === "thread/goal/get") {
+                return Effect.succeed({ goal: newGoal ? null : codexGoal(threadId, "paused") });
+              }
+              if (method === "thread/goal/set") {
+                return (
+                  status === "active"
+                    ? ctrl.schedule(ctrl.emitGoalUpdated({ threadId, status: "complete" }))
+                    : Effect.void
+                ).pipe(Effect.as({ goal: codexGoal(threadId, status) }));
+              }
+              if (method !== "turn/start" || ++starts !== 1) return fallback();
+              return Effect.gen(function* () {
+                const turn = { threadId, turnId: "fake-codex-turn-1" };
+                yield* ctrl.emitTurnStarted(turn);
+                yield* ctrl.completeTurn({
+                  ...turn,
+                  status: "failed",
+                  error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                });
+                if (stopped) {
+                  yield* Deferred.succeed(firstTurnFailed, undefined);
+                  yield* Deferred.await(returnTurnStart);
+                }
+                return yield* fallback();
+              });
+            },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              turnId === "fake-codex-turn-1"
+                ? Effect.void
+                : controller.completeTurn({ threadId, turnId }),
+          },
+        });
+        const providerThread: OrchestrationV2ProviderThread = {
+          ...thread.currentProviderThread(),
+          ...(newGoal
+            ? {}
+            : {
+                goal: {
+                  objective,
+                  status: "paused",
+                  tokensUsed: 0,
+                  tokenBudget: null,
+                  timeUsedSeconds: 3,
+                  ...(scenario === "operator pause" ? {} : { resumeOnWake: true }),
+                },
+              }),
+        };
+        const first = yield* thread
+          .turn(newGoal ? `/goal ${objective}` : "Child finished", { providerThread })
+          .pipe(Effect.forkScoped);
+        if (stopped) {
+          yield* Deferred.await(firstTurnFailed);
+          yield* harness.session.interruptTurn({
+            providerThread,
+            providerTurnId: yield* deriveCodexTurnId("fake-codex-turn-1"),
+            requestRuntimeRestart: true,
+          });
+          yield* Deferred.succeed(returnTurnStart, undefined);
+        }
+        const { turn, terminal } = yield* Fiber.join(first);
+        assert.equal(terminal.failure?.class, "usage_limit");
+        const events = harness.events();
+        const goalAtFailure = events
+          .slice(0, events.indexOf(terminal))
+          .findLast((event) => event.type === "provider_thread.updated")?.providerThread.goal;
+        assert.equal(goalAtFailure?.status ?? providerThread.goal?.status, "paused");
+        assert.equal(goalAtFailure?.resumeOnWake === true, resumesGoal);
+
+        yield* thread.turn("Continue where you left off.", {
+          usageLimitContinuationOfRunId: turn.runId,
+        });
+        assert.deepEqual(
+          controller
+            .requests()
+            .flatMap((request) =>
+              request.method === "thread/goal/set"
+                ? [(request.params as { status: string }).status]
+                : [],
+            ),
+          newGoal ? ["paused", "active"] : resumesGoal ? ["active"] : [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #21865 goal turns Codex continues after a server restart ran with no UI
   it.effect("pauses an orphan goal turn Codex starts on a resumed thread", () =>
     Effect.gen(function* () {

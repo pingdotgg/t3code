@@ -10075,6 +10075,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           threadId: string,
           codexInput: ReturnType<typeof toCodexInput>,
+          newGoalObjective?: string,
         ) {
           // Hold fast first turns until activation.
           const activation: NonNullable<ReturnType<typeof goalActivations.get>> = {
@@ -10123,7 +10124,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.gen(function* () {
                 const terminal = yield* turnTerminalizationPermit.withPermits(1)(
                   Effect.gen(function* () {
-                    if (goalActivations.get(threadId) === activation) {
+                    if (
+                      activation.limitedTerminal === undefined &&
+                      goalActivations.get(threadId) === activation
+                    ) {
                       goalActivations.delete(threadId);
                     }
                     if (goalsByNativeThread.get(threadId)?.status !== "active") {
@@ -10159,7 +10163,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 yield* turnTerminalizationPermit.withPermits(1)(
                   Effect.gen(function* () {
-                    yield* emitGoalUpdate(threadId);
+                    const ownsActivation = goalActivations.get(threadId) === activation;
+                    if (ownsActivation) goalActivations.delete(threadId);
+                    const goal = goalsByNativeThread.get(threadId);
+                    // A quota failure before activation can leave the goal paused by T3.
+                    if (
+                      ownsActivation &&
+                      !activation.stopped &&
+                      !goalStops.has(threadId) &&
+                      goal?.status === "paused" &&
+                      (goal.objective === activation.wakeObjective ||
+                        goal.objective === newGoalObjective)
+                    ) {
+                      goalsPausedForWake.add(threadId);
+                    }
+                    // A new goal hides intermediate states until this activation settles.
+                    yield* newGoalObjective === undefined
+                      ? emitGoalUpdate(threadId)
+                      : releaseGoalUpdates(threadId);
                     yield* emitRootTerminal(terminal.context, terminal.event);
                   }),
                 );
@@ -10355,6 +10376,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     turnInput.modelSelection.model,
                   )
                 : Effect.succeed([]),
+              command.type === "set" ? command.objective : undefined,
             );
           },
           (effect, turnInput) =>
