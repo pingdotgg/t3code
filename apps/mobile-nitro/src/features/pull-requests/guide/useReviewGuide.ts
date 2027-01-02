@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
+import {
+  REVIEW_GUIDE_DISCONNECTED,
+  reviewGuideState,
+} from "@t3tools/client-runtime/review-guide-tour";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -7,7 +10,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { MessageResolver } from "../../../i18n/messages.ts";
+import { useMessages, type MessageResolver } from "../../../i18n/messages.ts";
 import { commandError, formatQueryError, pullRequests } from "../../../state/forge.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { serverEnvironment } from "../../../state/server.ts";
@@ -29,6 +32,7 @@ export function useReviewGuidesEnabled(params: PullRequestParams) {
  * while an agent writes it.
  */
 export function useReviewGuide(params: PullRequestParams, visible = true) {
+  const m = useMessages();
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const enabled = useReviewGuidesEnabled(params);
   const guideAtom = useMemo(
@@ -37,7 +41,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   );
   const result = useAtomValue(guideAtom);
   const data = AsyncResult.getOrElse(result, () => null);
-  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+  const readError = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   const connected = usePullRequestConnected(params.environmentId);
   const permitted = useAtomValue(
     pullRequests.generateReviewGuide.permissionAtom(params.environmentId),
@@ -46,20 +50,27 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const pending = useRef(false);
-  const running = starting || reviewGuideState(data).running;
+  const { running, polling, disconnected } = reviewGuideState(data, {
+    readError,
+    starting,
+    connected,
+  });
+  const error = disconnected ? m(REVIEW_GUIDE_DISCONNECTED) : readError;
 
-  // Polls the server while the guide is on screen and an agent is writing it.
+  // Separate from polling, so a change in the run does not read again at once.
   useEffect(() => {
-    if (!enabled || !visible) return;
-    appAtomRegistry.refresh(guideAtom);
-    if (!running) return;
+    if (enabled && visible) appAtomRegistry.refresh(guideAtom);
+  }, [enabled, visible, guideAtom]);
+
+  useEffect(() => {
+    if (!enabled || !visible || !polling) return;
     const timer = setInterval(() => {
       // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
       if (appAtomRegistry.get(guideAtom).waiting) return;
       appAtomRegistry.refresh(guideAtom);
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [enabled, visible, running, guideAtom]);
+  }, [enabled, visible, polling, guideAtom]);
 
   const write = useCallback(async () => {
     if (!enabled || !canWrite || running || pending.current) return;
@@ -78,14 +89,14 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   }, [canWrite, enabled, running, setStartError, setStarting, target]);
   const refresh = useCallback(() => appAtomRegistry.refresh(guideAtom), [guideAtom]);
   return useMemo(
-    () => ({ data, error, enabled, canWrite, running, startError, refresh, write }),
-    [canWrite, data, enabled, error, refresh, running, startError, write],
+    () => ({ data, error, disconnected, enabled, canWrite, running, startError, refresh, write }),
+    [canWrite, data, disconnected, enabled, error, refresh, running, startError, write],
   );
 }
 
 export type GuideNoticeInput = Pick<
   ReturnType<typeof useReviewGuide>,
-  "data" | "canWrite" | "running" | "startError" | "error"
+  "data" | "canWrite" | "running" | "startError" | "error" | "disconnected"
 >;
 
 /** apps/mobile's guideNoticeState. */
@@ -114,7 +125,7 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
     };
   if (state.error)
     return {
-      kind: "unavailable" as const,
+      kind: state.disconnected ? ("disconnected" as const) : ("unavailable" as const),
       title: resolve(msg("Could not refresh guide")),
       description: state.error,
       action: resolve(msg("Try again")),

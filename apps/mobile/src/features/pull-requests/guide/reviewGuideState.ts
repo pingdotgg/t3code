@@ -11,11 +11,12 @@ export function guideNoticeState(
     readonly running: boolean;
     readonly startError: string | null;
     readonly error: string | null;
+    readonly disconnected: boolean;
   },
   resolve: MessageResolver = mSource,
 ) {
   const { guide, stale, failure } = reviewGuideState(state.data);
-  if (state.running && !state.error) {
+  if (state.running) {
     return {
       kind: "writing" as const,
       title: resolve(msg("Rewriting guide")),
@@ -40,7 +41,7 @@ export function guideNoticeState(
   }
   if (state.error) {
     return {
-      kind: "unavailable" as const,
+      kind: state.disconnected ? ("disconnected" as const) : ("unavailable" as const),
       title: resolve(msg("Could not refresh guide")),
       description: state.error,
       action: resolve(msg("Try again")),

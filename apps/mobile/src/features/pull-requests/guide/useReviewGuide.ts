@@ -1,4 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  REVIEW_GUIDE_DISCONNECTED,
+  reviewGuideState,
+} from "@t3tools/client-runtime/review-guide-tour";
 import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect } from "@react-navigation/native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -37,13 +41,18 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
-  // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
-  const running = starting || (!query.error && query.data?.run?._tag === "Running");
+  const { running, polling, disconnected } = reviewGuideState(query.data, {
+    readError: query.error,
+    starting,
+    connected,
+  });
   const refresh = query.refresh;
+  // Separate from polling, so a change in the run does not read again at once.
   useFocusEffect(() => {
-    if (!guideAtom || !visible) return;
-    refresh();
-    if (!running) return;
+    if (guideAtom && visible) refresh();
+  });
+  useFocusEffect(() => {
+    if (!guideAtom || !visible || !polling) return;
     const timer = setInterval(() => {
       // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
       if (appAtomRegistry.get(guideAtom).waiting) return;
@@ -68,5 +77,14 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
       );
     }
   };
-  return { ...query, enabled, canWrite, running, write, startError: error };
+  return {
+    ...query,
+    error: disconnected ? m(REVIEW_GUIDE_DISCONNECTED) : query.error,
+    disconnected,
+    enabled,
+    canWrite,
+    running,
+    write,
+    startError: error,
+  };
 }

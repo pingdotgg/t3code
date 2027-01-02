@@ -16,7 +16,8 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
   const notice = guideNoticeState(state, messages);
   if (notice.kind === "ready") return null;
   const compact = state.data?.guide != null;
-  const failed = notice.kind === "failed" || notice.kind === "unavailable";
+  const failed =
+    notice.kind === "failed" || notice.kind === "unavailable" || notice.kind === "disconnected";
   const busy = notice.kind === "loading" || notice.kind === "writing";
   return (
     <Animated.View
