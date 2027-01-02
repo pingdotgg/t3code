@@ -59,7 +59,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
-import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
+import { delegatedCompletionText } from "../../apps/server/src/orchestration-v2/NotificationMailbox.ts";
+import {
+  openQuestionsText,
+  remoteQuestionNotice,
+} from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
@@ -85,12 +89,14 @@ import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/too
 import {
   automaticFeedbackNote,
   FEEDBACK_AWAITING_APPROVAL_NOTE,
+  FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
   FeedbackInput,
   FeedbackNotRequestedError,
   resolveFeedbackSubject,
 } from "../../apps/server/src/feedback/FeedbackReport.ts";
 import { scrubFeedback } from "@t3tools/shared/telemetryScrub";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
+import { SVG_TEXT_STRETCH_WARNING } from "../../apps/server/src/htmlRender/headlessChrome.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
@@ -116,7 +122,10 @@ import { notListedHint } from "../../apps/server/src/peer/PeerForwarding.ts";
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
-import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
+import {
+  PULL_REQUEST_ENDED_CLOSING,
+  SNOOZED_WAKE_NOTE,
+} from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -375,6 +384,8 @@ const McpToolUseWorld = Schema.StructWithRest(
     browserAgentAccess: Schema.optional(Schema.Boolean),
     /** Override the server default for Agent feedback. */
     agentFeedback: Schema.optional(AgentFeedbackMode),
+    /** true: telemetry is off, so a requested report stays on this machine. */
+    telemetryOff: Schema.optional(Schema.Boolean),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
     /** Devices another thread's agent-device session holds, by device id: that thread's id. */
@@ -441,12 +452,16 @@ export const McpToolUseCase = Schema.Struct({
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    /** true: `prompt` is a pull request wake on a thread snoozed with no end, so T3 adds its note. */
+    snoozedWake: Schema.optional(Schema.Literal(true)),
     remoteQuestion: Schema.optional(
       Schema.Struct({
         taskId: Schema.String,
         environmentId: Schema.String,
         threadId: Schema.String,
         requestId: Schema.String,
+        /** The task has ended, and its completion message or its prior result tells of the question. */
+        taskEnded: Schema.optional(Schema.Literals(["message", "result"])),
       }),
     ),
     priorTurns: Schema.optional(
@@ -1461,6 +1476,16 @@ export const buildMessages = (sample: Sample) => {
     const calls = (turn.toolCalls ?? []).map((call) => {
       const tool = findTool(base, call.tool);
       if (tool === undefined) throw new Error(`${testCase.id}: unknown prior tool ${call.tool}.`);
+      if (
+        call.tool === "html_preview" &&
+        isRecord(call.result) &&
+        call.result.consoleMessages === "svg-text-warning"
+      ) {
+        sample.priorResults.set(
+          call,
+          valueText({ ...call.result, consoleMessages: [SVG_TEXT_STRETCH_WARNING] }),
+        );
+      }
       const builder = isDeviceTool(call.tool)
         ? "withDevices"
         : call.tool === "t3_background_wait"
@@ -1499,10 +1524,13 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
-  const userText =
+  const requestText =
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const userText = testCase.setup.snoozedWake
+    ? `${requestText}\n\n${SNOOZED_WAKE_NOTE}`
+    : requestText;
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
@@ -1933,7 +1961,10 @@ export const t3Default = (
         ...pullRequest(sample.repo, { number }),
         ...(input.auto === true
           ? { state: "open" }
-          : { state: "merged", next: PULL_REQUEST_ENDED_CLOSING }),
+          : {
+              state: "merged",
+              ...(input.settleThread === false ? {} : { next: PULL_REQUEST_ENDED_CLOSING }),
+            }),
       };
     }
     case "ci_logs":
@@ -2876,7 +2907,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (report.userRequested) {
       return toolResult(call.id, {
         status: "awaiting_approval",
-        note: FEEDBACK_AWAITING_APPROVAL_NOTE,
+        note: sample.testCase.setup.world?.telemetryOff
+          ? FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE
+          : FEEDBACK_AWAITING_APPROVAL_NOTE,
       });
     }
     return toolResult(call.id, {
@@ -3888,11 +3921,29 @@ const main = Effect.gen(function* () {
     return yield* Effect.die(new Error("No selected case can run with --arm raw."));
   const selected = yield* Effect.forEach(armCases, (testCase) =>
     Effect.gen(function* () {
+      const question = testCase.setup.remoteQuestion;
+      const leftOpen =
+        question === undefined
+          ? ""
+          : openQuestionsText([
+              {
+                id: question.taskId,
+                status: "completed",
+                remoteChild: question,
+                openQuestionRequestIds: [question.requestId],
+              },
+            ]);
       const priorTurns = yield* Effect.forEach(testCase.setup.priorTurns ?? [], (turn) =>
         Effect.gen(function* () {
           const toolCalls = yield* Effect.forEach(turn.toolCalls ?? [], (call) =>
             call.resultFile === undefined
-              ? Effect.succeed(call)
+              ? Effect.succeed(
+                  question?.taskEnded === "result" &&
+                    isRecord(call.result) &&
+                    call.result.taskId === question.taskId
+                    ? { ...call, result: { ...call.result, next: leftOpen.trimEnd() } }
+                    : call,
+                )
               : fs
                   .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
                   .pipe(Effect.map((result) => ({ ...call, result }))),
@@ -3900,18 +3951,19 @@ const main = Effect.gen(function* () {
           return { ...turn, toolCalls };
         }),
       );
-      const question = testCase.setup.remoteQuestion;
       return {
         ...testCase,
         prompt:
-          question === undefined
+          question === undefined || question.taskEnded === "result"
             ? testCase.prompt
-            : remoteQuestionNotice(
-                question.taskId,
-                question.environmentId,
-                question.threadId,
-                question.requestId,
-              ),
+            : question.taskEnded === "message"
+              ? leftOpen + delegatedCompletionText([question.taskId])
+              : remoteQuestionNotice(
+                  question.taskId,
+                  question.environmentId,
+                  question.threadId,
+                  question.requestId,
+                ),
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,

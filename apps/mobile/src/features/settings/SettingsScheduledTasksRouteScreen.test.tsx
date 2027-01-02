@@ -15,6 +15,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     confirm: vi.fn(),
     preventRemove: null as ((event: { data: { action: unknown } }) => void) | null,
     tasks: [] as ScheduledTask[],
+    branches: { refs: [], data: null, error: null } as Record<string, unknown>,
     timePicker: null as {
       value: Date;
       onValueChange: (event: unknown, selected: Date) => void;
@@ -108,7 +109,7 @@ vi.mock("../../components/ui/ThemedSwitch", () => ({
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => [
-    { environmentId: "environment", id: "project", title: "Project" },
+    { environmentId: "environment", id: "project", title: "Project", workspaceRoot: "/repo" },
     { environmentId: "target", id: "target-project", title: "Target project" },
   ],
   useServerConfigs: () => new Map(),
@@ -146,7 +147,7 @@ vi.mock("../../state/query", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
 vi.mock("../../state/queries", () => ({
-  usePaginatedBranches: () => ({ refs: [], data: null, error: null }),
+  usePaginatedBranches: () => mocks.branches,
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -167,6 +168,7 @@ beforeEach(() => {
   mocks.confirm.mockReset();
   mocks.upsert.mockReset();
   mocks.timePicker = null;
+  mocks.branches = { refs: [], data: null, error: null };
   const task: ScheduledTask = {
     id: ScheduledTaskId.make("task"),
     title: "Task",
@@ -255,6 +257,57 @@ describe("scheduled task batched edits", () => {
       schedule: { type: "interval", everyMs: 3_600_000 },
       prompt: live.prompt,
       enabled: false,
+    });
+  });
+  it.each([
+    { weekdays: [1, 2], restore: "Mon" },
+    { weekdays: [0, 1, 2, 3, 4, 5, 6], restore: "Every day" },
+  ])("keeps a later schedule change after restoring $restore", async ({ weekdays, restore }) => {
+    const task = mocks.tasks[0]!;
+    const schedule = { type: "fixed_time", timeOfDay: "05:00", weekdays } as const;
+    const initial = { ...task, schedule };
+    mocks.tasks = [initial];
+    act(() =>
+      startScheduledTaskEditor({
+        environmentId: EnvironmentId.make("environment"),
+        environmentLabel: "Environment",
+        draft: editDraft(initial),
+      }),
+    );
+    await act(async () => button("Select Mon").click());
+    await act(async () => button(`Select ${restore}`).click());
+
+    const friday = { ...schedule, weekdays: [5] };
+    mocks.tasks = [{ ...task, schedule: friday, prompt: "Updated prompt" }];
+    await act(async () => button("Toggle enabled").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+      schedule: friday,
+      prompt: "Updated prompt",
+      enabled: false,
+    });
+  });
+  it("waits for the project's default branch while a failed lookup retries", async () => {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    const openWorktreeDraft = () =>
+      act(() =>
+        startScheduledTaskEditor({
+          ...editor,
+          draft: { ...editor.draft, workspace: "worktree", baseRef: "" },
+        }),
+      );
+    mocks.branches = { refs: [], data: null, error: "Git is busy." };
+    openWorktreeDraft();
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+
+    const refs = [{ name: "develop", isDefault: true }, { name: "main" }];
+    mocks.branches = { refs, data: { refs }, error: null };
+    openWorktreeDraft();
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert.mock.lastCall?.[0].input.workspaceStrategy).toMatchObject({
+      baseRef: "develop",
     });
   });
   it("updates the task it created when saved again after another screen covered it", async () => {
