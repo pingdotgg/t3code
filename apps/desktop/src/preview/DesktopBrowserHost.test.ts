@@ -1309,7 +1309,7 @@ describe("DesktopBrowserHost", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("relays no input to a guest while the person at its window annotates it", () =>
+  it.effect("relays no input or navigation to a guest while its person annotates it", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.make;
       const debuggee = makeDebuggee();
@@ -1343,9 +1343,13 @@ describe("DesktopBrowserHost", () => {
       });
       yield* command(host, 11, "Input.insertText");
       yield* command(host, 12, "Input.dispatchKeyEvent");
+      // Leaving the page would end the annotation and lose what the person has typed.
+      yield* command(host, 13, "Page.navigate");
+      yield* command(host, 14, "Page.navigateToHistoryEntry");
+      yield* command(host, 15, "Page.reload");
       yield* settle;
       expect(debuggee.methods).toEqual([]);
-      expect(refusals).toEqual([10, 11, 12]);
+      expect(refusals).toEqual([10, 11, 12, 13, 14, 15]);
 
       // The page stays readable meanwhile, and input resumes once the annotation ends.
       yield* command(host, 20, "DOM.getDocument");
@@ -1355,7 +1359,7 @@ describe("DesktopBrowserHost", () => {
       yield* command(host, 21, "Input.insertText");
       yield* settle;
       expect(debuggee.methods).toHaveLength(2);
-      expect(refusals).toEqual([10, 11, 12]);
+      expect(refusals).toEqual([10, 11, 12, 13, 14, 15]);
     }).pipe(Effect.scoped),
   );
 

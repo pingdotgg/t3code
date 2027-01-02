@@ -51,7 +51,7 @@ const claimsPage = (method: string, params: Record<string, unknown>) =>
 /** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
 const LEAVE_METHODS = new Set(["Page.navigate", "Page.navigateToHistoryEntry", "Page.reload"]);
 const ANNOTATING_MESSAGE =
-  "This page is being annotated in the desktop app. Input resumes when the annotation ends.";
+  "This page is being annotated in the desktop app. Input and navigation resume when the annotation ends.";
 const FOCUS_IDLE = "5 seconds";
 /** How long a screenshot waits for the client to draw its guest at full detail. */
 const CAPTURE_DRAW_WAIT = "1 second";
@@ -673,9 +673,10 @@ export const make = Effect.gen(function* () {
     const routeMouse: PointerRoute = (params) =>
       isShown(tab.key) ? Promise.resolve(null) : routeHidden(params);
     // The annotation overlay lives in the guest and takes any input sent there as the
-    // person's at this window, so relayed input waits until they finish.
+    // person's at this window, and a new document discards it, so both wait until they finish.
     const annotated = (method: string) =>
-      method.startsWith("Input.") && tab.debuggee.annotating?.() === true;
+      (method.startsWith("Input.") || LEAVE_METHODS.has(method)) &&
+      tab.debuggee.annotating?.() === true;
     // JPEG has no alpha, so Chromium has already turned transparent pixels black there.
     const flattenScreenshot = (result: unknown, params: Record<string, unknown>) => {
       const flatten = tab.debuggee.flattenScreenshot;
