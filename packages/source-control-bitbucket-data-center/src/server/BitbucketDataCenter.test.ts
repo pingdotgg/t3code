@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 
+import { toConversation } from "./bitbucketDataCenterJson.ts";
 import { driver } from "./driver.ts";
 import { withGitPrefixes } from "./gitPatchPrefixes.ts";
 
@@ -292,4 +293,58 @@ it("rewrites Bitbucket's patch prefixes in headers only", () => {
     "--- src://quoted in a removed line",
     'diff --git "a/\\303\\244" "b/\\303\\244"',
   ]);
+});
+
+it("keeps a deleted Bitbucket comment out when an older activity still carries it", () => {
+  const author = user("ada");
+  const removed = {
+    id: 10,
+    version: 1,
+    text: "Never mind",
+    author,
+    createdDate: 1_700_000_000_000,
+    updatedDate: 1_700_000_000_000,
+  };
+  const kept = {
+    id: 11,
+    version: 1,
+    text: "Still relevant",
+    author,
+    createdDate: 1_700_000_001_000,
+    updatedDate: 1_700_000_001_000,
+  };
+  const conversation = toConversation({
+    activities: [
+      {
+        id: 3,
+        action: "COMMENTED",
+        commentAction: "DELETED",
+        createdDate: 1_700_000_002_000,
+        user: author,
+        comment: removed,
+      },
+      {
+        id: 2,
+        action: "COMMENTED",
+        commentAction: "ADDED",
+        createdDate: 1_700_000_001_000,
+        user: author,
+        comment: kept,
+      },
+      {
+        id: 1,
+        action: "COMMENTED",
+        commentAction: "ADDED",
+        createdDate: 1_700_000_000_000,
+        user: author,
+        comment: removed,
+      },
+    ],
+    viewer: "ada",
+    baseUrl: BASE,
+    pullRequestUrl: `${BASE}/projects/WEB/repos/shop/pull-requests/7`,
+  });
+
+  expect(conversation.overviewThreads.map((thread) => thread.id)).toEqual(["11"]);
+  expect(conversation.reviewThreads).toEqual([]);
 });
