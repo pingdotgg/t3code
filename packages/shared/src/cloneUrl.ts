@@ -14,6 +14,11 @@ const SSH_ONLY_HOSTS = new Map([
   ["altssh.gitlab.com", "gitlab.com"],
 ]);
 
+/** The host that serves an SSH host's repositories over HTTPS. */
+export function httpsHostForSshHost(host: string): string {
+  return SSH_ONLY_HOSTS.get(host.toLowerCase()) ?? host;
+}
+
 function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
   host: string;
@@ -125,7 +130,7 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
       ? "ssh.bitbucket.org"
       : "bitbucket.org"
     : protocol === "https"
-      ? (SSH_ONLY_HOSTS.get(parsed.host.toLowerCase()) ?? parsed.host)
+      ? httpsHostForSshHost(parsed.host)
       : parsed.host;
   // SCP paths are literal; URI paths use percent escapes.
   try {
