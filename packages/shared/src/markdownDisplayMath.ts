@@ -16,6 +16,10 @@ const OPERATOR_AFTER_COMMENT =
   /(\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<=(?<!\\)(?:\\\\)*%[^\n]*\n)[ \t]*)([=-])([ \t]*(?:\r?\n[ \t]*)?)/g;
 const OPERATOR_BREAK = /\r?\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<!(?<!\\)(?:\\\\)*%[^\n]*\n)/g;
 const QUOTE_OR_HEADING_START = /^[ \t]*(?:>|#{1,6}[ \t])/;
+// An opener with nothing but list and footnote markers before it.
+const BLOCK_OPENER = /^\s*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+|\[\^[^\]\s]+\]:[ \t]*)*\\\[\s*$/;
+// A number other than 1 starts a list item only where no paragraph is open, else it is prose.
+const MAYBE_PROSE_MARKER = /^\s*(?!1[.)])\d/;
 
 /** Whether an underline starts in `start..end`; asked in document order, so the scan is linear. */
 function underlineFinder(text: string) {
@@ -49,7 +53,7 @@ function joinedFormula(tex: string, inlineOnly: boolean): string {
 /**
  * `markdown` with the line break before a lone `=` or `-` line of a display formula spaced out, at
  * the same offsets. md4c reads `$$…$$` and `\[…\]` only inside a paragraph (`inlineOnly`), remark
- * and Words only a `\[` with text after it; the line would end the paragraph as a Setext heading.
+ * and Words only a `\[` after prose; the operator would end the paragraph as a Setext heading.
  */
 export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boolean): string {
   if (!markdown.includes("\\[") && !(inlineOnly && markdown.includes("$$"))) return markdown;
@@ -88,13 +92,14 @@ export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boole
       open = undefined;
       if (!splitsFormula(start, token.index)) continue;
       const lineEnd = markdown.indexOf("\n", start);
-      // Alone on its line, the opener already starts a block for a parser that has math blocks.
-      if (!inlineOnly && markdown.slice(start, lineEnd).trim() === "") continue;
       const lineStart = markdown.lastIndexOf("\n", start - 2) + 1;
+      const opener = markdown.slice(lineStart, lineEnd);
+      // The opener already starts a block for a parser that has math blocks.
+      const startsBlock = !inlineOnly && BLOCK_OPENER.test(opener);
+      if (startsBlock && !MAYBE_PROSE_MARKER.test(opener)) continue;
       // Prose pairs literal `$$` (a price, a shell PID), so only `$$` lines make a formula.
       if (text === "$$") {
         const closerEnd = markdown.indexOf("\n", token.index);
-        const opener = markdown.slice(lineStart, lineEnd);
         const closer = markdown.slice(
           markdown.lastIndexOf("\n", token.index) + 1,
           closerEnd === -1 ? undefined : closerEnd,
@@ -108,9 +113,11 @@ export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boole
       ) {
         continue;
       }
+      // Text joined onto an opener that may start a block would turn the block into prose.
+      const joinFrom = startsBlock ? lineEnd + 1 : start;
       whole +=
-        markdown.slice(copied, start) +
-        joinedFormula(markdown.slice(start, token.index), inlineOnly);
+        markdown.slice(copied, joinFrom) +
+        joinedFormula(markdown.slice(joinFrom, token.index), inlineOnly);
       copied = token.index;
     }
   }

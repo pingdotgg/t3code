@@ -53,6 +53,7 @@ import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
+  OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
@@ -1041,6 +1042,160 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("a task in another project starts clean there and goes with its parent's project", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const [home, away, third, closing] = ["home", "away", "third", "closing"].map((name) =>
+        ProjectId.make(`cross-${name}`),
+      ) as [ProjectId, ProjectId, ProjectId, ProjectId];
+      for (const projectId of [home, away, third, closing])
+        yield* projects.create({
+          commandId: CommandId.make(projectId),
+          projectId,
+          title: projectId,
+          workspaceRoot: `/work/${projectId}`,
+        });
+      const parentId = ThreadId.make("cross-parent");
+      const bystanderId = ThreadId.make("cross-bystander");
+      for (const [threadId, projectId] of [
+        [parentId, home],
+        [bystanderId, away],
+      ] as const)
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(threadId),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feature/parent",
+          worktreePath: "/work/parent-worktree",
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("cross-parent-pr"),
+            type: "thread.metadata-updated",
+            threadId: parentId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...parent,
+              branchPullRequest: {
+                projectId: home,
+                repository: "acme/app",
+                number: 1,
+                url: "https://github.com/acme/app/pull/1",
+              },
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cross-start"),
+        threadId: parentId,
+        messageId: MessageId.make("cross-start"),
+        text: "Delegate.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const delegate = Effect.fnUntraced(function* (
+        parentThreadId: ThreadId,
+        projectId: ProjectId,
+        key: string,
+      ) {
+        const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        const { storedEvents } = yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(key),
+          parentThreadId,
+          projectId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Work there.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const created = storedEvents.find(({ event }) => event.type === "thread.created")!.event;
+        return (yield* orchestrator.getThreadProjection(created.threadId)).thread;
+      });
+
+      yield* Effect.flip(delegate(parentId, ProjectId.make("cross-missing"), "cross-missing"));
+      const child = yield* delegate(parentId, away, "cross-child");
+      assert.deepInclude(child, {
+        projectId: away,
+        branch: null,
+        worktreePath: null,
+        branchPullRequest: null,
+      });
+      assert.equal(child.lineage.parentThreadId, parentId);
+      assert.isTrue(child.lineage.ownProject);
+      const grandchild = yield* delegate(child.id, third, "cross-grandchild");
+      const deletedAt = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.deletedAt);
+
+      // Removing the destination waits for a child that was admitted but not yet committed.
+      const admitted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const removalQueued = yield* Deferred.make<void>();
+      const { commitCommand } = eventSink;
+      const { withProjectLock } = executor;
+      const commitSpy = vi
+        .spyOn(eventSink, "commitCommand")
+        .mockImplementation((input) =>
+          input.commandId === "cross-late"
+            ? Deferred.succeed(admitted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(commitCommand(input)),
+              )
+            : commitCommand(input),
+        );
+      const late = yield* Effect.gen(function* () {
+        const delegating = yield* delegate(parentId, closing, "cross-late").pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(admitted);
+        const observe: typeof withProjectLock = (key, effect) =>
+          Effect.andThen(Deferred.succeed(removalQueued, undefined), withProjectLock(key, effect));
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.spyOn(executor, "withProjectLock").mockImplementation(observe)),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const removing = yield* projects
+          .delete({ commandId: CommandId.make("cross-close"), projectId: closing, force: true })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(Deferred.await(removalQueued), Fiber.await(removing));
+        yield* Deferred.succeed(release, undefined);
+        const late = yield* Fiber.join(delegating);
+        yield* Fiber.join(removing);
+        return late;
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => commitSpy.mockRestore())));
+      assert.isNotNull(yield* deletedAt(late.id));
+
+      yield* projects.delete({
+        commandId: CommandId.make("cross-remove"),
+        projectId: home,
+        force: true,
+      });
+      assert.isNotNull(yield* deletedAt(child.id));
+      assert.isNotNull(yield* deletedAt(grandchild.id));
+      assert.isNull(yield* deletedAt(bystanderId));
     }),
   );
 
@@ -4665,6 +4820,93 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
+  it.effect.each([
+    { issue: 70620, status: "failed", compacting: false },
+    { issue: 70692, status: "completed", compacting: true },
+  ] as const)(
+    "[#$issue] answering a delegated task's question keeps its parent $status",
+    ({ status, compacting }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+        const threadId = ThreadId.make(`answered-question-${status}-parent`);
+        const parent = yield* queueTestThread(threadId);
+        yield* parent.send("work", "user", true);
+        const run = yield* parent.runFor("work");
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`${threadId}:delegate`),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Research the sources.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
+        const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
+          .childThreadId!;
+        const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        const requestId = RuntimeRequestId.make(`${childThreadId}:question`);
+        const updateQuestion = Effect.fnUntraced(function* (status: "pending" | "resolved") {
+          const now = yield* DateTime.now;
+          const event = {
+            id: EventId.make(`${requestId}:${status}`),
+            type: "runtime-request.updated",
+            threadId: childThreadId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId: childRun.rootNodeId!,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status,
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: status === "resolved" ? now : null,
+            },
+          } satisfies OrchestrationV2DomainEvent;
+          yield* eventSink.write({ events: [event] });
+          yield* reactor.handle(event);
+        });
+        const wakeStatus = Effect.map(
+          orchestrator.getThreadProjection(threadId),
+          ({ runs }) =>
+            runs.find(
+              ({ userMessageId }) =>
+                userMessageId === `message:delegated-task-question:${threadId}:${requestId}`,
+            )?.status,
+        );
+
+        if (compacting) {
+          yield* parent.end("work", status);
+          yield* parent.send("/compact", "agent", true);
+          yield* updateQuestion("pending");
+        } else {
+          yield* updateQuestion("pending");
+          yield* parent.end("work", status);
+        }
+        assert.equal(yield* wakeStatus, "queued");
+        if (!compacting)
+          assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
+
+        yield* TestClock.adjust("1 second");
+        yield* updateQuestion("resolved");
+        assert.equal(yield* wakeStatus, "cancelled");
+        if (compacting) {
+          yield* TestClock.adjust("1 second");
+          yield* parent.end("/compact", "completed");
+        }
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
+      }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer)),
+  );
+
   it.effect.each(["unresolved", "completion", "resume"] as const)(
     "keeps a worktree queue hold only while setup is unresolved: %s",
     (release) =>
@@ -4795,6 +5037,111 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
       assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    { read: "throws", failure: Effect.die(new Error("database is locked")) },
+    {
+      read: "returns an error",
+      failure: Effect.fail(
+        new ProjectionStore.ProjectionStoreReadError({
+          threadId: ThreadId.make("failed-setup-queue"),
+        }),
+      ),
+    },
+  ])("messages wait after a failed worktree setup when a queue read $read", ({ failure }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("failed-setup-queue");
+      const projectId = ProjectId.make("failed-setup-queue-project");
+      yield* seedProject({
+        projectId,
+        title: "Project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("first"),
+        threadId,
+        projectId,
+        title: "Work",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("first"),
+          text: "First",
+          attachments: [],
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      const send = (key: string, type: "queue_after_active" | "start_immediately") =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(key),
+          threadId,
+          messageId: MessageId.make(key),
+          text: key,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type },
+          deliveryIntent: "auto",
+        });
+      yield* send("second", "queue_after_active");
+      yield* send("third", "queue_after_active");
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      // One read fails as the queue should be held.
+      const readAttempted = yield* Deferred.make<void>();
+      vi.spyOn(projections, "canStartQueuedRun").mockImplementationOnce(() =>
+        Deferred.succeed(readAttempted, undefined).pipe(Effect.andThen(failure)),
+      );
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make("setup-failed"),
+        threadId,
+        runId: runs[0]!.id,
+        failure: {
+          class: "provider_error",
+          message: "git worktree add failed",
+          code: null,
+          retryable: null,
+        },
+      });
+      yield* Deferred.await(readAttempted);
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("remove-second"),
+        threadId,
+        runId: runs[1]!.id,
+      });
+      // The removal reaction either holds the last waiting message or starts it.
+      yield* eventSink.stream({ threadId, afterSequence: 0, eventType: "run.updated" }).pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === runs[2]!.id &&
+            (stored.event.payload.queueHeld === true || stored.event.payload.status !== "queued"),
+        ),
+        Stream.runHead,
+      );
+      yield* send("fourth", "start_immediately");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(after.thread.worktreePath);
+      assert.isTrue(after.runs.slice(2).every(({ queueHeld }) => queueHeld === true));
+      assert.deepEqual(
+        after.runs.map(({ status }) => status),
+        ["failed", "cancelled", "queued", "queued"],
+      );
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -5432,6 +5779,21 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
             Stream.runHead,
           );
         }
+        if (kind === "new") {
+          // A steering restart keeps the run and puts the steering message in its place.
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:steering-restart`),
+                type: "run.updated",
+                threadId,
+                runId: RunId.make(turn.turnId),
+                occurredAt: yield* DateTime.now,
+                payload: { ...(yield* stepRun), userMessageId: MessageId.make("message:steering") },
+              },
+            ],
+          });
+        }
         assert.deepEqual(yield* agents.start(step), turn);
       }).pipe(
         Effect.provide(
@@ -5443,15 +5805,18 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       ),
   );
 
-  it.effect("starts a step without a model on a visible one when the default is hidden", () =>
+  it.effect.each([
+    { name: "hidden", savedDefault: "hidden" },
+    { name: "missing", savedDefault: undefined },
+  ])("starts a step without a model on a visible one when the default is $name", (scenario) =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projectId = ProjectId.make("workflow-hidden-default");
+      const projectId = ProjectId.make(`workflow-${scenario.name}-default`);
       yield* projects.create({
         commandId: CommandId.make(`${projectId}:project`),
         projectId,
-        title: "Workflow hidden default",
+        title: `Workflow ${scenario.name} default`,
         workspaceRoot: `/tmp/${projectId}`,
       });
       const { instanceId } = modelSelection;
@@ -5476,8 +5841,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       const turn = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         return yield* agents.start({
-          key: "workflow-hidden-default/step/0",
-          origin: { runId: "workflow-hidden-default", workflow: "hidden", step: "step" },
+          key: `workflow-${scenario.name}-default/step/0`,
+          origin: { runId: `workflow-${scenario.name}-default`, workflow: "hidden", step: "step" },
           title: "Step",
           prompt: "Do the step.",
           outputSchema: undefined,
@@ -5501,7 +5866,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
                   })),
                 ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
                 ServerSettings.layerTest({
-                  defaultModelSelection: { instanceId, model: "hidden" },
+                  ...(scenario.savedDefault === undefined
+                    ? {}
+                    : { defaultModelSelection: { instanceId, model: scenario.savedDefault } }),
                   providerModelPreferences: {
                     [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] },
                   },
@@ -6198,6 +6565,45 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(side?.lineage.parentThreadId, parentId);
       assert.isTrue(side?.lineage.sideChat);
       assert.equal((yield* shellOf(parentId))?.projectId, projectId);
+
+      // Repairing the parent's folder stays in its project, so the recovered chat is left alone,
+      // busy or not.
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("side-recovery-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(threadId);
+      const replacement = yield* fs.makeTempDirectoryScoped({ prefix: "t3-side-replacement-" });
+      const repaired = yield* workspace.moveWorkspace({
+        threadId: parentId,
+        target: { type: "directory", path: replacement },
+      });
+      yield* release;
+      assert.equal(repaired.projectId, projectId);
+      const kept = yield* shellOf(threadId);
+      assert.equal(kept?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal(kept?.worktreePath, moved.cwd);
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, SCRATCH_PROJECT_ID);
+
+      yield* (yield* ProjectService.ProjectService).delete({
+        commandId: CommandId.make("side-recovery-remove"),
+        projectId,
+        force: true,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
     }).pipe(Effect.scoped),
   );
 
@@ -6269,8 +6675,24 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
       yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
       yield* release;
+      // Opened before the parent's folder changed, so its stored folder is no longer the parent's.
+      const side = (yield* orchestrator.getThreadProjection(sideId)).thread;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("workspace-move-side-stale"),
+            type: "thread.metadata-updated",
+            threadId: sideId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...side, worktreePath: `${folder}-earlier` },
+          },
+        ],
+      });
       const moved = yield* workspace.moveWorkspace({ threadId, target });
-      assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
+      const movedSide = yield* shellOf(sideId);
+      assert.equal(movedSide?.projectId, newProjectId);
+      assert.isNull(movedSide?.worktreePath);
+      assert.equal(movedSide?.lineage.parentThreadId, threadId);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
@@ -6297,6 +6719,221 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("moves a captain without the threads it runs", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-captain-move-" });
+      const newProjectId = ProjectId.make("move-captain-destination");
+      yield* projects.create({
+        commandId: CommandId.make("move-captain-project"),
+        projectId: newProjectId,
+        title: "Destination",
+        workspaceRoot: destination,
+      });
+      const { folder, createThread } = yield* setup("captain-move");
+      const captainId = yield* createThread("captain", folder);
+      const captain = (yield* orchestrator.getThreadProjection(captainId)).thread;
+      const now = yield* DateTime.now;
+      const workerId = ThreadId.make("move-captain-worker");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("move-captain-promoted"),
+            type: "thread.metadata-updated",
+            threadId: captainId,
+            occurredAt: now,
+            payload: { ...captain, captain: { promotedAt: DateTime.formatIso(now) } },
+          },
+          {
+            id: EventId.make("move-captain-worker-created"),
+            type: "thread.created",
+            threadId: workerId,
+            occurredAt: now,
+            payload: {
+              ...captain,
+              id: workerId,
+              lineage: {
+                parentThreadId: captainId,
+                rootThreadId: captainId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      yield* workspace.moveWorkspace({
+        threadId: captainId,
+        target: { type: "project", projectId: newProjectId },
+      });
+      assert.equal((yield* shellOf(captainId))?.projectId, newProjectId);
+      assert.equal((yield* shellOf(workerId))?.projectId, SCRATCH_PROJECT_ID);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("moves subagents with their parent, or refuses before splitting them", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-family-move-" });
+      const newProjectId = ProjectId.make("move-family-destination");
+      yield* projects.create({
+        commandId: CommandId.make("move-family-project"),
+        projectId: newProjectId,
+        title: "Destination",
+        workspaceRoot: destination,
+      });
+      const { folder, createThread } = yield* setup("family-move");
+      const threadId = yield* createThread("main", folder);
+      const parent = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const now = yield* DateTime.now;
+      const subagentOf = (name: string, parentThreadId: ThreadId, archived: boolean) => {
+        const id = ThreadId.make(`move-family-${name}`);
+        return {
+          id: EventId.make(`${id}-created`),
+          type: "thread.created" as const,
+          threadId: id,
+          occurredAt: now,
+          payload: {
+            ...parent,
+            id,
+            title: name,
+            creationSource: "provider" as const,
+            archivedAt: archived ? now : null,
+            lineage: {
+              parentThreadId,
+              rootThreadId: threadId,
+              relationshipToParent: "subagent" as const,
+            },
+          },
+        };
+      };
+      const child = subagentOf("child", threadId, true);
+      const grandchild = subagentOf("grandchild", child.threadId, false);
+      const isolated = subagentOf("isolated", threadId, false);
+      const isolatedRunId = RunId.make("move-family-isolated-run");
+      const isolatedFolder = `${folder}-isolated`;
+      // Delegated into a project of its own, so it and its subagents stay there.
+      const awayProjectId = ProjectId.make("move-family-away");
+      const away = subagentOf("away", threadId, false);
+      const awayChild = subagentOf("away-child", away.threadId, false);
+      yield* eventSink.write({
+        events: [
+          child,
+          grandchild,
+          {
+            ...away,
+            payload: {
+              ...away.payload,
+              projectId: awayProjectId,
+              lineage: { ...away.payload.lineage, ownProject: true },
+            },
+          },
+          { ...awayChild, payload: { ...awayChild.payload, projectId: awayProjectId } },
+        ],
+      });
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("move-family-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId: grandchild.threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const target = { type: "project", projectId: newProjectId } as const;
+      const family = [threadId, child.threadId, grandchild.threadId];
+      const assertStayed = Effect.fn(function* (pattern: RegExp) {
+        const refused = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+        assert.match(refused.message, pattern);
+        for (const id of family) {
+          const shell = yield* shellOf(id);
+          assert.equal(shell?.projectId, SCRATCH_PROJECT_ID);
+          assert.equal(shell?.worktreePath, folder);
+        }
+      });
+
+      yield* eventSink.write({
+        events: [
+          { ...isolated, payload: { ...isolated.payload, worktreePath: isolatedFolder } },
+          {
+            id: EventId.make("move-family-isolated-run"),
+            type: "run.created",
+            threadId: isolated.threadId,
+            runId: isolatedRunId,
+            occurredAt: now,
+            payload: {
+              id: isolatedRunId,
+              threadId: isolated.threadId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("move-family-isolated-message"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+              workspacePreparation: { type: "worktree", baseRef: "main" },
+            },
+          },
+        ],
+      });
+      yield* assertStayed(/"isolated" is a subagent with its own checkout/);
+      assert.equal((yield* shellOf(isolated.threadId))?.worktreePath, isolatedFolder);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("move-family-isolated-delete"),
+        threadId: isolated.threadId,
+      });
+
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(grandchild.threadId);
+      yield* assertStayed(/"grandchild" is still working/);
+      yield* release;
+      const releaseAway = yield* tracker.holdWorkspace(awayChild.threadId);
+
+      // The threads commit before their schedules, so a retry has to find the ones that followed.
+      const moveTasks = vi
+        .spyOn(tasks, "moveThreadTasks")
+        .mockReturnValueOnce(
+          Effect.fail(new ScheduledTaskError({ message: "Task update failed." })),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
+      const move = workspace.moveWorkspace({ threadId, target });
+      assert.match((yield* Effect.flip(move)).message, /Retry the move/);
+      yield* move;
+      for (const id of family) {
+        const shell = yield* shellOf(id);
+        assert.equal(shell?.projectId, newProjectId);
+        assert.isNull(shell?.worktreePath);
+      }
+      yield* releaseAway;
+      for (const id of [away.threadId, awayChild.threadId])
+        assert.equal((yield* shellOf(id))?.projectId, awayProjectId);
+      assert.equal((yield* shellOf(grandchild.threadId))?.lineage.parentThreadId, child.threadId);
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, newProjectId);
     }).pipe(Effect.scoped),
   );
 

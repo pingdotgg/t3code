@@ -311,6 +311,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   }
 
   if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
+  // One leading backslash is an escape or regex (`\.ts`), not a root. A UNC path has two.
+  if (trimmed.startsWith("\\") && !trimmed.startsWith("\\\\")) return null;
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
@@ -1310,6 +1312,15 @@ export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
   const visitCode = (start: number, end: number) => ranges.set(start, end);
   visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
   return ranges;
+}
+
+/** Where each inline image starts, leaving out escaped ones and those in code. */
+export function markdownImageStarts(text: string): ReadonlySet<number> {
+  const starts = new Set<number>();
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, _to, start, image) => {
+    if (image) starts.add(start);
+  });
+  return starts;
 }
 
 /** Blank code blocks, code spans and HTML block comments, keeping every offset. */

@@ -221,6 +221,53 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           "export const version = 9;\n",
         );
         assert.deepEqual(yield* status(worktree), [" M app.ts"]);
+
+        // Only paths the sparse rules leave out may skip the working tree.
+        yield* sh(sparseLaptop, ["update-index", "--skip-worktree", "old.ts"]);
+        yield* fileSystem.remove(path.join(sparseLaptop, "old.ts"));
+        const hidden = yield* handoff.pack({ cwd: sparseLaptop, handoffId: "hidden", outDir });
+        assert.equal(
+          yield* sh(sparseLaptop, [
+            "diff-tree",
+            "-r",
+            "--name-status",
+            hidden.tip,
+            hidden.snapshot,
+          ]),
+          "M\tapp.ts\nD\told.ts",
+        );
+
+        // Turning sparse checkout off leaves its rules on disk, where they no longer apply.
+        const excluded = path.join(".repos", "ref", "README.md");
+        yield* sh(sparseLaptop, ["sparse-checkout", "disable"]);
+        yield* sh(sparseLaptop, ["update-index", "--skip-worktree", excluded]);
+        yield* fileSystem.writeFileString(path.join(sparseLaptop, excluded), "edited\n");
+        const full = yield* handoff.pack({ cwd: sparseLaptop, handoffId: "full", outDir });
+        assert.equal(
+          yield* sh(sparseLaptop, ["show", `${full.snapshot}:.repos/ref/README.md`]),
+          "edited",
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps the source checkout's split index readable after packing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["config", "core.splitIndex", "true"]);
+        yield* sh(laptop, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        yield* sh(laptop, ["config", "splitIndex.maxPercentChange", "0"]);
+        yield* sh(laptop, ["update-index", "--split-index"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "app.ts"),
+          "export const version = 2;\n",
+        );
+        yield* handoff.pack({ cwd: laptop, handoffId: "split-index", outDir });
+        assert.deepEqual(yield* status(laptop), [" M app.ts"]);
       }),
     ),
   );
@@ -1641,7 +1688,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.writeFileString(path.join(laptop, "script.sh"), "#!/bin/sh\n");
         yield* sh(laptop, ["add", "--chmod=+x", "script.sh"]);
         yield* sh(laptop, ["commit", "--quiet", "-m", "add script"]);
-        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture.txt\nold.ts\n");
+        yield* fileSystem.writeFileString(
+          path.join(laptop, ".gitignore"),
+          "fixture.txt\nold.ts\n*.link\n",
+        );
+        const supportsSymlinks = HostProcess.Platform.defaultValue() !== "win32";
+        if (supportsSymlinks) {
+          yield* fileSystem.symlink(".", path.join(laptop, "directory.link"));
+          yield* fileSystem.symlink("missing", path.join(laptop, "broken.link"));
+          const parent = path.join(laptop, "parent");
+          yield* fileSystem.makeDirectory(parent);
+          yield* fileSystem.symlink("missing", path.join(parent, "nested.link"));
+          yield* sh(laptop, ["add", "-f", "directory.link", "broken.link", "parent/nested.link"]);
+          yield* fileSystem.rename(parent, path.join(laptop, "moved"));
+          yield* fileSystem.symlink("moved", parent);
+          yield* sh(laptop, ["add", "-f", "moved/nested.link"]);
+        }
         yield* sh(laptop, ["rm", "--cached", "old.ts", "script.sh"]);
         yield* fileSystem.writeFileString(path.join(laptop, "old.ts"), "local build output\n");
         yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "staged content\n");
@@ -1660,6 +1722,16 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           snapshot: packed.snapshot,
         });
 
+        if (supportsSymlinks) {
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "directory.link")), ".");
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "broken.link")), "missing");
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "parent")), "moved");
+          assert.equal(
+            yield* fileSystem.readLink(path.join(worktree, "moved", "nested.link")),
+            "missing",
+          );
+          assert.equal(yield* sh(worktree, ["show", ":parent/nested.link"]), "missing");
+        }
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, "old.ts")));
         assert.include(yield* status(worktree), "D  old.ts");
         // The tests run with core.filemode=false, where only HEAD's entry knows the bit.
@@ -2162,6 +2234,38 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           .pipe(Effect.flip);
         assert.equal(tooLarge._tag, "HandoffTooLargeError");
         assert.isFalse(yield* fileSystem.exists(path.join(outDir, "h5.bundle")));
+      }),
+    ),
+  );
+
+  it.effect("moves a branch its remote deleted, without fetching every remote", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root, origin } = yield* repos;
+        yield* workOnLaptop(laptop);
+        // Merged and deleted there; the laptop still has the remote-tracking branch.
+        yield* sh(laptop, ["push", "--quiet", "origin", "fix/login"]);
+        yield* sh(root, ["--git-dir", origin, "update-ref", "-d", "refs/heads/fix/login"]);
+        yield* sh(box, ["remote", "add", "fork", path.join(root, "seed")]);
+        // Asked first, and lacks the commit.
+        yield* sh(box, ["config", "branch.fix/login.remote", "fork"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "deleted", outDir });
+        const worktree = path.join(root, "box-worktree");
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "deleted",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(applied.branch, "fix/login");
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/remotes/fork"]), "");
       }),
     ),
   );

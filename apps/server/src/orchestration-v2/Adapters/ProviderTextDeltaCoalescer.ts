@@ -19,6 +19,7 @@ export interface ProviderTextDeltaCoalescer {
     readonly turnId: string;
     readonly itemId: string;
     readonly delta: string;
+    readonly onlyFirstSnapshot?: boolean;
   }) => Effect.Effect<void>;
   readonly complete: (input: {
     readonly turnId: string;
@@ -107,7 +108,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
     });
 
     return {
-      append: ({ turnId, itemId, delta }) =>
+      append: ({ turnId, itemId, delta, onlyFirstSnapshot }) =>
         delta.length === 0
           ? Effect.void
           : Effect.uninterruptible(
@@ -118,6 +119,8 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                     const existing = buffered.get(key);
                     if (existing !== undefined) {
                       existing.text += delta;
+                      // The first snapshot reserves the item position. Completion still drains all text.
+                      if (onlyFirstSnapshot) return false;
                       existing.dirty = true;
                     } else {
                       buffered.set(key, {
