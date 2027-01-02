@@ -94,6 +94,27 @@ describe("startup cache rows", () => {
     }),
   );
 
+  it.effect("gives out the thread read at launch once, and not after a clear", () =>
+    Effect.gen(function* () {
+      const queries: Array<string> = [];
+      const { sqlite, database, openSync } = yield* openTestDatabase({ queries });
+      sqlite
+        .prepare("INSERT INTO client_cache VALUES (?, 'thread', 'thread-1', 1, 'cached', 1)")
+        .run(first);
+      const load = database.loadCache(first, "thread", "thread-1");
+      queries.length = 0;
+      MobileDatabase.readLaunchThreadRowSync(first, "thread-1", openSync);
+      expect(yield* load).toEqual(Option.some("cached"));
+      expect(queries).toHaveLength(0);
+      expect(yield* load).toEqual(Option.some("cached"));
+      expect(queries).toHaveLength(1);
+
+      MobileDatabase.readLaunchThreadRowSync(first, "thread-1", openSync);
+      yield* database.clearEnvironmentCache(first);
+      expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
   it.effect("writes in the order asked, and nothing that was encoded before a clear", () =>
     Effect.gen(function* () {
       const started = Promise.withResolvers<void>();
