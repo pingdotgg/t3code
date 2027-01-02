@@ -503,16 +503,16 @@ describe("composer file attachments", () => {
       },
     );
 
-    it("cleans up verified DocumentPicker cache copies after import, rejection, or closed questions without touching external files", async () => {
+    it("cleans up verified staged copies after import, rejection, or closed questions without touching external files", async () => {
       const stagedPdf = "file:///caches/DocumentPicker/11111111-1111-4111-8111-111111111111.pdf";
-      const stagedExtensionless =
-        "file:///private/var/mobile/Caches/DocumentPicker/22222222-2222-4222-8222-222222222222.";
+      const stagedInInbox =
+        "file:///private/var/mobile/Containers/Data/Application/A/tmp/com.t3tools.t3code-Inbox/Makefile";
       const externalFile = "file:///downloads/keep.pdf";
-      mocks.cacheUri = "file:///var/mobile/Caches";
+      mocks.cacheUri = "file:///var/mobile/Containers/Data/Application/A/Library/Caches";
       mocks.pickFile.mockResolvedValueOnce({
         canceled: false,
         assets: [
-          { uri: stagedExtensionless, name: "Makefile", mimeType: "text/plain", size: 12 },
+          { uri: stagedInInbox, name: "Makefile", mimeType: "text/plain", size: 12 },
           { uri: externalFile, name: "keep.pdf", mimeType: "application/pdf", size: 12 },
         ],
       });
@@ -520,7 +520,7 @@ describe("composer file attachments", () => {
       const accepted = await pickComposerFiles({ existingCount: 0 });
       expect(accepted.error).toBeNull();
       expect(accepted.files).toHaveLength(2);
-      expect(mocks.delete.mock.calls).toEqual([[stagedExtensionless]]);
+      expect(mocks.delete.mock.calls).toEqual([[stagedInInbox]]);
 
       mocks.delete.mockClear();
       mocks.cacheUri = "file:///caches";
@@ -766,6 +766,8 @@ describe("composer file attachments", () => {
       error: "'archive.zip' exceeds the 50 MB attachment limit.",
     });
     expect(mocks.copy).not.toHaveBeenCalled();
+    // Android hands over the user's own file.
+    expect(mocks.delete).not.toHaveBeenCalled();
   });
 
   it("deletes app-owned attachments without touching user-owned files", async () => {

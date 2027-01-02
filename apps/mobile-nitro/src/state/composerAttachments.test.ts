@@ -54,6 +54,7 @@ const {
   uploadCacheFile,
   importAttachmentFiles,
   pickDocuments,
+  takePhoto,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -62,11 +63,12 @@ const {
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
+  takePhoto: vi.fn(),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return { importAttachmentFiles, pickDocuments };
+    return { importAttachmentFiles, pickDocuments, takePhoto };
   }),
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -463,6 +465,45 @@ it("attaches a document pasted on iOS under its original name, within the server
     { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
   ]);
   expect(onFailure).toHaveBeenCalledTimes(1);
+  expect(importAttachmentFiles.mock.lastCall?.at(-1)).toMatchObject({
+    maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  });
+});
+
+it("refuses a video over the camera's limit after its draft moved to a larger server", async () => {
+  const capped = (name: string, maxUploadBytes: number) =>
+    environment(name, "reconnecting", {
+      environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
+    }).environmentId;
+  const captured = Promise.withResolvers<unknown>();
+  takePhoto.mockReturnValueOnce(captured.promise);
+
+  const taking = pickDraftAttachments({
+    key: "camera-from",
+    environmentId: capped("camera-small", 10),
+    source: "camera",
+    readExistingCount: () => 0,
+  });
+  moveDraftAttachments("camera-from", "camera-to", capped("camera-large", 1_000));
+  // The importer reports the size but keeps no file.
+  captured.resolve({
+    attachments: [
+      {
+        path: "composer-attachments/clip.mp4",
+        name: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 11,
+        kind: "video",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await taking;
+
+  expect(readDraftAttachments("camera-to")).toEqual([]);
 });
 
 const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
