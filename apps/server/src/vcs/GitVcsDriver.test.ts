@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -2101,6 +2102,13 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// File times come from the real clock. Later than every file so far, earlier than the next ones.
+const setClockAfterWrites = Effect.sleep("20 millis").pipe(
+  Effect.andThen(Clock.currentTimeMillis),
+  TestClock.withLive,
+  Effect.tap(TestClock.setTime),
+);
+
 it.effect.each(["full", "targeted"] as const)(
   "a %s restore keeps an ignored file the turn staged",
   (restore) =>
@@ -2132,8 +2140,7 @@ it.effect.each(["full", "targeted"] as const)(
       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
       yield* fs.writeFileString(intended, "INTENDED\n");
-      // Later than every file written here.
-      yield* TestClock.setTime(2_000_000_000_000);
+      yield* setClockAfterWrites;
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
       yield* git(["add", "-f", "-N", "intended.log"]);
@@ -2163,6 +2170,187 @@ it.effect.each(["full", "targeted"] as const)(
       assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
       assert.isFalse(yield* fs.exists(deleted));
       assert.deepStrictEqual(yield* fs.readDirectory(nested), [".env"]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each([
+  { staged: false, incomplete: false },
+  { staged: true, incomplete: false },
+  { staged: false, incomplete: true },
+])(
+  "a restore keeps ignored files the turn renamed out of their rule (staged: $staged, incomplete capture: $incomplete)",
+  ({ staged, incomplete }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-renamed-" }));
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const write = (file: string, contents: string) =>
+        fs
+          .makeDirectory(path.dirname(path.join(cwd, file)), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(path.join(cwd, file), contents)));
+      const move = (from: string, to: string) =>
+        fs.rename(path.join(cwd, from), path.join(cwd, to));
+      const source = Array.from({ length: 40 }, (_, line) => `line ${line}\n`).join("");
+      yield* write(".gitignore", "data/\ncache/\n*.local\n");
+      yield* write("src/a.ts", source);
+      yield* write("src/b.ts", "export const b = 1;\n");
+      yield* write("settings.sample", source);
+      yield* write("seed.db", "seed\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-qm", "source"]);
+      yield* write("notes/n.txt", "untracked\n");
+      yield* write("data/app \u00e9.db", "rows\n");
+      yield* write("data/.gitconfig", "mine\n");
+      yield* write("data/copy.db", "seed\n");
+      yield* write("data/hidden.txt", "mine\n");
+      yield* write("cache/app.db", "rows\n");
+      yield* write("data/pair-1.bin", "pair\n");
+      yield* fs.link(path.join(cwd, "data/pair-1.bin"), path.join(cwd, "data/pair-2.bin"));
+      yield* write("config.local", `${source}mine\n`);
+      yield* setClockAfterWrites;
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      yield* move("data", "data-v2");
+      yield* move("config.local", "config.txt");
+      // The turn can also move the rule, so the capture before the restore lacks the file.
+      yield* move("cache", "cache-v2");
+      yield* write(".gitignore", "data/\ncache-v2/\n*.local\n");
+      yield* write("cache-v2/turn.txt", "turn\n");
+      yield* move("notes", "notes-v2");
+      yield* move("src", "lib");
+      // Edited in place, they stay the files the checkpoint recorded, however little is left.
+      yield* write("lib/a.ts", `${source}turn\n`);
+      yield* write("lib/b.ts", "rewritten\n");
+      yield* move("lib/b.ts", "cache-v2/b.ts");
+      // Git calls config.txt a rename of this file, though one line is only there.
+      yield* fs.remove(path.join(cwd, "settings.sample"));
+      yield* fs.remove(path.join(cwd, "seed.db"));
+      yield* write("data-v2/app \u00e9.db-wal", "recent rows\n");
+      yield* write("data-v2/turn.txt", "turn\n");
+      yield* write("turn.txt", "turn\n");
+      // As tar does. On macOS this also moves the creation time back.
+      yield* fs.utimes(path.join(cwd, "turn.txt"), 1_000_000_000, 1_000_000_000);
+      // An installed package is a hard link to an older file, which stays where it came from.
+      yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "linked.txt"));
+      if (staged) yield* git(["add", "-A"]);
+      // The restore removes this rule, which then no longer hides the file from clean.
+      yield* write("data-v2/.gitignore", "hidden.*\ncopy.db-wal\n");
+      yield* write("data-v2/hidden.turn", "turn\n");
+      // The checkpoint holds what is in copy.db, but not the rows beside it.
+      yield* write("data-v2/copy.db-wal", "recent rows\n");
+      yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "data-v2/hidden.link"));
+      // Git cannot add a repository without a commit, so the capture leaves it out.
+      if (incomplete) yield* git(["init", "-q", "nested"]);
+
+      const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, currentCheckpointRef }),
+      );
+
+      const files = (yield* fs.readDirectory(cwd, { recursive: true }))
+        .filter((file) => file.includes(".") && !/^(?:\.git|nested)/.test(file))
+        .map((file) => file.replaceAll("\\", "/"));
+      assert.sameMembers(files, [
+        "cache-v2/app.db",
+        "config.txt",
+        "data-v2/.gitconfig",
+        "data-v2/app \u00e9.db",
+        "data-v2/app \u00e9.db-wal",
+        "data-v2/copy.db",
+        "data-v2/copy.db-wal",
+        "data-v2/hidden.txt",
+        "data-v2/pair-1.bin",
+        "data-v2/pair-2.bin",
+        "file.txt",
+        "notes/n.txt",
+        "seed.db",
+        "settings.sample",
+        "src/a.ts",
+        "src/b.ts",
+      ]);
+      const kept = [
+        "config.txt",
+        "data-v2/app \u00e9.db",
+        "data-v2/copy.db",
+        "data-v2/copy.db-wal",
+      ];
+      assert.deepEqual(
+        yield* Effect.forEach(kept, (file) => fs.readFileString(path.join(cwd, file))),
+        [`${source}mine\n`, "rows\n", "seed\n", "recent rows\n"],
+      );
+      assert.equal((yield* git(["diff", "--cached", "--name-only"])).stdout, "");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["captured", "sparse", "clean"] as const)(
+  "a restore over several turns removes the recorded files they moved and edited (%s start)",
+  (start) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-moved-" }));
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const write = (file: string, contents: string) =>
+        fs.writeFileString(path.join(cwd, file), contents);
+      const move = (from: string, to: string) =>
+        fs.rename(path.join(cwd, from), path.join(cwd, to));
+      const ref = (turn: number) => CheckpointRef.make(`${checkpointRef}/${turn}`);
+      const capture = (turn: number) =>
+        driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(turn) });
+      for (const name of ["a", "b", "c"]) yield* write(`${name}.ts`, `${name}\n`);
+      yield* write(".gitignore", "*.local\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-qm", "source"]);
+      if (start === "sparse") yield* git(["sparse-checkout", "set", "--cone", "src"]);
+      yield* write("mine.local", "mine\n");
+      yield* setClockAfterWrites;
+      const head = yield* driver.checkpoints.resolveCleanHead(cwd);
+      if (start !== "clean") yield* capture(0);
+
+      yield* move("a.ts", "moved.ts");
+      yield* write("moved.ts", "rewritten\n");
+      // What `sed -i.bak` leaves of a file it had nothing to change in.
+      yield* move("b.ts", "b.ts.bak");
+      yield* write("b.ts", "b\n");
+      yield* write("c.ts", "edited\n");
+      if (start === "clean") {
+        assert.isNotNull(head);
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef: ref(0),
+          head: head!,
+          seenAt: Math.floor((yield* Clock.currentTimeMillis) / 1000) + 1,
+        });
+      }
+      yield* capture(1);
+      yield* move("c.ts", "late.ts");
+      yield* write("late.ts", "edited again\n");
+      yield* move("mine.local", "mine.txt");
+      yield* capture(2);
+      yield* write("file.txt", "turn\n");
+      yield* capture(3);
+      yield* capture(4);
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef: ref(0),
+          currentCheckpointRef: ref(4),
+        }),
+      );
+      assert.sameMembers(yield* fs.readDirectory(cwd), [
+        ".git",
+        ".gitignore",
+        "a.ts",
+        "b.ts",
+        "c.ts",
+        "file.txt",
+        "mine.txt",
+      ]);
+      assert.equal(yield* fs.readFileString(path.join(cwd, "mine.txt")), "mine\n");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2733,6 +2921,10 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     );
     const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules");
     yield* fileSystem.writeFileString(files[1]!, "captured\n");
+    yield* fileSystem.writeFileString(path.join(root, "library/.gitignore"), "data/\n");
+    yield* fileSystem.makeDirectory(path.join(root, "library/data"));
+    yield* fileSystem.writeFileString(path.join(root, "library/data/app.db"), "rows\n");
+    yield* setClockAfterWrites;
     yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
     // The root ref alone would not carry the submodules' own refs.
     const copyRef = CheckpointRef.make("refs/t3/checkpoints/submodules-copy");
@@ -2820,12 +3012,16 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
     }
+    yield* fileSystem.rename(path.join(root, "library/data"), path.join(root, "library/data-v2"));
+    const currentCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules-now");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: currentCheckpointRef });
     yield* fileSystem.remove(path.join(root, ".gitmodules"));
     assert.isTrue(
       yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
         excludePaths: [".gitmodules"],
         checkpointRef,
+        currentCheckpointRef,
         fallbackToHead: false,
       }),
     );
@@ -2835,6 +3031,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       ["original\n", "captured\n", "original\n"],
     );
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
+    assert.isTrue(yield* fileSystem.exists(path.join(root, "library/data-v2/app.db")));
+    yield* driver.checkpoints.deleteCheckpointRefs({
+      cwd: root,
+      checkpointRefs: [currentCheckpointRef],
+    });
 
     // Under submodule.recurse, a submodule removed since the capture comes back with its edits.
     const libraryCheckout = path.join(root, "library");
@@ -3207,9 +3408,7 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* git(["config", "core.trustctime", "false"]);
     yield* writeSameStat("mine\n");
 
-    // Later than every file written so far.
-    const capturedAt = 2_000_000_000_000;
-    yield* TestClock.setTime(capturedAt);
+    const capturedAt = yield* setClockAfterWrites;
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
     const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
     yield* driver.checkpoints.captureCheckpoint({
