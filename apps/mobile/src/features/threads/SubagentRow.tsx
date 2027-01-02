@@ -216,6 +216,8 @@ export interface HoistedSubagentMetadataContext {
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
   /** The screen names the model once, for all its rows. The segments then bring their separator. */
   readonly modelNamedOnce?: boolean;
+  /** The row names the project itself. */
+  readonly omitsProject?: boolean;
 }
 
 /** Provider, model and workspace, as segments of a metadata line the caller lays out. */
@@ -236,6 +238,7 @@ export function SubagentMetadataSegments(props: {
       ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
       : null,
     modelNamedOnce: hoisted.modelNamedOnce === true,
+    omitsProject: hoisted.omitsProject === true,
   };
   // A linked environment's task runs a provider of that environment, outside the screen's lookup.
   return subagent.remoteChild === undefined ? (
@@ -301,6 +304,7 @@ function ResolvedSubagentMetadataSegments(props: {
   readonly parentProject: OrchestrationProjectShell | null;
   readonly childProject: OrchestrationProjectShell | null;
   readonly modelNamedOnce?: boolean;
+  readonly omitsProject?: boolean;
 }) {
   const { subagent, subagentProvider, parent, child, parentProject, childProject } = props;
   const messages = useMessages();
@@ -315,6 +319,7 @@ function ResolvedSubagentMetadataSegments(props: {
       childThread: child,
       parentProject,
       childProject,
+      omitsProject: props.omitsProject,
     },
     messages,
   );

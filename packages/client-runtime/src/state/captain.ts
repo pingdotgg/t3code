@@ -1062,6 +1062,13 @@ export interface CaptainThreadModel {
   readonly provider: ServerProvider | undefined;
 }
 
+/** Whether a captain's list holds threads of another project than its own, so its rows name theirs. */
+export const captainRowsSpanProjects = (
+  rows: ReadonlyArray<Pick<ThreadSubagentOverviewRow, "childShell">>,
+  captain: Pick<OrchestrationV2ThreadShell, "projectId">,
+): boolean =>
+  rows.some(({ childShell }) => childShell !== null && childShell.projectId !== captain.projectId);
+
 /** The model a captain's thread runs on, by the name its picker has. */
 export function captainThreadModel(
   row: Pick<ThreadSubagentOverviewRow, "childShell" | "subagent" | "rawSubagent">,
