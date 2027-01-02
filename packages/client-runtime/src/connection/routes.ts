@@ -112,6 +112,45 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
 }
 
+/**
+ * Canonical origin for an HTTP(S) route URL (lowercased scheme/host, default
+ * port stripped, no path/query/hash). Falls back to slash-trimmed input when
+ * unparseable or non-HTTP(S) so malformed values never collide on `"null"`.
+ */
+export function canonicalHttpOrigin(httpBaseUrl: string): string {
+  const plain = readPlainHttpUrl(httpBaseUrl);
+  if (plain !== null) return plain.origin;
+  const url = parseUrl(httpBaseUrl);
+  if (url !== null && (url.protocol === "http:" || url.protocol === "https:")) {
+    return url.origin;
+  }
+  return httpBaseUrl.replace(/\/+$/, "");
+}
+
+export function routeHttpProtocol(httpBaseUrl: string | null): "http:" | "https:" | null {
+  if (httpBaseUrl === null) return null;
+  const plain = readPlainHttpUrl(httpBaseUrl);
+  if (plain !== null) {
+    return plain.origin.startsWith("https://") ? "https:" : "http:";
+  }
+  const protocol = parseUrl(httpBaseUrl)?.protocol;
+  return protocol === "http:" || protocol === "https:" ? protocol : null;
+}
+
+/**
+ * Converts an `http://` or `https://` URL (case-insensitive) to `ws://` or `wss://`.
+ * Leaves non-HTTP(S) strings unchanged.
+ */
+export function httpToWebSocketUrl(httpBaseUrl: string): string {
+  if (/^https:\/\//i.test(httpBaseUrl)) {
+    return `wss://${httpBaseUrl.slice("https://".length)}`;
+  }
+  if (/^http:\/\//i.test(httpBaseUrl)) {
+    return `ws://${httpBaseUrl.slice("http://".length)}`;
+  }
+  return httpBaseUrl;
+}
+
 const hostnameOf = (httpBaseUrl: string): string =>
   readPlainHttpUrl(httpBaseUrl)?.hostname ?? new URL(httpBaseUrl).hostname;
 
@@ -161,7 +200,7 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
  * a network change, so an answer from it is not kept.
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
-  if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;
+  if (routeHttpProtocol(routeHttpBaseUrl(route)) === "https:") return true;
   return connectionRouteKind(route) === "loopback";
 }
 
@@ -242,19 +281,26 @@ export function upsertRoute(
       insertRoute(routes, route, { aheadOfSameKind: true });
 }
 
+export function findRoutesToSameAddress(
+  routes: ReadonlyArray<ConnectionRoute>,
+  route: ConnectionRoute,
+): ReadonlyArray<ConnectionRoute> {
+  const key = routeAddressKey(route);
+  return key === null ? [] : routes.filter((existing) => routeAddressKey(existing) === key);
+}
+
 export function findRouteToSameAddress(
   routes: ReadonlyArray<ConnectionRoute>,
   route: ConnectionRoute,
 ): ConnectionRoute | undefined {
-  const key = routeAddressKey(route);
-  return key === null ? undefined : routes.find((existing) => routeAddressKey(existing) === key);
+  return findRoutesToSameAddress(routes, route)[0];
 }
 
 function routeAddressKey(route: ConnectionRoute): string | null {
   const profile = Option.getOrNull(route.profile);
   switch (profile?._tag) {
     case "BearerConnectionProfile":
-      return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
+      return `bearer:${canonicalHttpOrigin(profile.httpBaseUrl)}`;
     case "SshConnectionProfile":
       return `ssh:${sshTargetKey(profile.target)}`;
     default:
@@ -278,7 +324,7 @@ export function addressLabelText(
     case "tailnet":
       // Tailscale Serve answers over HTTPS on the machine's name; the same machine's
       // plain address is another route, so the two are told apart.
-      return httpBaseUrl?.startsWith("https:") === true
+      return routeHttpProtocol(httpBaseUrl) === "https:"
         ? resolve(msg("Tailscale HTTPS"))
         : "Tailscale";
     case "vpn":
@@ -368,26 +414,38 @@ export function mergeLearnedRoutes(input: {
     reported.set(url.origin, url);
     if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
   }
-  const normalized = (url: string) => url.replace(/\/+$/, "");
+  const ownerIds = new Set(
+    saved.flatMap((route) => (isLearned(route) ? [] : [connectionRouteId(route.target)])),
+  );
   const known = new Set(
     saved.flatMap((route) => {
       const url = routeHttpBaseUrl(route);
-      return url === null || isLearned(route) ? [] : [normalized(url)];
+      return url === null || isLearned(route) ? [] : [canonicalHttpOrigin(url)];
     }),
   );
   const kept = saved.flatMap((route): ReadonlyArray<ConnectionRoute> => {
     const url = routeHttpBaseUrl(route);
+    const origin = url === null ? null : canonicalHttpOrigin(url);
     if (!isLearned(route)) {
       return [
-        url === null || !reported.has(normalized(url))
+        origin === null || !reported.has(origin)
           ? route
-          : withNetwork(route, tailscaleOrigins.has(normalized(url))),
+          : withNetwork(route, tailscaleOrigins.has(origin)),
       ];
     }
-    if (url === null || !reported.has(normalized(url)) || known.has(normalized(url))) return [];
-    if (sendsTokenInClear(saved, route, tailscaleOrigins.has(normalized(url)))) return [];
-    known.add(normalized(url));
-    return [withNetwork(route, tailscaleOrigins.has(normalized(url)))];
+    if (origin === null || !reported.has(origin) || known.has(origin)) return [];
+    const routeId = connectionRouteId(route.target);
+    const ownerId = credentialConnectionId(routeId);
+    if (
+      isRelayLearnedRoute(route)
+        ? !ownerIds.has(RELAY_ROUTE_ID)
+        : ownerId !== routeId && !ownerIds.has(ownerId)
+    ) {
+      return [];
+    }
+    if (sendsTokenInClear(saved, route, tailscaleOrigins.has(origin))) return [];
+    known.add(origin);
+    return [withNetwork(route, tailscaleOrigins.has(origin))];
   });
   let next: ReadonlyArray<ConnectionRoute> = kept;
   for (const url of reported.values()) {
@@ -446,7 +504,7 @@ function tokenAllowsPlainHttp(
   const credentialRoute = routes.find((route) => connectionRouteId(route.target) === credentialId);
   return (
     credentialRoute !== undefined &&
-    routeHttpBaseUrl(credentialRoute)?.startsWith("http:") === true &&
+    routeHttpProtocol(routeHttpBaseUrl(credentialRoute)) === "http:" &&
     (connectionRouteKind(credentialRoute) === "lan" ||
       connectionRouteKind(credentialRoute) === "public")
   );
@@ -466,7 +524,10 @@ export function sendsTokenInClear(
   if (profile?._tag !== "BearerConnectionProfile" || profile.authorization === "t3-connect") {
     return false;
   }
-  if ((tailscale ?? profile.network === "tailscale") || !profile.httpBaseUrl.startsWith("http:")) {
+  if (
+    (tailscale ?? profile.network === "tailscale") ||
+    routeHttpProtocol(profile.httpBaseUrl) !== "http:"
+  ) {
     return false;
   }
   const credentialId = credentialConnectionId(connectionRouteId(route.target));

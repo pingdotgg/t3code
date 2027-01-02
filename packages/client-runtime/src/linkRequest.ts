@@ -17,7 +17,7 @@ import {
   type EnvironmentConnectionPresentation,
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
-import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
+import { canonicalHttpOrigin, connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -173,6 +173,18 @@ export function linkableMachines(input: {
         return url === null ? [] : [url];
       });
       const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+      const seenOrigins = new Set<string>();
+      const urls = [
+        ...reported,
+        ...routes,
+        ...(connect === undefined ? [] : [connect.httpBaseUrl]),
+      ].filter((url) => {
+        if (isLoopbackUrl(url)) return false;
+        const origin = canonicalHttpOrigin(url);
+        if (seenOrigins.has(origin)) return false;
+        seenOrigins.add(origin);
+        return true;
+      });
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -181,13 +193,7 @@ export function linkableMachines(input: {
         connectOnly: false,
         linked: linkedIds.has(environment.environmentId),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
-        urls: [
-          ...new Set([
-            ...reported,
-            ...routes,
-            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
-          ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        urls,
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));

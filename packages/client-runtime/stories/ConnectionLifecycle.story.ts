@@ -5,10 +5,14 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
+import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
 import { HeaderAddressStore } from "../src/connection/headerAddressStore.ts";
+import { BearerConnectionTarget } from "../src/connection/model.ts";
+import { connectionRouteId, connectionRoutes } from "../src/connection/routes.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import { FakeWebSocket } from "../testkit/FakeHost.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -369,7 +373,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectTransport(box, { socketCount: 4, httpRequests: { ...tickets, count: 1 } }),
         Story.do("the address is no longer saved as one that takes headers", () => {
-          expect([...saved]).toEqual([["http://192.168.1.66:3773/", false]]);
+          expect([...saved]).toEqual([["http://192.168.1.66:3773", false]]);
         }),
       ).pipe(
         Effect.provideService(HeaderAddressStore, {
@@ -2547,4 +2551,304 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Shell.expectLive(box, { sequence: 2 }),
     );
   });
+
+  it.effect(
+    "does not duplicate a saved direct route when discovery reports the same origin with canonical casing and default port",
+    () => {
+      const box = Story.Host.define("env-canonical-learned", {
+        label: "Tailnet Box",
+        httpBaseUrl: "https://box.ts.net",
+        aliasOrigins: ["https://tunnel-canonical.example.test"],
+      });
+
+      return Story.make({
+        name: "learned-route-canonical-origin-dedup",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://tunnel-canonical.example.test" }),
+        Story.Client.registerBearer(box, {
+          httpBaseUrl: "https://BOX.TS.NET:443/",
+          connectionId: "bearer:canonical-tailnet",
+        }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: "https://box.ts.net/", kind: "tailnet" }],
+        }),
+        Story.settle(12),
+        Connection.expectEntry(box, {
+          alternateRouteCount: 1,
+          hasLearnedBearerRoute: false,
+        }),
+      );
+    },
+  );
+
+  const expectRouteIds = (box: HostRef, label: string, expected: ReadonlyArray<string>) =>
+    Story.do(label, (state) =>
+      SubscriptionRef.get(state.registry().entries).pipe(
+        Effect.map((entries) => {
+          const entry = entries.get(box.environmentId)!;
+          expect(connectionRoutes(entry).map((route) => connectionRouteId(route.target))).toEqual(
+            expected,
+          );
+        }),
+      ),
+    );
+
+  it.effect(
+    "removes dependent learned routes when re-pairing replaces a migrated bearer owner ID and re-learns valid fallback auth",
+    () => {
+      const primaryOrigin = "https://box.example.test";
+      const tailnetOrigin = "https://box.tail123.ts.net";
+      const box = Story.Host.define("env-migrated-owner-repair", {
+        label: "Migrated Box",
+        httpBaseUrl: primaryOrigin,
+        aliasOrigins: [tailnetOrigin],
+      });
+      const legacyOwnerId = `bearer:${box.environmentId}`;
+      const canonicalOwnerId = `bearer:${box.environmentId}:${primaryOrigin}`;
+
+      return Story.make({
+        name: "migrated-owner-repair-no-orphaned-learned-routes",
+        hosts: [box],
+      })(
+        Story.Client.registerBearer(box, {
+          httpBaseUrl: "https://BOX.EXAMPLE.TEST:443/",
+          connectionId: legacyOwnerId,
+          bearerToken: "legacy-token",
+        }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: `${tailnetOrigin}/`, kind: "tailnet" }],
+        }),
+        Story.settle(12),
+        expectRouteIds(box, "learned route initially borrows the legacy owner ID", [
+          `learned:${box.environmentId}:${tailnetOrigin}@${legacyOwnerId}`,
+          legacyOwnerId,
+        ]),
+
+        // Re-pair the canonical URL under the modern bearer:<env>:<origin> ID.
+        Story.Client.registerBearer(box, {
+          httpBaseUrl: `${primaryOrigin}/`,
+          connectionId: canonicalOwnerId,
+          bearerToken: "fresh-token",
+        }),
+        expectRouteIds(box, "no orphaned learned route pointing at the legacy owner remains", [
+          canonicalOwnerId,
+        ]),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: `${tailnetOrigin}/`, kind: "tailnet" }],
+        }),
+        Story.settle(12),
+        expectRouteIds(box, "rediscovery re-learns the fallback route under the new owner ID", [
+          `learned:${box.environmentId}:${tailnetOrigin}@${canonicalOwnerId}`,
+          canonicalOwnerId,
+        ]),
+
+        // Taking the primary offline falls back to the re-learned tailnet route with valid auth.
+        Connection.setEndpoint(box, {
+          origin: primaryOrigin,
+          httpSilent: true,
+          failSocketOpen: true,
+        }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        Story.advance("600 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: {
+            httpBaseUrl: `${tailnetOrigin}/`,
+            bearerToken: "fresh-token",
+          },
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "removes migrated saved owner and its dependent fallback when re-pairing with a learned duplicate moved ahead of it",
+    () => {
+      const primaryOrigin = "https://box.example.test";
+      const tailnetOrigin = "https://box.tail123.ts.net";
+      const otherOrigin = "https://other.example.test";
+      const otherAltOrigin = "https://other-alt.example.test";
+      const box = Story.Host.define("env-reordered-duplicate-repair", {
+        label: "Migrated Box",
+        httpBaseUrl: primaryOrigin,
+        aliasOrigins: [tailnetOrigin, otherOrigin, otherAltOrigin],
+        acceptedBearerTokens: ["fresh-token"],
+      });
+      const legacyOwnerId = `bearer:${box.environmentId}`;
+      const learnedDupId = `learned:${box.environmentId}:${primaryOrigin}@${legacyOwnerId}`;
+      const learnedTailnetId = `learned:${box.environmentId}:${tailnetOrigin}@${legacyOwnerId}`;
+      const otherOwnerId = `bearer:${box.environmentId}:${otherOrigin}`;
+      const otherLearnedId = `learned:${box.environmentId}:${otherAltOrigin}@${otherOwnerId}`;
+      const canonicalOwnerId = `bearer:${box.environmentId}:${primaryOrigin}`;
+
+      return Story.make({
+        name: "reordered-learned-duplicate-repair-removes-saved-owner",
+        hosts: [box],
+        seedStorage: (storage) => {
+          const addRoute = (
+            connectionId: string,
+            httpBaseUrl: string,
+            options?: { readonly learned?: boolean; readonly token?: string },
+          ) => {
+            const target = new BearerConnectionTarget({
+              environmentId: box.environmentId,
+              label: "Migrated Box",
+              connectionId,
+            });
+            const targets = storage.targetsByEnv.get(box.environmentId) ?? [];
+            targets.push(target);
+            storage.targetsByEnv.set(box.environmentId, targets);
+            storage.profiles.set(
+              connectionId,
+              new BearerConnectionProfile({
+                connectionId,
+                environmentId: box.environmentId,
+                label: "Migrated Box",
+                httpBaseUrl,
+                wsBaseUrl: httpBaseUrl.replace(/^https:/i, "wss:"),
+                ...(options?.learned === true ? { learned: true } : {}),
+              }),
+            );
+            if (options?.token !== undefined) {
+              storage.credentials.set(
+                connectionId,
+                new BearerConnectionCredential({ token: options.token }),
+              );
+            }
+          };
+
+          addRoute(legacyOwnerId, "https://BOX.EXAMPLE.TEST:443/", { token: "expired-token" });
+          addRoute(learnedDupId, `${primaryOrigin}/`, { learned: true });
+          addRoute(learnedTailnetId, `${tailnetOrigin}/`, { learned: true });
+          addRoute(otherOwnerId, `${otherOrigin}/`, { token: "other-token" });
+          addRoute(otherLearnedId, `${otherAltOrigin}/`, { learned: true });
+        },
+      })(
+        Connection.setEndpoint(box, {
+          origin: otherOrigin,
+          httpSilent: true,
+          failSocketOpen: true,
+        }),
+        Connection.setEndpoint(box, {
+          origin: otherAltOrigin,
+          httpSilent: true,
+          failSocketOpen: true,
+        }),
+        Story.do("move the learned duplicate ahead of the migrated saved owner", (state) =>
+          state
+            .registry()
+            .reorderRoutes(box.environmentId, [
+              learnedDupId,
+              learnedTailnetId,
+              legacyOwnerId,
+              otherOwnerId,
+              otherLearnedId,
+            ]),
+        ),
+        expectRouteIds(box, "learned duplicate sits ahead of the migrated saved owner", [
+          learnedDupId,
+          learnedTailnetId,
+          legacyOwnerId,
+          otherOwnerId,
+          otherLearnedId,
+        ]),
+
+        Story.Client.registerBearer(box, {
+          httpBaseUrl: `${primaryOrigin}/`,
+          connectionId: canonicalOwnerId,
+          bearerToken: "fresh-token",
+        }),
+        expectRouteIds(
+          box,
+          "re-pair drops the learned duplicate, old saved owner, and its dependent fallback while keeping unrelated routes",
+          [canonicalOwnerId, otherOwnerId, otherLearnedId],
+        ),
+        Story.do("expired credential for the superseded owner is removed from storage", (state) =>
+          Effect.sync(() => {
+            expect(state.storage.credentials.has(legacyOwnerId)).toBe(false);
+            expect(state.storage.credentials.has(otherOwnerId)).toBe(true);
+          }),
+        ),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: `${tailnetOrigin}/`, kind: "tailnet" }],
+        }),
+        Story.settle(12),
+        expectRouteIds(box, "rediscovery re-learns the fallback route under the new owner ID", [
+          `learned:${box.environmentId}:${tailnetOrigin}@${canonicalOwnerId}`,
+          canonicalOwnerId,
+          otherOwnerId,
+        ]),
+
+        Connection.setEndpoint(box, {
+          origin: primaryOrigin,
+          httpSilent: true,
+          failSocketOpen: true,
+        }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        Story.advance("600 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: {
+            httpBaseUrl: `${tailnetOrigin}/`,
+            bearerToken: "fresh-token",
+          },
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "matches and clears non-canonical persisted header-success origins consistently",
+    () => {
+      const box = Story.Host.define("env-canonical-header-cache", {
+        label: "Canonical Header Cache",
+        httpBaseUrl: "https://box.header.ts.net",
+        dpopEnabled: true,
+      });
+      const tickets = { pathname: "/api/auth/websocket-ticket/rpc" };
+      const saved = new Map<string, boolean>();
+      return Story.make({
+        name: "header-address-canonical-cache",
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [box],
+      })(
+        Story.Client.pair(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.expectTransport(box, { socketCount: 1, httpRequests: { ...tickets, count: 0 } }),
+
+        Connection.setEndpoint(box, { headerSockets: "refused" }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Connection.expectTransport(box, { socketCount: 3, httpRequests: { ...tickets, count: 1 } }),
+        Story.do("persisted removal uses the canonical origin", () => {
+          expect([...saved]).toEqual([["https://box.header.ts.net", false]]);
+        }),
+      ).pipe(
+        Effect.provideService(HeaderAddressStore, {
+          load: Effect.succeed(["HTTPS://BOX.HEADER.TS.NET:443/"]),
+          set: (_environmentId, httpBaseUrl, opens) =>
+            Effect.sync(() => {
+              saved.set(httpBaseUrl, opens);
+            }),
+        }),
+      );
+    },
+  );
 });

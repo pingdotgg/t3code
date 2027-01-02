@@ -51,6 +51,7 @@ import {
   credentialConnectionId,
   entryWithLabel,
   entryWithRoutes,
+  findRoutesToSameAddress,
   findRouteToSameAddress,
   hasRelayRoute,
   hasSavedBearerRoute,
@@ -767,15 +768,14 @@ export const make = Effect.gen(function* () {
           if (stored.length > 0) return yield* installStoredLocked(environmentId, stored);
         }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
-        const sameAddress = findRouteToSameAddress(existing, incoming);
+        const sameAddress = findRoutesToSameAddress(existing, incoming);
         const pairing = options?.directPairing;
         if (pairing !== undefined) {
           if (pairing.generation !== (yield* Ref.get(relayGeneration))) return false;
-          if (
-            sameAddress === undefined ||
-            connectionRouteId(sameAddress.target) !== pairing.routeId ||
-            !isRelayLearnedRoute(sameAddress)
-          ) {
+          const pairedRoute = sameAddress.find(
+            (route) => connectionRouteId(route.target) === pairing.routeId,
+          );
+          if (pairedRoute === undefined || !isRelayLearnedRoute(pairedRoute)) {
             return yield* new ConnectionBlockedError({
               reason: "configuration",
               ...translatableDetail(msg("This route changed or was removed while pairing.")),
@@ -785,11 +785,11 @@ export const make = Effect.gen(function* () {
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const routes = existing.filter(
-            (existing) =>
-              existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
-          );
+          const incomingId = connectionRouteId(incoming.target);
+          const routes = sameAddress.reduce((remaining, route) => {
+            const id = connectionRouteId(route.target);
+            return id === incomingId ? remaining : routesAfterRemoving(remaining, id);
+          }, existing);
           const next = withRoutes(previous, upsertRoute(routes, incoming));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");

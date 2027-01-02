@@ -26,11 +26,13 @@ import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts"
 import * as HeaderAddressStore from "./headerAddressStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
+  canonicalHttpOrigin,
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
   routeEntry,
   routeHttpBaseUrl,
+  routeHttpProtocol,
   routeKeepsItsHost,
   sendsTokenInClear,
   usableRoutes,
@@ -584,7 +586,7 @@ export const make = Effect.gen(function* () {
     checkDescriptor(
       prepared.httpBaseUrl,
       prepared.environmentId,
-      prepared.httpBaseUrl.startsWith("https:"),
+      routeHttpProtocol(prepared.httpBaseUrl) === "https:",
     ).pipe(
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
@@ -595,17 +597,18 @@ export const make = Effect.gen(function* () {
   // them. Later connects use a ticket at once. The reason can pass, so each address expires.
   const ticketAddresses = new Map<string, bigint>();
   const needsTicket = Effect.fnUntraced(function* (address: string) {
-    const since = ticketAddresses.get(address);
+    const key = canonicalHttpOrigin(address);
+    const since = ticketAddresses.get(key);
     if (since === undefined) return false;
     if ((yield* Clock.monotonicTimeNanos) - since < TICKET_ADDRESS_TTL_NANOS) return true;
-    ticketAddresses.delete(address);
+    ticketAddresses.delete(key);
     return false;
   });
 
   const headerAddressStore = yield* HeaderAddressStore.HeaderAddressStore;
   // Read by the first connect, when a store in the connection catalog has loaded anyway.
   const headerAddresses = yield* headerAddressStore.load.pipe(
-    Effect.map((addresses) => new Set(addresses)),
+    Effect.map((addresses) => new Set(addresses.map(canonicalHttpOrigin))),
     Effect.uninterruptible,
     Effect.cached,
   );
@@ -614,11 +617,12 @@ export const make = Effect.gen(function* () {
     address: string,
     opens: boolean,
   ) {
+    const key = canonicalHttpOrigin(address);
     const known = yield* headerAddresses;
-    if (known.has(address) === opens) return;
-    if (opens) known.add(address);
-    else known.delete(address);
-    yield* headerAddressStore.set(environmentId, address, opens);
+    if (known.has(key) === opens) return;
+    if (opens) known.add(key);
+    else known.delete(key);
+    yield* headerAddressStore.set(environmentId, key, opens);
   });
 
   const dpopToken = ({ httpAuthorization }: PreparedConnection) =>
@@ -722,10 +726,11 @@ export const make = Effect.gen(function* () {
     { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
   ) {
     const { target, address, network } = headerRoute;
+    const canonicalAddress = canonicalHttpOrigin(address);
     const scope = yield* Scope.Scope;
     const headerScope = yield* Scope.fork(scope);
     const ticketScope = yield* Scope.fork(scope);
-    const headersWork = (yield* headerAddresses).has(address);
+    const headersWork = (yield* headerAddresses).has(canonicalAddress);
     let first: RouteConnection | undefined;
     let ticketOpens = false;
     // "synchronizing" gives the attempt more time, once per route. It is reported when the ticket
@@ -790,8 +795,8 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((now) => {
         // Leaving the network says nothing about the headers.
         if (Deferred.isDoneUnsafe(network)) return Effect.void;
-        ticketAddresses.set(address, now);
-        return recordHeaderAddress(target, address, false);
+        ticketAddresses.set(canonicalAddress, now);
+        return recordHeaderAddress(target, canonicalAddress, false);
       }),
       // A closed Android app has no timers, so there the socket with the ticket does not wait.
       Effect.raceFirst(appClosed),
@@ -822,7 +827,7 @@ export const make = Effect.gen(function* () {
             }))[0];
       // A token that had to be replaced was the reason, not the headers.
       if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
-        ticketAddresses.delete(address);
+        ticketAddresses.delete(canonicalAddress);
       }
       ticketOpens = true;
       const session = yield* sessions.connect(prepared);
@@ -844,8 +849,8 @@ export const make = Effect.gen(function* () {
     );
     yield* Scope.close(loser, Exit.void);
     if (loser === ticketScope) {
-      ticketAddresses.delete(address);
-      yield* recordHeaderAddress(target, address, true);
+      ticketAddresses.delete(canonicalAddress);
+      yield* recordHeaderAddress(target, canonicalAddress, true);
     }
     yield* opened.session.ready;
     return opened;

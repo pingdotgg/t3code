@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import { mSource } from "gt-i18n";
 import * as Layer from "effect/Layer";
@@ -21,7 +23,11 @@ import { EnvironmentRegistry } from "./connection/index.ts";
 import { ManagedRelay } from "./relay/index.ts";
 import { layerRemoteHttpClient } from "./rpc/index.ts";
 
-import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./cloudLink.ts";
+import {
+  createCloudLinkCommands,
+  readCloudLinkState,
+  unlinkEnvironmentFromCloud,
+} from "./cloudLink.ts";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -35,6 +41,13 @@ const SAVED_SERVICE_TARGET = {
   label: "Service",
   httpBaseUrl: "http://127.0.0.1:3773",
   wsBaseUrl: "ws://127.0.0.1:3773",
+};
+
+const UPPERCASE_BEARER_TARGET = {
+  environmentId: "uppercase-bearer",
+  label: "Upper Box",
+  httpBaseUrl: "HTTPS://BOX.EXAMPLE:443/",
+  wsBaseUrl: "wss://BOX.EXAMPLE:443/",
 };
 
 const createProof = vi.fn(() => Effect.succeed("dpop-proof"));
@@ -121,6 +134,23 @@ function layerRegistry() {
                 environmentId: EnvironmentId.make(SAVED_SERVICE_TARGET.environmentId),
                 label: SAVED_SERVICE_TARGET.label,
                 connectionId: "saved-service-connection",
+              }),
+            }),
+          ),
+        ],
+        [
+          UPPERCASE_BEARER_TARGET.environmentId,
+          yield* makeSupervisor(
+            Option.some({
+              environmentId: EnvironmentId.make(UPPERCASE_BEARER_TARGET.environmentId),
+              label: UPPERCASE_BEARER_TARGET.label,
+              httpBaseUrl: UPPERCASE_BEARER_TARGET.httpBaseUrl,
+              socketUrl: `${UPPERCASE_BEARER_TARGET.wsBaseUrl}ws`,
+              httpAuthorization: { _tag: "Bearer", token: "uppercase-bearer-token" },
+              target: new BearerConnectionTarget({
+                environmentId: EnvironmentId.make(UPPERCASE_BEARER_TARGET.environmentId),
+                label: UPPERCASE_BEARER_TARGET.label,
+                connectionId: "uppercase-bearer-connection",
               }),
             }),
           ),
@@ -233,6 +263,71 @@ describe("unlinkEnvironmentFromCloud", () => {
       requested.length = 0;
       yield* Effect.flip(unlink({}));
       expect(requested).toEqual([TARGET.httpBaseUrl]);
+    }),
+  );
+});
+
+describe("linkEnvironmentToCloud", () => {
+  it.effect("converts uppercase HTTP(S) schemes to wss:// when linking a bearer target", () =>
+    Effect.gen(function* () {
+      const linkProofPayloads: Array<unknown> = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        if (request.url.endsWith("/v1/client/environment-link-challenges")) {
+          return Response.json({
+            challenge: "link-challenge",
+            expiresAt: "2027-01-01T00:05:00.000Z",
+          });
+        }
+        if (request.url.endsWith("/api/connect/link-proof")) {
+          linkProofPayloads.push(await request.json());
+          return Response.json("signed-link-proof");
+        }
+        if (request.url.endsWith("/v1/client/environment-links")) {
+          return Response.json({
+            ok: true,
+            environmentId: UPPERCASE_BEARER_TARGET.environmentId,
+            endpoint: {
+              httpBaseUrl: UPPERCASE_BEARER_TARGET.httpBaseUrl,
+              wsBaseUrl: UPPERCASE_BEARER_TARGET.wsBaseUrl,
+              providerKind: "manual",
+            },
+            endpointRuntime: null,
+            relayIssuer: "https://relay.example.test",
+            cloudUserId: "user-1",
+            environmentCredential: "env-cred",
+            cloudMintPublicKey: "mint-key",
+          });
+        }
+        return Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } });
+      });
+
+      const runtime = Atom.runtime(layerServices());
+      const registry = AtomRegistry.make();
+      const commands = createCloudLinkCommands(
+        runtime,
+        "test",
+        Effect.succeed({
+          relayUrl: "https://relay.example.test",
+          m: mSource,
+          prepareTunnel: () => Effect.void,
+        }),
+      );
+
+      yield* commands.link.run(registry, {
+        target: { environmentId: EnvironmentId.make(UPPERCASE_BEARER_TARGET.environmentId) },
+        clerkToken: "clerk-token",
+        mode: "publish_only",
+      });
+
+      expect(linkProofPayloads).toHaveLength(1);
+      expect(linkProofPayloads[0]).toMatchObject({
+        endpoint: {
+          httpBaseUrl: "HTTPS://BOX.EXAMPLE:443/",
+          wsBaseUrl: "wss://BOX.EXAMPLE:443/",
+          providerKind: "manual",
+        },
+      });
     }),
   );
 });

@@ -25,6 +25,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import * as EnvironmentRegistry from "./connection/registry.ts";
+import { httpToWebSocketUrl } from "./connection/routes.ts";
 import * as EnvironmentSupervisor from "./connection/supervisor.ts";
 import { MarkedText, thrownErrorMessage, translatableMessage } from "./errors/index.ts";
 import { ManagedRelay, relayFailureReason, relayRequestFailureDetail } from "./relay/index.ts";
@@ -218,7 +219,7 @@ const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
             wsBaseUrl:
               target._tag === "PrimaryConnectionTarget"
                 ? target.wsBaseUrl
-                : httpBaseUrl.replace(/^http/, "ws"),
+                : httpToWebSocketUrl(httpBaseUrl),
           }),
       }),
     ),

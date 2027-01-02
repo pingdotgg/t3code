@@ -31,6 +31,7 @@ import {
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setHeaderAddressInCatalog,
   setLastConnectedRouteInCatalog,
 } from "./storageDocument.ts";
 
@@ -464,5 +465,30 @@ describe("ConnectionCatalogDocument", () => {
         ENVIRONMENT_ID,
       ),
     ).toBeUndefined();
+  });
+
+  it("canonicalizes saved header addresses and removes legacy non-canonical entries", () => {
+    const registered = registerConnectionInCatalog(
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      new BearerConnectionRegistration({
+        target: BEARER_TARGET,
+        profile: BEARER_PROFILE,
+        credential: BEARER_CREDENTIAL,
+      }),
+    );
+    const legacy = {
+      ...registered,
+      headerAddresses: [{ environmentId: ENVIRONMENT_ID, httpBaseUrl: "HTTPS://BOX.TS.NET:443/" }],
+    };
+
+    // Saving the canonical origin deduplicates against the legacy non-canonical entry.
+    const updated = setHeaderAddressInCatalog(legacy, ENVIRONMENT_ID, "https://box.ts.net/", true);
+    expect(updated.headerAddresses).toEqual([
+      { environmentId: ENVIRONMENT_ID, httpBaseUrl: "https://box.ts.net" },
+    ]);
+
+    // Clearing via canonical origin removes the legacy non-canonical entry too.
+    const cleared = setHeaderAddressInCatalog(legacy, ENVIRONMENT_ID, "https://box.ts.net", false);
+    expect(cleared.headerAddresses).toEqual([]);
   });
 });

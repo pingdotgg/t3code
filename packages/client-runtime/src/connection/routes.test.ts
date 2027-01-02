@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -17,10 +17,14 @@ import {
   connectionRouteKind,
   connectionRouteLabelText,
   credentialConnectionId,
+  findRoutesToSameAddress,
+  findRouteToSameAddress,
+  httpToWebSocketUrl,
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  routeHttpProtocol,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -76,6 +80,9 @@ describe("connection routes", () => {
     };
     expect(routeKeepsItsHost(PUBLIC)).toBe(true);
     expect(routeKeepsItsHost(direct("ts-tls", "https://desk.tail1234.ts.net/"))).toBe(true);
+    expect(routeKeepsItsHost(direct("ts-tls-upper", "HTTPS://DESK.TAIL1234.TS.NET:443/"))).toBe(
+      true,
+    );
     expect(routeKeepsItsHost(direct("lo", "http://127.0.0.1:3773/"))).toBe(true);
     // With Tailscale down, a plain http tailnet address can reach another host:
     // carrier networks use 100.64.0.0/10 too, and nothing proves who answers.
@@ -112,6 +119,9 @@ describe("connection routes", () => {
     };
     expect(connectionRouteLabelText(TAILNET, resolve)).toBe("[Tailscale HTTPS]");
     expect(
+      connectionRouteLabelText(direct("ts-upper", "HTTPS://DESK.TAIL1234.TS.NET:443/"), resolve),
+    ).toBe("[Tailscale HTTPS]");
+    expect(
       connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
     ).toBe("Tailscale");
   });
@@ -138,6 +148,60 @@ describe("connection routes", () => {
   it("puts a newly paired route ahead of saved routes of the same kind", () => {
     const pasted = direct("lan-2", "http://192.168.1.11:3773/");
     expect(upsertRoute([LAN, TAILNET], pasted)).toEqual([pasted, LAN, TAILNET]);
+  });
+
+  it("matches all saved and learned routes with different URL casing or explicit default ports", () => {
+    const savedHttps = direct("saved-https", "https://BOX.TS.NET:443/");
+    const learnedDup = learned("learned-https", "https://box.ts.net/");
+    const savedHttp = direct("saved-http", "HTTP://192.168.1.10:80/");
+    expect(
+      findRouteToSameAddress([savedHttps, savedHttp], direct("canon-https", "https://box.ts.net/")),
+    ).toBe(savedHttps);
+    expect(
+      findRoutesToSameAddress(
+        [learnedDup, savedHttp, savedHttps],
+        direct("canon-https", "https://box.ts.net/"),
+      ),
+    ).toEqual([learnedDup, savedHttps]);
+    expect(
+      findRouteToSameAddress([savedHttps, savedHttp], direct("canon-http", "http://192.168.1.10")),
+    ).toBe(savedHttp);
+    expect(
+      findRouteToSameAddress([savedHttps], direct("other-port", "https://box.ts.net:8443/")),
+    ).toBeUndefined();
+    expect(
+      findRoutesToSameAddress([savedHttps], direct("other-port", "https://box.ts.net:8443/")),
+    ).toEqual([]);
+  });
+
+  it("reads HTTP(S) protocols without invoking URL on plain addresses and matches URL on edge cases", () => {
+    const urlSpy = vi.spyOn(globalThis, "URL").mockImplementation(() => {
+      throw new Error("URL should not be called on plain HTTP(S) addresses.");
+    });
+    try {
+      expect(routeHttpProtocol("https://desk.tail1234.ts.net/")).toBe("https:");
+      expect(routeHttpProtocol("http://192.168.1.10:3773/")).toBe("http:");
+      expect(routeHttpProtocol("https://box.example.com:443/path")).toBe("https:");
+      expect(routeHttpProtocol(null)).toBeNull();
+    } finally {
+      urlSpy.mockRestore();
+    }
+
+    expect(routeHttpProtocol("HTTPS://BOX.TS.NET:443/")).toBe("https:");
+    expect(routeHttpProtocol("HTTP://192.168.1.10:80/")).toBe("http:");
+    expect(routeHttpProtocol("http://[::1]:3773/")).toBe("http:");
+    expect(routeHttpProtocol("wss://box.example.com/")).toBeNull();
+    expect(routeHttpProtocol("not-a-url")).toBeNull();
+    expect(routeHttpProtocol("http://box.example.com:99999/")).toBeNull();
+  });
+
+  it("converts HTTP(S) URLs to WebSocket URLs case-insensitively", () => {
+    expect(httpToWebSocketUrl("https://box.example.test/")).toBe("wss://box.example.test/");
+    expect(httpToWebSocketUrl("http://192.168.1.10:3773/")).toBe("ws://192.168.1.10:3773/");
+    expect(httpToWebSocketUrl("HTTPS://BOX.EXAMPLE:443/")).toBe("wss://BOX.EXAMPLE:443/");
+    expect(httpToWebSocketUrl("HTTP://192.168.1.10:80/path")).toBe("ws://192.168.1.10:80/path");
+    expect(httpToWebSocketUrl("wss://already.example.test/")).toBe("wss://already.example.test/");
+    expect(httpToWebSocketUrl("")).toBe("");
   });
 });
 
@@ -361,5 +425,121 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+
+  it("does not duplicate a saved route with different URL casing or explicit default port", () => {
+    const savedUpper = direct("saved-tailnet", "https://BOX.TS.NET:443/");
+    const entry = entryWithRoutes(relayOnly, [savedUpper, RELAY]);
+    expect(
+      mergeLearnedRoutes({
+        entry,
+        activeRoute: RELAY,
+        reported: [{ httpBaseUrl: "https://box.ts.net/", kind: "tailnet" }],
+        allowInsecure: true,
+      }),
+    ).toBeNull();
+
+    const savedHttpPort80 = direct("saved-lan", "http://192.168.1.10:80/");
+    const httpEntry = entryWithRoutes(relayOnly, [savedHttpPort80, RELAY]);
+    expect(
+      mergeLearnedRoutes({
+        entry: httpEntry,
+        activeRoute: RELAY,
+        reported: [{ httpBaseUrl: "http://192.168.1.10/", kind: "lan" }],
+        allowInsecure: true,
+      }),
+    ).toBeNull();
+
+    // Non-default ports and mismatched schemes remain distinct origins.
+    const distinctPort = mergeLearnedRoutes({
+      entry,
+      activeRoute: RELAY,
+      reported: [{ httpBaseUrl: "https://box.ts.net:8443/", kind: "tailnet" }],
+      allowInsecure: true,
+    });
+    expect(ids(distinctPort)).toEqual([
+      "saved-tailnet",
+      `learned:${ENVIRONMENT_ID}:https://box.ts.net:8443`,
+      "relay",
+    ]);
+  });
+
+  it("updates tailnet network classification and drops existing learned duplicates for non-canonical saved routes", () => {
+    const savedVpn = direct("saved-ts-ip", "HTTP://100.101.102.103:80/");
+    const existingDuplicate = learned(
+      `learned:${ENVIRONMENT_ID}:http://100.101.102.103`,
+      "http://100.101.102.103/",
+    );
+    const entry = entryWithRoutes(relayOnly, [savedVpn, existingDuplicate, RELAY]);
+    const next = mergeLearnedRoutes({
+      entry,
+      activeRoute: RELAY,
+      reported: [{ httpBaseUrl: "http://100.101.102.103/", kind: "tailnet" }],
+      allowInsecure: true,
+    });
+    expect(ids(next)).toEqual(["saved-ts-ip", "relay"]);
+    expect(profileOf(next![0]!)).toMatchObject({ network: "tailscale" });
+  });
+
+  it("blocks uppercase HTTP learned routes from borrowing an HTTPS-paired token in the clear", () => {
+    const stale = learned(
+      `learned:${ENVIRONMENT_ID}:http://10.0.0.42:3773@public`,
+      "HTTP://10.0.0.42:3773/",
+    );
+    expect(sendsTokenInClear([stale, PUBLIC, RELAY], stale)).toBe(true);
+  });
+
+  it("drops an orphaned learned route whose owner ID is missing and re-learns it under the active route", () => {
+    const currentOwner = direct(
+      `bearer:${ENVIRONMENT_ID}:https://box.example.test`,
+      "https://box.example.test/",
+    );
+    const orphaned = learned(
+      `learned:${ENVIRONMENT_ID}:https://box.tail123.ts.net@bearer:${ENVIRONMENT_ID}`,
+      "https://box.tail123.ts.net/",
+    );
+    const entry = entryWithRoutes(relayOnly, [orphaned, currentOwner]);
+    const next = mergeLearnedRoutes({
+      entry,
+      activeRoute: currentOwner,
+      reported: [{ httpBaseUrl: "https://box.tail123.ts.net/", kind: "tailnet" }],
+      allowInsecure: true,
+    });
+    expect(ids(next)).toEqual([
+      `learned:${ENVIRONMENT_ID}:https://box.tail123.ts.net@bearer:${ENVIRONMENT_ID}:https://box.example.test`,
+      `bearer:${ENVIRONMENT_ID}:https://box.example.test`,
+    ]);
+  });
+
+  it("drops an orphaned relay-learned route when no relay route remains and re-learns it under the active bearer route", () => {
+    const relayLearnedBase = learned(
+      `learned:${ENVIRONMENT_ID}:https://desk.tail1234.ts.net`,
+      "https://desk.tail1234.ts.net/",
+    );
+    const relayLearnedProfile = Option.getOrThrow(
+      relayLearnedBase.profile,
+    ) as BearerConnectionProfile;
+    const orphanedRelayLearned: ConnectionRoute = {
+      target: relayLearnedBase.target,
+      profile: Option.some(
+        new BearerConnectionProfile({
+          ...relayLearnedProfile,
+          authorization: "t3-connect",
+          network: "tailscale",
+        }),
+      ),
+    };
+    const entry = entryWithRoutes(relayOnly, [orphanedRelayLearned, PUBLIC]);
+    const next = mergeLearnedRoutes({
+      entry,
+      activeRoute: PUBLIC,
+      reported: [{ httpBaseUrl: "https://desk.tail1234.ts.net/", kind: "tailnet" }],
+      allowInsecure: true,
+    });
+    expect(ids(next)).toEqual([
+      `learned:${ENVIRONMENT_ID}:https://desk.tail1234.ts.net@public`,
+      "public",
+    ]);
+    expect(profileOf(next![0]!)).not.toHaveProperty("authorization");
   });
 });

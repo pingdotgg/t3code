@@ -5,7 +5,7 @@ import {
   connectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
-  routeHttpBaseUrl,
+  routeKeepsItsHost,
 } from "@t3tools/client-runtime/connection";
 import {
   ANOTHER_ADDRESS,
@@ -319,8 +319,7 @@ function useFleetGraph() {
       routes: connectionRoutes(environment.entry).map((route) => ({
         id: connectionRouteId(route.target),
         kind: connectionRouteKind(route),
-        ...(connectionRouteKind(route) === "tailnet" &&
-        routeHttpBaseUrl(route)?.startsWith("https:") === true
+        ...(connectionRouteKind(route) === "tailnet" && routeKeepsItsHost(route)
           ? { label: connectionRouteLabelText(route, m) }
           : {}),
       })),
