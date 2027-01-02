@@ -207,6 +207,49 @@ describe("claudeRateLimitEventToUpdate", () => {
     });
   });
 
+  it("reads every window Claude Code streams below a warning, and keeps a top-level one", () => {
+    // As Claude Code 2.1.358 sends it below every warning threshold.
+    const unifiedWindows = {
+      five_hour: { utilization: 0.16, resetsAt: 1_798_866_000, status: "allowed" },
+      seven_day: { utilization: 0.31, resetsAt: 1_799_200_800, status: "allowed" },
+    };
+    const event = {
+      status: "allowed",
+      rateLimitType: "five_hour",
+      resetsAt: 1_798_866_000,
+      unifiedWindows,
+    } as const;
+    const windows = [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 16,
+        windowDurationMins: 300,
+        resetsAt: "2027-01-02T05:00:00.000Z",
+      },
+      {
+        id: "seven_day",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 31,
+        windowDurationMins: 10080,
+        resetsAt: "2027-01-06T02:00:00.000Z",
+      },
+    ];
+    expect(claudeRateLimitEventToUpdate(event, noNames)).toEqual({ windows });
+    // A warning on the model's own window names only that one at the top level.
+    const warning = {
+      ...event,
+      rateLimitType: "seven_day_overage_included",
+      utilization: 0.75,
+    } as const;
+    expect(claudeRateLimitEventToUpdate(warning, { overageIncluded: "Fable" })?.windows).toEqual([
+      ...windows,
+      expect.objectContaining({ id: "seven_day_fable", label: "Fable", usedPercent: 75 }),
+    ]);
+  });
+
   it("omits window duration without a reset so borrowed weekly resets stay unpaced while real sessions keep pace", () => {
     const borrowed = claudeUsageResponseToLimits({
       checkedAt,

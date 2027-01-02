@@ -40,6 +40,12 @@ const decodeSpendBudget = Schema.decodeUnknownOption(
   Schema.Struct({ enabled: Schema.Boolean, used: SpendMoney, limit: SpendMoney }),
 );
 
+// Not in the SDK types. Claude Code puts every window's reading here, and repeats one at the top
+// level only after it passes a warning threshold.
+const decodeUnifiedWindow = Schema.decodeUnknownOption(
+  Schema.Struct({ utilization: Schema.Finite, resetsAt: Schema.optional(Schema.Finite) }),
+);
+
 export interface ClaudeScopedLimitNames {
   readonly overageIncluded: string | undefined;
 }
@@ -153,25 +159,27 @@ export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
-  const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
-  }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    const window = makeWindow(type, usedPercent, resetsAt);
-    if (resetsAt) {
-      return { windows: [window] };
+  const { unifiedWindows } = info as {
+    readonly unifiedWindows?: Readonly<Record<string, unknown>>;
+  };
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const type of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
+    const reading =
+      Option.getOrUndefined(decodeUnifiedWindow(unifiedWindows?.[type])) ??
+      (type === info.rateLimitType ? info : undefined);
+    if (typeof reading?.utilization !== "number") continue;
+    const usedPercent = reading.utilization * 100;
+    const resetsAt = isoFromEpochSeconds(reading.resetsAt);
+    if (type in WINDOWS) {
+      const window = makeWindow(type, usedPercent, resetsAt);
+      // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
+      const { windowDurationMins: _, ...withoutDuration } = window;
+      windows.push(resetsAt ? window : withoutDuration);
+    } else if (names.overageIncluded) {
+      windows.push(scopedWindow(names.overageIncluded, usedPercent, resetsAt));
     }
-    // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
-    const { windowDurationMins: _, ...withoutDuration } = window;
-    return { windows: [withoutDuration] };
   }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  return windows.length > 0 ? { windows } : undefined;
 }
 
 /** get_usage percentages are already 0-100. */
