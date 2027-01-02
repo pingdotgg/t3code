@@ -1240,7 +1240,7 @@ const SettingsNav = NavDef.make({
                         .key(`mcp-issue:${issue.environmentId}`)
                         .attr("aria-label", several ? `${message} (${issue.label})` : message)
                         .class(
-                          "flex min-h-10 w-full items-center gap-[var(--sidebar-control-gap)] rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-left hover:bg-sidebar-row-hover",
+                          "flex min-h-8 w-full items-center gap-[var(--sidebar-control-gap)] rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-left hover:bg-sidebar-row-hover",
                         )
                         .children(
                           h.span
