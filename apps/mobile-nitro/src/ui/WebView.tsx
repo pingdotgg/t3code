@@ -111,6 +111,7 @@ export function WebView(props: WebViewProps) {
     return () => {
       detach?.();
       view.setOnMessage(undefined);
+      // On Android, clearing this listener is what lets a closed page be destroyed.
       view.setOnLoadEnd(undefined);
       view.setOnLoadError(undefined);
       view.setOnTerminate(undefined);

@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -28,8 +30,10 @@ private constructor(
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var dirtySource = false
+  // Main thread only. A destroyed web view must not be called again.
+  private var destroyed = false
   private var onMessageListener: Callback<(data: String) -> Unit>? = null
-  private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
+  @Volatile private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
   private var onLoadErrorListener: Callback<(status: Double, description: String) -> Unit>? = null
   private var onTerminateListener: Callback<() -> Unit>? = null
 
@@ -47,6 +51,7 @@ private constructor(
     @SuppressLint("SetJavaScriptEnabled")
     set(value) {
       field = value
+      if (destroyed) return
       webView.settings.javaScriptEnabled = value
     }
 
@@ -56,6 +61,7 @@ private constructor(
   override var scrollEnabled: Boolean = true
     set(value) {
       field = value
+      if (destroyed) return
       webView.isVerticalScrollBarEnabled = value && !nested
       webView.isHorizontalScrollBarEnabled = value && !nested
     }
@@ -65,6 +71,7 @@ private constructor(
   override var mediaPlaybackRequiresUserAction: Boolean = true
     set(value) {
       field = value
+      if (destroyed) return
       webView.settings.mediaPlaybackRequiresUserGesture = value
     }
 
@@ -72,7 +79,7 @@ private constructor(
 
   override var allowsFullscreenVideo: Boolean = false
     set(value) {
-      if (field == value) return
+      if (destroyed || field == value) return
       field = value
       fullscreenVideo?.exit()
       fullscreenVideo = if (value) FullscreenVideoChromeClient(webView) else null
@@ -81,7 +88,7 @@ private constructor(
 
   override fun afterUpdate() {
     nativeState.afterUpdate()
-    if (!dirtySource) return
+    if (destroyed || !dirtySource) return
     dirtySource = false
     val src = source ?: return
     val html = src.html
@@ -95,6 +102,7 @@ private constructor(
 
   override fun postToPage(json: String) {
     mainHandler.post {
+      if (destroyed) return@post
       val script = "window.dispatchEvent(new MessageEvent('message', { data: $json }));"
       webView.evaluateJavascript(script, null)
     }
@@ -102,6 +110,7 @@ private constructor(
 
   override fun runScript(source: String) {
     mainHandler.post {
+      if (destroyed) return@post
       webView.evaluateJavascript(source, null)
     }
   }
@@ -112,6 +121,7 @@ private constructor(
 
   override fun setOnLoadEnd(listener: Callback<(url: String) -> Unit>?) {
     onLoadEndListener = listener
+    if (listener == null) destroyIfClosed()
   }
 
   override fun setOnLoadError(listener: Callback<(status: Double, description: String) -> Unit>?) {
@@ -201,9 +211,31 @@ private constructor(
     }
   }
 
+  /**
+   * JS can keep a closed view alive for long, and its page with it. As in HybridPdfView, WebView.tsx
+   * clears the listener when React removes the view. Detaching alone is not a close: scrolling and a
+   * recreated Activity attach the view again.
+   */
+  private fun destroyIfClosed() {
+    mainHandler.post {
+      if (destroyed || onLoadEndListener != null || webView.isAttachedToWindow) return@post
+      destroyed = true
+      fullscreenVideo?.exit()
+      (webView.parent as? ViewGroup)?.removeView(webView)
+      webView.destroy()
+    }
+  }
+
   init {
     nativeState.bind(this)
     configureWebView()
+    webView.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+
+        override fun onViewDetachedFromWindow(view: View) = destroyIfClosed()
+      },
+    )
   }
 
   companion object : HybridWebViewSpec.Companion {
