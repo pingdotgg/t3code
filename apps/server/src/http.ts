@@ -63,6 +63,7 @@ import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
+import { makeEnsureLocalFile } from "./workspace/cloudOnlyFile.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   storeAttachmentUpload,
@@ -912,6 +913,16 @@ export const layerAssetRoute = HttpRouter.add(
             headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
           }),
         ),
+      );
+    }
+    const ensureLocalFile = yield* makeEnsureLocalFile;
+    if (!(yield* ensureLocalFile(asset.path))) {
+      return HttpServerResponse.text(
+        "The file is stored in the cloud and has not downloaded yet.",
+        {
+          status: 503,
+          headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+        },
       );
     }
     return yield* assetFileResponse(
