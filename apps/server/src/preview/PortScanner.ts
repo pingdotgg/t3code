@@ -11,6 +11,7 @@ import {
 import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview";
 import * as Cause from "effect/Cause";
@@ -1675,25 +1676,27 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   );
 
   const registerTerminalProcesses: PortDiscovery["Service"]["registerTerminalProcesses"] =
-    Effect.fn("PortDiscovery.registerTerminalProcesses")(function* (input) {
-      const owner = {
-        threadId: ThreadId.make(input.threadId),
-        terminalId: input.terminalId,
-      };
-      const processIds = new Set(
-        input.processIds.filter((processId) => Number.isInteger(processId) && processId > 0),
-      );
-      yield* Ref.update(stateRef, (state) => {
-        const terminalProcesses = new Map(state.terminalProcesses);
-        const key = terminalOwnerKey(owner);
-        if (processIds.size === 0) {
-          terminalProcesses.delete(key);
-        } else {
-          terminalProcesses.set(key, { owner, processIds });
-        }
-        return { ...state, terminalProcesses };
-      });
-    });
+    Effect.fn("PortDiscovery.registerTerminalProcesses", { attributes: routineSpan })(
+      function* (input) {
+        const owner = {
+          threadId: ThreadId.make(input.threadId),
+          terminalId: input.terminalId,
+        };
+        const processIds = new Set(
+          input.processIds.filter((processId) => Number.isInteger(processId) && processId > 0),
+        );
+        yield* Ref.update(stateRef, (state) => {
+          const terminalProcesses = new Map(state.terminalProcesses);
+          const key = terminalOwnerKey(owner);
+          if (processIds.size === 0) {
+            terminalProcesses.delete(key);
+          } else {
+            terminalProcesses.set(key, { owner, processIds });
+          }
+          return { ...state, terminalProcesses };
+        });
+      },
+    );
 
   const unregisterTerminal: PortDiscovery["Service"]["unregisterTerminal"] = Effect.fn(
     "PortDiscovery.unregisterTerminal",

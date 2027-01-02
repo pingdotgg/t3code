@@ -1157,7 +1157,9 @@ const resolvePosixPsCommand = Effect.fn("terminal.resolvePosixPsCommand")(functi
   return "ps";
 });
 
-const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot")(function* (
+const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot", {
+  attributes: routineSpan,
+})(function* (
   psCommand: string,
   timeout: Duration.Input,
   pollSemaphore: Semaphore.Semaphore,
@@ -1198,7 +1200,9 @@ const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot"
   return parsePosixProcessTable(result.stdout);
 });
 
-const windowsProcessTableSnapshot = Effect.fn("terminal.windowsProcessTableSnapshot")(function* (
+const windowsProcessTableSnapshot = Effect.fn("terminal.windowsProcessTableSnapshot", {
+  attributes: routineSpan,
+})(function* (
   timeout: Duration.Input,
 ): Effect.fn.Return<
   TerminalProcessTableSnapshot,
@@ -4104,9 +4108,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     const subprocessInspector = inspector.success;
-    const checkSubprocessActivity = Effect.fn("terminal.checkSubprocessActivity")(function* (
-      candidate: (typeof runningSessions)[number],
-    ) {
+    const checkSubprocessActivity = Effect.fn("terminal.checkSubprocessActivity", {
+      attributes: routineSpan,
+    })(function* (candidate: (typeof runningSessions)[number]) {
       const { session, terminalPid, process } = candidate;
       let mark = candidate.mark;
       const previous = quietSessions.get(session);
