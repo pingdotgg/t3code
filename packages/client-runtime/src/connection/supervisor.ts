@@ -1243,11 +1243,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const wanted = awaitsUpgrade(lease, yield* SubscriptionRef.get(state));
         const exit = dial.pollUnsafe();
         const connected = exit !== undefined && Exit.isSuccess(exit);
-        // A replacement that is still dialing gives way, since this route has connected.
+        // A replacement that is still dialing or already failed gives way, since this route has connected.
         const pending = replacement;
-        if (wanted && connected && pending?.fiber.pollUnsafe() === undefined) {
+        const pendingExit = pending?.fiber.pollUnsafe();
+        if (wanted && connected && (pendingExit === undefined || Exit.isFailure(pendingExit))) {
           replacement = { fiber: dial, ...reports };
-          if (pending !== undefined) {
+          if (pending !== undefined && pendingExit === undefined) {
             yield* closeReplacement(pending.fiber).pipe(
               Effect.forkIn(supervisorScope, { startImmediately: true }),
             );
