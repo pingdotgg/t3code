@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { type MessageResolver } from "../../i18n/messages";
 import {
   isProviderSwitchFixed,
@@ -247,16 +246,8 @@ export function ProviderEnableControl({
   const denial = managedProviderEnableDenial(useManagedPolicy(environmentId), instance.driver);
   const name = providerInstanceName(instance);
   const deviceEnabled = resolveProviderInstanceEnabled(instance);
-  // The device's own switch saves through the provider command, which shows nothing until it replies.
-  const [picked, setPicked] = useState<{ readonly enabled: boolean } | null>(null);
-  const switchedOn = projectOverride?.effectiveEnabled ?? picked?.enabled ?? deviceEnabled;
+  const switchedOn = projectOverride?.effectiveEnabled ?? deviceEnabled;
   const mixed = projectOverride?.mixed === true;
-  const switchDevice = async (enabled: boolean) => {
-    const pick = { enabled };
-    setPicked(pick);
-    await onUpdate(withProviderEnabled(instance, enabled));
-    setPicked((current) => (current === pick ? null : current));
-  };
   return (
     <span className="flex shrink-0 items-center gap-1">
       {projectOverride?.overridden ? (
@@ -287,7 +278,7 @@ export function ProviderEnableControl({
           onCheckedChange={(checked) => {
             const next = checked && denial === undefined;
             if (projectOverride) projectOverride.onChange(next);
-            else void switchDevice(next);
+            else void onUpdate(withProviderEnabled(instance, next));
           }}
           aria-label={gt`Enable ${{ provider: name }}`}
         />
