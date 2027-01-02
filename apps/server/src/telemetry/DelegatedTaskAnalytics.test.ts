@@ -1,6 +1,7 @@
 import { EventId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -49,17 +50,18 @@ const finished = (index: number): OrchestrationV2DomainEvent => ({
 const setup = Effect.gen(function* () {
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const attempts = yield* Queue.unbounded<number>();
-  const telemetry = { tier: "minimal" as "minimal" | "off", accepts: true };
+  const statusAt = (tier: TelemetryTier) => ({ effectiveTier: tier, configuredTier: tier });
+  const telemetry = { status: statusAt("minimal"), accepts: true };
+  const setTier = (tier: TelemetryTier) => {
+    telemetry.status = statusAt(tier);
+  };
   const analytics = AnalyticsService.AnalyticsService.of({
     ...makeTestAnalytics((_event, properties) =>
       Queue.offer(attempts, Number(properties?.durationSeconds)).pipe(
-        Effect.as(telemetry.tier !== "off" && telemetry.accepts),
+        Effect.as(telemetry.status.effectiveTier !== "off" && telemetry.accepts),
       ),
     ),
-    status: Effect.sync(() => ({
-      effectiveTier: telemetry.tier,
-      configuredTier: telemetry.tier,
-    })),
+    status: Effect.sync(() => telemetry.status),
   });
   const orchestrator = {
     getThreadShell: () => Effect.succeed(null),
@@ -83,7 +85,7 @@ const setup = Effect.gen(function* () {
     while (seen.at(-1) !== indexes.at(-1)) seen.push(yield* Queue.take(attempts));
     return seen;
   });
-  return { telemetry, attemptsFor };
+  return { telemetry, setTier, attemptsFor };
 });
 
 describe("DelegatedTaskAnalytics", () => {
@@ -99,14 +101,29 @@ describe("DelegatedTaskAnalytics", () => {
 
   it.effect("never backfills a task that finished while telemetry was Off", () =>
     Effect.gen(function* () {
-      const { telemetry, attemptsFor } = yield* setup;
-      telemetry.tier = "off";
+      const { setTier, attemptsFor } = yield* setup;
+      setTier("off");
       yield* attemptsFor([1, 2]);
-      telemetry.tier = "minimal";
+      setTier("minimal");
       expect(yield* attemptsFor([1, 3])).toEqual([3]);
       // Enough newer tasks to evict task 1 from the bounded memory.
       yield* attemptsFor(Array.from({ length: 2048 }, (_, offset) => offset + 4));
       expect(yield* attemptsFor([1, 3000])).toEqual([3000]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops a refused report when consent changes before its retry", () =>
+    Effect.gen(function* () {
+      const { telemetry, setTier, attemptsFor } = yield* setup;
+      telemetry.accepts = false;
+      yield* attemptsFor([1]);
+      // No update arrives while telemetry is Off.
+      setTier("off");
+      setTier("minimal");
+      yield* attemptsFor([2]);
+      setTier("full");
+      telemetry.accepts = true;
+      expect(yield* attemptsFor([1, 2, 3])).toEqual([3]);
     }).pipe(Effect.scoped),
   );
 });
