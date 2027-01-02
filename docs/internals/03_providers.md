@@ -32,3 +32,5 @@ Use `ProviderHost` instead of importing the server. Keep client exports browser 
   short rate limit apart, keep the ordinary failure class and set `rateLimited` on the event.
 - Bump `updatedAt` on every [manifest](../../apps/server/src/provider/model-manifest.json) edit.
   Replay real recordings through orchestration. Register every adapter in `adapterContract`.
+- A captain only talks and coordinates. Leave out T3's general instructions and remove the agent's own
+  tools where the provider allows it. Never narrow the modes of the threads it runs.

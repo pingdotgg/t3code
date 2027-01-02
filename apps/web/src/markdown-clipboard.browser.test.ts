@@ -11,6 +11,21 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
+it("keeps <br> line breaks in a partial selection inside preformatted code", () => {
+  const pre = document.createElement("pre");
+  pre.innerHTML = "<code><span>npm install  <br></span><b>\tnpm test\n</b></code>";
+  document.body.append(pre);
+  try {
+    const selection = window.getSelection()!;
+    const first = pre.querySelector("span")!.firstChild!;
+    const last = pre.querySelector("b")!.firstChild!;
+    selection.setBaseAndExtent(first, 4, last, 4);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("install  \n\tnpm");
+  } finally {
+    pre.remove();
+  }
+});
+
 it("keeps checkbox states as text in the rich copy", () => {
   const root = document.createElement("div");
   root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li><li><p><input type="checkbox"> Test</p></li></ul>
