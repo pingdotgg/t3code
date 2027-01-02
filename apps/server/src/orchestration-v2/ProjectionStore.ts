@@ -1523,7 +1523,7 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
-      /** Look up the prompt of a turn too long for the window; see `detachedPrompt`. */
+      /** Return the newest user turn's prompt; see `detachedPrompt`. */
       readonly detachPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
@@ -1532,8 +1532,8 @@ export interface ProjectionStoreV2Shape {
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
       /**
-       * The newest user turn's prompt when the window holds only rows after it. Set only
-       * with `detachPrompt`, on a thread of its own rows.
+       * The newest user turn's prompt, for when the window lacks it or the byte budget cuts
+       * it. Set only with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
     },
@@ -13722,16 +13722,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       projection: OrchestrationV2ThreadProjection,
       options: Parameters<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>[1],
     ) {
-      const visible = projection.visibleTurnItems;
-      const first = visible[0];
       if (
         options.detachPrompt !== true ||
         options.anchorItemId !== undefined ||
         options.requiredRunId !== undefined ||
-        first === undefined ||
-        inheritedRunFork(projection.thread) !== null ||
-        visible.some((row) => row.visibility !== "local" || isThreadHistoryUserTurn(row.item))
+        inheritedRunFork(projection.thread) !== null
       ) {
+        return undefined;
+      }
+      const visible = projection.visibleTurnItems;
+      // The byte budget can later cut a prompt these rows hold, so keep it without a query.
+      const promptIndex = visible.findLastIndex((row) => isThreadHistoryUserTurn(row.item));
+      const prompt = visible[promptIndex];
+      if (prompt !== undefined) return { item: prompt.item, hasEarlier: promptIndex > 0 };
+      const first = visible[0];
+      if (first === undefined || visible.some((row) => row.visibility !== "local")) {
         return undefined;
       }
       // History hides rolled-back runs and queued input that never ran (see eligibleItems).

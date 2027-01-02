@@ -4532,6 +4532,8 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       runOrdinal: number,
       rows: number,
       offset: number,
+      padding = "",
+      target = threadId,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4539,7 +4541,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
         runEvent(
           `event:${runId}`,
           "run.updated",
-          makeRun(threadId, runId, at, {
+          makeRun(target, runId, at, {
             ordinal: runOrdinal,
             modelSelection,
             userMessageId,
@@ -4550,7 +4552,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       const item = (index: number) =>
         ({
           id: TurnItemId.make(`turn-item:${runId}:${index}`),
-          threadId,
+          threadId: target,
           runId,
           nodeId,
           providerThreadId: null,
@@ -4588,7 +4590,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
               ...item(index),
               type: "assistant_message",
               messageId: MessageId.make(`message:${runId}:${index}`),
-              text: `Step ${index}`,
+              text: `Step ${index}${padding}`,
               streaming: false,
             },
             at,
@@ -4650,6 +4652,46 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       [...before, prompt!.sourceItemId, ...between, ...tail.map((row) => row.sourceItemId)],
       full,
     );
+
+    // A turn within the row limit can still outgrow the byte budget, which drops its prompt.
+    const heavyRun = RunId.make("run:prompt-gap:heavy");
+    yield* turn(heavyRun, 3, 300, 1_000, "x".repeat(8_000));
+    const heavy = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+    );
+    assert.equal(heavy.projection.visibleTurnItems[0]?.sourceItemId, `turn-item:${heavyRun}:0`);
+    assert.equal(
+      heavy.projection.visibleTurnItems.at(-1)?.sourceItemId,
+      `turn-item:${heavyRun}:300`,
+    );
+    assert.isDefined(heavy.historyGapCursor);
+    assert.isTrue(heavy.hasMoreHistory);
+
+    // Clients place a gap's pages by ordinal, and a fork's ordinals overlap its source's.
+    const forkId = ThreadId.make("thread:prompt-gap:fork");
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:prompt-gap:fork-created",
+        makeThread(forkId, at, {
+          projectId: ProjectId.make("project:prompt-gap"),
+          title: "Prompt gap fork",
+          modelSelection,
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
+          forkedFrom: { type: "run", threadId, runId: RunId.make("run:prompt-gap:first") },
+        }),
+      ),
+    );
+    const forkRun = RunId.make("run:prompt-gap:fork");
+    yield* turn(forkRun, 1, 300, 1, "x".repeat(8_000), forkId);
+    const openFork = (detachPrompt: boolean) =>
+      store
+        .getThreadSnapshotWindow(forkId, { ...options, detachPrompt })
+        .pipe(Effect.map(buildBoundedThreadProjection));
+    assert.deepEqual(yield* openFork(true), yield* openFork(false));
   }).pipe(Effect.provide(layerTest)),
 );
 
