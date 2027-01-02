@@ -2,6 +2,7 @@ import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
+import type { WorkerPoolManager } from "@pierre/diffs/worker";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -70,6 +71,7 @@ import { useRenderedAppearance } from "../hooks/useTheme";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   buildFileDiffEntries,
+  buildFileDiffRenderKey,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
@@ -245,6 +247,11 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
     </>
   );
 });
+
+function evictHighlight(pool: WorkerPoolManager, key: string) {
+  pool.evictDiffFromCache(key);
+  pool.evictDiffFromCache(`${key}:hydrated`);
+}
 
 function useRetainedScopedValue<T>(
   scopeKey: string | null,
@@ -671,7 +678,8 @@ export default function DiffPanel({
       branchDiffPreview.data !== null ? branchDiffPreview.dataUpdatedAt : null,
       branchDiffPreview.error === null,
     ) ?? 0;
-  const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
+  const workerPool = useDiffWorkerPool();
+  const workerPoolReady = useDiffWorkerPoolReady(workerPool);
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
   const branchCommitsQuery = useEnvironmentQuery(
     visible && scopeMenuOpen && isGitRepo && canReadFiles && activeThread && gitCwd
@@ -1022,7 +1030,39 @@ export default function DiffPanel({
     pathOccurrences.set(pathKey, occurrence + 1);
     return { ...entry, fileKey: `${pathKey}:${occurrence}` };
   });
+  const highlightScopeKey = JSON.stringify([
+    codeViewMountKey,
+    gitCwd,
+    selectedBaseRef,
+    diffIgnoreWhitespace,
+    repositoryFilter,
+  ]);
   const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
+  const allDiffFileKeys = new Set(diffFileKeys);
+  const fileListComplete = hasNoNetChanges || (diffFileKeys.length > 0 && !preview?.incomplete);
+  const highlights = useRef<{ scope: string; keys: Map<string, string> } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the worker can prime a file before it draws and cache it after it leaves the panel
+  useEffect(() => {
+    if (!workerPool) return;
+    if (highlights.current?.scope !== highlightScopeKey) {
+      highlights.current = { scope: highlightScopeKey, keys: new Map() };
+    }
+    const { keys } = highlights.current;
+    for (const { fileKey, fileDiff } of renderableFileEntries) {
+      if (!fileDiff.cacheKey || fileDiff.cacheKey.endsWith(":pending")) continue;
+      const key = buildFileDiffRenderKey(fileDiff);
+      const previous = keys.get(fileKey);
+      if (previous === key) continue;
+      if (previous !== undefined) evictHighlight(workerPool, previous);
+      keys.set(fileKey, key);
+    }
+    if (!fileListComplete) return;
+    for (const [id, key] of keys) {
+      if (allDiffFileKeys.has(id)) continue;
+      evictHighlight(workerPool, key);
+      keys.delete(id);
+    }
+  }, [allDiffFileKeys, fileListComplete, highlightScopeKey, renderableFileEntries, workerPool]);
   const testFileCount = renderableFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
@@ -1035,7 +1075,7 @@ export default function DiffPanel({
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
   const defaultCollapsedDiffFileKeys =
     !toolCallSelection && settings.diffFilesCollapsed
-      ? new Set(diffFileKeys)
+      ? allDiffFileKeys
       : EMPTY_COLLAPSED_DIFF_FILE_KEYS;
   const storedCollapsedDiffFileKeys = useDiffPanelSessionStore((state) =>
     collapseScopeKey ? state.collapsedFileKeysByScopeKey[collapseScopeKey] : undefined,

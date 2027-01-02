@@ -1,3 +1,4 @@
+import type { FileDiffMetadata } from "@pierre/diffs";
 import { WorkerPoolContext, useWorkerPool } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
@@ -49,11 +50,38 @@ function applyDiffWorkerTheme(pool: WorkerPoolManager) {
   })();
 }
 
+// Pierre keeps priming scroll targets and expanded hunks after their viewer detaches.
+// An eviction must also drop a result that arrives after the eviction.
+class DiffWorkerPool extends WorkerPoolManager {
+  private readonly priming = new Map<string, { evicted: boolean }>();
+
+  override async primeDiffHighlightCache(diff: FileDiffMetadata) {
+    const key = diff.cacheKey;
+    if (!key) return super.primeDiffHighlightCache(diff);
+    const request = { evicted: false };
+    this.priming.set(key, request);
+    try {
+      await super.primeDiffHighlightCache(diff);
+    } finally {
+      if (this.priming.get(key) === request) {
+        this.priming.delete(key);
+        if (request.evicted) super.evictDiffFromCache(key);
+      }
+    }
+  }
+
+  override evictDiffFromCache(key: string) {
+    const request = this.priming.get(key);
+    if (request) request.evicted = true;
+    return super.evictDiffFromCache(key);
+  }
+}
+
 // The pool follows the rendered appearance for as long as it lives, so it never depends on a
 // mounted provider to carry a theme change across.
 function createDiffWorkerPool(poolSize: number) {
   const themeName = resolveDiffThemeName(getRenderedAppearance());
-  const pool = new WorkerPoolManager(
+  const pool = new DiffWorkerPool(
     {
       workerFactory: () => {
         try {
