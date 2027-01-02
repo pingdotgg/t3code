@@ -58,6 +58,8 @@
   "98f22d2462790e6b": "¿Desactivar el entorno local?",
   "d477df43f982cd14": "El servicio en segundo plano ya está en ejecución, así que T3 Code no puede iniciar su propio servidor. El servicio seguirá en ejecución y puedes conectarte a él en Ajustes → Entornos.",
   "ef38662af2745542": "Desactivar y abrir",
+  "44c49b2458938e01": "El servidor local no respondió. Comprueba si una VPN o un cortafuegos bloquea las conexiones locales.",
+  "bc73f48c2ad00ad8": "El servidor local no respondió.",
   "8d0e24a49eef1cd1": "Comprueba el servidor de desarrollo y vuelve a intentarlo.",
   "84da4a267b180590": "Compila la app web en esta carpeta. La ventana se recarga cuando aparece index.html.",
   "248cca9d2ff58753": "Frontend personalizado no disponible",
