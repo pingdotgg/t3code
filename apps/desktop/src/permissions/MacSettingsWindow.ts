@@ -18,12 +18,21 @@ const SettingsWindow = Schema.NullOr(
 export type SettingsWindow = typeof SettingsWindow.Type;
 const decodeSettingsWindow = Schema.decodeUnknownSync(Schema.fromJsonString(SettingsWindow));
 
-export function settingsHelperBounds(settings: NonNullable<SettingsWindow>): Electron.Rectangle {
+export function settingsHelperBounds(
+  settings: NonNullable<SettingsWindow>,
+  useAddButton: boolean,
+): Electron.Rectangle {
   const sidebarWidth = 216;
   const inset = 16;
-  const width = Math.min(560, settings.width - sidebarWidth - inset * 2);
+  // Keep the Add button in the permission pane clear.
+  const width = useAddButton
+    ? sidebarWidth - inset
+    : Math.min(560, settings.width - sidebarWidth - inset * 2);
   return {
-    x: Math.round(settings.x + sidebarWidth + (settings.width - sidebarWidth - width) / 2),
+    x: Math.round(
+      settings.x +
+        (useAddButton ? inset / 2 : sidebarWidth + (settings.width - sidebarWidth - width) / 2),
+    ),
     y: Math.round(settings.y + settings.height - 140 - inset),
     width: Math.round(width),
     height: 140,
