@@ -240,15 +240,13 @@ async function buildBundle(arm: Arm, platform: "ios" | "android", root: string) 
         NodeProcess.platform === "darwin" ? "osx-bin" : "linux64-bin",
         "hermesc",
       );
-      await exec(hermesc, [
-        "-emit-binary",
-        "-max-diagnostic-width=80",
-        "-O",
-        "-w",
-        "-out",
-        NodePath.join(out, "bundle.hbc"),
-        source,
-      ]);
+      const bytecode = NodePath.join(out, "bundle.hbc");
+      await exec(
+        hermesc,
+        ["-emit-binary", "-max-diagnostic-width=80", "-O", "-w", "-out", bytecode, source],
+        // Over a minute on a fast machine.
+        { timeoutMs: 900_000 },
+      );
       const info: BundleInfo = { id, assets: hashFolder(assets) };
       NodeFS.writeFileSync(NodePath.join(out, "bundle.json"), JSON.stringify(info));
     },
