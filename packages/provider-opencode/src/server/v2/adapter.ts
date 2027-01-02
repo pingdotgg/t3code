@@ -172,6 +172,7 @@ interface TurnOwner {
   readonly rootNodeId: ProviderAdapter.ProviderAdapterTurnInput["rootNodeId"];
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "cwd">;
+  readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
 }
 
 interface ActiveTurn {
@@ -3026,6 +3027,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeThreadId: childId,
         providerInstanceId: instanceId,
       });
+      // OpenCode announces a session when it creates it, so an unannounced one already has its thread.
+      const resumed = info === undefined;
+      // Turns stored before this session, or sent to the child directly, keep their ordinals.
+      const storedTurns = resumed
+        ? yield* (
+            call.turn.input.readLatestProviderTurnOrdinal?.({
+              threadId: childThreadId,
+              providerThreadId,
+            }) ?? Effect.succeed(0)
+          )
+        : 0;
       const previous = threads.get(childId);
       const reported = previous?.providerThread.nativeMetadata?.modelSelection;
       call.model =
@@ -3077,7 +3089,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const subagent = {
         call,
         appThread,
-        turns: previous?.subagent?.turns ?? 0,
+        turns: Math.max(previous?.subagent?.turns ?? 0, storedTurns),
         prompt: call.prompt,
         queued: undefined,
       };
@@ -3099,12 +3111,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         type: "app_thread.created",
         driver,
         appThread,
+        ...(resumed ? { createOnly: true } : {}),
         ...(runId === null ? {} : { runId }),
       });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
       // Reused child sessions may retain old mode rules; refresh policy as soon as the call identifies them.
-      if (info === undefined) {
+      if (resumed) {
         yield* writeRules(child, rootOf(call.state).policy).pipe(
           Effect.timeout(REQUEST_REPLY_TIMEOUT),
           Effect.ignore({ log: true }),
@@ -3175,6 +3188,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           rootNodeId,
           modelSelection: subagent.appThread.modelSelection,
           runtimePolicy: subagent.call.turn.input.runtimePolicy,
+          readLatestProviderTurnOrdinal: subagent.call.turn.input.readLatestProviderTurnOrdinal,
         },
         providerTurn,
         { scope: `${nativeTurnId}:tool:`, awaitingStart: false },

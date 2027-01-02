@@ -672,20 +672,25 @@ const returnedRunning = (id = "call-background", child = CHILD, sid = SESSION) =
     2,
   );
 const launchedAndRunning = [...bgLaunch(CHILD), returnedRunning(), execStart(CHILD)];
-const callAgain = (id = "call-again", instructed: ReadonlyArray<ProviderReplayEntry> = []) => {
-  const t = toolOf(SESSION, id);
+const callAgain = (
+  id = "call-again",
+  instructed: ReadonlyArray<ProviderReplayEntry> = [],
+  child = CHILD,
+  sid = SESSION,
+) => {
+  const t = toolOf(sid, id);
   return [
     ev("session.tool.input.started", { ...t, name: "subagent" }),
     ev("session.tool.called", {
       ...t,
       name: "subagent",
-      input: { description: "Again", prompt: "also", sessionID: CHILD, background: true },
+      input: { description: "Again", prompt: "also", sessionID: child, background: true },
       executed: false,
     }),
-    ev("session.tool.progress", { ...t, metadata: { sessionID: CHILD, status: "running" } }),
-    ...req("session.update", { sessionID: CHILD, permissions: "<any>" }),
+    ev("session.tool.progress", { ...t, metadata: { sessionID: child, status: "running" } }),
+    ...req("session.update", { sessionID: child, permissions: "<any>" }),
     ...instructed,
-    returnedRunning(id),
+    returnedRunning(id, child, sid),
   ];
 };
 const subagentReport = (
@@ -5705,6 +5710,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .flatMap((e) => (e.subagent.title === title ? [e.subagent.model] : []));
       assert.isString(models("Sleep").at(-1));
       assert.equal(models("Again").at(-1), models("Sleep").at(-1));
+    }),
+  );
+
+  it.effect("keeps the earlier turns and title of nested children resumed after a restart", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...callAgain("call-again", instructionsPut(CHILD)),
+        execStart(CHILD),
+        ...callAgain("call-deep", instructionsPut(DEEP), DEEP, CHILD),
+        execStart(DEEP),
+        execOk(DEEP),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      const stored = new Map<string, number>();
+      yield* thread.turn("hi", {
+        readLatestProviderTurnOrdinal: (query) =>
+          Effect.sync(() => {
+            const ordinal = stored.size + 1;
+            stored.set(`${query.threadId} ${query.providerThreadId}`, ordinal);
+            return ordinal;
+          }),
+      });
+      const resumed = harness.eventsOf("app_thread.created");
+      assert.deepEqual(
+        resumed.map(({ appThread, createOnly }) => ({
+          createOnly,
+          stored: stored.get(`${appThread.id} ${appThread.activeProviderThreadId}`),
+          turns: [
+            ...new Set(
+              harness
+                .providerTurns()
+                .filter((turn) => turn.providerThreadId === appThread.activeProviderThreadId)
+                .map((turn) => turn.ordinal),
+            ),
+          ],
+        })),
+        [
+          { createOnly: true, stored: 1, turns: [2] },
+          { createOnly: true, stored: 2, turns: [3] },
+        ],
+      );
     }),
   );
 
