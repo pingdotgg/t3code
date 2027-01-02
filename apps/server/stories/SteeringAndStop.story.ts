@@ -1525,4 +1525,82 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect.each(["streamFailed", "turnFailed"] as const)(
+    "[#66245] resolves a pending Stop interrupt request when a running turn fails via %s",
+    (mode) => {
+      const thread = Thread.ref(`stop-failed-${mode}`);
+      const stopInterrupt = Story.tag("stop", Provider.interruptTurn);
+      const ingestionInterrupt = Story.tag("ingestion", Provider.interruptTurn);
+      return story(
+        Story.runningTurn(thread, "work"),
+        Story.when(Thread.stop(thread)),
+        Story.call(stopInterrupt, { threadId: thread }),
+        ...(mode === "streamFailed"
+          ? [
+              Story.emit(Provider.streamFailed(thread, { cause: "provider stream failed" })),
+              // The ingestion failure path calls interruptTurn before writeFailedRun commits.
+              Story.call(ingestionInterrupt, { threadId: thread, requestRuntimeRestart: true }),
+              Story.succeed(ingestionInterrupt),
+            ]
+          : [Story.emit(Provider.turnFailed(thread, { message: "provider turn failed" }))]),
+        Story.runs(thread, ["failed"]),
+        // The provider has nothing left to stop once its turn failed.
+        Story.fail(
+          stopInterrupt,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterInterruptError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              cause: "Provider turn is not active.",
+            }),
+        ),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, (p) => {
+          const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
+          const result = p.turnItems.find((item) => item.type === "run_interrupt_result");
+          assert.isDefined(request);
+          assert.equal(result?.parentItemId, request?.id);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66245] keeps Force stop when a failed turn's child ignores the Stop until it times out",
+    () => {
+      const parent = Thread.ref("stop-failed-surviving-parent");
+      const child = Thread.ref("stop-failed-surviving-child");
+      return story(
+        Story.runningTurn(parent, "spawn a child"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.backgroundTasks(parent, [{ taskId: "child", kind: "subagent" }])),
+        Story.when(Thread.stop(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.emit(
+          Provider.turnFailed(parent, {
+            message: "provider turn failed",
+            childTurnsContinue: true,
+          }),
+        ),
+        Story.runs(parent, ["failed"]),
+        Story.fail(
+          Provider.interruptTurn,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              timeoutMs: 10_000,
+            }),
+        ),
+        Story.projection(parent, (p) => {
+          const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
+          assert.isDefined(request?.unresponsiveAt);
+          assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
+        }),
+      );
+    },
+  );
 });
