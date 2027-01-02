@@ -18,6 +18,7 @@ const input = (recordingFrameRate: ProfileReport["recordingFrameRate"]): Profile
   profiles: DEFAULT_CLIENT_SETTINGS.browserProfiles,
   defaultProfileId: DEFAULT_CLIENT_SETTINGS.browserDefaultProfileId,
   recordingFrameRate,
+  defaultViewport: undefined,
 });
 
 it.effect(
@@ -98,6 +99,7 @@ it("skips profile lists that are equal by content and reports any change, as app
     profiles,
     defaultProfileId: "default",
     recordingFrameRate: 30,
+    defaultViewport: { _tag: "fill" },
   });
   assert.lengthOf(takeDueProfileReports(reported, targets, report([work, personal])), 1);
   assert.deepStrictEqual(
@@ -109,4 +111,12 @@ it("skips profile lists that are equal by content and reports any change, as app
     takeDueProfileReports(reported, targets, report([personal, { ...work, kind: "incognito" }])),
     1,
   );
+  // A changed agent-tab viewport is reported once.
+  const sized = (width: number): ProfileReport => ({
+    ...report([]),
+    defaultViewport: { _tag: "freeform", width, height: 900 },
+  });
+  assert.lengthOf(takeDueProfileReports(reported, targets, sized(1440)), 1);
+  assert.deepStrictEqual(takeDueProfileReports(reported, targets, sized(1440)), []);
+  assert.lengthOf(takeDueProfileReports(reported, targets, sized(1280)), 1);
 });
