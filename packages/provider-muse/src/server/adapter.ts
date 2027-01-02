@@ -654,6 +654,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             completedAt,
           },
         });
+        // Once its turn is over, the run stops listening at the settled turn item below.
+        if (context) {
+          if (context.status !== status) yield* publishChildRoot(context, status, time);
+          if (settled && result?.trim() && context.result !== result) {
+            context.result = result;
+            yield* publishChildMessage(context, "assistant", result, "result", time);
+          }
+        }
         yield* emit({
           type: "turn_item.updated",
           driver: MUSE_PROVIDER,
@@ -673,13 +681,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             result,
           },
         });
-        if (context) {
-          if (context.status !== status) yield* publishChildRoot(context, status, time);
-          if (settled && result?.trim() && context.result !== result) {
-            context.result = result;
-            yield* publishChildMessage(context, "assistant", result, "result", time);
-          }
-        }
       });
       const syncBackground = Effect.fnUntraced(function* () {
         yield* updateThread({

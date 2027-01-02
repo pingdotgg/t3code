@@ -1242,6 +1242,19 @@ describe("MuseAdapter", () => {
       assert.strictEqual(result.message.text, "All done");
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
       assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+      // A run whose turn is over stops listening at the settled subagent item.
+      const childEnd = harness.events().flatMap((event) => {
+        if (event.type === "node.updated" && event.node.threadId === childThreadId)
+          return event.node.status === "completed" ? ["child ended"] : [];
+        if (event.type === "message.updated" && event.message.threadId === childThreadId)
+          return event.message.role === "assistant" ? ["child answered"] : [];
+        return event.type === "turn_item.updated" &&
+          event.turnItem.type === "subagent" &&
+          event.turnItem.status === "completed"
+          ? ["subagent item settled"]
+          : [];
+      });
+      assert.deepStrictEqual(childEnd, ["child ended", "child answered", "subagent item settled"]);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
