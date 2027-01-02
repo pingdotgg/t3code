@@ -432,6 +432,11 @@ export const canBeCaptain = (
   thread.delegatedFrom == null &&
   thread.workflowRun == null;
 
+/** Whether the thread is or was a captain, or is a fork of one, so its replies can sit in tool calls. */
+export const hasCaptainReplies = (
+  thread: Pick<OrchestrationV2AppThread, "captain" | "captainEndedAt">,
+) => thread.captain != null || thread.captainEndedAt != null;
+
 /** The user messages of one run that no later `message_user` call answered. */
 export function hasUnansweredUserMessage(
   items: ReadonlyArray<OrchestrationV2TurnItem | OrchestrationV2ProjectedTurnItem["item"]>,

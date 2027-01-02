@@ -1111,6 +1111,23 @@ it.effect("show counts the replacement reply even when a withdrawn draft sorts l
   }),
 );
 
+it.effect("show includes what a captain told the user", () =>
+  Effect.gen(function* () {
+    const items = [
+      { type: "user_message", status: "completed", text: "Name a fruit", position: 0 },
+      { type: "dynamic_tool", status: "completed", text: "Apple", position: 1 },
+    ];
+    const { tools } = scriptedTools({
+      t3_thread_read: [{ thread: { itemCount: items.length } }, { items, hasMore: false }],
+    });
+    const { messages } = yield* readLatestMessages(tools, threadId, 10);
+    assert.deepStrictEqual(
+      messages.map((item) => item.text),
+      ["Name a fruit", "Apple"],
+    );
+  }),
+);
+
 /** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
 const timelineTools = (types: ReadonlyArray<string>) => {
   const items = types.map((type, position) => ({ position, itemId: `item-${position}`, type }));

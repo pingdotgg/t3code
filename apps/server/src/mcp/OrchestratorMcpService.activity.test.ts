@@ -1737,6 +1737,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         "What can you help me with?",
         expect.stringContaining(sentMessage),
       ]);
+      // An attachment read caches the whole index, which forks and later reads page from.
+      yield* store.getTimelinePage(threadId, { attachmentId: "absent", limit: 1 });
+      const indexed = yield* service.readThread(scope, { threadId });
+      expect(indexed.items.map((item) => item.text)).toEqual([
+        "What can you help me with?",
+        sentMessage,
+      ]);
     }).pipe(Effect.provide(layerService({}))),
   );
 

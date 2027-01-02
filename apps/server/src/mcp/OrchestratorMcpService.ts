@@ -114,6 +114,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -134,7 +135,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { originalTaskId } from "../orchestration-v2/captain.ts";
+import { hasCaptainReplies, originalTaskId } from "../orchestration-v2/captain.ts";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
@@ -1751,10 +1752,16 @@ function prepareTimelineItem(input: {
   readonly maxChars: number;
   readonly textOffset?: number;
   readonly pastedTextSources: string;
+  /** Reads a message the agent sent the user as its text, not as the tool call that carried it. */
+  readonly sentMessageAsText: boolean;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }) {
   const { item } = input.row;
-  const itemText = turnItemText(item);
+  const sentMessage =
+    input.sentMessageAsText && item.type === "dynamic_tool"
+      ? sentMessageFromToolItem(item)
+      : undefined;
+  const itemText = sentMessage ?? turnItemText(item);
   const text =
     itemText === null
       ? null
@@ -4851,6 +4858,7 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
+          sentMessageAsText: view === "messages" && hasCaptainReplies(target.thread),
           pastedTextSources:
             exactActivity && row.item.type === "user_message"
               ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)

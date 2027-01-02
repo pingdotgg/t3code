@@ -92,6 +92,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
+import { hasCaptainReplies } from "./captain.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
@@ -13457,6 +13458,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
 
+    /** The tool calls that hold what a captain told the user, which the messages view includes. */
+    const readCaptainReplyIds = Effect.fn("ProjectionStore.readCaptainReplyIds")(function* (
+      thread: OrchestrationV2AppThread,
+      threadIds: ReadonlyArray<ThreadId>,
+      options: ProjectionTimelinePageOptions,
+    ) {
+      if (options.view === "activity" || options.itemId !== undefined || !hasCaptainReplies(thread))
+        return [];
+      const calls = yield* sql<{ id: string; tools: string }>`
+        SELECT turn_item_id AS id, json_array(json_object(
+          'toolName', json_extract(payload_json, '$.toolName'),
+          'output', json(payload_json -> '$.output')
+        )) AS tools
+        FROM orchestration_v2_projection_turn_items
+          INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+        WHERE thread_id IN ${sql.in(threadIds)}
+          AND inline_work_output >= 0 AND inline_work_output = 1
+          AND type = 'dynamic_tool' AND status = 'completed'
+          AND payload_json LIKE '%sentMessage%'`;
+      const replies = yield* Effect.filter(calls, ({ tools }) =>
+        decodeQuietRunTools(tools).pipe(
+          Effect.map((decoded) =>
+            decoded.some((tool) => sentMessageFromToolItem(tool) !== undefined),
+          ),
+        ),
+      );
+      return replies.map(({ id }) => id);
+    });
+
     /** Page from the requested end. Positions count all visible items, even in the messages view. */
     const readLocalTimelinePage = Effect.fn("ProjectionStore.readLocalTimelinePage")(function* (
       local: LocalTimeline,
@@ -13495,9 +13525,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const allItems = sql`FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}`;
       const activity = options.view === "activity";
+      const replyIds = yield* readCaptainReplyIds(local.records.thread, [threadId], options);
       const matches = activity
         ? allItems
-        : sql`FROM orchestration_v2_projection_turn_items
+        : replyIds.length > 0
+          ? sql`${allItems} AND (type IN ('user_message', 'assistant_message', 'proposed_plan')
+              OR turn_item_id IN (SELECT value FROM json_each(${encodeIdList(replyIds)})))`
+          : sql`FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} ${visible}
               AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
@@ -13619,12 +13653,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
+              const replyIds = new Set<string>(
+                yield* readCaptainReplyIds(index.records.thread, index.threadIds, options),
+              );
               const inView = index.visible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      ["user_message", "assistant_message", "proposed_plan"].includes(
+                        row.item.type,
+                      ) ||
+                      replyIds.has(row.sourceItemId)
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

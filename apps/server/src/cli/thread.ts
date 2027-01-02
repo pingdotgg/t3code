@@ -699,7 +699,10 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
       window.push(
         ...page.items.filter(
           (item) =>
-            (item.type === "user_message" || item.type === "assistant_message") &&
+            // The messages view holds a tool call only when it sent the user a captain's reply.
+            (item.type === "user_message" ||
+              item.type === "assistant_message" ||
+              item.type === "dynamic_tool") &&
             !isWithdrawnReply(item) &&
             (end === undefined || item.position < end),
         ),
@@ -1460,7 +1463,7 @@ const threadShowCommand = Command.make("show", {
             readFullText(tools, threadId, item).pipe(
               Effect.map((text) => ({
                 role:
-                  item.type === "assistant_message"
+                  item.type !== "user_message"
                     ? "assistant"
                     : item.createdBy === "system"
                       ? "system"
