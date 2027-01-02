@@ -5,7 +5,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, useLocaleDirection } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -44,6 +44,7 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { dispatchPreviewAction, type PreviewAction } from "./preview/previewActionBus";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
+import { cn } from "~/lib/utils";
 
 /**
  * The router as a pop-out's chat uses it. The app has one router, and its location is what the
@@ -168,13 +169,18 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
   useEffect(() => startPopoutWindow(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
+  const direction = useLocaleDirection();
   const broadcasting = useBroadcastMode(popout.window);
   const composerRef = useRef<ChatComposerHandle | null>(null);
 
   if (gone) return null;
   return createPortal(
     <div
-      className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
+      // Pinned with physical left and right, like the main window's shell.
+      className={cn(
+        "flex h-dvh min-h-0 flex-col bg-background text-foreground [direction:ltr]",
+        direction === "rtl" && "bidi-auto",
+      )}
       data-panel-animations={panelAnimations.active ? "true" : "false"}
       style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}
     >

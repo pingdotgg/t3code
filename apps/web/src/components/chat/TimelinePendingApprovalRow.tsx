@@ -8,6 +8,7 @@ import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
+import { textDirection } from "../../textDirection";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
@@ -88,6 +89,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         ) : (
           <ApprovalText
             text={approval.detail || m(presentation.label)}
+            requestKind={approval.requestKind}
             label={m(presentation.detailLabel)}
             {...(approval.requestKind === "command"
               ? {}
@@ -96,7 +98,12 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         )}
       </div>
       {approval.reason ? (
-        <p className="text-muted-foreground select-text wrap-anywhere">{approval.reason}</p>
+        <p
+          dir={textDirection(approval.reason)}
+          className="text-muted-foreground select-text wrap-anywhere"
+        >
+          {approval.reason}
+        </p>
       ) : null}
       {canRespond ? (
         onRespondToApproval ? (

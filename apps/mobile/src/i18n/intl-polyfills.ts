@@ -19,6 +19,7 @@ import "@formatjs/intl-pluralrules/locale-data/pt";
 import "@formatjs/intl-pluralrules/locale-data/ru";
 import "@formatjs/intl-pluralrules/locale-data/sv";
 import "@formatjs/intl-pluralrules/locale-data/zh";
+import "@formatjs/intl-pluralrules/locale-data/ar";
 import { Platform } from "react-native";
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101

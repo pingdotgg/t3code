@@ -3752,9 +3752,9 @@ function OpenCommandPaletteDialog(props: {
       inputProps={{
         className:
           hasHighlightedNewProjectItem || workspaceFolder !== null
-            ? "*:data-[slot=autocomplete-input]:pr-38!"
+            ? "ltr:*:data-[slot=autocomplete-input]:pr-38! rtl:*:data-[slot=autocomplete-input]:pl-38!"
             : addProjectCloneFlow?.step === "repository" || newProjectFlow !== null
-              ? "*:data-[slot=autocomplete-input]:pr-32!"
+              ? "ltr:*:data-[slot=autocomplete-input]:pr-32! rtl:*:data-[slot=autocomplete-input]:pl-32!"
               : isBrowsing
                 ? browseInputEndPaddingClass({
                     willCreateProjectPath,
@@ -3774,7 +3774,7 @@ function OpenCommandPaletteDialog(props: {
                   aria-label={gt`Back`}
                   onClick={popView}
                 >
-                  <ArrowLeftIcon />
+                  <ArrowLeftIcon className="rtl:-scale-x-100" />
                 </button>
               ),
             }

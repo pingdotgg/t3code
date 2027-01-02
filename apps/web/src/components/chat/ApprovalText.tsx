@@ -7,6 +7,8 @@ import { useState } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import type { PendingApproval } from "~/session-logic";
+import { textDirection, type TextDirection } from "~/textDirection";
 
 /**
  * What an approval asks to run, as it will run: characters a screen would not draw are shown by
@@ -15,10 +17,12 @@ import { cn } from "~/lib/utils";
  */
 export function ApprovalText({
   text,
+  requestKind,
   label,
   className,
 }: {
   text: string;
+  requestKind: PendingApproval["requestKind"];
   label?: string;
   className?: string;
 }) {
@@ -28,10 +32,16 @@ export function ApprovalText({
   const [endClipped, setEndClipped] = useState(false);
   const { parts, tail, hiddenLength } = approvalTextParts(text);
   const cut = hiddenLength > 0;
+  // An app or a tool asks in prose. Commands and file paths stay left to right.
+  const dir =
+    requestKind === "permission" || requestKind === "mcp-elicitation"
+      ? textDirection(text)
+      : undefined;
   return (
     <>
       <ApprovalTextBox
         parts={parts}
+        dir={dir}
         label={label}
         className={className}
         detail={cut ? "cut" : "complete"}
@@ -50,6 +60,7 @@ export function ApprovalText({
           </span>
           <ApprovalTextBox
             parts={tail}
+            dir={dir}
             className={className}
             detail="end"
             fromEnd
@@ -72,6 +83,7 @@ export function ApprovalText({
 
 function ApprovalTextBox({
   parts,
+  dir,
   label,
   className,
   detail,
@@ -79,6 +91,7 @@ function ApprovalTextBox({
   onClipped,
 }: {
   parts: ReadonlyArray<ApprovalTextPart>;
+  dir: TextDirection | undefined;
   label?: string | undefined;
   className?: string | undefined;
   detail: "complete" | "cut" | "end";
@@ -96,6 +109,7 @@ function ApprovalTextBox({
   return (
     <code
       ref={watch}
+      dir={dir}
       aria-label={label}
       className={cn(
         "block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

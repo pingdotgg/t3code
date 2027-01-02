@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocaleDirection, useMessages, Var } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 
 import { APP_VERSION } from "~/branding";
@@ -150,6 +150,7 @@ export function ConnectionDiagnosisPanel({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const direction = useLocaleDirection();
   const { copyToClipboard } = useCopyToClipboard({
     target: {
       target: "connection diagnostics",
@@ -188,7 +189,7 @@ export function ConnectionDiagnosisPanel({
         <p className="font-medium text-foreground">
           <T>What to try</T>
         </p>
-        <ol className="list-decimal pl-4 text-muted-foreground">
+        <ol dir={direction} className="list-decimal ps-4 text-muted-foreground">
           {diagnosis.steps.map((step) => (
             <li key={step}>{step}</li>
           ))}

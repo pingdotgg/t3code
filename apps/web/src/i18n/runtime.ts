@@ -11,6 +11,7 @@ let started = false;
 
 async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>): Promise<void> {
   let next = selection.formattingLocale;
+  let catalogLocale = selection.catalogLocale;
   try {
     await setLocale(selection.catalogLocale);
   } catch (error) {
@@ -20,10 +21,16 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
     if (started) return;
     await setLocale(DEFAULT_LOCALE);
     next = undefined;
+    catalogLocale = DEFAULT_LOCALE;
   }
   if (requested !== selection) return;
   started = true;
+  applyDocumentLocale(catalogLocale);
   applyFormatting(next);
+}
+
+function applyDocumentLocale(locale: string) {
+  document.documentElement.lang = locale;
 }
 
 function applyFormatting(next: string | undefined) {
@@ -51,7 +58,10 @@ function applyLanguageSetting(): void {
 export function startI18n(): void {
   // GT notifies the provider before setLocale resolves; the same catalog can also change region without notifying.
   onLocaleChange((locale) => {
-    if (requested?.catalogLocale === locale) applyFormatting(requested.formattingLocale);
+    if (requested?.catalogLocale === locale) {
+      applyDocumentLocale(locale);
+      applyFormatting(requested.formattingLocale);
+    }
   });
   subscribeClientSettings(applyLanguageSetting);
   window.addEventListener("languagechange", applyLanguageSetting);

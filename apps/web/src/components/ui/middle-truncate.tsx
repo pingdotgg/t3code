@@ -35,6 +35,7 @@ export function MiddleTruncate({
   return (
     <span
       onCopy={copyWithoutSegmentBreak}
+      dir={split ? "ltr" : undefined}
       {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",

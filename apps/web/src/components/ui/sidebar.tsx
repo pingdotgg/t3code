@@ -2,7 +2,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { type M, T, useGT, useMessages } from "gt-react";
+import { type M, T, useGT, useLocaleDirection, useMessages } from "gt-react";
 import { PanelLeftCloseIcon, PanelLeftIcon } from "lucide-react";
 import * as React from "react";
 import { cn } from "~/lib/utils";
@@ -272,12 +272,18 @@ function SidebarProvider({
     onCollapse: store.onCollapse,
   };
   const mobileContextValue = { isMobile, setOpenMobile: store.setOpenMobile };
+  const direction = useLocaleDirection();
 
   return (
     <SidebarContext value={contextValue}>
       <SidebarMobileContext value={mobileContextValue}>
         <div
-          className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
+          // Pinned with physical left and right. A `dir` here would turn off `truncate`'s direction.
+          className={cn(
+            "group/sidebar-wrapper flex min-h-svh w-full [direction:ltr]",
+            direction === "rtl" && "bidi-auto",
+            className,
+          )}
           data-sidebar-state={state}
           data-slot="sidebar-wrapper"
           style={
@@ -338,6 +344,7 @@ function Sidebar({
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
+  const direction = useLocaleDirection();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
     (settings) => settings.panelAnimationDurationMs,
@@ -382,7 +389,8 @@ function Sidebar({
             layer="navigation"
             {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}
             className={cn(
-              "w-(--sidebar-width) max-w-none bg-sidebar surface-grain p-0 text-sidebar-foreground",
+              "w-(--sidebar-width) max-w-none bg-sidebar surface-grain p-0 text-sidebar-foreground [direction:ltr]",
+              direction === "rtl" && "bidi-auto",
               className,
             )}
             data-mobile="true"

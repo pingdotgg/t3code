@@ -15,6 +15,7 @@ const LANGUAGE_NAMES: Readonly<
   ru: { native: "Русский", english: "Russian" },
   sv: { native: "Svenska", english: "Swedish" },
   zh: { native: "中文（简体）", english: "Chinese (Simplified)" },
+  ar: { native: "العربية", english: "Arabic" },
 };
 
 export function nativeLanguageName(locale: string): string {

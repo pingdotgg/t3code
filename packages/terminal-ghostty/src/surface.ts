@@ -851,6 +851,8 @@ export class GhosttyTerminalSurface {
   ): Promise<GhosttyTerminalSurface> {
     const host = resolveGhosttyHost(options.host);
     const canvas = document.createElement("canvas");
+    // Cells draw their text from the left. A right-to-left page would move it out of them.
+    canvas.dir = "ltr";
     canvas.className = "block size-full cursor-text";
     canvas.style.touchAction = "pan-x pinch-zoom";
     canvas.setAttribute("aria-hidden", "true");

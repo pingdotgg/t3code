@@ -40,6 +40,11 @@ A `dir` on the element or an ancestor below `<body>` turns the default off; `Inp
 `TooltipPopup` only look at their own. A field's own side padding flips with its text, so space
 reserved for an icon beside it uses `pl`/`pr`, not `ps`/`pe`.
 
+The app shell stays left to right in every language, so it sets CSS `direction`: a `dir` there would
+turn the default off for the whole app. In a right-to-left language `bidi-auto` extends the
+default to all text in the shell. Dialogs open outside it and follow the language, so a part that
+moves by a physical offset, like a switch's thumb, sets `[direction:ltr]`.
+
 ## Composition
 
 Compose existing controls. Turn repeated markup and styling into shared variants or slots.

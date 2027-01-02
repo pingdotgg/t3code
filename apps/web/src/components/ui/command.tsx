@@ -219,7 +219,9 @@ function CommandInput({
       <AutocompleteInput
         autoFocus
         className={cn(
-          "border-transparent! bg-transparent! shadow-none before:hidden has-focus-visible:ring-0 placeholder:text-placeholder *:data-[slot=autocomplete-input]:pl-9! sm:*:data-[slot=autocomplete-input]:pl-[calc(var(--command-shell-inset)+1.5rem)]!",
+          "border-transparent! bg-transparent! shadow-none before:hidden has-focus-visible:ring-0 placeholder:text-placeholder [--command-start:--spacing(9)] sm:[--command-start:calc(var(--command-shell-inset)+1.5rem)]",
+          // The input has dir=auto. Reserve physical space using the shell direction instead.
+          "ltr:*:data-[slot=autocomplete-input]:pl-(--command-start)! rtl:*:data-[slot=autocomplete-input]:pr-(--command-start)!",
           className,
         )}
         placeholder={placeholder}
@@ -321,7 +323,11 @@ function CommandShortcut({ className, children, ...props }: React.ComponentProps
   // "Ctrl+Shift+N" and "⌘⇧N" become one key each; a trailing "+" is the plus key itself.
   const keys = typeof children === "string" ? children.split(/\+(?!$)|(?<=[⌃⌥⇧⌘])/) : null;
   return (
-    <KbdGroup className={cn("ms-auto", className)} data-slot="command-shortcut" {...props}>
+    <KbdGroup
+      className={cn("ms-auto rtl:flex-row-reverse", className)}
+      data-slot="command-shortcut"
+      {...props}
+    >
       {keys
         ? keys.map((key, index) => <Kbd key={index === keys.length - 1 ? "key" : key}>{key}</Kbd>)
         : children}

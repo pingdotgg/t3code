@@ -89,7 +89,7 @@ function StartSlide({
       <style>{START_CSS}</style>
       <h1
         className={cn(
-          "-ml-[0.03em] max-w-[11em] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
+          "-ml-[0.03em] max-w-[11em] text-left [unicode-bidi:plaintext] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
           isElectron ? "pt-[clamp(54px,8vh,92px)]" : "pt-[clamp(34px,7vh,80px)]",
         )}
       >

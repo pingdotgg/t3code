@@ -476,6 +476,35 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* The defaults above for every text inside, not only cut-off text. It matches every element, so set
+   it only where it is needed: the left-to-right shell, in a right-to-left language. An inline child
+   of cut-off text stays part of it, or the cut would not see its first letter. */
+@utility bidi-auto {
+  &
+    *:not(
+      [dir],
+      code,
+      pre,
+      .font-mono,
+      body :is([dir], code, pre, .font-mono) *,
+      .truncate *,
+      [class*="line-clamp-"] *
+    ) {
+    unicode-bidi: plaintext;
+  }
+}
+@layer base {
+  /* A field's hint follows its own first letter, like the text typed over it. */
+  ::placeholder {
+    unicode-bidi: plaintext;
+  }
+  /* Dialogs run right to left in a right-to-left language. Code in them keeps its order. */
+  html[dir="rtl"] :is(code, pre, .font-mono, diffs-container):not([dir], pre *) {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,

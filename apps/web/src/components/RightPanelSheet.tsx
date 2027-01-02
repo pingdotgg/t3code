@@ -1,7 +1,8 @@
-import { T } from "gt-react";
+import { T, useLocaleDirection } from "gt-react";
 import { type ReactNode } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { cn } from "~/lib/utils";
 
 import { isCodeSearchEscape } from "./files/fileEditorDismissal";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
@@ -18,6 +19,7 @@ export function RightPanelSheet(props: {
   // A thread pop-out's panel leaves the main window's sidebar alone.
   const inMainWindow = useOwnerWindow() === window;
   useCloseMobileSidebarOnOpen(props.open && inMainWindow);
+  const direction = useLocaleDirection();
   return (
     <Sheet
       open={props.open}
@@ -49,7 +51,10 @@ export function RightPanelSheet(props: {
             <T>Workspace panel</T>
           </SheetTitle>
         </SheetHeader>
-        {props.children}
+        {/* The panel is part of the shell, which stays left to right. */}
+        <div className={cn("contents [direction:ltr]", direction === "rtl" && "bidi-auto")}>
+          {props.children}
+        </div>
       </SheetPopup>
     </Sheet>
   );
