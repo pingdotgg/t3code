@@ -2524,17 +2524,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const delegateParentClosed = ({ lineage }: OrchestrationV2AppThread) =>
     lineage.parentThreadId === null
       ? Effect.succeed(false)
-      : projectionStore
-          .findThread(lineage.parentThreadId)
-          .pipe(
-            Effect.map(
-              (parent) =>
-                parent === null ||
-                parent.deletedAt !== null ||
-                parent.archivedAt !== null ||
-                parent.settledOverride === "settled",
-            ),
-          );
+      : projectionStore.findThread(lineage.parentThreadId).pipe(
+          Effect.map(
+            (parent) =>
+              parent === null ||
+              parent.deletedAt !== null ||
+              parent.archivedAt !== null ||
+              // A captain works on while settled.
+              (parent.settledOverride === "settled" && parent.captain == null),
+          ),
+        );
 
   // A delegate can deliver its result while a silent command still runs in the provider.
   // Allow one idle interval after the provider drops the wait. A command blocked on

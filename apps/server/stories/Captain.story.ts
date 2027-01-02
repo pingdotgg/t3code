@@ -830,6 +830,41 @@ describe("Spec: Captains", () => {
       );
     });
 
+    it.effect("a settled captain's finished thread keeps its background command", () => {
+      const worker = Thread.ref("captain-worker");
+      return Story.make({
+        name: "captain-settled-command",
+        settings: { captainsEnabled: true },
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          },
+        },
+      })(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "start the build")),
+        Story.turnStarts(captain),
+        Story.when(Thread.delegate(captain, "build it", { as: worker })),
+        Story.turnStarts(worker, /build it/),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.emit(Provider.backgroundTasks(worker, [{ taskId: "build", kind: "command" }])),
+        Story.emit(Provider.assistantMessage(worker, "BUILD_STARTED")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /BUILD_STARTED/),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.when(Thread.settle(captain)),
+
+        Story.when(Thread.autoSettle(worker)),
+        Story.rejected("OrchestratorDispatchError", /still has a running background command/),
+        Story.emit(Provider.backgroundTasks(worker, [])),
+        Story.when(Thread.autoSettle(worker)),
+        Story.projection(worker, ({ thread }) => {
+          assert.isNotNull(thread.settledAt);
+        }),
+      );
+    });
+
     it.effect("a captain settles in the middle of its work, which goes on out of sight", () => {
       const settled = (expected: boolean) => [
         Story.advance("0 seconds"),
