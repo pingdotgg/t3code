@@ -5542,6 +5542,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : gt({ context: "noun, label of the message input" })`Message`
                     }
                     suggestionListId={composerSuggestionListId}
+                    suggestionsOpen={composerSuggestionsVisible}
                     editorRef={composerEditorRef}
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}

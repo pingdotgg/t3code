@@ -44,7 +44,9 @@ Join modifiers and keys with `+` (`mod`, `cmd`/`meta`, `ctrl`/`control`, `alt`/`
 
 ### When conditions
 
-Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `listFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+
+`listFocus` is true while a search field with a result list, such as the command palette or the composer's suggestion menu, has keyboard focus.
 
 Combine with `!`, `&&`, `||`, and parentheses:
 
@@ -57,6 +59,17 @@ Combine with `!`, `&&`, `||`, and parentheses:
 ## Precedence
 
 The last matching rule in `keybindings.json` wins, even across different commands. Place more specific rules after general ones.
+
+## Navigate result lists
+
+`list.previous` and `list.next` move the highlight in result lists while `listFocus` is true. Up Arrow and Down Arrow are the defaults and continue to work after rebinding. For Emacs-style navigation, add these rules:
+
+```json
+[
+  { "key": "ctrl+p", "command": "list.previous", "when": "listFocus" },
+  { "key": "ctrl+n", "command": "list.next", "when": "listFocus" }
+]
+```
 
 ## Reserved and platform shortcuts
 

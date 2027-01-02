@@ -114,12 +114,12 @@ function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContex
   }
 }
 
-function matchesWhenClause(
-  whenAst: KeybindingWhenNode | undefined,
+function isBindingEligible(
+  binding: ResolvedKeybindingRule,
   context: ShortcutMatchContext,
 ): boolean {
-  if (!whenAst) return true;
-  return evaluateWhenNode(whenAst, context);
+  if (binding.command.startsWith("list.") && !context.listFocus) return false;
+  return !binding.whenAst || evaluateWhenNode(binding.whenAst, context);
 }
 
 export function shortcutConflictKey(
@@ -178,7 +178,7 @@ export function effectiveShortcutsForCommand(
     if (!binding) continue;
     const key = binding.shortcut.key;
     if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
-    if (!matchesWhenClause(binding.whenAst, context)) continue;
+    if (!isBindingEligible(binding, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
     const conflictKey = shortcutConflictKey(shortcut, platform);
@@ -214,6 +214,20 @@ function matchesCommandShortcut(
       ...options,
       matchCommand: (candidate) => candidate === command,
     }) === command
+  );
+}
+
+/**
+ * True for a focused element that drives a popup list: a combobox, or a text
+ * box whose suggestion list is open.
+ */
+export function isListFocusTarget(target: unknown): boolean {
+  if (typeof (target as Element | null)?.getAttribute !== "function") return false;
+  const element = target as Element;
+  return (
+    element.getAttribute("role") === "combobox" ||
+    (element.getAttribute("aria-autocomplete") === "list" &&
+      element.getAttribute("aria-expanded") === "true")
   );
 }
 
@@ -313,6 +327,7 @@ function matchShortcutCommand(
     ) {
       resolved.editableFocus = isEditableFocused(event.target ?? document.activeElement);
     }
+    resolved.listFocus = isListFocusTarget(event.target);
     context = resolved;
     return resolved;
   };
@@ -324,7 +339,7 @@ function matchShortcutCommand(
     const bindingContext = readContext();
     const contextDependent = resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
     if (contextDependent && !matchesEvent(shortcutForContext(binding, bindingContext))) continue;
-    if (!matchesWhenClause(binding.whenAst, bindingContext)) continue;
+    if (!isBindingEligible(binding, bindingContext)) continue;
     return binding.command;
   }
   return null;
