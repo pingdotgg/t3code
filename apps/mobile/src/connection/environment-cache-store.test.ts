@@ -26,6 +26,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { serverConfigSnapshotDigest } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { sameQuietThread } from "@t3tools/client-runtime/state/threads";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -563,6 +564,27 @@ describe("mobile SQLite environment cache store", () => {
       memory.values.set(cacheId(ENVIRONMENT_ID, "shell", "snapshot"), "{broken");
       expect(yield* store.loadShell(ENVIRONMENT_ID)).toEqual(Option.none());
       expect([...memory.readHome(ENVIRONMENT_ID)]).toEqual([[ENVIRONMENT_ID, null]]);
+    }),
+  );
+
+  it.effect("tells the next launch which project is No project", () =>
+    Effect.gen(function* () {
+      const memory = yield* makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const config = JSON.parse(storedServerConfig("/repo"));
+      config.config.scratchWorkspaceRoot = "/scratch";
+      memory.values.set(cacheId(ENVIRONMENT_ID, "server-config", "config"), JSON.stringify(config));
+      const scratch = { ...SHELL_SNAPSHOT.projects[0]!, workspaceRoot: "/scratch" };
+      yield* store.saveShell(ENVIRONMENT_ID, { ...SHELL_SNAPSHOT, projects: [scratch] });
+
+      const home = memory.readHome(ENVIRONMENT_ID).get(ENVIRONMENT_ID)!;
+      const settings: { readonly scratchWorkspaceRoot?: string } & typeof home.settings =
+        home.settings;
+      expect(isScratchProject(home.snapshot.projects[0]!, settings.scratchWorkspaceRoot)).toBe(
+        true,
+      );
     }),
   );
 
