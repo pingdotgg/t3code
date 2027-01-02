@@ -448,8 +448,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   // Providers call this on every token-usage tick, usually without changing the snapshot.
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
-    function* (update) {
+    function* (update, mapSnapshot) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+        const current = mapSnapshot?.(state.snapshot) ?? state.snapshot;
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
@@ -459,20 +460,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           : complete
             ? makeUsageLimits(update)
             : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
-        const { auth } = state.snapshot;
+        const { auth } = current;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const clearsLabel = complete && !update.keepAuthLabel;
         const relabel =
           (label !== undefined || (clearsLabel && state.usageAuthLabel !== undefined)) &&
           label !== auth.label;
-        if (usageLimits === state.snapshot.usageLimits && !relabel) {
+        if (current === state.snapshot && usageLimits === current.usageLimits && !relabel) {
           return [null, state] as const;
         }
-        const snapshot = withUsageLimits(
-          state.snapshot,
-          usageLimits,
-          relabel ? { ...auth, label } : auth,
-        );
+        const snapshot = withUsageLimits(current, usageLimits, relabel ? { ...auth, label } : auth);
         return [
           state.published ? snapshot : null,
           {

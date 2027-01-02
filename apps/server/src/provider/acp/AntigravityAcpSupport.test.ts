@@ -135,26 +135,48 @@ describe("Antigravity session _meta", () => {
 });
 
 describe("Antigravity Auto", () => {
+  const sessionMode = (
+    currentModeId: string,
+    offered = ["default", "accept-edits", "auto", "plan"],
+  ) => ({ currentModeId, availableModes: offered.map((id) => ({ id, name: id })) });
+
   it.each([
     { offered: ["default", "accept-edits", "auto", "plan"], expected: "auto" },
     { offered: ["default", "accept-edits", "plan"], expected: "default" },
   ])("runs as $expected when the session offers $offered", ({ offered, expected }) => {
-    const modeState = {
-      currentModeId: "default",
-      availableModes: offered.map((id) => ({ id, name: id })),
-    };
-    expect(antigravitySessionMode("auto", modeState)).toBe(expected);
+    expect(antigravitySessionMode("auto", sessionMode("default", offered))).toBe(expected);
   });
 
-  it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
+  it.each([
+    { kind: "execute", supervised: "ask" },
+    { kind: "read", supervised: "allow" },
+  ] as const)("applies the live session policy to $kind requests", ({ kind, supervised }) => {
     const request = {
       sessionId: "session-1",
       toolCall: { toolCallId: "call-1", title: "Tool call", kind },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
-    expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
-      "ask",
-    );
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "auto", cwd: null },
+        request,
+        sessionMode("auto"),
+      ),
+    ).toBe("ask");
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "auto", cwd: null },
+        request,
+        sessionMode("default"),
+      ),
+    ).toBe(supervised);
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "auto", cwd: null },
+        request,
+        sessionMode("plan", ["default", "accept-edits", "plan"]),
+      ),
+    ).toBe(supervised);
   });
 
   it.each([{ type: "readOnly" }, { type: "workspaceWrite", writableRoots: [] }])(
@@ -170,12 +192,15 @@ describe("Antigravity Auto", () => {
         },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
       } satisfies EffectAcpSchema.RequestPermissionRequest;
-      expect(
-        antigravityPermissionDisposition(
-          { runtimeMode: "auto", cwd: "/workspace", sandboxPolicy },
-          request,
-        ),
-      ).toBe("deny");
+      for (const mode of ["auto", "default"]) {
+        expect(
+          antigravityPermissionDisposition(
+            { runtimeMode: "auto", cwd: "/workspace", sandboxPolicy },
+            request,
+            sessionMode(mode),
+          ),
+        ).toBe("deny");
+      }
     },
   );
 
@@ -202,14 +227,28 @@ describe("Antigravity Auto", () => {
           Arguments: { name: "preview_status", arguments: {} },
         }),
       ]) {
-        expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
+        for (const mode of ["auto", "plan"]) {
+          expect(antigravityPermissionDisposition(policy, t3Call, sessionMode(mode))).toBe("allow");
+        }
         expect(
-          antigravityPermissionDisposition({ ...policy, approvalPolicy: "on-request" }, t3Call),
+          antigravityPermissionDisposition(
+            { ...policy, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } },
+            t3Call,
+            sessionMode("default"),
+          ),
+        ).toBe(runtimeMode === "auto" ? "ask" : "allow");
+        expect(
+          antigravityPermissionDisposition(
+            { ...policy, approvalPolicy: "on-request" },
+            t3Call,
+            sessionMode("auto"),
+          ),
         ).toBe("ask");
         expect(
           antigravityPermissionDisposition(
             { ...policy, sandboxPolicy: { type: "readOnly" } },
             t3Call,
+            sessionMode("auto"),
           ),
         ).toBe("deny");
       }
@@ -241,7 +280,9 @@ describe("Antigravity Auto", () => {
         // call_mcp_tool is titled for the tool it calls.
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
-        expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
+        expect(antigravityPermissionDisposition(policy, otherCall, sessionMode("auto"))).toBe(
+          "ask",
+        );
       }
     },
   );

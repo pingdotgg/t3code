@@ -40,6 +40,7 @@ import {
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
+import type { AcpSessionModeState } from "@t3tools/provider-acp/server/sessionConfig";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
@@ -294,9 +295,23 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
+  modeState: AcpSessionModeState | undefined,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
+  // Plan replaces the live mode but can still offer native Auto.
+  if (
+    policy.runtimeMode === "auto" &&
+    (modeState?.currentModeId === "default" ||
+      antigravitySessionMode("auto", modeState) === "default")
+  ) {
+    // Supervised ignores which files change, so leave them out instead of walking them again.
+    const { toolCallId, kind } = request.toolCall;
+    return acpPermissionDisposition(
+      { ...policy, runtimeMode: "approval-required", approvalPolicy: undefined },
+      { ...request, toolCall: { toolCallId, kind: kind ?? null } },
+    );
+  }
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
