@@ -1,6 +1,5 @@
 import {
   createCaptainRequestAtoms,
-  createCaptainShowsRoleAtom,
   createRunningCaptainAtom,
 } from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
@@ -39,7 +38,6 @@ import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
@@ -153,10 +151,6 @@ export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainReque
   });
 export const runningCaptainAtom = createRunningCaptainAtom({
   threadShellAtom: environmentThreadShells.quietThreadShellAtom,
-});
-export const captainShowsRoleAtom = createCaptainShowsRoleAtom({
-  captainProjectRefsAtom: environmentThreadShells.captainProjectRefsAtom,
-  projectAtom: environmentProjects.projectAtom,
 });
 
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(

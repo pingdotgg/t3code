@@ -24,9 +24,9 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
+import { captainShowsRoleAtom } from "../../state/captainRole";
 import {
   captainRequestThreadsAtom,
-  captainShowsRoleAtom,
   environmentThreadShells,
   staleThreadRowEnvironmentIdsAtom,
   threadEnvironment,

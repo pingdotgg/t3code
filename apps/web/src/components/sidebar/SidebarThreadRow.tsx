@@ -85,7 +85,6 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import {
   captainRequestThreadsAtom,
-  captainShowsRoleAtom,
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
@@ -157,6 +156,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "../Sidebar.snooze";
+import { captainShowsRoleAtom } from "../../state/captainRole";
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
