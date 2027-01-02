@@ -5089,6 +5089,45 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("creates a fork PR with the fork owner when the branch remote is a URL", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/pingdotgg/codething-mvp.git",
+        originDir,
+      );
+      const forkUrl = "https://github.com/octocat/codething-mvp.git";
+      yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
+      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(repoDir, ["push", forkUrl, "topic"]);
+      yield* runGit(repoDir, ["config", "branch.topic.remote", forkUrl]);
+      yield* runGit(repoDir, ["config", "branch.topic.pushRemote", forkUrl]);
+      yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
+
+      const { manager, providerCalls } = yield* makeManager();
+      const result = yield* manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Topic",
+        body: "Body",
+        baseBranch: "main",
+      });
+
+      expect(result.status).toBe("created");
+      expect(created(providerCalls)).toEqual([
+        { baseRefName: "main", headSelector: "octocat:topic" },
+      ]);
+    }),
+  );
+
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
