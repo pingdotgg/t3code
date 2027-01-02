@@ -101,7 +101,6 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 // the device stays signed in while used. One idle for the whole window pairs again.
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
-const PAIRING_LINK_SUBJECT = "one-time-token";
 
 // T3 Connect logins last 50 to 60 minutes, so apps that signed in together do not all ask the relay
 // for new ones together. Fixed per device, never random per login: a device can hold two logins, and
@@ -1123,6 +1122,10 @@ export const make = Effect.gen(function* () {
       readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly allowedSubject?: string;
+      readonly consumeProof?: Effect.Effect<
+        void,
+        ServerAuthInvalidCredentialError | ServerAuthInternalError
+      >;
       /** Shown to approvers when the credential waits on T3 Connect device approval. */
       readonly requestMetadata?: AuthClientMetadata;
     },
@@ -1145,7 +1148,8 @@ export const make = Effect.gen(function* () {
           cause._tag === "BootstrapCredentialScopeNotGrantedError"
             ? new ServerAuthScopeNotGrantedError({})
             : cause._tag === "ServerAuthConnectApprovalPendingError" ||
-                cause._tag === "ServerAuthConnectDevicesError"
+                isServerAuthCredentialError(cause) ||
+                isServerAuthInternalError(cause)
               ? cause
               : toBootstrapExchangeError(cause),
         ),
@@ -1239,10 +1243,7 @@ export const make = Effect.gen(function* () {
               const renewable =
                 input?.proofKeyThumbprint !== undefined &&
                 grant.method === "one-time-token" &&
-                grant.subject === PAIRING_LINK_SUBJECT;
-              if (renewable && input?.consumeProof !== undefined) {
-                yield* input.consumeProof;
-              }
+                grant.subject === PairingGrantStore.PAIRING_LINK_SUBJECT;
               const issue = sessions
                 .issue({
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",

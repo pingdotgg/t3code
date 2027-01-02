@@ -34,6 +34,9 @@ import * as ServerConfig from "../config.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
+/** The subject of plain pairing links, whose DPoP sessions can renew. */
+export const PAIRING_LINK_SUBJECT = "one-time-token";
+
 export interface BootstrapGrant {
   readonly method: ServerAuthBootstrapMethod;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -244,6 +247,16 @@ export type BootstrapCredentialChange =
       readonly type: "connectDevicesChanged";
     };
 
+interface ConsumeInput<E> {
+  readonly proofKeyThumbprint?: string;
+  readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
+  /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
+  readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
+  readonly allowedSubject?: string;
+  /** Runs only for a valid plain pairing link, before it is spent. If it fails, the link stays valid. */
+  readonly consumeProof?: Effect.Effect<void, E>;
+}
+
 export class PairingGrantStore extends Context.Service<
   PairingGrantStore,
   {
@@ -295,16 +308,10 @@ export class PairingGrantStore extends Context.Service<
     >;
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
-    readonly consume: (
+    readonly consume: <E = never>(
       credential: string,
-      input?: {
-        readonly proofKeyThumbprint?: string;
-        readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
-        /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
-        readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
-        readonly allowedSubject?: string;
-      },
-    ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError>;
+      input?: ConsumeInput<E>,
+    ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError | E>;
   }
 >()("t3/auth/PairingGrantStore") {}
 
@@ -484,7 +491,7 @@ const make = Effect.gen(function* () {
     };
     const subject = mcpApproval
       ? `${AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX}${mcpApproval}`
-      : (input?.subject ?? "one-time-token");
+      : (input?.subject ?? PAIRING_LINK_SUBJECT);
     yield* pairingLinks
       .create({
         id,
@@ -531,7 +538,7 @@ const make = Effect.gen(function* () {
   });
 
   const consume: PairingGrantStore["Service"]["consume"] = Effect.fn("PairingGrantStore.consume")(
-    function* (credential, input) {
+    function* <E = never>(credential: string, input?: ConsumeInput<E>) {
       const now = yield* DateTime.now;
       if (yield* consumeRotatingDesktopToken(credential, now.epochMilliseconds)) {
         return {
@@ -644,21 +651,28 @@ const make = Effect.gen(function* () {
         : (parseMcpApprovalCode(credential)?.code ?? credential);
 
       // Check scopes in the UPDATE so rejected requests cannot spend one-time links.
-      const consumed = yield* pairingLinks
-        .consumeAvailable({
-          credential: pairingCredential,
-          proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
-          ...(input?.requestedScopes !== undefined
-            ? { requestedScopes: input.requestedScopes }
-            : {}),
-          ...(input?.requiredScopes !== undefined ? { requiredScopes: input.requiredScopes } : {}),
-          ...(input?.allowedSubject ? { allowedSubject: input.allowedSubject } : {}),
-          consumedAt: now,
-          now,
-        })
-        .pipe(Effect.mapError((cause) => new BootstrapCredentialConsumeAvailableError({ cause })));
-
-      if (Option.isSome(consumed)) {
+      const spend = Effect.fnUntraced(function* (exceptSubject?: string) {
+        const consumed = yield* pairingLinks
+          .consumeAvailable({
+            credential: pairingCredential,
+            proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
+            ...(input?.requestedScopes !== undefined
+              ? { requestedScopes: input.requestedScopes }
+              : {}),
+            ...(input?.requiredScopes !== undefined
+              ? { requiredScopes: input.requiredScopes }
+              : {}),
+            ...(input?.allowedSubject ? { allowedSubject: input.allowedSubject } : {}),
+            ...(exceptSubject !== undefined ? { exceptSubject } : {}),
+            consumedAt: now,
+            now,
+          })
+          .pipe(
+            Effect.mapError((cause) => new BootstrapCredentialConsumeAvailableError({ cause })),
+          );
+        if (Option.isNone(consumed)) {
+          return undefined;
+        }
         if (!consumed.value.subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX)) {
           yield* emitRemoved(consumed.value.id);
         }
@@ -672,6 +686,12 @@ const make = Effect.gen(function* () {
             : {}),
           expiresAt: consumed.value.expiresAt,
         } satisfies BootstrapGrant;
+      });
+
+      // A plain pairing link waits until its proof is recorded below; other links are spent here.
+      const grant = yield* spend(input?.consumeProof ? PAIRING_LINK_SUBJECT : undefined);
+      if (grant) {
+        return grant;
       }
 
       const matching = yield* pairingLinks
@@ -713,6 +733,14 @@ const make = Effect.gen(function* () {
         return yield* new BootstrapCredentialConnectApprovalPendingError({
           pairingLinkId: matching.value.id,
         });
+      }
+
+      if (input?.consumeProof && matching.value.subject === PAIRING_LINK_SUBJECT) {
+        yield* input.consumeProof;
+        const pairingGrant = yield* spend();
+        if (pairingGrant) {
+          return pairingGrant;
+        }
       }
 
       return yield* new UnavailableBootstrapCredentialError({});
