@@ -87,7 +87,7 @@ export function BrowserPreviewScreen(props?: {
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
   const showPictureInPicture =
     pictureInPicture.supported && (pictureInPicture.active || pdfUri === null);
-  const { ink, scheme } = browserInk(theme.sheet);
+  const { ink, scheme } = browserInk(theme.sheetSolid);
 
   return (
     <BrowserChrome

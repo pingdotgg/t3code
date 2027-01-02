@@ -5,7 +5,7 @@ export { ConnectionPersistenceError } from "./persistence.ts";
 export * from "./homeShellRow.ts";
 export { quietOrLeft, stayedUntilQuiet } from "./launchQuiet.ts";
 export * from "./orchestrationCache.ts";
-export { runWhenFibersWait, scheduleFiberTask, yieldToHostTimer } from "./hostYield.ts";
+export { HostYield, yieldToHost } from "./hostYield.ts";
 export { runEach, runIsolated } from "./runEach.ts";
 export * from "./shellCacheDecoding.ts";
 export * from "./serverConfigDecoding.ts";

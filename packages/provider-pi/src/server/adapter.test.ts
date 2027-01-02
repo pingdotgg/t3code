@@ -944,6 +944,23 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "fails a resume that finds an empty session for a thread with history",
+    Effect.gen(function* () {
+      const providerThread = (yield* openPi()).thread.currentProviderThread();
+      const { fake, harness } = yield* openPiSession({ initialNativeThreadId: FAKE_SESSION_FILE });
+      const lost = { providerThread, hasDeliveredHistory: true };
+      assert.match(
+        String((yield* harness.session.resumeThread(lost).pipe(Effect.flip)).cause),
+        /no longer holds the conversation/,
+      );
+
+      fake.queueState({ messageCount: 1 });
+      yield* harness.session.resumeThread(lost);
+      yield* harness.session.resumeThread({ providerThread });
+    }),
+  );
+
+  piTest(
     "creates a distinct native session after a failed resume",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -2453,6 +2470,52 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "hands over the rest of a partly shown sentence before the command it introduces",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("I'll run "),
+        pi.status("read", "done", "read"),
+      );
+      // The status shows that Pi's chunk was read before the clock passes the flush.
+      yield* harness.awaitEventOf("provider_session.updated", (e) =>
+        (e.providerSession.extensionStatuses ?? []).some((s) => s.key === "read"),
+      );
+      yield* TestClock.adjust(Duration.millis(60));
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* fake.emitAll(pi.textDelta("the tests."), {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_start",
+          contentIndex: 1,
+          id: "call_1",
+          toolName: "bash",
+        },
+      });
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .map((e) =>
+            e.turnItem.type === "assistant_message" ? e.turnItem.text : e.turnItem.type,
+          ),
+        ["I'll run ", "I'll run the tests.", "command_execution"],
+      );
+    }),
+  );
+
+  piTest(
     "does not reconcile a replacement session tree as a native rewind",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
@@ -3465,6 +3528,14 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
       const turn = yield* beginTurn(thread, fake);
+      fake.queueStats({ contextUsage: { tokens: null, contextWindow: 240_000 } });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 199_000, output: 1_000, totalTokens: 200_000 },
+        },
+      });
       yield* fake.emit(pi.compactStart("threshold"));
       const { node: runningNode } = yield* harness.awaitEventOf(
         "node.updated",
@@ -3498,7 +3569,12 @@ describe("PiAdapter", () => {
       });
 
       yield* fake.emit(pi.settled());
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      const completed = harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn;
+      assert.equal(completed?.tokenUsage?.usedTokens, 3_400);
+      assert.isUndefined(completed?.tokenUsage?.inputTokens);
+      assert.equal(completed?.turnTokenUsage?.inputTokens, 199_000);
     }),
   );
 

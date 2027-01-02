@@ -1,4 +1,4 @@
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { isCaptureConfigShortcut, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { readKdlNodes, type KdlNode } from "./captureConfigKdl.ts";
 import { niriCaptureBinding } from "./linuxCaptureSession.ts";
 
@@ -6,12 +6,7 @@ export type CaptureConfigFormat = "niri" | "hyprland" | "hyprland-lua";
 
 export function captureConfigKeys(input = "Ctrl+Shift+2") {
   const keys = parseKeybindingShortcut(input.replace(/super/gi, "meta"));
-  if (
-    !keys ||
-    keys.modKey ||
-    !/^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$/.test(keys.key) ||
-    !(keys.ctrlKey || keys.altKey || keys.metaKey)
-  )
+  if (!keys || !isCaptureConfigShortcut(keys))
     throw new Error("Choose a letter, number, or function key with Ctrl, Alt, or Super.");
   const modifiers = [
     keys.ctrlKey && "Ctrl",
@@ -93,10 +88,10 @@ function hyprlandBinds(source: string, lua: boolean) {
   for (const line of source.split(/(?<=\n)/)) {
     const legacy =
       !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
-    const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
+    const modern = lua && /^\s*hl\.bind\s*\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
     const global =
       modern &&
-      /^\s*hl\.dsp\.global\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
+      /^\s*hl\.dsp\.global\s*\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
     if (legacy) {
       // The d flag inserts a description field before the dispatcher.
       const fields = legacy[4]!.split(",");
