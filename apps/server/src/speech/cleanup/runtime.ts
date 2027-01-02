@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- the ONNX worker thread and its deadlines live outside the Effect runtime, like native.ts.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { atomize, modelWords } from "./atoms.ts";
@@ -22,6 +24,7 @@ const WARM_MS = 350;
 const PER_WINDOW_MS = 250;
 const MAX_WAIT_MS = 1_000;
 const STALLED_MS = 10_000;
+const LOAD_WITH_ALTERED_SEARCH_PATH = 0x8;
 
 // Inference runs on its own thread so a 100 ms window never blocks the server's event loop.
 const workerEntry = rawAsset("speech/cleanup/inference.raw.cjs");
@@ -67,11 +70,38 @@ const isFiniteHead = (head: Head, length: number, width: number) =>
   head.data.length === length * width &&
   head.data.every(Number.isFinite);
 
+// Some Windows 11 builds resolve onnxruntime_binding.node's onnxruntime.dll import to an older copy in
+// System32, which aborts the process on an API version mismatch. A DLL already loaded under that name
+// wins. Loads on koffi's thread pool, off the event loop, and is never freed, so it outlives workers.
+async function preloadWindowsOrt(baseUrl: string, arch: NodeJS.Architecture) {
+  const require = NodeModule.createRequire(baseUrl);
+  const dll = NodePath.join(
+    NodePath.dirname(require.resolve("onnxruntime-node/package.json")),
+    `bin/napi-v6/win32/${arch}/onnxruntime.dll`,
+    // Windows opens native libraries outside Electron's ASAR-aware filesystem.
+  ).replace(/\.asar([\\/])/g, ".asar.unpacked$1");
+  const koffi = require("koffi") as typeof import("koffi");
+  const loadLibrary = koffi
+    .load("kernel32.dll")
+    .func("void * __stdcall LoadLibraryExW(str16 path, void *file, uint32 flags)");
+  const handle = await NodeUtil.promisify(loadLibrary.async)(
+    dll,
+    null,
+    LOAD_WITH_ALTERED_SEARCH_PATH,
+  );
+  if (!handle) throw new Error("bundled ONNX Runtime library failed to load");
+}
+
 /** Loads tokenizer, runtime config and the ONNX model from an installed bundle folder. */
 export async function loadCleanupTagger(
   folder: string,
   baseUrl: string,
-  lifetime: { readonly signal?: AbortSignal; readonly onExit?: () => void } = {},
+  lifetime: {
+    readonly platform: NodeJS.Platform;
+    readonly arch: NodeJS.Architecture;
+    readonly signal?: AbortSignal;
+    readonly onExit?: () => void;
+  },
 ): Promise<CleanupTagger> {
   const [tokenizerJson, runtimeJson] = await Promise.all([
     NodeFSP.readFile(NodePath.join(folder, TOKENIZER), "utf8"),
@@ -86,6 +116,7 @@ export async function loadCleanupTagger(
       if (id === undefined) throw new Error(`cleanup tokenizer lacks ${token}`);
       prefixIds.set(token, id);
     }
+  if (lifetime.platform === "win32") await preloadWindowsOrt(baseUrl, lifetime.arch);
   lifetime.signal?.throwIfAborted();
 
   const worker = new NodeWorkerThreads.Worker(workerEntry, {
