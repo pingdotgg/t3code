@@ -1817,6 +1817,186 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each([
+  "local",
+  "mixed",
+  "unreadable capture reflog",
+  "pre-capture reflog",
+  "branch switch",
+  "pre-1973",
+] as const)(
+  "checkpoint authorship reuses capture HEAD reflog evidence only when conclusive ($0)",
+  (mode) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-range-reflog-" });
+      const reflogScopes: string[] = [];
+      let failCaptureReflog = mode === "unreadable capture reflog";
+      let staleCommitOid: string | undefined;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (!input.args.includes("--walk-reflogs")) return liveProcess.run(input);
+            if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
+              if (failCaptureReflog) {
+                return Effect.fail(
+                  new VcsProcessExitError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: "HEAD reflog unavailable during capture.",
+                  }),
+                );
+              }
+              return liveProcess.run(input).pipe(
+                Effect.map((result) =>
+                  staleCommitOid === undefined
+                    ? result
+                    : {
+                        ...result,
+                        stdout: result.stdout.replace(
+                          new RegExp(`^(${staleCommitOid} HEAD@\\{)\\d+(\\})`, "m"),
+                          "$11700000005$2",
+                        ),
+                      },
+                ),
+              );
+            }
+            const scope = input.args.includes("--all")
+              ? "worktree HEADs"
+              : input.args.includes("--stdin")
+                ? "refs"
+                : "HEAD";
+            reflogScopes.push(scope);
+            return liveProcess.run(input);
+          },
+        }),
+      );
+      yield* runGit(cwd, ["-c", "init.defaultRefFormat=files", "init"]);
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      const gitAt = (args: ReadonlyArray<string>, epochSeconds: number) =>
+        driver.execute({
+          operation: "checkpoint-test",
+          cwd,
+          args,
+          env: { ...process.env, GIT_COMMITTER_DATE: `@${epochSeconds} +0000` },
+        });
+      const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/range-reflog/from");
+      const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/range-reflog/to");
+
+      if (mode === "pre-1973") {
+        yield* gitAt(["commit", "-am", "baseline"], 1_700_000_000);
+        const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef: fromCheckpointRef,
+          head,
+          seenAt: 1,
+        });
+        yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
+        yield* git(["add", "local.txt"]);
+        yield* gitAt(["commit", "-m", "local"], 1_000);
+      } else if (mode === "pre-capture reflog") {
+        yield* gitAt(["commit", "-am", "baseline"], 1_700_000_000);
+        const baseHead = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef: fromCheckpointRef,
+          head: baseHead,
+          seenAt: 1_700_000_010,
+        });
+        yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
+        yield* git(["add", "local.txt"]);
+        yield* gitAt(["commit", "-m", "local"], 1_700_000_015);
+        staleCommitOid = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      } else {
+        yield* git(["commit", "-am", "baseline"]);
+        if (mode === "branch switch") {
+          yield* git(["branch", "other"]);
+          yield* git(["checkout", "-b", "start"]);
+          yield* fs.writeFileString(path.join(cwd, "start.txt"), "start\n");
+          yield* git(["add", "start.txt"]);
+          yield* git(["commit", "-m", "start"]);
+        }
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
+        if (mode === "branch switch") {
+          yield* git(["checkout", "other"]);
+        }
+        if (mode === "mixed") {
+          const commitTree = Effect.fnUntraced(function* (file: string, parent: string) {
+            yield* fs.writeFileString(path.join(cwd, file), "upstream\n");
+            yield* git(["add", file]);
+            const tree = (yield* git(["write-tree"])).stdout.trim();
+            return (yield* git(["commit-tree", tree, "-p", parent, "-m", file])).stdout.trim();
+          });
+          const shared = yield* commitTree("shared.txt", "HEAD");
+          yield* git([
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "commit: shared",
+            "refs/heads/team/side",
+            shared,
+          ]);
+          const imported = yield* commitTree("imported.txt", shared);
+          yield* git([
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "fetch origin: fast-forward",
+            "refs/remotes/origin/main",
+            imported,
+          ]);
+          yield* git(["reset", "--hard", imported]);
+        }
+        yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
+        yield* git(["add", "local.txt"]);
+        yield* git(["commit", "-m", "local"]);
+      }
+
+      const range = yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: toCheckpointRef,
+        previousCheckpointRef: fromCheckpointRef,
+      });
+      assert.isNotNull(range);
+      const endHead = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      if (mode === "unreadable capture reflog") {
+        assert.isUndefined(range.localCreatedCommits);
+      } else if (mode === "pre-capture reflog") {
+        assert.isFalse(range.localCreatedCommits?.has(endHead) ?? false);
+      } else {
+        assert.isTrue(range.localCreatedCommits?.has(endHead));
+      }
+      failCaptureReflog = false;
+
+      const authored = yield* driver.checkpoints.listAuthoredPaths({
+        cwd,
+        fromCheckpointRef,
+        toCheckpointRef,
+        range,
+      });
+      assert.deepEqual(
+        authored,
+        mode === "mixed" ? new Set(["shared.txt", "local.txt"]) : new Set(["local.txt"]),
+      );
+      assert.deepEqual(
+        reflogScopes,
+        {
+          local: [],
+          "branch switch": [],
+          "pre-1973": [],
+          "unreadable capture reflog": ["HEAD"],
+          "pre-capture reflog": ["HEAD"],
+          mixed: ["HEAD", "refs", "worktree HEADs"],
+        }[mode],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint authorship works with git that rejects --diff-merges=remerge", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

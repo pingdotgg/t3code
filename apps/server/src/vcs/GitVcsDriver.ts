@@ -782,6 +782,31 @@ function isLocalReflogCreation(entry: ReturnType<typeof parseCheckpointReflogEnt
   return !entry.fetched && !REF_MOVE_REFLOG_SUBJECT.test(entry.subject);
 }
 
+function localCreatedCommitsSince(
+  headMoves: ReadonlyArray<{
+    readonly to: string;
+    readonly at: string;
+    readonly reason: string;
+  }>,
+  capturedAt: string,
+): ReadonlySet<string> | undefined {
+  if (!/^\d+$/.test(capturedAt)) return undefined;
+  const since = Number(capturedAt);
+  if (!Number.isSafeInteger(since)) return undefined;
+  const created = new Set<string>();
+  for (const move of headMoves) {
+    const at = Number(move.at);
+    if (
+      Number.isSafeInteger(at) &&
+      at >= since &&
+      isLocalReflogCreation({ commit: move.to, fetched: false, subject: move.reason })
+    ) {
+      created.add(move.to);
+    }
+  }
+  return created.size === 0 ? undefined : created;
+}
+
 // A reflog file's line: "<old> <new> <name> <<email>> <seconds> <zone>\t<subject>".
 const REFLOG_FILE_LINE = /^[0-9a-f]+ ([0-9a-f]+) [^>]*> (\d+) [+-]\d{4}/;
 // U+FFFD replaces bytes that are not UTF-8. Git allows none of the others in a ref name, and
@@ -3474,14 +3499,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           { concurrency: "unbounded", discard: true },
         );
         if (previous === null) return null;
+        const startHead = turnStart?.landedOn ?? previous.head;
+        const localCreatedCommits =
+          startHead === "" || parentHead === "" || startHead === parentHead
+            ? undefined
+            : localCreatedCommitsSince(headMoves, previous.capturedAt);
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
         return {
           from: turnStart?.commit ?? previous.commit,
           to: commitOid,
           fromCapturedAt: previous.capturedAt,
-          startHead: turnStart?.landedOn ?? previous.head,
+          startHead,
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
+          ...(localCreatedCommits === undefined ? {} : { localCreatedCommits }),
         } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(
         Effect.ensuring(
@@ -5251,7 +5282,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // Local creation evidence already overrides fetched history in the full scan.
       const unprovenCommits = new Set(recentCommits);
-      if (recentCommits.length > 0 && recentCommits.length <= HEAD_MOVES_SCAN_LIMIT) {
+      const localCreatedCommits = input.range?.localCreatedCommits;
+      if (localCreatedCommits !== undefined) {
+        for (const commit of localCreatedCommits) unprovenCommits.delete(commit);
+      }
+      if (
+        unprovenCommits.size > 0 &&
+        recentCommits.length > 0 &&
+        recentCommits.length <= HEAD_MOVES_SCAN_LIMIT
+      ) {
         yield* listLines(
           [
             "log",
