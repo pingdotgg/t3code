@@ -24684,9 +24684,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let command = {
             ...armCommand,
             automaticLimitRecovery: true,
-            limitRecovery: keepsSnooze
-              ? { ...input.limitRecovery, snooze: false }
-              : input.limitRecovery,
+            // A captain settled after the sweep read it still resumes, but isn't snoozed.
+            limitRecovery:
+              keepsSnooze || thread.settledOverride === "settled"
+                ? { ...input.limitRecovery, snooze: false }
+                : input.limitRecovery,
           } as const;
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)
