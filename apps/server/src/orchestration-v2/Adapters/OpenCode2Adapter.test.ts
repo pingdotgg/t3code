@@ -517,7 +517,7 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
 
 type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
 type ResumedOpts = ReplayOpts & {
-  readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
+  readonly version?: "2.2.1" | "2.2.5" | "2.2.6" | "2.3.1";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
   readonly lastRunOrdinal?: number;
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
@@ -8609,6 +8609,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...shellOut("", 0, 0, { id: "sh_gap" }),
           ...req("shell.remove", { id: "sh_gap", "location[directory]": WORK }),
         ];
+        const scriptQuery = { sessionID: SESSION, kind: "codemode", status: "running" };
+        const scriptStop =
+          stage === "stream"
+            ? [
+                ...reqData("job.list", scriptQuery, [
+                  { id: "cm_gap", kind: "codemode", sessionID: SESSION, status: "running" },
+                ]),
+                ...req("job.cancel", { id: "cm_gap" }),
+              ]
+            : [];
         const activeSessions =
           stage === "stream"
             ? { [CHILD]: { type: "running" } }
@@ -8655,6 +8665,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : []),
             ...(stage === "stream" || stage === "goal" ? shellStop : []),
+            ...scriptStop,
             ...(stage === "history"
               ? []
               : reqData(
@@ -8675,7 +8686,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             modelSel(SESSION, "after"),
           ],
           {
-            version: "2.2.6",
+            version: stage === "stream" ? "2.3.1" : "2.2.6",
+            ...(stage === "stream"
+              ? {
+                  shellRecovery: [
+                    ...req("rpc.call", "<any>", { output: null }),
+                    ...reqData("job.list", { kind: "shell" }, []),
+                    ...reqData("job.list", scriptQuery, []),
+                  ],
+                }
+              : {}),
             beforeResponse: (path) => {
               if (path.endsWith("/event")) {
                 subscriptions += 1;

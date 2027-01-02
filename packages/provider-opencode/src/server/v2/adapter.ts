@@ -361,6 +361,8 @@ interface ThreadState {
   stopChildrenAhead: boolean;
   /** Incremented when User Stop runs while reconnecting; stop work this reconnect discovers. */
   stopDuringReconnect: number;
+  /** App thread that issued the latest User Stop during reconnect; rechecked before stopping. */
+  stopDuringReconnectOwner?: OrchestrationV2ProviderThread["appThreadId"];
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   /** Sends cut off before OpenCode queued them, by ID. True once it queued one after its turn ended. */
@@ -2795,7 +2797,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const placeRemainingShells = Effect.fnUntraced(
       function* (states: ReadonlyArray<ThreadState>) {
         for (const [id, shell] of shells) {
-          if (shell.unplaced !== true || !states.includes(shell.state)) continue;
+          if (shell.unplaced !== true || shell.stopping === true || !states.includes(shell.state))
+            continue;
           yield* placeShell(id, shell);
           yield* syncRosterAncestors(shell.state);
         }
@@ -4868,7 +4871,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
-        const strayCaller = sessionId === undefined ? undefined : strays.get(sessionId);
+        const strayCaller =
+          sessionId === undefined
+            ? undefined
+            : (strays.get(sessionId) ??
+              [...threads.values()].find((state) => state.stoppedChildren.has(sessionId)));
         const owner = strayCaller ?? (sessionId === undefined ? undefined : ownerOf(sessionId));
         if (sessionId !== undefined && owner !== undefined) {
           const root = rootOf(owner);
@@ -4880,19 +4887,91 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               root.stoppedEndAhead &&
               root.stopChildrenAhead);
           if (stopAhead) {
+            const shellId = event.data.info.id;
+            shellInfo.set(shellId, {
+              ...event.data.info,
+              directory: event.location?.directory,
+            });
+            if (shellInfo.size > 128) shellInfo.delete(shellInfo.keys().next().value!);
             if (
-              !owner.stoppedChildren.has(event.data.info.id) &&
-              !root.stoppedChildren.has(event.data.info.id)
+              !owner.stoppedChildren.has(shellId) &&
+              !root.stoppedChildren.has(shellId) &&
+              !shells.has(shellId)
             ) {
-              root.stoppedChildren.add(event.data.info.id);
               const directory = event.location?.directory ?? owner.directory;
-              yield* client.shell
-                .remove({ id: Shell.ID.make(event.data.info.id), location: { directory } })
-                .pipe(
-                  Effect.timeout(INVENTORY_TIMEOUT),
-                  Effect.ignore({ log: true }),
-                  Effect.forkIn(sessionScope),
+              const appOwner = root.providerThread.appThreadId;
+              const tracked: TrackedShell = {
+                state: owner,
+                directory,
+                directoryUnconfirmed: false,
+                recoveredRunId:
+                  owner.providerThread.lastRunOrdinal === null
+                    ? null
+                    : idAllocator.derive.run({
+                        threadId: owner.providerThread.appThreadId ?? input.threadId,
+                        ordinal: owner.providerThread.lastRunOrdinal,
+                      }),
+                command: event.data.info.command,
+                awaited: false,
+                running: true,
+                stopping: true,
+                output: "",
+                cursor: 0,
+                unplaced: true,
+              };
+              shells.set(shellId, tracked);
+              yield* Effect.gen(function* () {
+                if (!ownedBy(root.sessionId, appOwner)) {
+                  yield* lock.withPermit(
+                    Effect.sync(() => {
+                      if (shells.get(shellId) === tracked && tracked.unplaced === true) {
+                        shells.delete(shellId);
+                      }
+                    }),
+                  );
+                  return;
+                }
+                const removed = yield* client.shell
+                  .remove({ id: Shell.ID.make(shellId), location: { directory } })
+                  .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.exit);
+                yield* lock.withPermit(
+                  Effect.gen(function* () {
+                    if (shells.get(shellId) !== tracked || !tracked.running) return;
+                    tracked.stopping = false;
+                    if (Exit.isSuccess(removed)) {
+                      tracked.running = false;
+                      owner.stoppedChildren.add(shellId);
+                      root.stoppedChildren.add(shellId);
+                      if (tracked.unplaced !== true) yield* emitShell(shellId, "interrupted");
+                      shells.delete(shellId);
+                      shellInfo.delete(shellId);
+                      yield* syncRosterAncestors(owner);
+                      return;
+                    }
+                    yield* Effect.logWarning("Could not stop an OpenCode shell.", removed.cause);
+                    const latest = shellInfo.get(shellId);
+                    if (latest !== undefined && latest.status !== "running") {
+                      tracked.ended = {
+                        directory,
+                        status:
+                          latest.status === "killed"
+                            ? "interrupted"
+                            : latest.status === "exited" &&
+                                latest.exit !== undefined &&
+                                latest.exit !== 0
+                              ? "failed"
+                              : "completed",
+                        ...(latest.exit === undefined ? {} : { exit: latest.exit }),
+                      };
+                    }
+                    if (root.active === undefined && root.publishedBackgroundWork === undefined) {
+                      root.sessionScopedBackground = true;
+                    }
+                    yield* placeShell(shellId, tracked);
+                    yield* syncRosterAncestors(owner);
+                  }),
                 );
+              }).pipe(Effect.forkIn(sessionScope));
             }
             return;
           }
@@ -4996,13 +5075,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       if (event.type === "session.created" && event.data.parentID !== undefined) {
-        const strayCaller = strays.get(event.data.parentID);
+        const parentId = event.data.parentID;
+        const strayCaller =
+          strays.get(parentId) ??
+          [...threads.values()].find((state) => state.stoppedChildren.has(parentId));
         if (strayCaller !== undefined) {
-          strays.set(event.data.sessionID, strayCaller);
-          yield* Effect.forkIn(stopStrays(rootOf(strayCaller)), sessionScope);
+          const root = rootOf(strayCaller);
+          if (
+            !strayCaller.stoppedChildren.has(event.data.sessionID) &&
+            !root.stoppedChildren.has(event.data.sessionID) &&
+            !strays.has(event.data.sessionID)
+          ) {
+            strayCaller.stoppedChildren.add(event.data.sessionID);
+            root.stoppedChildren.add(event.data.sessionID);
+            strays.set(event.data.sessionID, strayCaller);
+            yield* Effect.forkIn(stopStrays(root), sessionScope);
+          }
           return;
         }
-        const owner = ownerOf(event.data.parentID);
+        const owner = ownerOf(parentId);
         if (owner !== undefined) {
           const root = rootOf(owner);
           if (
@@ -5013,11 +5104,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             root.stopChildrenAhead
           ) {
             if (
+              owner.stoppedChildren.has(event.data.sessionID) ||
               root.stoppedChildren.has(event.data.sessionID) ||
               strays.has(event.data.sessionID)
             ) {
               return;
             }
+            owner.stoppedChildren.add(event.data.sessionID);
             root.stoppedChildren.add(event.data.sessionID);
             strays.set(event.data.sessionID, owner);
             yield* Effect.forkIn(stopStrays(root), sessionScope);
@@ -5410,7 +5503,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                         part.state.metadata?.["status"] === "running"))
                   ) {
                     const childId = stringField(part.state.metadata, "sessionID");
-                    if (childId !== undefined) discovered.children.set(childId, root);
+                    if (childId !== undefined) discovered.children.set(childId, state);
                   } else if (part.name === "shell" && part.state.status === "completed") {
                     const launched = launchedShellId(part.state.metadata);
                     if (launched !== undefined && !shells.has(launched)) {
@@ -5710,33 +5803,61 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.stopDuringReconnect > (handledStops.get(state) ?? 0),
         );
         if (stoppedRoots.length === 0) return;
+        const owners = new Map<ThreadState, OrchestrationV2ProviderThread["appThreadId"]>();
         for (const root of stoppedRoots) {
           handledStops.set(root, root.stopDuringReconnect);
+          owners.set(
+            root,
+            root.stopDuringReconnectOwner !== undefined
+              ? root.stopDuringReconnectOwner
+              : root.providerThread.appThreadId,
+          );
         }
+        const stillOwned = (root: ThreadState) =>
+          owners.has(root) && ownedBy(root.sessionId, owners.get(root)!);
         const stoppedSet = new Set(stoppedRoots);
         if (discovered !== undefined) {
           for (const state of discovered.shells) {
-            if (stoppedSet.has(rootOf(state))) {
+            const root = rootOf(state);
+            if (stoppedSet.has(root) && stillOwned(root)) {
               yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
             }
           }
         }
         for (const root of stoppedRoots) {
+          if (!stillOwned(root)) continue;
           const callers = sessionsOf(root);
           for (const [id, shell] of shells) {
+            if (!stillOwned(root)) break;
             if (!shell.running || !callers.includes(shell.state)) continue;
-            yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
+            yield* lock
+              .withPermit(Effect.suspend(() => (stillOwned(root) ? stopShell(id) : Effect.void)))
+              .pipe(Effect.ignore({ log: true }));
           }
           for (const caller of callers) {
+            if (!stillOwned(root)) break;
+            if (compareSemverVersions(connection.version, "2.3.1") >= 0) {
+              caller.pendingScriptDiscovery ??= new Set();
+              yield* recoverScripts(caller);
+            }
             for (const id of caller.scriptJobs) {
-              yield* lock.withPermit(stopScript(caller, id)).pipe(Effect.ignore({ log: true }));
+              if (!stillOwned(root)) break;
+              yield* lock
+                .withPermit(
+                  Effect.suspend(() => (stillOwned(root) ? stopScript(caller, id) : Effect.void)),
+                )
+                .pipe(Effect.ignore({ log: true }));
             }
           }
         }
-        const targets = new Map<string, ThreadState>();
+        const targets = new Map<
+          string,
+          { readonly root: ThreadState; readonly caller: ThreadState }
+        >();
         if (discovered !== undefined) {
-          for (const [childId, root] of discovered.children) {
-            if (stoppedSet.has(root)) targets.set(childId, root);
+          for (const [childId, caller] of discovered.children) {
+            const root = rootOf(caller);
+            if (stoppedSet.has(root) && stillOwned(root)) targets.set(childId, { root, caller });
           }
         }
         const parentCache = new Map<string, string | undefined>();
@@ -5753,53 +5874,69 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           );
         };
-        const rootForSession = Effect.fnUntraced(function* (sessionId: string) {
-          let current = sessionId;
-          const seen = new Set<string>();
-          while (true) {
-            const knownRoot = targets.get(current);
-            if (knownRoot !== undefined) return knownRoot;
+        const targetForSession = Effect.fnUntraced(function* (sessionId: string) {
+          const directOwner = ownerOf(sessionId);
+          if (directOwner !== undefined) {
+            const root = rootOf(directOwner);
+            return stoppedSet.has(root) && stillOwned(root)
+              ? { root, caller: directOwner }
+              : undefined;
+          }
+          const immediateParentId = yield* parentOf(sessionId);
+          if (immediateParentId === undefined) return undefined;
+          let current: string | undefined = immediateParentId;
+          const seen = new Set<string>([sessionId]);
+          while (current !== undefined) {
+            const known = targets.get(current);
+            if (known !== undefined) {
+              const caller = threads.get(immediateParentId) ?? known.root;
+              return stillOwned(known.root) ? { root: known.root, caller } : undefined;
+            }
             const owner = ownerOf(current);
             if (owner !== undefined) {
               const root = rootOf(owner);
-              return stoppedSet.has(root) ? root : undefined;
+              if (!stoppedSet.has(root) || !stillOwned(root)) return undefined;
+              return { root, caller: threads.get(immediateParentId) ?? root };
             }
             if (seen.has(current)) return undefined;
             seen.add(current);
-            const parentId = yield* parentOf(current);
-            if (parentId === undefined) return undefined;
-            current = parentId;
+            current = yield* parentOf(current);
           }
+          return undefined;
         });
         for (const sessionId of Object.keys(activeSessions)) {
           // Root threads are interrupted directly by interruptTurn, not as child subagents.
           const existing = threads.get(sessionId);
           if (existing !== undefined && existing.subagent === undefined) continue;
           if (targets.has(sessionId)) continue;
-          const root = yield* rootForSession(sessionId);
-          if (root !== undefined) targets.set(sessionId, root);
+          const target = yield* targetForSession(sessionId);
+          if (target !== undefined) targets.set(sessionId, target);
         }
         for (const root of stoppedRoots) {
+          if (!stillOwned(root)) continue;
           for (const call of runningCalls(root)) {
             if (call.stopped || (!call.background && call.child === undefined)) continue;
             for (const childId of childrenOf(call)) {
-              if (!targets.has(childId)) targets.set(childId, root);
+              if (!targets.has(childId)) targets.set(childId, { root, caller: call.state });
             }
           }
         }
         const reached = new Set<string>();
-        for (const [childId, root] of targets) {
-          if (yield* stopChild(root, childId)) {
+        for (const [childId, { root, caller }] of targets) {
+          if (!stillOwned(root)) continue;
+          root.stoppedChildren.add(childId);
+          if (yield* stopChild(caller, childId)) {
             delete activeSessions[Session.ID.make(childId)];
             reached.add(childId);
             strays.delete(childId);
           } else {
-            strays.set(childId, root);
+            strays.set(childId, caller);
           }
         }
         yield* lock.withPermit(
           Effect.gen(function* () {
             for (const root of stoppedRoots) {
+              if (!stillOwned(root)) continue;
               for (const call of runningCalls(root)) {
                 const kids = childrenOf(call);
                 if (kids.length > 0 && kids.every((childId) => reached.has(childId))) {
@@ -6184,39 +6321,57 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 failAll("The OpenCode event stream was lost and could not reconnect."),
               );
             }
-            while (
+            const hasPendingReconnectStop = () =>
               [...threads.values()].some(
                 (state) =>
                   state.subagent === undefined &&
                   state.stopDuringReconnect > (next.value.handledStops.get(state) ?? 0),
-              )
-            ) {
+              );
+            const nextDelay = Duration.isZero(delay)
+              ? RECONNECT_DELAY
+              : Duration.min(Duration.times(delay, 2), MAX_REOPEN_DELAY);
+            while (true) {
+              const finished = yield* lock.withPermit(
+                Effect.gen(function* () {
+                  if (hasPendingReconnectStop()) return false;
+                  streamFailure = undefined;
+                  for (const state of threads.values()) {
+                    state.stopDuringReconnect = 0;
+                    delete state.stopDuringReconnectOwner;
+                    const turn = state.active;
+                    if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
+                  }
+                  return true;
+                }),
+              );
+              if (finished) break;
               const active = yield* client.session.active().pipe(
                 Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+                Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
                 Effect.map((sessions): Record<string, unknown> => ({ ...sessions })),
-                Effect.orElseSucceed((): Record<string, unknown> => ({})),
+                Effect.tapCause((cause) =>
+                  Effect.logWarning(
+                    "Could not read active OpenCode sessions for a Stop during reconnect.",
+                    cause,
+                  ),
+                ),
+                Effect.option,
               );
-              yield* stopRecoveredBackground(active, next.value.handledStops);
+              if (active._tag === "None") {
+                return yield* follow(
+                  Stream.fail(
+                    new Error("Could not read active OpenCode sessions after reconnect."),
+                  ),
+                  nextDelay,
+                );
+              }
+              yield* stopRecoveredBackground(active.value, next.value.handledStops);
+              yield* placeRemainingShells([...threads.values()]);
             }
-            yield* lock.withPermit(
-              Effect.gen(function* () {
-                streamFailure = undefined;
-                for (const state of threads.values()) {
-                  state.stopDuringReconnect = 0;
-                  const turn = state.active;
-                  if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
-                }
-              }),
-            );
             const done = reconnected;
             reconnected = yield* Deferred.make<void>();
             yield* Deferred.succeed(done, undefined);
-            return yield* follow(
-              next.value.stream,
-              Duration.isZero(delay)
-                ? RECONNECT_DELAY
-                : Duration.min(Duration.times(delay, 2), MAX_REOPEN_DELAY),
-            );
+            return yield* follow(next.value.stream, nextDelay);
           }),
         ),
       );
@@ -8232,7 +8387,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               streamFailure !== undefined &&
               ownedBy(sessionId, interruptInput.providerThread.appThreadId)
             ) {
-              rootOf(state).stopDuringReconnect += 1;
+              const root = rootOf(state);
+              root.stopDuringReconnect += 1;
+              root.stopDuringReconnectOwner = root.providerThread.appThreadId;
             }
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
               turn.stoppedJobs ??= new Set();
