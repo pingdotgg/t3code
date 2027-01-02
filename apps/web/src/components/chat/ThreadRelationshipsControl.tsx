@@ -706,6 +706,14 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   })
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
     .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
+    // The bar on the composer names the captain that runs this thread and leads back to it.
+    .filter(
+      (row) =>
+        !parentShell?.captain ||
+        row.threadId === mergeTargetThreadId ||
+        row.edge.kind !== "subagent" ||
+        !isParentThreadRelationship(row.edge, props.threadId),
+    )
     .map((row) => {
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
