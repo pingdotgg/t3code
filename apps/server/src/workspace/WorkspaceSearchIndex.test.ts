@@ -4,6 +4,7 @@ import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node"
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -107,6 +108,53 @@ it.live("skips .git segments but keeps .gitignore and .github searchable", () =>
       ".gitignore",
     ]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "hides ignored files from the first search while the full ignored-path scan is still running",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-search-cold-ignore-" });
+      const vcs = yield* VcsProcess.VcsProcess;
+      const fullScanGate = yield* Deferred.make<void>();
+      yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fs.writeFileString(path.join(cwd, ".git/info/exclude"), "worker-local*.ts\n");
+      yield* fs.writeFileString(path.join(cwd, ".gitignore"), "src/*\n");
+      yield* fs.writeFileString(
+        path.join(cwd, ".ignore"),
+        "!worker-local-include.ts\n!src/worker.ts\n",
+      );
+      yield* fs.makeDirectory(path.join(cwd, "src"));
+      for (const name of [
+        "worker-local.ts",
+        "worker-local-include.ts",
+        "worker.ts",
+        "src/worker.ts",
+        "src/worker-hidden.ts",
+      ]) {
+        yield* fs.writeFileString(path.join(cwd, name), "export {};\n");
+      }
+      const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            input.operation === "WorkspaceSearchIndex.listGitIgnoredPaths" &&
+            !input.args.includes("--")
+              ? Deferred.await(fullScanGate).pipe(Effect.andThen(vcs.run(input)))
+              : vcs.run(input),
+        }),
+      );
+      const cold = yield* index.search("worker", 10, "file");
+      expect(cold.entries.map((entry) => entry.path).toSorted()).toEqual([
+        "src/worker.ts",
+        "worker-local-include.ts",
+        "worker.ts",
+      ]);
+      yield* Deferred.succeed(fullScanGate, undefined);
+      yield* index.refresh();
+      expect(yield* index.search("worker", 10, "file")).toEqual(cold);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
 it.live("answers content searches with git grep while a slow content index builds", () =>
