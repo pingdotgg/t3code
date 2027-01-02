@@ -980,16 +980,20 @@ export function captainRowStatus(
  * nothing waits.
  */
 export function captainRowNeeds(
-  captain: Parameters<typeof captainCounts>[0],
+  captain: Parameters<typeof captainCounts>[0] &
+    Pick<EnvironmentThreadShell, "hasPendingApprovals">,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
   status: ThreadListStatus,
   resolve: M,
 ): { readonly label: string; readonly spoken: string } | null {
   if (status !== "approval" && status !== "input" && status !== "action") return null;
   const counts = captainCounts(captain, needsYou);
-  const count = counts.needsYou + (counts.asks ? 1 : 0);
-  const spoken = captainCountsText(counts, resolve);
-  if (count === 0 || spoken === null) return null;
+  // Its own approval alone keeps that name.
+  if (counts.needsYou === 0 && !counts.asks) return null;
+  const asks = counts.asks || captain.hasPendingApprovals;
+  const count = counts.needsYou + (asks ? 1 : 0);
+  const spoken = captainCountsText({ ...counts, asks }, resolve);
+  if (spoken === null) return null;
   return {
     label: resolve(
       msg({
