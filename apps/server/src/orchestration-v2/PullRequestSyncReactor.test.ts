@@ -1137,6 +1137,51 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a create captured in a quoted variable",
+      input: 'PR_URL="$(gh pr create --title "Fix it" --fill)" && echo "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "nothing when a quoted variable reads the branch's pull request before falling back to a create",
+      input:
+        'PR_URL="$(gh pr view --json url -q .url 2>/dev/null || gh pr create --fill)" && echo "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "nothing when a quoted create runs beside a read of another branch's pull request",
+      input:
+        'NEW="$(gh pr create --fill)" && echo "$(gh -R owner/repository pr view other --json url -q .url)"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "nothing when a quoted heredoc with a hyphenated tag only mentions a create",
+      input: 'body="$(cat <<\'PR-BODY\'\ngh pr create --fill\nPR-BODY\n)"\necho "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "nothing when a quoted create follows a quoted listing",
+      input:
+        'URL="$(gh pr list --head b --json url -q ".[0].url")"\n[ -n "$URL" ] || URL="$(gh pr create --fill)"\necho "$URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create whose token comes from a quoted lookup",
+      input: 'GH_TOKEN="$(gh auth token)" gh pr create --fill',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after an API read captured in a quoted variable",
+      input: 'BASE="$(gh api repos/o/r -q .default_branch)" && gh pr create --base "$BASE"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
       name: "a create after reading the signed-in user",
       input: "gh api user -q .login && gh pr create --fill",
       output: "octocat\nhttps://github.com/owner/repository/pull/124",

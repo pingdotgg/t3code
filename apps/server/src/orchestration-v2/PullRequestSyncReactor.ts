@@ -89,12 +89,16 @@ const PUSH_COMMAND = new RegExp(
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
-const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
+// The tag is a whole shell word, quoted or not, as in `<<'PR-BODY'`.
+const HEREDOC_OPENER = /<<-?[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"`\\])+)/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
 const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
+// Any other pull request command may print the URL of one that exists, as `view` and `edit` do.
+// The tool's name is left out, since options can come between, as in `gh -R owner/repo pr view`.
+const READS_CHANGE_REQUEST = /\b[pm]r(?=\s)(?!\s+(?:checks|merge|ready)\b)/u;
 // Reads of the signed-in account that cannot print a URL on a line of its own: just the login, or
 // the unfiltered response where it opens the script. Later on, a capture or group around it could
 // pass it to a filter that prints the profile's website.
@@ -116,8 +120,9 @@ function shellScript(input: string): string {
 
 function heredocOpener(script: string, at: number) {
   HEREDOC_OPENER.lastIndex = at;
-  const [, , tag] = HEREDOC_OPENER.exec(script) ?? [];
-  return tag === undefined ? undefined : { end: HEREDOC_OPENER.lastIndex, tag };
+  const [, word] = HEREDOC_OPENER.exec(script) ?? [];
+  if (word === undefined) return undefined;
+  return { end: HEREDOC_OPENER.lastIndex, tag: word.replace(/['"\\]/gu, "") };
 }
 
 /** Where a heredoc body starting after the newline at `lineStart` ends, or at EOF. */
@@ -131,37 +136,23 @@ function heredocBodyEnd(script: string, lineStart: number, tag: string): number 
   return script.length;
 }
 
-/** Where a heredoc opened at `at` ends: after its terminator line, or at the end of the script. */
-function heredocEnd(script: string, at: number): number | undefined {
-  const heredoc = heredocOpener(script, at);
-  if (heredoc === undefined) return undefined;
-  const lineStart = script.indexOf("\n", heredoc.end);
-  return lineStart === -1 ? undefined : heredocBodyEnd(script, lineStart, heredoc.tag);
-}
+// Real scripts nest a few levels; deeper input is read as text instead of overflowing the stack.
+const MAX_SUBSTITUTION_DEPTH = 20;
 
-/** Where a double-quoted string opened at `at` ends. A heredoc that `$(` opens inside it is read first. */
-function doubleQuoteEnd(script: string, at: number): number {
+/** Where a double-quoted string opened at `at` ends, and the `$(...)`s it runs. */
+function doubleQuoted(script: string, at: number, depth: number) {
+  const runs: Array<ScannedScript> = [];
   let index = at + 1;
-  while (index < script.length) {
-    const char = script[index];
-    if (char === '"') return index + 1;
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (script.startsWith("$(", index)) {
-      let opener = index + 2;
-      while (opener < script.length && !'"()'.includes(script[opener] ?? "")) {
-        if (script.startsWith("<<", opener)) break;
-        opener++;
-      }
-      const end = heredocEnd(script, opener);
-      index = end ?? index + 2;
-      continue;
-    }
-    index++;
+  while (index < script.length && script[index] !== '"') {
+    // `$((` is arithmetic, where `<<` shifts instead of opening a heredoc.
+    const substitutes = script.startsWith("$(", index) && script[index + 2] !== "(";
+    if (depth < MAX_SUBSTITUTION_DEPTH && substitutes) {
+      const run = scanScript(script, index + 2, depth + 1);
+      runs.push(run);
+      index = run.end + 1;
+    } else index += script[index] === "\\" ? 2 : 1;
   }
-  return script.length;
+  return { end: index + 1, runs };
 }
 
 type CarriedText = {
@@ -169,20 +160,32 @@ type CarriedText = {
   readonly end: number;
   readonly kind: "escape" | "text" | "heredoc";
   readonly opener?: number;
+  /** The `$(...)`s a double-quoted string runs, as in `"$(gh pr create)"`. */
+  readonly runs?: ReadonlyArray<ScannedScript>;
+};
+
+/** A script, or a `$(...)` in one, and the text it carries. */
+type ScannedScript = {
+  readonly start: number;
+  readonly end: number;
+  readonly pieces: ReadonlyArray<CarriedText>;
 };
 
 /**
  * The text a script carries rather than runs: escapes, quoted strings, comments and heredoc
  * bodies, read in one left-to-right scan as the shell does. A `#` opens a comment only where an
  * unquoted, unescaped separator comes before it. An unclosed quote carries the rest of the script.
+ * Inside a `$(...)`, where `depth` is above 0, it ends at the parenthesis that closes it.
  */
-function carriedText(script: string): ReadonlyArray<CarriedText> {
+function scanScript(script: string, start: number, depth: number): ScannedScript {
+  let index = start;
   const pieces: Array<CarriedText> = [];
   const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
   let wordStart = true;
-  let index = 0;
-  const carry = (end: number, kind: CarriedText["kind"]) => {
-    pieces.push({ start: index, end: Math.min(end, script.length), kind });
+  // Whether each open parenthesis holds arithmetic, where `<<` shifts, as in `$((1 << 2))`.
+  const open: Array<boolean> = [];
+  const carry = (end: number, kind: CarriedText["kind"], runs?: ReadonlyArray<ScannedScript>) => {
+    pieces.push({ start: index, end: Math.min(end, script.length), kind, ...(runs && { runs }) });
     index = end;
     wordStart = false;
   };
@@ -204,8 +207,10 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
     } else if (char === "'") {
       const close = script.indexOf("'", index + 1);
       carry(close === -1 ? script.length : close + 1, "text");
-    } else if (char === '"') carry(doubleQuoteEnd(script, index), "text");
-    else if (char === "#" && wordStart) {
+    } else if (char === '"') {
+      const { end, runs } = doubleQuoted(script, index, depth);
+      carry(end, "text", runs);
+    } else if (char === "#" && wordStart) {
       const lineEnd = script.indexOf("\n", index);
       carry(lineEnd === -1 ? script.length : lineEnd, "text");
     } else if (script.startsWith("<<<", index)) {
@@ -213,48 +218,66 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
       index += 3;
       wordStart = false;
     } else {
-      const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
+      const heredoc = char === "<" && !open.at(-1) ? heredocOpener(script, index) : undefined;
       if (heredoc !== undefined) {
         pending.push({ opener: index, tag: heredoc.tag });
         index = heredoc.end;
         wordStart = false;
       } else {
+        if (char === "(") {
+          const nested = open.at(-1) === true && script[index - 1] !== "$";
+          open.push(nested || script[index + 1] === "(");
+        } else if (char === ")") {
+          if (open.length === 0 && depth > 0) break;
+          open.pop();
+        }
         wordStart = /[\s;&|(]/u.test(char);
         index++;
       }
     }
   }
-  return pieces;
+  return { start, end: Math.min(index, script.length), pieces };
 }
 
 /** The script with each piece of text it carries replaced. */
 function replaceCarriedText(
   script: string,
   replace: (piece: CarriedText) => string,
-  pieces = carriedText(script),
+  { start, end, pieces }: ScannedScript = scanScript(script, 0, 0),
 ): string {
   let result = "";
-  let index = 0;
+  let index = start;
   for (const piece of pieces) {
     result += script.slice(index, piece.start) + replace(piece);
     index = piece.end;
   }
-  return result + script.slice(index);
+  return result + script.slice(index, end);
 }
 
-/** The commands a script runs, without the text it carries. */
-const shellCode = (script: string) =>
-  replaceCarriedText(script, ({ start, end, kind }) =>
-    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
+/** The commands a script runs outside its double quotes, without the text it carries. */
+const unquotedCode = (script: string, scanned?: ScannedScript) =>
+  replaceCarriedText(
+    script,
+    ({ start, end, kind }) =>
+      kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
+    scanned,
   );
+
+/** `unquotedCode`, then what each `"$(...)"` runs on a line of its own. */
+const shellCode = (script: string, scanned = scanScript(script, 0, 0)): string =>
+  [
+    unquotedCode(script, scanned),
+    ...scanned.pieces.flatMap(({ runs = [] }) => runs.map((run) => shellCode(script, run))),
+  ].join("\n");
 
 /**
  * A script split at the command separators in its code, leaving carried text intact and keeping
  * each heredoc body with the segment that opened it.
  */
 function shellSegments(script: string): ReadonlyArray<string> {
-  const pieces = carriedText(script);
-  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start), pieces);
+  const scanned = scanScript(script, 0, 0);
+  const { pieces } = scanned;
+  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start), scanned);
   const heredocs = pieces.filter((piece) => piece.kind === "heredoc");
   let body = 0;
   let owner = 0;
@@ -281,7 +304,11 @@ function shellSegments(script: string): ReadonlyArray<string> {
   return segments;
 }
 
-const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+// Every finished command is checked, so the scan waits for a word each push command has.
+const isPushCommand = (input: string) => {
+  const script = shellScript(input);
+  return /push|submit/u.test(script) && PUSH_COMMAND.test(shellCode(script));
+};
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
@@ -294,18 +321,28 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
 export function changeRequestsCreatedBy(input: string, output: string) {
   if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
   const script = shellScript(input);
-  const code = shellCode(script);
+  const scanned = scanScript(script, 0, 0);
+  const unquoted = unquotedCode(script, scanned);
+  // A create that only runs in a `"$(...)"` prints into a string, which hides whose URL came out.
+  // It counts only when nothing else in the script names or may have read that change request.
+  const captured = createCommandCount(unquoted) === 0;
+  const codeOf = captured ? shellCode : unquotedCode;
+  const code = captured ? shellCode(script, scanned) : unquoted;
   const creates = createCommandCount(code);
   if (creates === 0) return [];
   // Lookups go before quoted text does, which would hide what they filter by.
-  const otherCommands = shellCode(script.replace(ACCOUNT_LOOKUP, ""))
+  const withoutLookups = script.replace(ACCOUNT_LOOKUP, "");
+  const otherCommands = (withoutLookups === script ? code : codeOf(withoutLookups))
     .split(COMMAND_SEPARATOR)
     .filter((part) => createCommandCount(part) === 0)
     .join("\n");
   if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return [];
-  const otherScript = shellSegments(script)
-    .filter((segment) => createCommandCount(shellCode(segment)) === 0)
-    .join("\n");
+  if (captured && READS_CHANGE_REQUEST.test(otherCommands)) return [];
+  const otherScript = captured
+    ? script
+    : shellSegments(script)
+        .filter((segment) => createCommandCount(unquotedCode(segment)) === 0)
+        .join("\n");
   const creators = new Set(
     CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
   );
