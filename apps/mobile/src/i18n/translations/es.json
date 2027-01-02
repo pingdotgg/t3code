@@ -5856,6 +5856,7 @@
   "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto.",
   "464f5bbba5191b93": "No se pudieron cargar algunos mensajes en cola",
   "b46a3ef705cfc770": "Los registros ilegibles y los archivos adjuntos siguen guardados. Los demás mensajes se pueden seguir enviando.",
+  "c2108e5087452046": "No se pudieron leer tus borradores guardados. Copia tu texto y luego reinicia T3 Code o instala la última actualización.",
   "a2727c6c78833ec4": "No se pudieron conservar los mensajes en cola.",
   "c10c63f28bc019af": "No se pudieron restaurar los mensajes en cola.",
   "25ea9413fd563724": "No se pudo emparejar con el entorno.",

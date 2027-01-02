@@ -5866,6 +5866,7 @@
   "758c8f730c4e347f": "Les fils archivés ne peuvent pas recevoir de messages. Désarchivez le fil pour envoyer ceci.",
   "464f5bbba5191b93": "Certains messages en file d’attente n’ont pas pu être chargés",
   "b46a3ef705cfc770": "Les enregistrements illisibles et les fichiers joints sont toujours sauvegardés. Les autres messages peuvent encore être envoyés.",
+  "c2108e5087452046": "Impossible de lire vos brouillons enregistrés. Copiez votre texte, puis redémarrez T3 Code ou installez la dernière mise à jour.",
   "a2727c6c78833ec4": "Impossible de conserver les messages en file d’attente.",
   "c10c63f28bc019af": "Impossible de restaurer les messages en file d’attente.",
   "25ea9413fd563724": "Échec de l’appairage avec l’environnement.",
