@@ -38,8 +38,16 @@ export const releasePatchSource = (archiveName: string, name: string) => {
 async function readInto(file: string, target: Buffer, offset: number) {
   const handle = await NodeFSP.open(file, "r");
   try {
-    const { bytesRead } = await handle.read(target, 0, target.length, offset);
-    if (bytesRead !== target.length) throw new Error(`${file} is shorter than the patch expects.`);
+    for (let filled = 0; filled < target.length;) {
+      const { bytesRead } = await handle.read(
+        target,
+        filled,
+        target.length - filled,
+        offset + filled,
+      );
+      if (bytesRead === 0) throw new Error(`${file} is shorter than the patch expects.`);
+      filled += bytesRead;
+    }
   } finally {
     await handle.close();
   }
