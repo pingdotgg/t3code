@@ -501,7 +501,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     // A link can open a tab on one of its pages, and the tab's root is then pushed over that page
     // before the page is removed. Search given to the bottom toolbar meanwhile never returns to
     // the top bar, so a tab root waits for the transition before it takes its search.
-    var searchPlaceholder = searchPlaceholder
+    var searchPlaceholder = self.searchPlaceholder
     if railCompose, !isRootOfColumn, searchPlaceholder != nil, searchController == nil,
       let coordinator = controller.transitionCoordinator
     {
