@@ -2376,6 +2376,9 @@ export default function ChatView(props: ChatViewProps) {
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
   const steerNextQueuedMessageStable = useStableCallback(steerNextQueuedMessage);
+  const editLatestQueuedMessage = (repeat: boolean) =>
+    routeKind !== "draft" && queuedRunsControlRef.current?.editLatest(repeat) === true;
+  const editLatestQueuedMessageStable = useStableCallback(editLatestQueuedMessage);
 
   const {
     activatePanelTerminalStable,
@@ -3608,9 +3611,7 @@ export default function ChatView(props: ChatViewProps) {
         return steerNextQueuedMessage(event.repeat);
       },
       "thread.editQueuedMessage": ({ event }) =>
-        routeKind !== "draft" &&
-        composerRef.current?.isCaretAtStart() === true &&
-        queuedRunsControlRef.current?.editLatest(event.repeat) === true,
+        composerRef.current?.isCaretAtStart() === true && editLatestQueuedMessage(event.repeat),
       "thread.stop": ({ event }) => {
         // Stop reaches every thread a captain runs, so there it is a button, not a stray Escape.
         if (!canInterruptRunningThread || activeCaptain !== null) return false;
@@ -4768,6 +4769,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
+                                editLatestQueuedMessage={editLatestQueuedMessageStable}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }

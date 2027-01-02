@@ -53,6 +53,7 @@ export function composerCommandKeyHandler(input: {
   readonly hasSoftwareKeyboard: boolean;
   readonly isLiteralPendingAnswer: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
+  readonly editLatestQueuedMessage: ChatComposerProps["editLatestQueuedMessage"];
   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
   readonly pendingPromptHistoryRef: RefObject<{ targetKey: string } | null>;
   readonly promptHistoryPositionRef: RefObject<{
@@ -112,6 +113,7 @@ export function composerCommandKeyHandler(input: {
     hasSoftwareKeyboard,
     isLiteralPendingAnswer,
     readPromptHistory,
+    editLatestQueuedMessage,
     canRecallPromptHistory,
     pendingPromptHistoryRef,
     promptHistoryPositionRef,
@@ -175,6 +177,10 @@ export function composerCommandKeyHandler(input: {
     if (direction === "forward") {
       pendingPromptHistoryRef.current = null;
     } else if (pendingPromptHistoryRef.current?.targetKey === promptHistoryTargetKey) {
+      return true;
+    }
+    // Queued messages are newer than every sent prompt, so recall starts with them.
+    if (direction === "backward" && position === null && editLatestQueuedMessage(event.repeat)) {
       return true;
     }
 

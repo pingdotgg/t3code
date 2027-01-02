@@ -563,6 +563,8 @@ export interface ChatComposerProps {
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
+  /** Opens the newest queued message for editing. False when there is none to edit. */
+  editLatestQueuedMessage: (repeat: boolean) => boolean;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
 
@@ -827,6 +829,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThread,
     activeThreadRuns,
     readPromptHistory,
+    editLatestQueuedMessage,
     forceExpandedOnMobile,
     projectSelectionRequired,
     phase,
@@ -3473,6 +3476,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       hasSoftwareKeyboard,
       isLiteralPendingAnswer,
       readPromptHistory,
+      editLatestQueuedMessage,
       canRecallPromptHistory,
       pendingPromptHistoryRef,
       promptHistoryPositionRef,
