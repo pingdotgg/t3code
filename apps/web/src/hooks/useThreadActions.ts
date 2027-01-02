@@ -50,6 +50,7 @@ import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { readLocalApi } from "../localApi";
+import { requestConfirmDialog } from "../confirmDialog";
 import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
@@ -755,19 +756,34 @@ export function useThreadActions() {
       ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
       : false;
     if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
-      const confirmationResult = await settlePromise(() =>
-        localApi.dialogs.confirm(
-          [
-            m(msg("This thread is the only one linked to this worktree:")),
-            displayWorktreePath ?? orphanedWorktreePath,
-            "",
-            m(msg("Delete the worktree too?")),
-          ].join("\n"),
-          { variant: "destructive" },
-        ),
+      let threadOnly = false;
+      const confirmationResult = await settlePromise(
+        async () =>
+          (await requestConfirmDialog(
+            [
+              m(msg("This thread is the only one linked to this worktree:")),
+              displayWorktreePath ?? orphanedWorktreePath,
+              "",
+              m(msg("Delete the worktree too?")),
+            ].join("\n"),
+            {
+              variant: "destructive",
+              confirmLabel: m(msg("Delete thread and worktree")),
+              alternative: {
+                label: m(msg("Delete thread only")),
+                onSelect: () => {
+                  threadOnly = true;
+                },
+              },
+            },
+          )) ?? false,
       );
       if (confirmationResult._tag === "Failure") {
         return confirmationResult;
+      }
+      // Callers treat an interrupted delete as one the user called off.
+      if (!confirmationResult.value && !threadOnly) {
+        return AsyncResult.failure(Cause.interrupt());
       }
       shouldDeleteWorktree = confirmationResult.value;
     }
