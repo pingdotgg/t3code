@@ -353,7 +353,8 @@ export const SubagentsPanelNoDeps = Html.component({
       const failed = row.status === "failed";
       const attention = attentionLabel(row.attention, m);
       const hasElapsed = deriveSubagentElapsedMs(row.timing, 0) !== null;
-      const showLabel = row.active || failed || attention !== null || !hasElapsed;
+      const showLabel =
+        row.active || failed || row.status === "waiting" || attention !== null || !hasElapsed;
       return h.span
         .class(
           "flex items-center gap-1",
@@ -368,9 +369,7 @@ export const SubagentsPanelNoDeps = Html.component({
             h.span
               .class(attention !== null ? "font-medium" : "")
               .children(attention ?? statusLabel(row.status, m)),
-          hasElapsed &&
-            (row.active || failed || attention !== null) &&
-            h.span.attr("aria-hidden", "true").children("·"),
+          hasElapsed && showLabel && h.span.attr("aria-hidden", "true").children("·"),
           hasElapsed &&
             h.span.class("text-muted-foreground").children(
               AgentElapsed(h, {
