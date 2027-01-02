@@ -1219,7 +1219,9 @@ export const make = Effect.gen(function* () {
           hostHint: host ?? undefined,
           defaultHost: host ?? "github.com",
         });
-        return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
+        return locator === null
+          ? null
+          : `${locator.owner}/${locator.name}`.toLowerCase() === target;
       },
     ),
     // `gh pr create` run in the checkout, as an agent in a T3 worktree often does, takes its base
