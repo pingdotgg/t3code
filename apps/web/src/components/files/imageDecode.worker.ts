@@ -104,10 +104,15 @@ function validateLzw(bytes: Uint8Array, limit: number) {
   let next = 258;
   let previous = 0;
   let total = 0;
-  while (bit + bits <= bytes.length * 8) {
+  const codeAt = (start: number) => {
     let code = 0;
-    for (let index = 0; index < bits; index++, bit++)
-      code = (code << 1) | ((bytes[bit >> 3]! >> (7 - (bit & 7))) & 1);
+    for (let at = start; at < start + bits; at++)
+      code = (code << 1) | ((bytes[at >> 3]! >> (7 - (at & 7))) & 1);
+    return code;
+  };
+  while (bit + bits <= bytes.length * 8) {
+    const code = codeAt(bit);
+    bit += bits;
     if (code === 257) return;
     if (code === 256) {
       bits = 9;
@@ -121,7 +126,11 @@ function validateLzw(bytes: Uint8Array, limit: number) {
     if (previous) {
       if (next >= 4096) throw new PreviewError({ code: "tiff-lzw-invalid" });
       lengths[next++] = previous + 1;
-      if (next === (1 << bits) - 1 && bits < 12) bits++;
+      if (next === (1 << bits) - 1 && bits < 12) {
+        // Some writers, such as Windows Photo Viewer, end a strip here without widening the end code.
+        if (bytes.length * 8 - bit < bits + 8 && codeAt(bit) === 257) return;
+        bits++;
+      }
     }
     previous = length;
   }
