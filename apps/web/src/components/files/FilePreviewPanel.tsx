@@ -162,6 +162,7 @@ import LargeFilePreview from "./LargeFilePreview";
 import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
+import { columnAt } from "./sourceSelection";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
@@ -807,6 +808,23 @@ function readingPosition(
   return { line: null, offset: scrollContainer.scrollTop };
 }
 
+/** Where typing starts without moving the view. */
+function visibleCaret(scrollContainer: HTMLElement) {
+  const firstVisible = { lineNumber: "first-visible" as const };
+  const file = scrollContainer.querySelector<HTMLElement>("diffs-container");
+  const lineNumber = file && readingPosition(file, scrollContainer)?.line;
+  const row = file?.shadowRoot?.querySelector<HTMLElement>(`[data-line="${lineNumber}"]`);
+  if (!lineNumber || !row) return firstVisible;
+  const view = scrollContainer.getBoundingClientRect();
+  const rect = row.getBoundingClientRect();
+  if (rect.top >= view.top || (rect.bottom < view.bottom && row.nextElementSibling)) {
+    return firstVisible;
+  }
+  // No line starts in view: a wrapped line fills it, or the file ends with this one.
+  const middle = (view.top + Math.min(rect.bottom, view.bottom)) / 2;
+  return { lineNumber, character: columnAt(row, row.textContent.length, rect.left, middle) };
+}
+
 interface FileRevealState {
   frameId: number | null;
   cancelGuard: (() => void) | null;
@@ -834,19 +852,18 @@ const codeScrollPositions = createPositionMemory<{
   handledRequestId: number | null;
 }>();
 
-function useFileLineReveal(
-  relativePath: string | null,
+function createFileLineReveal(
+  revealStatesByPath: Map<string, FileRevealState>,
+  stateKey: string | null,
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
   savePosition: FilePreviewPanelProps["savePosition"],
+  onRestored: (scrollContainer: HTMLElement) => void,
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
-  const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
-
   return (scroller, complete) => (fileContainer, instance, phase) => {
-    if (relativePath === null) return;
+    if (stateKey === null) return;
 
-    const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
     const saved =
       existingState?.latestRequestId === revealRequestId
@@ -978,6 +995,9 @@ function useFileLineReveal(
           clearTimeout(showTimer);
           show();
           if (state.cancelRestore === cancelRestore) state.cancelRestore = null;
+          (scrollContainer.ownerDocument.defaultView ?? window).requestAnimationFrame(() =>
+            onRestored(scrollContainer),
+          );
         };
         const scrollToSavedLine = (savedLine: number) => {
           scrollsLeft -= 1;
@@ -2022,19 +2042,70 @@ function FilePreviewPanelContent({
   const refreshFile = file.refresh;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  const positionKey = useContext(PreviewPositionKey);
+  const stateKey = positionKey ?? relativePath;
+  const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
+  // The caret placed before the restore finished, which may turn out to start above the view.
+  const restoringCaret = useRef<{ line: number; character: number } | null>(null);
+  const initialCaret = (state: FileRevealState | undefined) => {
+    const scroller = state?.scrollContainer;
+    if (
+      revealLine !== null &&
+      (!scroller ||
+        state.handledRequestId !== revealRequestId ||
+        state.revealedScrollTop === scroller.scrollTop)
+    ) {
+      return { lineNumber: revealLine };
+    }
+    if (!scroller) return { lineNumber: "first-visible" as const };
+    if (!state.cancelRestore) return visibleCaret(scroller);
+    // The view still shows the top of the file while it restores where the reader was.
+    const { line, offset } = state.position ?? { line: null, offset: 0 };
+    return {
+      lineNumber: line === null ? ("first-visible" as const) : offset > 0 ? line + 1 : line,
+    };
+  };
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
     if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
+    const state = stateKey === null ? undefined : revealStatesByPath.get(stateKey);
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
     editor.focus(
-      hasCaret
-        ? { preventScroll: true }
-        : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
+      hasCaret ? { preventScroll: true } : { preventScroll: true, ...initialCaret(state) },
     );
+    if (!hasCaret && state?.cancelRestore) {
+      restoringCaret.current = editor.getViewState().selections?.[0]?.start ?? null;
+    }
+    // The editor moves focus a frame later, and not at all if it redraws before the caret's row
+    // is mounted. Keys pressed until then would be lost.
+    state?.scrollContainer
+      ?.querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]')
+      ?.focus({ preventScroll: true });
   };
+  const settleRestoredCaret = useStableCallback((scroller: HTMLElement) => {
+    const placed = restoringCaret.current;
+    restoringCaret.current = null;
+    const editor = fileEditorRef.current;
+    const file = scroller.querySelector("diffs-container");
+    if (!placed || !editor || !file || scroller.ownerDocument.activeElement !== file) return;
+    // The reader may have typed or moved the caret since.
+    const selections = editor.getViewState().selections ?? [];
+    const untouched =
+      selections.length === 1 &&
+      [selections[0]!.start, selections[0]!.end].every(
+        ({ line, character }) => line === placed.line && character === placed.character,
+      );
+    if (!untouched) return;
+    const row = file.shadowRoot?.querySelector(`[data-line="${placed.line + 1}"]`);
+    const top = row?.getBoundingClientRect().top ?? -Infinity;
+    const view = scroller.getBoundingClientRect();
+    if (top >= view.top && top < view.bottom) return;
+    editor.focus({ preventScroll: true, ...visibleCaret(scroller) });
+  });
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
     focusEditorFromContent();
@@ -2106,13 +2177,14 @@ function FilePreviewPanelContent({
     : downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
       ? () => downloadFile(cwd, absolutePath)
       : null;
-  const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(
-    relativePath,
+  const fileLineReveal = createFileLineReveal(
+    revealStatesByPath,
+    stateKey,
     positionKey,
     revealLine,
     revealRequestId,
     savePosition,
+    settleRestoredCaret,
   );
   // Kept apart from the file's contents: a new callback makes the editor render its rows again.
   const revealInEditor = fileLineReveal("virtualizer");

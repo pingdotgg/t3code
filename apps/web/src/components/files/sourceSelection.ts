@@ -190,7 +190,7 @@ function pointInRow(row: HTMLElement, column: number): Point {
 }
 
 /** The column of a row's text at a place on screen, for engines that only tell for the page. */
-function columnAt(row: HTMLElement, length: number, x: number, y: number) {
+export function columnAt(row: HTMLElement, length: number, x: number, y: number) {
   const range = row.ownerDocument.createRange();
   const before = (column: number) => {
     const start = pointInRow(row, column);
