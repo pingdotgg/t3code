@@ -162,13 +162,14 @@ export const captainSaidNotice = (
 /**
  * What happened to this captain's threads that its agent has not heard of, oldest first. A message
  * that is being sent again, or that a Stop cancelled before the agent read it, told it nothing.
+ * Threads that left with an earlier captain role are no news to this one.
  */
 export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
   projections: ProjectionStoreV2["Service"],
   captainThreadId: ThreadId,
   sendingAgain?: MessageId,
 ) {
-  const { turnItems: notices } = yield* projections.getThreadRecords(
+  const { thread, turnItems: notices } = yield* projections.getThreadRecords(
     captainThreadId,
     ["turnItems"],
     {
@@ -176,8 +177,12 @@ export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
       turnItemStatuses: ["completed"],
     },
   );
+  if (thread.captain == null) return [];
+  const promotedAtMs = Date.parse(thread.captain.promotedAt);
   const moves = notices.flatMap((item) =>
-    item.type === "system_notice" && item.captainThread !== undefined
+    item.type === "system_notice" &&
+    item.captainThread !== undefined &&
+    DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) >= promotedAtMs
       ? [{ ...item, captainThread: item.captainThread }]
       : [],
   );

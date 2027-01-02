@@ -22266,26 +22266,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         if (!command.captain) {
           yield* closeCaptainQuestions(command, events, effects);
-          // The next captain it becomes must not hear of threads that left with this role.
-          const untold = yield* readUntoldMoves(projectionStore, command.threadId).pipe(
-            mapDispatchError(command),
-          );
-          for (const item of untold) {
-            yield* emit(
-              events,
-              command,
-            )({
-              type: "turn-item.updated",
-              threadId: command.threadId,
-              cleanup: true,
-              occurredAt: yield* DateTime.now,
-              // No message told it, so none being cancelled can bring the move back.
-              payload: {
-                ...item,
-                captainThread: { ...item.captainThread, told: true, toldBy: undefined },
-              },
-            });
-          }
         }
         break;
       }
