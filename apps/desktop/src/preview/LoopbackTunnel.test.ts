@@ -488,14 +488,15 @@ const holdIpv4Port = (port: number) =>
   );
 
 // Vite listens on ::1 by default on macOS, and Node's default listen is ::.
-it.effect.each(hasIpv6Loopback ? ["127.0.0.1", "::1", "::"] : ["127.0.0.1"])(
+it.effect.each(hasIpv6Loopback ? ["127.0.0.1", "0.0.0.0", "::1", "::"] : ["127.0.0.1", "0.0.0.0"])(
   "moves a forward to a free port when its own is taken here on %s",
   (host) =>
     Effect.gen(function* () {
       const decoy = yield* listenDecoyOn(host);
       // A ::1 port is free again on 127.0.0.1, and the endpoint taking it would make the forward
-      // dial the endpoint itself. Holding it keeps the endpoint off it.
-      yield* holdIpv4Port(addressPort(decoy.server));
+      // dial the endpoint itself. Holding it keeps the endpoint off it. On macOS the hold would
+      // also hide a forward that takes 127.0.0.1 from a server on 0.0.0.0.
+      if (host !== "0.0.0.0") yield* holdIpv4Port(addressPort(decoy.server));
       const endpoint = yield* listenEndpoint;
       const remotePort = addressPort(decoy.server);
       const tunnel = yield* makeTunnel(
