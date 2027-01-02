@@ -30,15 +30,6 @@ const wholeCharacterEndFor = (text: string) =>
       : /\p{M}$/u.test(text)
         ? "(?!\\p{M})"
         : "";
-// As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
-// On unfolded text, ASCII and the 6 non-ASCII characters folding to ASCII only compose with U+0300..U+036F.
-const splitsCharacter = (text: string, end: number, unfolded = false) => {
-  const next = text.charCodeAt(end);
-  if (!(next >= 0x300) || (unfolded && next > 0x36f)) return false;
-  const pair = text.slice(end - 1, end + 1);
-  return (unfolded ? foldThreadSearchCase(pair) : pair).normalize("NFC").length === 1;
-};
-
 // Devanagari nukta letters (U+0958–U+095F) are excluded from NFC composition, so neither NFC nor NFD folds both spellings.
 const DEVANAGARI_NUKTA_PRECOMPOSED = new Map([
   ["\u0915\u093c", "\u0958"],
@@ -56,6 +47,16 @@ const expandDevanagariNukta = (pattern: string) =>
     DECOMPOSED_DEVANAGARI_NUKTA,
     (pair) => `(?:${DEVANAGARI_NUKTA_PRECOMPOSED.get(pair)}|${pair})`,
   );
+
+// As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
+// On unfolded text, ASCII and the 6 non-ASCII characters folding to ASCII only compose with U+0300..U+036F.
+const splitsCharacter = (text: string, end: number, unfolded = false) => {
+  const next = text.charCodeAt(end);
+  if (!(next >= 0x300) || (unfolded && next > 0x36f)) return false;
+  const pair = text.slice(end - 1, end + 1);
+  if (next === 0x093c && DEVANAGARI_NUKTA_PRECOMPOSED.has(pair)) return true;
+  return (unfolded ? foldThreadSearchCase(pair) : pair).normalize("NFC").length === 1;
+};
 
 // A phrase can mix "é" and "e\u0301". Expand each character independently so
 // the pattern grows linearly and match offsets still refer to the source text.
@@ -99,8 +100,9 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   const unfolded = forms.length === 1 && /^[\x00-\x7f]{3,}$/.test(folded);
   // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
   const anchor = words[0] === "" ? "(?<!\\s)" : "";
+  // Expand ordinary mixed forms before nukta pairs so U+0958–U+095F aren't re-expanded into duplicate branches.
   const composedPattern = composed.includes("\u093c")
-    ? composed.split(/\s+/).map(foldedPattern).join("\\s+")
+    ? matchMixedForms(composed.split(/\s+/).map(foldedPattern).join("\\s+"))
     : "";
   const nuktaPattern = composedPattern ? expandDevanagariNukta(composedPattern) : "";
   const hasDevanagariNukta = nuktaPattern !== composedPattern;
@@ -119,9 +121,8 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
       }
     }
     if (hasDevanagariNukta) {
-      const expanded = matchMixedForms(nuktaPattern);
-      if (forms.length === 1) alternatives[0] = expanded;
-      else alternatives.push(expanded);
+      if (forms.length === 1) alternatives[0] = nuktaPattern;
+      else alternatives.push(nuktaPattern);
     }
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }

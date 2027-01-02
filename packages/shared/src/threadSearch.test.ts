@@ -88,7 +88,12 @@ it("matches precomposed and decomposed Devanagari nukta spellings symmetrically"
       expect(findThreadSearchOccurrences(text, query, lengths)).toEqual([0, 2]);
       expect(lengths).toEqual([1, 2]);
     }
+    // Plain base letters must not split either the precomposed or decomposed nukta character.
+    expect(findThreadSearchOccurrences(text, decomposed[0]!)).toEqual([]);
   }
+  // Plain consonants still match before vowel signs and virama.
+  expect(findThreadSearchOccurrences("\u092b\u093e \u092b\u094d", "\u092b")).toEqual([0, 3]);
+  expect(findThreadSearchOccurrences("रा\u091c\u093c रा\u095b", "राज")).toEqual([]);
   const mixedLengths: number[] = [];
   expect(
     findThreadSearchOccurrences(
@@ -109,4 +114,10 @@ it("matches precomposed and decomposed Devanagari nukta spellings symmetrically"
     ),
   ).toEqual([0, 3]);
   expect(reorderedLengths).toEqual([2, 3]);
+  // Long near-miss sequences stay linear instead of backtracking exponentially.
+  const decomposedPrefix = "\u092b\u093c\u093e\u0907\u0932 ".repeat(30);
+  const precomposedPrefix = "\u095e\u093e\u0907\u0932 ".repeat(30);
+  for (const query of [`${decomposedPrefix}10`, `${precomposedPrefix}10`]) {
+    expect(countThreadSearchOccurrences(`${decomposedPrefix}11 10`, query)).toBe(0);
+  }
 });
