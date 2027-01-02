@@ -619,7 +619,9 @@ export interface LimitPoolWindow {
     readonly member: LimitPoolMember;
     readonly at: number;
     readonly restoresPercent: number;
+    readonly weightedRefill: number;
   }>;
+  readonly totalWeight: number;
 }
 
 export interface LimitPool {
@@ -927,17 +929,9 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
-        return at === null
-          ? []
-          : [
-              {
-                member,
-                at,
-                restoresPercent: Math.round(
-                  (member.refillPercent * weightOf.get(member)!) / totalWeight,
-                ),
-              },
-            ];
+        const weightedRefill = member.refillPercent * weightOf.get(member)!;
+        const restoresPercent = Math.round(weightedRefill / totalWeight);
+        return at === null ? [] : [{ member, at, restoresPercent, weightedRefill }];
       })
       .sort((left, right) => left.at - right.at);
     const clampedUsed = Math.max(0, Math.min(100, usedPercent));
@@ -954,10 +948,27 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
       resets,
+      totalWeight,
     };
   });
   const driver = accounts[0]?.driver;
   return pools.sort((left, right) => compareUsageWindows(driver, left, right));
+}
+
+export function nextPoolRefill(pool: LimitPoolWindow, now: number) {
+  const upcoming = pool.resets.filter((reset) => reset.at > now);
+  for (const { at } of upcoming) {
+    const refills = upcoming.filter((reset) => reset.at === at && reset.weightedRefill > 0);
+    const weightedRefill = compensatedSum(
+      refills.map((reset) => reset.weightedRefill).sort((a, b) => a - b),
+    );
+    const restoresPercent = Math.round(weightedRefill / pool.totalWeight);
+    if (restoresPercent > 0) {
+      const { member } = refills.find((reset) => reset.restoresPercent > 0) ?? refills[0]!;
+      return { member, at, restoresPercent };
+    }
+  }
+  return null;
 }
 
 const DEFAULT_LIMIT_NOTICE_COPY = {
