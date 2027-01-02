@@ -1076,7 +1076,8 @@ export const make = Effect.gen(function* () {
             "sync",
             input.force === true
               ? ["reset", "--hard", "--quiet", target.ref]
-              : ["merge", "--ff-only", "--quiet", target.ref],
+              : // By default Git silently replaces ignored files, and it has no copy to restore.
+                ["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", target.ref],
           );
         }
         // Set tracking after sync succeeds so a failed checkout preserves the existing upstream.

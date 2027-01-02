@@ -707,10 +707,11 @@ export const make = Effect.gen(function* () {
             operation: "ForgejoSourceControlProvider.checkoutChangeRequest",
             command: "git",
             cwd: input.cwd,
+            // By default Git silently replaces ignored files, and it has no copy to restore.
             args:
               existing.exitCode === 0
-                ? ["checkout", branch]
-                : ["checkout", "-b", branch, "FETCH_HEAD"],
+                ? ["checkout", "--no-overwrite-ignore", branch]
+                : ["checkout", "--no-overwrite-ignore", "-b", branch, "FETCH_HEAD"],
           });
         } else
           yield* cli.execute({

@@ -123,6 +123,15 @@ it.effect(
           ),
         ),
       );
+      // The pull request tracks feature.txt. Git has no copy of an ignored local one to restore.
+      const refusesToReplaceIgnoredFile = Effect.gen(function* () {
+        yield* fs.writeFileString(path.join(cwd, "feature.txt"), "private\n");
+        yield* Effect.flip(provider.checkoutChangeRequest({ cwd, reference: "42" }));
+        assert.strictEqual(yield* fs.readFileString(path.join(cwd, "feature.txt")), "private\n");
+        yield* fs.remove(path.join(cwd, "feature.txt"));
+      });
+      yield* fs.writeFileString(path.join(cwd, ".git/info/exclude"), "feature.txt\n");
+      yield* refusesToReplaceIgnoredFile;
       yield* provider.checkoutChangeRequest({
         cwd,
         reference: "https://forgejo.test/reviewer/project/pulls/42",
@@ -149,11 +158,14 @@ it.effect(
         yield* fs.readFileString(path.join(cwd, "feature.txt")),
         "pull request change\n",
       );
-      for (const args of [
-        ["checkout", "main"],
-        ["branch", "-f", "pulls/42", "main"],
-      ])
-        yield* git.run({ operation: "test.setup", command: "git", cwd, args });
+      yield* git.run({ operation: "test.setup", command: "git", cwd, args: ["checkout", "main"] });
+      yield* refusesToReplaceIgnoredFile;
+      yield* git.run({
+        operation: "test.setup",
+        command: "git",
+        cwd,
+        args: ["branch", "-f", "pulls/42", "main"],
+      });
       yield* fs.writeFileString(path.join(cwd, "base.txt"), "uncommitted work\n");
       yield* provider.checkoutChangeRequest({ cwd, reference: "42" });
       assert.strictEqual(
@@ -197,7 +209,10 @@ it.effect(
         yield* fs.readFileString(path.join(cwd, "feature.txt")),
         "pull request change\n",
       );
-      assert.deepStrictEqual(fetched, [source, source, "git@forgejo.test:reviewer/project.git"]);
+      assert.deepStrictEqual(fetched, [
+        ...Array.from({ length: 4 }, () => source),
+        "git@forgejo.test:reviewer/project.git",
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(TestSourceControlHost.layerWithRealGit(), NodeServices.layer)),
