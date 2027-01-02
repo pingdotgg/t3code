@@ -30,23 +30,14 @@ const wholeCharacterEndFor = (text: string) =>
       : /\p{M}$/u.test(text)
         ? "(?!\\p{M})"
         : "";
-// Devanagari nukta letters (U+0958–U+095F) are excluded from NFC composition, so neither NFC nor NFD folds both spellings.
-const DEVANAGARI_NUKTA_PRECOMPOSED = new Map([
-  ["\u0915\u093c", "\u0958"],
-  ["\u0916\u093c", "\u0959"],
-  ["\u0917\u093c", "\u095a"],
-  ["\u091c\u093c", "\u095b"],
-  ["\u0921\u093c", "\u095c"],
-  ["\u0922\u093c", "\u095d"],
-  ["\u092b\u093c", "\u095e"],
-  ["\u092f\u093c", "\u095f"],
-]);
-const DECOMPOSED_DEVANAGARI_NUKTA = /[\u0915-\u0917\u091c\u0921\u0922\u092b\u092f]\u093c/g;
-const expandDevanagariNukta = (pattern: string) =>
-  pattern.replace(
-    DECOMPOSED_DEVANAGARI_NUKTA,
-    (pair) => `(?:${DEVANAGARI_NUKTA_PRECOMPOSED.get(pair)}|${pair})`,
-  );
+// Unicode never composes these Hindi letters (क़ to य़), so NFC keeps the letter and its nukta apart.
+const NUKTA_LETTERS = new Map(
+  Array.from("\u0958\u0959\u095a\u095b\u095c\u095d\u095e\u095f", (letter) => [
+    letter.normalize("NFD"),
+    letter,
+  ]),
+);
+const SPELLED_CHARACTER = new RegExp(`${[...NUKTA_LETTERS.keys()].join("|")}|\\P{ASCII}`, "gu");
 
 // As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
 // On unfolded text, ASCII and the 6 non-ASCII characters folding to ASCII only compose with U+0300..U+036F.
@@ -54,14 +45,16 @@ const splitsCharacter = (text: string, end: number, unfolded = false) => {
   const next = text.charCodeAt(end);
   if (!(next >= 0x300) || (unfolded && next > 0x36f)) return false;
   const pair = text.slice(end - 1, end + 1);
-  if (next === 0x093c && DEVANAGARI_NUKTA_PRECOMPOSED.has(pair)) return true;
+  if (NUKTA_LETTERS.has(pair)) return true;
   return (unfolded ? foldThreadSearchCase(pair) : pair).normalize("NFC").length === 1;
 };
 
 // A phrase can mix "é" and "e\u0301". Expand each character independently so
 // the pattern grows linearly and match offsets still refer to the source text.
 function matchMixedForms(pattern: string): string {
-  return pattern.replace(/\P{ASCII}/gu, (character: string, offset: number) => {
+  return pattern.replace(SPELLED_CHARACTER, (character: string, offset: number) => {
+    const nuktaLetter = NUKTA_LETTERS.get(character);
+    if (nuktaLetter !== undefined) return `(?:${nuktaLetter}|${character})`;
     const parts = [...character.normalize("NFD")];
     if (parts.length === 1) return character;
     const end = offset + character.length === pattern.length ? WHOLE_CHARACTER_END : "";
@@ -100,30 +93,18 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   const unfolded = forms.length === 1 && /^[\x00-\x7f]{3,}$/.test(folded);
   // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
   const anchor = words[0] === "" ? "(?<!\\s)" : "";
-  // Expand ordinary mixed forms before nukta pairs so U+0958–U+095F aren't re-expanded into duplicate branches.
-  const composedPattern = composed.includes("\u093c")
-    ? matchMixedForms(composed.split(/\s+/).map(foldedPattern).join("\\s+"))
-    : "";
-  const nuktaPattern = composedPattern ? expandDevanagariNukta(composedPattern) : "";
-  const hasDevanagariNukta = nuktaPattern !== composedPattern;
   let pattern: RegExp | null = null;
   if (unfolded) {
     pattern = new RegExp(`${anchor}${words.map(directAsciiPattern).join("\\s+")}`, "gi");
-  } else if (words.length > 1 || forms.length > 1 || hasDevanagariNukta) {
+  } else if (words.length > 1 || forms.length > 1 || composed.includes("\u093c")) {
     const alternatives = forms.map((form) => form.split(/\s+/).map(foldedPattern).join("\\s+"));
+    const literal = alternatives[forms.indexOf(composed)]!;
+    const mixed = matchMixedForms(literal);
     if (forms.length > 1) {
       alternatives[forms.indexOf(decomposed)] += WHOLE_CHARACTER_END;
       if (forms.length > 2) alternatives[forms.indexOf(folded)] += wholeCharacterEndFor(folded);
-      if (!hasDevanagariNukta) {
-        const literal = alternatives[forms.indexOf(composed)]!;
-        const mixed = matchMixedForms(literal);
-        if (mixed !== literal) alternatives.push(mixed);
-      }
     }
-    if (hasDevanagariNukta) {
-      if (forms.length === 1) alternatives[0] = nuktaPattern;
-      else alternatives.push(nuktaPattern);
-    }
+    if (mixed !== literal) alternatives.push(mixed);
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
   const dotted =

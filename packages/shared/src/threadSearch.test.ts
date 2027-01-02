@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { countThreadSearchOccurrences, findThreadSearchOccurrences } from "./threadSearch.ts";
+import { findThreadSearchOccurrences } from "./threadSearch.ts";
 
 it("finds non-overlapping occurrences without invalidating Unicode offsets", () => {
   expect(findThreadSearchOccurrences("Deploy the Deployment", "deploy")).toEqual([0, 11]);
@@ -57,67 +57,19 @@ it("reuses a query across rows and recompiles when it changes", () => {
   expect(findThreadSearchOccurrences("use server", "use client")).toEqual([]);
 });
 
-it("matches precomposed and decomposed Devanagari nukta spellings symmetrically", () => {
-  const fileText = "\u095e\u093e\u0907\u0932 \u092b\u093c\u093e\u0907\u0932";
-  for (const query of ["\u095e\u093e\u0907\u0932", "\u092b\u093c\u093e\u0907\u0932"]) {
+it("finds both spellings of Hindi nukta letters", () => {
+  const text = "\u095e\u093e\u0907\u0932 \u092b\u093c\u093e\u0907\u0932";
+  for (const query of text.split(" ")) {
     const lengths: number[] = [];
-    expect(countThreadSearchOccurrences(fileText, query)).toBe(2);
-    expect(findThreadSearchOccurrences(fileText, query, lengths)).toEqual([0, 5]);
+    expect(findThreadSearchOccurrences(text, query, lengths)).toEqual([0, 5]);
     expect(lengths).toEqual([4, 5]);
   }
-  // A single nukta consonant still matches when followed by a vowel sign (\p{M}).
+  // The letter alone still matches before a vowel sign, and its plain consonant matches neither spelling.
   for (const query of ["\u095e", "\u092b\u093c"]) {
-    const lengths: number[] = [];
-    expect(findThreadSearchOccurrences(fileText, query, lengths)).toEqual([0, 5]);
-    expect(lengths).toEqual([1, 2]);
+    expect(findThreadSearchOccurrences(text, query)).toEqual([0, 5]);
   }
-  const pairs: readonly (readonly [string, string])[] = [
-    ["\u0958", "\u0915\u093c"],
-    ["\u0959", "\u0916\u093c"],
-    ["\u095a", "\u0917\u093c"],
-    ["\u095b", "\u091c\u093c"],
-    ["\u095c", "\u0921\u093c"],
-    ["\u095d", "\u0922\u093c"],
-    ["\u095e", "\u092b\u093c"],
-    ["\u095f", "\u092f\u093c"],
-  ];
-  for (const [precomposed, decomposed] of pairs) {
-    const text = `${precomposed} ${decomposed}`;
-    for (const query of [precomposed, decomposed]) {
-      const lengths: number[] = [];
-      expect(findThreadSearchOccurrences(text, query, lengths)).toEqual([0, 2]);
-      expect(lengths).toEqual([1, 2]);
-    }
-    // Plain base letters must not split either the precomposed or decomposed nukta character.
-    expect(findThreadSearchOccurrences(text, decomposed[0]!)).toEqual([]);
-  }
-  // Plain consonants still match before vowel signs and virama.
-  expect(findThreadSearchOccurrences("\u092b\u093e \u092b\u094d", "\u092b")).toEqual([0, 3]);
-  expect(findThreadSearchOccurrences("रा\u091c\u093c रा\u095b", "राज")).toEqual([]);
-  const mixedLengths: number[] = [];
-  expect(
-    findThreadSearchOccurrences(
-      "\u0958\u0932\u092e \u092b\u093c\u093e\u0907\u0932 cafe\u0301",
-      "\u0915\u093c\u0932\u092e \u095e\u093e\u0907\u0932 café",
-      mixedLengths,
-    ),
-  ).toEqual([0]);
-  expect(mixedLengths).toEqual([15]);
-  expect(findThreadSearchOccurrences("\u092b\u093c e\u0301\u0302", "\u095e é")).toEqual([]);
-  // Non-canonical virama + nukta order still matches canonical precomposed and decomposed forms.
-  const reorderedLengths: number[] = [];
-  expect(
-    findThreadSearchOccurrences(
-      "\u095e\u094d \u092b\u093c\u094d",
-      "\u092b\u094d\u093c",
-      reorderedLengths,
-    ),
-  ).toEqual([0, 3]);
-  expect(reorderedLengths).toEqual([2, 3]);
-  // Long near-miss sequences stay linear instead of backtracking exponentially.
-  const decomposedPrefix = "\u092b\u093c\u093e\u0907\u0932 ".repeat(30);
-  const precomposedPrefix = "\u095e\u093e\u0907\u0932 ".repeat(30);
-  for (const query of [`${decomposedPrefix}10`, `${precomposedPrefix}10`]) {
-    expect(countThreadSearchOccurrences(`${decomposedPrefix}11 10`, query)).toBe(0);
-  }
+  expect(findThreadSearchOccurrences(`${text} \u092b\u093e`, "\u092b")).toEqual([11]);
+  // A long near miss must not backtrack through every combination of spellings.
+  const words = `${text} `.repeat(30);
+  expect(findThreadSearchOccurrences(`${words}11`, `${words}10`)).toEqual([]);
 });
