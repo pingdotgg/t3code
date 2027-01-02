@@ -60,6 +60,8 @@ Manage PRs in **Linked items**. Ask the parent agent to watch a PR or toggle the
 
 Ask the parent agent to use `wakeOnBehind: true` with `watch_pull_request` to hear when the branch falls behind its base, even without a conflict. This is off by default and depends on the host reporting a branch comparison. The watch reports the change once per head until the branch catches up. It does not rebase the branch.
 
+On a quiet GitHub PR, the notice can take about 30 minutes. If only the base branch moves, the watch may first see the change on its next full read.
+
 Watching also ends on merge, close, Stop, settlement, archive, ten consecutive comment-only wakes or eight consecutive read failures. Unsupported hosts can save links without tracking status.
 
 ## GitHub stacks

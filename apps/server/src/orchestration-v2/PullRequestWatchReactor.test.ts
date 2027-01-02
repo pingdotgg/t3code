@@ -597,7 +597,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         branch: null,
         worktreePath: null,
       });
-      const watch = (on: boolean, id: string) =>
+      const watch = (on: boolean, id: string, wakeOnBehind = true) =>
         orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make(`pr-watch-told-${id}`),
@@ -607,17 +607,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           number: 12,
           watching: on,
           checksPending: false,
-          wakeOnBehind: true,
+          wakeOnBehind,
           link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
         });
       yield* watch(true, "start");
 
       let baseComparison: "up-to-date" | "behind" = "up-to-date";
       let headSha = "ad70160aaa";
+      let onRead = Effect.void;
       const host = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         layerWatchSource({
+          watchFingerprint: () => Effect.as(onRead, null),
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -699,7 +701,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, [...caughtUp, "#12: behind base branch"]);
+      const reportedAgain = [...caughtUp, "#12: behind base branch"];
+      assert.deepEqual(yield* summaries, reportedAgain);
+
+      headSha = "dddddddddd";
+      onRead = watch(true, "opt-out", false).pipe(Effect.orDie, Effect.asVoid);
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, [...reportedAgain, "#12: checks passed"]);
       yield* watch(false, "end");
     }),
   );

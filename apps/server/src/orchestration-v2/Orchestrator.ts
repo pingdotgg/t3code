@@ -389,6 +389,8 @@ function formatQuestionReplyText(
   return (typeof answer === "string" ? resolve(answer) : answer.map(resolve).join(", ")).trim();
 }
 
+export const PULL_REQUEST_BEHIND_DISABLED = "The watch stopped requesting behind notifications.";
+
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
   {
@@ -6041,6 +6043,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause:
             "The pull request watch ended, its thread settled or a push replaced its head while it was read.",
+        });
+      }
+      if (
+        wake &&
+        entries.some(({ entry, link }) => entry.watch?.behind && !link?.watch?.wakeOnBehind)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: PULL_REQUEST_BEHIND_DISABLED,
         });
       }
       for (const { entry } of entries) {
