@@ -25,6 +25,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
+import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.HapticFeedbackConstants
@@ -272,18 +273,19 @@ internal class TableSegment(
     val widths = IntArray(columns)
     for (column in 0 until columns) {
       var widest = 0
-      var formulaWidth = 0
+      var unbreakableWidth = 0
       for (row in rows) {
         val cell = row.getOrNull(column) ?: continue
         if (cell.isEmpty()) continue
-        if (cell is Spanned) {
-          for (span in cell.getSpans(0, cell.length, FormulaSpan::class.java)) {
-            formulaWidth = max(formulaWidth, span.getSize(paint, cell, cell.getSpanStart(span), cell.getSpanEnd(span), null))
-          }
+        val cellWidth = ceil(Layout.getDesiredWidth(cell, paint)).toInt()
+        widest = max(widest, cellWidth)
+        if (cellWidth <= maxText || cell !is Spanned) continue
+        for (span in cell.getSpans(0, cell.length, ReplacementSpan::class.java)) {
+          val spanWidth = Layout.getDesiredWidth(cell, cell.getSpanStart(span), cell.getSpanEnd(span), paint)
+          unbreakableWidth = max(unbreakableWidth, ceil(spanWidth).toInt())
         }
-        widest = max(widest, ceil(Layout.getDesiredWidth(cell, paint)).toInt())
       }
-      widths[column] = max(minColumn, max(formulaWidth, min(widest, maxText)) + padH * 2)
+      widths[column] = max(minColumn, max(unbreakableWidth, min(widest, maxText)) + padH * 2)
     }
     val metrics = paint.fontMetricsInt
     val emptyRow = metrics.descent - metrics.ascent
@@ -738,9 +740,11 @@ private class TableGridView(context: Context) : View(context) {
         if (cell != null) {
           val dx = x + half + shown.padH
           val dy = y + half + shown.padV
+          val saved = canvas.save()
+          canvas.clipRect(x + half, y + half, x + shown.columnWidths[column] + half, y + shown.rowHeights[row] + half)
           canvas.translate(dx, dy)
           cell.draw(canvas)
-          canvas.translate(-dx, -dy)
+          canvas.restoreToCount(saved)
         }
         x += shown.columnWidths[column]
       }
