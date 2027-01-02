@@ -168,6 +168,7 @@ import {
   acpProviderOptionDescriptors,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
+  isAcpModelSpecificOption,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
@@ -3531,6 +3532,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           model === "auto" ||
           flavor.customModels?.includes(model) === true;
         const reportedSelections = new Map<string, ModelSelection>();
+        const sessionsOnAnotherModel = new Set<string>();
         const recordReportedSelection = Effect.fnUntraced(function* (
           sessionId: string,
           selection: ModelSelection,
@@ -3539,25 +3541,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (!clientsShowSessionOptions) return false;
           const configOptions = yield* runtime.getConfigOptions;
           const modelOption = findModelConfigOption(configOptions);
-          // An agent that moved to another model reports that model's options.
-          const model =
-            modelOption?.type === "select" &&
-            (!acceptsUnlistedModel(selection.model) ||
-              flattenSelectChoices(modelOption.options).some(
-                (choice) => choice.value === selection.model,
-              ))
-              ? modelOption.currentValue.trim()
-              : selection.model;
-          // ACP allows an empty choice, such as "Automatic", but a stored selection must name a model.
-          if (model === "") return false;
+          // Without a picker the session stays on the model it last reported.
+          if (modelOption !== undefined) {
+            const runsSelectedModel =
+              modelOption.currentValue === selection.model ||
+              (acceptsUnlistedModel(selection.model) &&
+                !flattenSelectChoices(modelOption.options).some(
+                  (choice) => choice.value === selection.model,
+                ));
+            if (runsSelectedModel) sessionsOnAnotherModel.delete(sessionId);
+            else sessionsOnAnotherModel.add(sessionId);
+          }
+          // Another model's own options say nothing about the thread's model; the rest still apply.
+          const otherModelOptionIds = new Set(
+            sessionsOnAnotherModel.has(sessionId)
+              ? configOptions.filter(isAcpModelSpecificOption).map((option) => option.id)
+              : [],
+          );
           const reported: ModelSelection = {
             instanceId: selection.instanceId,
-            model,
+            model: selection.model,
             options: acpProviderOptionDescriptors({
               configOptions,
               modeState: yield* runtime.getModeState,
             }).flatMap(({ id, currentValue }) =>
-              currentValue === undefined ? [] : [{ id, value: currentValue }],
+              currentValue === undefined || otherModelOptionIds.has(id)
+                ? []
+                : [{ id, value: currentValue }],
             ),
           };
           const previous = reportedSelections.get(sessionId);
@@ -9869,10 +9879,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (
                   configuredSelection !== null &&
                   sessionId === (yield* Ref.get(activeSessionId)) &&
-                  (yield* recordReportedSelection(sessionId, {
-                    ...configuredSelection,
-                    model: reportedSelections.get(sessionId)?.model ?? configuredSelection.model,
-                  }))
+                  (yield* recordReportedSelection(sessionId, configuredSelection))
                 ) {
                   const currentTurn = yield* Ref.get(activeTurn);
                   yield* publishProviderThreadState(
@@ -11196,6 +11203,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
+          sessionsOnAnotherModel.delete(startResult.sessionId);
           yield* recordReportedSelection(startResult.sessionId, modelSelection);
           yield* publishSessionConfiguration(runtime);
         });

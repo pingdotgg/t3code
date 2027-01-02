@@ -884,19 +884,29 @@ describe("AcpRegistryAdapter", () => {
           yield* a.awaitMarker("after autonomy change");
           assert.deepEqual(shown(a), { autonomy: "medium", effort: "medium" });
 
-          // An empty "Automatic" model is valid ACP, but a thread naming it could not be saved.
-          yield* a.controller().emitSessionUpdate({
-            sessionUpdate: "config_option_update",
-            configOptions: [
-              modelOpt("model", "", false, ["hermes", ""]),
-              ...agentOptions("low").slice(1),
-            ],
-          });
-          yield* a.awaitMarker("after automatic model");
+          // On another model only the session-wide autonomy still describes the thread. An empty
+          // "Automatic" model is valid ACP, but a thread naming it could not be saved.
+          for (const [model, autonomy] of [
+            ["", "low"],
+            ["other", "high"],
+          ] as const) {
+            yield* a.controller().emitSessionUpdate({
+              sessionUpdate: "config_option_update",
+              configOptions: [
+                modelOpt("model", model, false, ["hermes", "other", ""]),
+                ...agentOptions(autonomy, "low").slice(1),
+              ],
+            });
+            yield* a.awaitMarker(`after model "${model}"`);
+            assert.deepEqual(shown(a), { autonomy, effort: "medium" });
+          }
           for (const event of a.harness.eventsOf("provider_thread.updated")) {
             yield* encodeProviderThread(event.providerThread);
           }
-          assert.deepEqual(shown(a), { autonomy: "medium", effort: "medium" });
+          assert.deepEqual(
+            a.latestPublished()!.configOptions.map((option) => option.currentValue),
+            [undefined, undefined],
+          );
           assert.deepEqual(
             b.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.nativeMetadata
               ?.modelSelection,
