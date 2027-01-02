@@ -39,13 +39,17 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const analytics = yield* AnalyticsService.AnalyticsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
-  // A task is re-reported with the same final status; count it once per process. `null` is a
-  // task that needs nothing more: reported, or finished while telemetry was off.
-  const finished = new Map<string, PendingReport | null>();
-  // Once `finished` has dropped a task, a final update for an unknown task is its finish only
-  // if this process saw the task unfinished. Otherwise it may repeat a finish already settled.
+  // A task is re-reported with the same final status; count it once per process. A `null`
+  // report needs nothing more: it is queued, or the task finished while telemetry was off.
+  const finished = new Map<
+    string,
+    { readonly completedAt: number; readonly report: PendingReport | null }
+  >();
+  // The latest completion among the tasks `finished` has dropped. A final update for an unknown
+  // task may repeat one of them unless the task completed later, as one recovered after a
+  // restart does, or this process saw it unfinished, which also holds when the clock went back.
+  let forgottenThrough: number | undefined;
   const unfinished = new Set<string>();
-  let forgotFinished = false;
 
   const describe = Effect.fnUntraced(function* (task: SubagentEvent["payload"]) {
     const parent = yield* orchestrator.getThreadShell(task.threadId);
@@ -89,27 +93,33 @@ const make = Effect.gen(function* () {
     function* (event: SubagentEvent) {
       const task = event.payload;
       if (task.origin !== "app_owned") return;
-      let pending = finished.get(task.id);
+      const known = finished.get(task.id);
       if (!FINAL_STATUSES.has(task.status)) {
-        if (pending !== undefined) return;
+        if (known !== undefined) return;
         unfinished.add(task.id);
         if (unfinished.size > MAX_TRACKED_TASKS) unfinished.delete(unfinished.keys().next().value!);
         return;
       }
-      if (pending === undefined) {
+      const completedAt =
+        task.completedAt === null
+          ? Number.NEGATIVE_INFINITY
+          : DateTime.toEpochMillis(task.completedAt);
+      let pending = known?.report;
+      if (known === undefined) {
         const finishing = unfinished.delete(task.id);
-        if (forgotFinished && !finishing) return;
+        if (forgottenThrough !== undefined && completedAt <= forgottenThrough && !finishing) return;
         // Read before the parent lookup: the report never gains from consent raised after the
         // finish, and a task that finished while telemetry was off is never reported.
         const consent = yield* analytics.consent;
         pending = consent.tier === "off" ? null : { consent };
-        finished.set(task.id, pending);
+        finished.set(task.id, { completedAt, report: pending });
         if (finished.size > MAX_TRACKED_TASKS) {
-          finished.delete(finished.keys().next().value!);
-          forgotFinished = true;
+          const [oldest, dropped] = finished.entries().next().value!;
+          finished.delete(oldest);
+          forgottenThrough = Math.max(forgottenThrough ?? dropped.completedAt, dropped.completedAt);
         }
       }
-      if (pending === null) return;
+      if (pending == null) return;
       // A failed lookup or a refused record leaves the next final update to report it.
       const properties = pending.properties ?? (yield* describe(task));
       const queued = yield* analytics.record(
@@ -118,7 +128,10 @@ const make = Effect.gen(function* () {
         pending.consent,
       );
       if (finished.has(task.id)) {
-        finished.set(task.id, queued ? null : { consent: pending.consent, properties });
+        finished.set(task.id, {
+          completedAt,
+          report: queued ? null : { consent: pending.consent, properties },
+        });
       }
     },
     (effect) => effect.pipe(Effect.ignoreCause),
