@@ -2,6 +2,7 @@
 // summary of slow operations. None is sent per request: each one is a single event or a count.
 
 import { sendingTelemetryTier, type ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -130,10 +131,15 @@ const make = Effect.gen(function* () {
   );
   const updateState = (change: (state: HealthState) => HealthState) =>
     stateLock.withPermits(1)(
-      readState.pipe(
-        Effect.map(change),
-        Effect.flatMap(encodeState),
-        Effect.flatMap((text) => fileSystem.writeFileString(statePath, text)),
+      Effect.gen(function* () {
+        const state = yield* readState;
+        const next = change(state);
+        if (next === state) return;
+        const contents = yield* encodeState(next);
+        yield* writeFileStringAtomically({ filePath: statePath, contents });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
         Effect.ignore,
       ),
     );
@@ -179,7 +185,7 @@ const make = Effect.gen(function* () {
         windowCrashes = 0;
       }
       return updateState((state) =>
-        state.running === undefined
+        state.running === undefined || state.running.full === isFullNow
           ? state
           : {
               ...state,

@@ -56,7 +56,7 @@ import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ActionRow,
-  ChoiceRow,
+  ChoiceMenuRow,
   FieldRow,
   Note,
   SETTINGS_SECTION_GAP,
@@ -69,6 +69,7 @@ import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -83,13 +84,7 @@ const generatorModels = createTextGeneratorModelAtoms(serverEnvironment.listText
 const commands: TextGeneratorCommands = {
   settings: (environmentId) =>
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-  update: (environmentId, patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      SILENT,
-    ),
+  update: saveEnvironmentSettings,
   listModels: (target) =>
     runAtomCommand(appAtomRegistry, serverEnvironment.listTextGeneratorModels, target, SILENT),
   rereadModels: (environmentId, id) => generatorModels.reread(appAtomRegistry, environmentId, id),
@@ -267,17 +262,17 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
           />
         ) : null}
         {editing === null ? (
-          <GroupedSection key="service" title={m(msg("Service"))} separated>
-            {TEXT_GENERATOR_PRESETS.map((preset) => (
-              <ChoiceRow
-                key={preset.id}
-                leading={<TextGeneratorIcon config={preset} />}
-                title={preset.id === "custom" ? m(msg("Custom")) : m(preset.label)}
-                selected={form.preset === preset.id}
-                disabled={fixed}
-                onPress={() => change({ preset: preset.id })}
-              />
-            ))}
+          <GroupedSection key="service">
+            <ChoiceMenuRow
+              label={m(msg("Service"))}
+              options={TEXT_GENERATOR_PRESETS.map((preset) => ({
+                id: preset.id,
+                title: preset.id === "custom" ? msg("Custom") : preset.label,
+              }))}
+              selected={form.preset}
+              disabled={fixed}
+              onSelect={(preset) => change({ preset })}
+            />
           </GroupedSection>
         ) : null}
         <GroupedSection

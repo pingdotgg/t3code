@@ -1,21 +1,27 @@
 import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
+import type {
+  DesktopGuideNotification,
+  DesktopGuideNotificationTarget,
+} from "@t3tools/contracts/ipc";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "~/hooks/useSettings";
+import { randomUUID } from "~/lib/utils";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  notificationTag,
   playNotificationSound,
 } from "~/threadNotifications";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";
-import { useGuideRunStore, type GuideRunWatch } from "./guideRunStore";
+import { guideRunKey, useGuideRunStore, type GuideRunWatch } from "./guideRunStore";
 import type { MessageResolver } from "~/i18n/messages";
 
 const RUN_POLL_MS = 5_000;
@@ -24,6 +30,63 @@ const UNSEEN_RUN_MS = 60_000;
 // The detail panel marks the guide tab it has on screen.
 function isGuideShown(runKey: string): boolean {
   return document.querySelector(`[data-guide-shown="${CSS.escape(runKey)}"]`) !== null;
+}
+
+type GuideTarget = Omit<DesktopGuideNotificationTarget, "id">;
+
+function openGuide(router: AnyRouter, { environmentId, reference }: GuideTarget): Promise<void> {
+  useGuideRunStore.getState().showPageDetailTab(guideRunKey(environmentId, reference), "guide");
+  return router.navigate({
+    to: "/pull-requests",
+    search: {
+      ...readPullRequestListPreferences(),
+      repository: reference.repository,
+      number: reference.number,
+      selectedProjectId: reference.projectId,
+      selectedEnvironmentId: environmentId,
+      ...(reference.host === undefined ? {} : { selectedHost: reference.host }),
+    },
+  });
+}
+
+function presentWebNotification(
+  router: AnyRouter,
+  target: GuideTarget,
+  title: string,
+  options: NotificationOptions,
+) {
+  try {
+    const notification = new Notification(title, { ...options, silent: true });
+    notification.addEventListener("click", () => {
+      notification.close();
+      window.focus();
+      void window.desktopBridge?.revealWindow().catch(() => undefined);
+      void openGuide(router, target);
+    });
+  } catch {
+    // Some browsers expose Notification but reject desktop presentation.
+  }
+}
+
+export function presentGuideFallback(router: AnyRouter, input: DesktopGuideNotification) {
+  presentWebNotification(router, input, input.title, {
+    body: input.body,
+    tag: input.id,
+    // Electron on Windows drops clicks after a toast moves into Notification Center.
+    requireInteraction: true,
+  });
+}
+
+/** Opens the guide of a clicked Windows notification, also one that outlived the page or the app. */
+export async function openNotifiedGuide(
+  router: AnyRouter,
+  target: DesktopGuideNotificationTarget,
+): Promise<void> {
+  const bridge = window.desktopBridge;
+  void bridge?.revealWindow().catch(() => undefined);
+  await openGuide(router, target);
+  // Until it is closed, the desktop app opens the guide again if this renderer crashes.
+  await bridge?.threadNotifications?.close(target.id).catch(() => undefined);
 }
 
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
@@ -99,20 +162,6 @@ function watchGuideRun(
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
       `${watch.reference.repository} #${watch.reference.number}`;
-    const open = () => {
-      useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
-      void router.navigate({
-        to: "/pull-requests",
-        search: {
-          ...readPullRequestListPreferences(),
-          repository: watch.reference.repository,
-          number: watch.reference.number,
-          selectedProjectId: watch.reference.projectId,
-          selectedEnvironmentId: watch.environmentId,
-          ...(watch.reference.host === undefined ? {} : { selectedHost: watch.reference.host }),
-        },
-      });
-    };
     const mode = getClientSettings().notificationMode;
     if (hasNotificationSound(mode)) {
       void playNotificationSound(failure === null ? "completion" : "input", () =>
@@ -137,7 +186,7 @@ function watchGuideRun(
           children: m(msg("Open guide")),
           onClick: () => {
             toastManager.close(toastId);
-            open();
+            void openGuide(router, watch);
           },
         },
       });
@@ -149,17 +198,25 @@ function watchGuideRun(
       Notification.permission !== "granted"
     )
       return;
-    try {
-      const notification = new Notification(title, { body, tag: `guide:${runKey}`, silent: true });
-      notification.addEventListener("click", () => {
-        notification.close();
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
-        open();
-      });
-    } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+    const tag = `guide:${runKey}`;
+    const bridge = window.desktopBridge;
+    if (bridge?.getClientPlatform() !== "win32") {
+      presentWebNotification(router, watch, title, { body, tag });
+      return;
     }
+    const native: DesktopGuideNotification = {
+      id: randomUUID(),
+      tag: notificationTag(tag),
+      environmentId: watch.environmentId,
+      reference: watch.reference,
+      title,
+      body: body.slice(0, 1024),
+    };
+    void (bridge.threadNotifications?.show(native) ?? Promise.resolve(false))
+      .catch(() => false)
+      .then((accepted) => {
+        if (!accepted) presentGuideFallback(router, native);
+      });
   };
   const unsubscribe = registry.subscribe(
     atom,

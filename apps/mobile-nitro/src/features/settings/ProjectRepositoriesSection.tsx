@@ -1,5 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
+  addedTrackedFolders,
   appendTrackedFolders,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
@@ -77,7 +78,7 @@ export function ProjectRepositoriesSection(props: {
   const [isSaving, setIsSaving] = useState(false);
   // A save builds on the listed folders, so it waits for the list that follows the last one.
   const isBusy = isSaving || (canReadFiles && listResult.waiting);
-  const added = folders.filter((folder) => folder.discovered !== true);
+  const added = addedTrackedFolders(folders);
 
   // One folder in or out: the server applies it to its own list, which another client may have
   // changed while a confirmation was open here.

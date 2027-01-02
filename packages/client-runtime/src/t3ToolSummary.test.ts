@@ -7,6 +7,31 @@ function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
 }
 
 describe("summarizeT3ToolCalls", () => {
+  it("counts each pull request once across comment pages without merging repositories", () => {
+    const pr = { repository: "acme/app", number: 42, include: ["comments"] };
+    const calls = [
+      completed(pr),
+      completed({ ...pr, number: 43 }),
+      completed({ ...pr, cursor: "next" }),
+      completed({ ...pr, repository: "acme/docs" }),
+      completed({ ...pr, cursor: "last" }, { isError: true }),
+    ];
+    expect(summarizeT3ToolCalls("read-pr", calls)).toEqual({
+      label: "Read 3 pull requests",
+      failedCount: 1,
+    });
+  });
+
+  it("groups pages of the branch PR within each environment when results are compact", () => {
+    expect(
+      summarizeT3ToolCalls("read-pr", [
+        completed({ include: ["diff"] }),
+        completed({ cursor: "next" }),
+        completed({ environmentId: "remote" }),
+      ]).label,
+    ).toBe("Read 2 pull requests");
+  });
+
   it("excludes failed and unfinished sends even if the provider reports completed", () => {
     const calls: T3ToolSummaryCall[] = [
       completed({ threadId: "success" }, { messageId: "ok", threadId: "success" }),
@@ -17,11 +42,18 @@ describe("summarizeT3ToolCalls", () => {
       completed({ threadId: "failed" }, [
         { type: "text", text: JSON.stringify({ _tag: "OrchestratorMcpFailure" }) },
       ]),
+      completed(
+        { threadId: "failed" },
+        {
+          structuredContent: {},
+          content: [{ type: "text", text: JSON.stringify({ _tag: "OrchestratorMcpFailure" }) }],
+        },
+      ),
       { input: { threadId: "cancelled" }, output: undefined, outcome: "unfinished" },
     ];
     expect(summarizeT3ToolCalls("thread-send", calls)).toEqual({
       label: "Sent 1 message to 1 thread",
-      failedCount: 2,
+      failedCount: 3,
     });
     expect(summarizeT3ToolCalls("thread-send", [calls[1]!])).toEqual({
       label: "Tried to send 1 message to 1 thread",
