@@ -288,6 +288,7 @@ export interface ReviewPullRequestReview extends Schema.Struct.Type<typeof Revie
 /** Represents a 'review_dismissed' event on a given issue or pull request. */
 export const ReviewDismissedEvent = Schema.Struct({
   __typename: Schema.Literal("ReviewDismissedEvent"),
+  /** Identifies the date and time when the object was created. */
   createdAt: Shared.DateTime,
   /** Identifies the optional message associated with the 'review_dismissed' event. */
   dismissalMessage: Schema.NullOr(Schema.String),
