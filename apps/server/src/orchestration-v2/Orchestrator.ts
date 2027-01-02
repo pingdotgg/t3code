@@ -2554,7 +2554,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
+  // Runs in every command transaction, so it leaves out execution nodes; see readRootNode.
   const readCommandProjection = (
     threadId: ThreadId,
     recent?: ProjectionRecordFilter["recentCommandRuns"],
@@ -2565,7 +2565,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         [
           "runs",
           "attempts",
-          "nodes",
           "subagents",
           "providerSessions",
           "providerThreads",
@@ -2579,11 +2578,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         {
           turnItemTypes: ["user_message", "error"],
           messageRoles: ["user"],
-          omitSettledLeafNodes: true,
           // Commands here read only undelivered or active tasks; a dispatcher thread keeps
           // thousands of delivered ones, each carrying its full prompt.
           omitSettledSubagents: true,
-          // No command reads a settled task's node or its child's provider thread.
+          // No command reads the provider thread of a settled task's child.
           omitSettledSubagentRecords: true,
           // Commands act on pending forks and merge-backs only; consumed ones stay unread.
           contextTransferStatuses: ["pending"],
@@ -2594,7 +2592,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.flatMap((records) =>
           Effect.map(
             holdRunAwaitingCapture(records.runs),
-            (runs): OrchestrationV2ThreadProjection => ({
+            (runs): Omit<OrchestrationV2ThreadProjection, "nodes"> => ({
               ...records,
               runs,
               checkpoints: [],
@@ -2607,6 +2605,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
+
+  const readRootNode = Effect.fn("Orchestrator.readRootNode")(function* (
+    threadId: ThreadId,
+    rootNodeId: NodeId | null,
+    loaded: ReadonlyArray<OrchestrationV2ExecutionNode> = [],
+  ) {
+    if (rootNodeId === null) return undefined;
+    const node = loaded.find((candidate) => candidate.id === rootNodeId);
+    if (node !== undefined) return node;
+    const { nodes } = yield* projectionStore
+      .getThreadRecords(threadId, ["nodes"], { nodeIds: [rootNodeId] })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    return nodes[0];
+  });
 
   // Commands decide as if the latest run were still `waiting` until its turn-end capture commits:
   // the capture keeps the thread's effect lane, and steers and queued turns must line up behind it.
@@ -2766,7 +2778,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A thread created here has no stored row: create and fork refuse used ids, delegation derives a fresh one.
       let projection: OrchestrationV2ThreadProjection;
       if (created === undefined) {
-        projection = yield* readCommandProjection(threadId, recent);
+        // Only pending node events reach `nodes`; stored nodes are not loaded. Do not read `nodes` or
+        // threadShellFromProjection's activityRunStatus from this; use readRootNode.
+        projection = { ...(yield* readCommandProjection(threadId, recent)), nodes: [] };
       } else {
         projection = emptyProjection(created);
       }
@@ -3351,7 +3365,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (
-    projection: OrchestrationV2ThreadProjection,
+    projection: Omit<OrchestrationV2ThreadProjection, "nodes">,
   ) {
     const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
     for (const run of projection.runs) {
@@ -3371,6 +3385,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ))
       )
         continue;
+      const rootNode = yield* readRootNode(projection.thread.id, run.rootNodeId);
       yield* emitQueuedRunCancellation({
         command: {
           type: "queued-run.cancel",
@@ -3379,7 +3394,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: run.id,
         },
         events,
-        projection,
+        projection: { ...projection, nodes: rootNode === undefined ? [] : [rootNode] },
         run,
         now: yield* DateTime.now,
         endedAt: yield* withdrawnNoticeEnd(projection.thread.id),
@@ -3519,9 +3534,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
       ) {
+        const wakeNode = yield* readRootNode(threadId, storedQueuedRun.rootNodeId);
         yield* writeSystemEvents(
           queuedRunCancellationEvents(
-            projection,
+            { ...projection, nodes: wakeNode === undefined ? [] : [wakeNode] },
             storedQueuedRun,
             yield* DateTime.now,
             yield* withdrawnNoticeEnd(threadId),
@@ -3654,7 +3670,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      const rootNode = projection.nodes.find((candidate) => candidate.id === rootNodeId);
+      const rootNode = yield* readRootNode(threadId, rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
       const legacyQueuedTurnItem = projection.turnItems.find(
         (
@@ -9267,7 +9283,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const currentAttempt = input.projection.attempts.find(
       (candidate) => candidate.id === targetRun.activeAttemptId,
     );
-    const currentRootNode = input.projection.nodes.find((candidate) => candidate.id === rootNodeId);
+    const currentRootNode = yield* readRootNode(
+      input.command.threadId,
+      rootNodeId,
+      input.projection.nodes,
+    );
     const attemptOrdinal =
       Math.max(
         0,
@@ -10226,6 +10246,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // Queuing a result cannot reopen a settled thread or replace the run a resume targets.
     // Nothing would release any other result, and its limit may have lifted early.
+    // A settled captain hears its results without reopening.
     const limited =
       command.delegatedCompletion !== undefined &&
       pendingMergeBackTransfersForThread(projection).length === 0
@@ -10235,7 +10256,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       limited &&
       limited.providerInstanceId ===
         (command.modelSelection ?? projection.thread.modelSelection).instanceId &&
-      (projection.thread.settledOverride === "settled" ||
+      ((projection.thread.settledOverride === "settled" && projection.thread.captain == null) ||
         (yield* resumesAfterUsageLimit(command.threadId, limited.id).pipe(
           mapDispatchError(command),
         )))
