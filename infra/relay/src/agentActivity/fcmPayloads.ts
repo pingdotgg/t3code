@@ -24,7 +24,7 @@ export function androidActivityData(aggregate: RelayAgentActivityAggregateState 
     (a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase),
   );
   const activeCount = aggregate?.activeCount ?? 0;
-  const attentionCount = rows.filter((row) => activityPhasePriority(row.phase) === 0).length;
+  const attentionCount = aggregate?.attentionCount ?? 0;
   const failed = rows.some((row) => row.phase === "failed");
   const clean = (value: string) => value.replace(/\s+/g, " ").trim();
   const lines = rows.map((row) =>

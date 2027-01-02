@@ -69,6 +69,8 @@ export interface AgentActivityProps {
   readonly title: string;
   readonly subtitle: string;
   readonly activeCount: number;
+  /** Every thread waiting on the user; `activities` is only a preview. Absent from older relays. */
+  readonly attentionCount?: number;
   readonly updatedAt: string;
   readonly activities: ReadonlyArray<AgentActivityRowProps>;
 }
@@ -139,6 +141,7 @@ function AgentActivity(
   const attentionRows = activities.filter(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   );
+  const attentionCount = environment.isStale ? 0 : (props.attentionCount ?? attentionRows.length);
   const attentionRow = attentionRows[0];
   const failedRow = activities.find((row) => row.phase === "failed");
   const heroRow = attentionRow ?? failedRow ?? row0;
@@ -163,9 +166,9 @@ function AgentActivity(
       : (text?.activeAgents[String(props.activeCount)] ??
         `${props.activeCount} active ${agentWord}`);
   const attentionSuffix =
-    attentionRows.length > 0
-      ? (text?.needAttention[String(attentionRows.length)] ??
-        `${attentionRows.length} need${attentionRows.length === 1 ? "s" : ""} attention`)
+    attentionCount > 0
+      ? (text?.needAttention[String(attentionCount)] ??
+        `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`)
       : "";
   const activeLabel = allDone
     ? doneLabel

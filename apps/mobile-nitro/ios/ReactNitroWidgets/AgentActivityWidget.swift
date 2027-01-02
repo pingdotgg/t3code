@@ -3,6 +3,12 @@ import WidgetKit
 
 private let agentActivityStaleAfterSeconds: TimeInterval = 10 * 60
 
+private func parseIsoDate(_ value: String) -> Date? {
+  let fractional = ISO8601DateFormatter()
+  fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+}
+
 struct AgentActivityEntry: TimelineEntry {
   let date: Date
   let payload: AgentActivityPayload?
@@ -47,9 +53,12 @@ struct AgentActivityTimelineProvider: TimelineProvider {
       return
     }
 
-    let updatedDate = payload.updatedAt.flatMap { ISO8601DateFormatter().date(from: $0) } ?? now
-    let staleAt = updatedDate.addingTimeInterval(agentActivityStaleAfterSeconds)
+    let staleAt =
+      payload.staleAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+      ?? (payload.updatedAt.flatMap(parseIsoDate) ?? now)
+        .addingTimeInterval(agentActivityStaleAfterSeconds)
     var stalePayload = payload
+    stalePayload.attentionCount = 0
     stalePayload.activities = AgentPhaseStyle.staleRows(
       rows,
       outOfDateLabel: payload.text?.outOfDate ?? "Out of date"
@@ -106,9 +115,7 @@ private struct AgentActivityWidgetView: View {
       AgentPhaseStyle.priority($0.phase) < AgentPhaseStyle.priority($1.phase)
     }
     let shown = Array(rows.prefix(accessory || small ? 2 : 4))
-    let attentionCount = rows.filter {
-      $0.phase == "waiting_for_approval" || $0.phase == "waiting_for_input"
-    }.count
+    let attentionCount = props?.totalAttentionCount ?? 0
     let workingCount = rows.filter { $0.phase == "running" || $0.phase == "starting" }.count
     let activeCount = props?.activeCount ?? workingCount
 

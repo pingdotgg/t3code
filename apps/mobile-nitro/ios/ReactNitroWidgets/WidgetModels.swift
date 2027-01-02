@@ -90,8 +90,17 @@ struct AgentActivityPayload: Codable, Hashable, Sendable {
   var title: String?
   var subtitle: String?
   var activeCount: Int?
+  var attentionCount: Int?
   var updatedAt: String?
+  var staleAt: Double?
   var activities: [AgentActivityRow]?
+
+  /// `activities` is only a preview; relays that send no total leave its waiting rows to count.
+  var totalAttentionCount: Int {
+    attentionCount ?? (activities ?? []).filter {
+      $0.phase == "waiting_for_approval" || $0.phase == "waiting_for_input"
+    }.count
+  }
 }
 
 enum AgentPhaseStyle {

@@ -47,7 +47,11 @@ export interface AgentActivityProps {
   readonly title: string;
   readonly subtitle: string;
   readonly activeCount: number;
+  /** Every thread waiting on the user; `activities` is only a preview. Absent from older relays. */
+  readonly attentionCount?: number;
   readonly updatedAt: string;
+  /** Counted from the fetch: `updatedAt` is old for a thread that has long waited on the user. */
+  readonly staleAt?: number;
   readonly activities: ReadonlyArray<AgentActivityRowProps>;
 }
 
@@ -153,19 +157,19 @@ export function buildAgentActivityWidgetPayload(
   }
 
   const { aggregate } = source;
-  const props: AgentActivityProps = {
-    text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    title: aggregate.title,
-    subtitle: aggregate.subtitle,
-    activeCount: aggregate.activeCount,
-    updatedAt: aggregate.updatedAt,
-    activities: aggregate.activities,
-  };
-  const hasInFlight = props.activities.some(
+  const hasInFlight = aggregate.activities.some(
     (row) => row.phase !== "completed" && row.phase !== "failed",
   );
+  const staleAt = now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS;
   return {
-    props,
-    expiries: hasInFlight ? [now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS] : [],
+    props: {
+      text: agentActivityText(
+        Math.max(aggregate.activeCount, aggregate.activities.length),
+        resolve,
+      ),
+      ...aggregate,
+      ...(hasInFlight ? { staleAt } : {}),
+    },
+    expiries: hasInFlight ? [staleAt] : [],
   };
 }

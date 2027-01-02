@@ -41,7 +41,10 @@ describe("agentActivityWidgetTimeline", () => {
     const timeline = agentActivityWidgetTimeline(
       {
         kind: "snapshot",
-        aggregate: aggregate([row("running", "Working"), row("completed", "Done")]),
+        aggregate: {
+          ...aggregate([row("running", "Working"), row("completed", "Done")]),
+          attentionCount: 7,
+        },
       },
       now,
     );
@@ -50,6 +53,7 @@ describe("agentActivityWidgetTimeline", () => {
       now,
       now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
     ]);
+    expect(timeline.map((entry) => entry.props.attentionCount)).toEqual([7, 0]);
     expect(timeline[0]?.props.activities.map((entry) => entry.phase)).toEqual([
       "running",
       "completed",

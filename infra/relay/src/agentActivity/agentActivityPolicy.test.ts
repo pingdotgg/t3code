@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { makeAggregateState, refreshAggregateCounts } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
   attentionTransitionRows,
@@ -109,6 +109,9 @@ describe("shared agent activity policy", () => {
     ];
     const scope = { environmentId: state.environmentId, nowMs: 0, terminalState: finished };
     expect(makeAggregateState({ ...scope, activeStates })).toEqual(aggregate([state]));
+    expect(
+      refreshAggregateCounts(aggregate([state]), activeStates, 0, state.environmentId),
+    ).toEqual(aggregate([state]));
     expect(makeAggregateState({ ...scope, activeStates: [finished] })).toBeNull();
     expect(aggregate(activeStates).activeCount).toBe(7);
   });
@@ -238,18 +241,19 @@ describe("shared agent activity policy", () => {
     ).toBeNull();
   });
 
-  it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
+  it("counts waiting agents beyond the preview, and fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
     const longTitle = '🤖漢字"\\'.repeat(30);
-    const fiveRows = aggregate(
-      Array.from({ length: 5 }, (_, i) => ({
-        ...state,
-        threadId: ThreadId.make(`thread-${i}`),
-        threadTitle: longTitle,
-        projectTitle: longTitle,
-      })),
-    );
+    const waitingStates = Array.from({ length: 8 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`thread-${i}`),
+      phase: "waiting_for_input" as const,
+      threadTitle: longTitle,
+      projectTitle: longTitle,
+    }));
+    const summary = aggregate(waitingStates);
+    expect(refreshAggregateCounts(summary, waitingStates, 24 * 60 * 60_000 + 1)).toBeNull();
     const data = fitFcmData({
-      ...androidActivityData(fiveRows),
+      ...androidActivityData(summary),
       t3_kind: "agent_activity",
       device_id: "d".repeat(128),
       user_id: "u".repeat(128),
@@ -263,7 +267,10 @@ describe("shared agent activity policy", () => {
     expect(data.alert_path).toBe("/threads/env/thread");
     expect(data.activity_path).toBe("/threads/env/thread");
     expect(data.alert_id).toBe("a".repeat(64));
-    expect(data.activity_line_4).toContain("Working\t");
+    expect(data.activity_line_4).toContain("Input\t");
+    expect(data.activity_line_5).toBeUndefined();
+    expect(data.activity_attention_count).toBe("8");
+    expect(data.activity_title).toBe("8 active agents · 8 need attention");
     for (const value of Object.values(data)) {
       expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
     }

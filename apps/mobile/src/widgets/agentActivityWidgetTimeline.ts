@@ -111,11 +111,7 @@ export function agentActivityWidgetTimeline(
   const { aggregate } = source;
   const props: AgentActivityProps = {
     text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    title: aggregate.title,
-    subtitle: aggregate.subtitle,
-    activeCount: aggregate.activeCount,
-    updatedAt: aggregate.updatedAt,
-    activities: aggregate.activities,
+    ...aggregate,
   };
   const hasInFlightRows = props.activities.some(
     (row) => row.phase !== "completed" && row.phase !== "failed",
@@ -125,6 +121,7 @@ export function agentActivityWidgetTimeline(
   }
   const staleProps: AgentActivityProps = {
     ...props,
+    attentionCount: 0,
     activities: props.activities.map((row) =>
       row.phase === "completed" || row.phase === "failed"
         ? row

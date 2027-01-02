@@ -63,7 +63,9 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
     val updatedMs = payload?.optString("updatedAt")?.let {
       runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
     }
-    val stale = updatedMs != null && System.currentTimeMillis() - updatedMs >= STALE_AFTER_MS
+    val staleAtMs = payload?.optLong("staleAt")?.takeIf { it > 0 }
+      ?: updatedMs?.plus(STALE_AFTER_MS)
+    val stale = staleAtMs != null && System.currentTimeMillis() >= staleAtMs
 
     val activitiesArr = payload?.optJSONArray("activities") ?: JSONArray()
     val rows = ArrayList<Row>()
@@ -85,9 +87,11 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
     }
     rows.sortBy { phasePriority(it.phase) }
 
-    val attentionCount = rows.count {
+    val visibleAttention = rows.count {
       it.phase == "waiting_for_approval" || it.phase == "waiting_for_input"
     }
+    val attentionCount =
+      if (stale) 0 else payload?.optInt("attentionCount", visibleAttention) ?: visibleAttention
     val workingCount = rows.count { it.phase == "running" || it.phase == "starting" }
     val activeCount = payload?.optInt("activeCount", workingCount) ?: workingCount
 

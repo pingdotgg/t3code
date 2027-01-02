@@ -454,11 +454,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     if (isLiveActivitiesEnabled() && aggregate && aggregate.activeCount > 0) {
       const props = {
         text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
-        title: aggregate.title,
-        subtitle: aggregate.subtitle,
-        activeCount: aggregate.activeCount,
-        updatedAt: aggregate.updatedAt,
-        activities: aggregate.activities,
+        ...aggregate,
       };
       const startedId = await startLiveActivity(JSON.stringify(props));
       if (!isCurrent()) return;

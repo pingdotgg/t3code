@@ -89,6 +89,7 @@ private struct AgentActivityLiveModel {
   let payload: AgentActivityPayload
   let ordered: [AgentActivityRow]
   let attentionRows: [AgentActivityRow]
+  let attentionCount: Int
   let attentionRow: AgentActivityRow?
   let failedRow: AgentActivityRow?
   let heroRow: AgentActivityRow?
@@ -113,6 +114,7 @@ private struct AgentActivityLiveModel {
     self.attentionRows = activities.filter {
       $0.phase == "waiting_for_approval" || $0.phase == "waiting_for_input"
     }
+    self.attentionCount = context.isStale ? 0 : decoded.totalAttentionCount
     self.attentionRow = attentionRows.first
     self.failedRow = activities.first { $0.phase == "failed" }
     self.heroRow = attentionRow ?? failedRow ?? ordered.first
@@ -144,9 +146,9 @@ private struct AgentActivityLiveModel {
   }
 
   var attentionSuffix: String {
-    guard !attentionRows.isEmpty else { return "" }
-    return text?.needAttention?[String(attentionRows.count)]
-      ?? "\(attentionRows.count) need\(attentionRows.count == 1 ? "s" : "") attention"
+    guard attentionCount > 0 else { return "" }
+    return text?.needAttention?[String(attentionCount)]
+      ?? "\(attentionCount) need\(attentionCount == 1 ? "s" : "") attention"
   }
 
   var activeLabel: String {

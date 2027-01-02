@@ -24,25 +24,30 @@ describe("agentActivityWidget", () => {
     const result = buildAgentActivityWidgetPayload(
       {
         kind: "snapshot",
-        aggregate: makeAggregate([
-          {
-            environmentId: EnvironmentId.make("env-1"),
-            threadId: ThreadId.make("thread-1"),
-            projectTitle: "t3code",
-            threadTitle: "Build widgets",
-            modelTitle: "Claude",
-            phase: "running",
-            status: "Working",
-            updatedAt: "2026-12-01T10:00:00.000Z",
-            deepLink: "/threads/env-1/thread-1",
-          },
-        ]),
+        aggregate: {
+          attentionCount: 7,
+          ...makeAggregate([
+            {
+              environmentId: EnvironmentId.make("env-1"),
+              threadId: ThreadId.make("thread-1"),
+              projectTitle: "t3code",
+              threadTitle: "Build widgets",
+              modelTitle: "Claude",
+              phase: "running",
+              status: "Working",
+              updatedAt: "2026-12-01T10:00:00.000Z",
+              deepLink: "/threads/env-1/thread-1",
+            },
+          ]),
+        },
       },
       now,
     );
 
     expect(result.props.activeCount).toBe(1);
     expect(result.props.text?.active["1"]).toBe("1 active");
+    expect(result.props.attentionCount).toBe(7);
+    expect(result.props.staleAt).toBe(now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS);
     expect(result.expiries).toEqual([now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS]);
   });
 

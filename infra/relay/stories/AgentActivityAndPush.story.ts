@@ -364,6 +364,42 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     },
   );
 
+  it.effect("a queued card drops waits that were unlinked before it was sent", () => {
+    const user = Story.User.ref("user_counts");
+    const box = Story.Host.ref("env-visible");
+    const other = Story.Host.ref("env-hidden");
+    const phone = Story.Device.ios("ios-counts", { label: "iPhone", pushToken: "push-counts" });
+    const older = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME - 60_000));
+    const expectCounts = (activeCount: number, attentionCount: number) => [
+      Story.drainApns(),
+      Story.expect(`the card shows ${attentionCount} of ${activeCount}`, ({ ctx }) => {
+        expect(ctx.http.apnsRequests).toHaveLength(1);
+        const aps = decodeJson(ctx.http.apnsRequests[0]!.bodyText).aps as {
+          readonly "content-state": { readonly props: string };
+        };
+        const sent = decodeJson(aps["content-state"].props);
+        expect(sent).toMatchObject({ activeCount, attentionCount });
+        expect(sent.activities).toHaveLength(5);
+      }),
+      Story.External.clearRecorded("apns"),
+    ];
+
+    return story(
+      Story.User.link(user, box, { managedTunnelsEnabled: false }),
+      Story.User.link(user, other, { managedTunnelsEnabled: false }),
+      Array.from({ length: 5 }, (_, i) =>
+        Story.Host.publishActivity(box, `thread-${i}`, { phase: "waiting_for_input" }),
+      ),
+      Story.Host.publishActivity(other, "hidden", { phase: "running", updatedAt: older }),
+      Story.User.registerDevice(user, phone),
+      Story.User.registerLiveActivity(user, phone, "la-counts"),
+      expectCounts(6, 5),
+      Story.Host.publishActivity(other, "hidden", { phase: "waiting_for_input", updatedAt: older }),
+      Story.User.unlink(user, other),
+      expectCounts(5, 5),
+    );
+  });
+
   it.effect("alerts once for a result that is a Live Activity's first content", () => {
     const alice = Story.User.ref("user_first_result");
     const box = Story.Host.ref("env-first-result");

@@ -27,7 +27,11 @@ import {
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  makeAggregateState,
+  refreshAggregateCounts,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -587,9 +591,12 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+  /** The queued aggregate with fresh totals, or null when a row it shows has changed. */
+  const currentAggregate = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly nowMs: number;
+    readonly environmentId: string | undefined;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
@@ -599,7 +606,7 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        const rowsAreCurrent = input.aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -607,12 +614,15 @@ const make = Effect.gen(function* () {
             current.updatedAt === row.updatedAt
           );
         });
+        return rowsAreCurrent
+          ? refreshAggregateCounts(input.aggregate, currentStates, input.nowMs, input.environmentId)
+          : null;
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -669,7 +679,7 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
+    let aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
@@ -752,17 +762,21 @@ const make = Effect.gen(function* () {
                 })
               : null));
     }
-    if (
-      aggregate !== null &&
-      ((environmentId !== undefined &&
-        aggregate.activities.some((row) => row.environmentId !== environmentId)) ||
-        !(yield* aggregateRowsAreCurrent({
-          userId: input.target.user_id,
-          aggregate,
-        })))
-    ) {
-      yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    if (aggregate !== null) {
+      aggregate =
+        environmentId !== undefined &&
+        aggregate.activities.some((row) => row.environmentId !== environmentId)
+          ? null
+          : yield* currentAggregate({
+              userId: input.target.user_id,
+              aggregate,
+              nowMs: now.epochMilliseconds,
+              environmentId,
+            });
+      if (aggregate === null) {
+        yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.

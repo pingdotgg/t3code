@@ -137,9 +137,32 @@ export function makeAggregateState(input: {
     title: "T3 Code",
     subtitle: "Agent work in progress",
     activeCount: activeStates.length,
+    attentionCount: activeStates.filter((state) => activityPhasePriority(state.phase) === 0).length,
     updatedAt,
     activities: displayedStates.map(aggregateRowForState),
   });
+}
+
+/**
+ * Threads outside the preview can finish, expire or be unlinked while a delivery is queued, so its
+ * totals are recounted from the current rows. The preview itself stays as it was queued.
+ */
+export function refreshAggregateCounts(
+  queued: RelayAgentActivityAggregateState,
+  states: ReadonlyArray<RelayAgentActivityState>,
+  nowMs: number,
+  environmentId?: string,
+): RelayAgentActivityAggregateState | null {
+  if (queued.activeCount === 0) return queued;
+  const current = makeAggregateState({
+    environmentId,
+    activeStates: states,
+    terminalState: null,
+    nowMs,
+  });
+  if (!current?.activeCount) return null;
+  const { activeCount, attentionCount } = current;
+  return { ...queued, activeCount, ...(attentionCount === undefined ? {} : { attentionCount }) };
 }
 
 export function activityPhasePriority(phase: RelayAgentActivityState["phase"]): number {
