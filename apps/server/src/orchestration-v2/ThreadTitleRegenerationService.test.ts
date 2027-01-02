@@ -748,6 +748,45 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
+  it.effect("does not retry an initial title after a billing or sign-in refusal", () =>
+    Effect.gen(function* () {
+      for (const [key, detail] of [
+        ["billing", "Payment required. Check the balance or billing of the ACP agent's account."],
+        ["auth", "The ACP agent requires authentication."],
+      ] as const) {
+        const harness = makeHarness({
+          generateTitle: () =>
+            Effect.fail(new TextGenerationError({ operation: "generateThreadTitle", detail })),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: `command:title:refusal:${key}:create`,
+            thread: `thread:title:refusal:${key}`,
+          });
+          yield* dispatchUserMessage({
+            command: `command:title:refusal:${key}:message`,
+            threadId,
+            text: "Fix the flaky login test",
+          });
+          const requestId = yield* armRegeneration({
+            command: `command:title:refusal:${key}`,
+            threadId,
+          });
+          const messageId = MessageId.make(`command:title:refusal:${key}:message:message`);
+
+          const fiber = yield* Effect.forkChild(
+            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(fiber);
+
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 1, key);
+        }).pipe(Effect.provide(harness.layer));
+      }
+    }),
+  );
+
   it.effect("clears the initial title marker within a minute when the provider hangs", () =>
     Effect.gen(function* () {
       // Text generation runners give up on their own only after 180 seconds.
