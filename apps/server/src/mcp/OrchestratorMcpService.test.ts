@@ -5301,7 +5301,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
       const threadId = ThreadId.make("thread:captain-read");
-      const thread = makeThread(threadId, EPOCH, {
+      const before = DateTime.makeUnsafe(DateTime.toEpochMillis(EPOCH) - 1_000);
+      const thread = makeThread(threadId, before, {
         captain: { promotedAt: DateTime.formatIso(EPOCH) },
       });
       yield* store.apply(threadCreatedEvent("captain:created", thread));
@@ -5313,7 +5314,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
           threadId,
           ordinal: ordinal + 1,
           status: "completed",
-          startedAt: EPOCH,
+          startedAt: id === plain ? before : EPOCH,
           completedAt: EPOCH,
         });
         yield* store.apply(runEvent(`create:${id}`, "run.created", run));
@@ -5387,6 +5388,40 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
         ["dynamic_tool", "assistant_message"],
       );
       assert.equal(activity.items.at(-1)?.text, closing.text);
+
+      // OpenCode can return a progress update before promotion, and a JSON string as the
+      // captain's reply. The latter fits the decoder's byte budget only when decoded once.
+      yield* store.apply(
+        turnItemUpdatedEvent(
+          "captain:progress",
+          makeDynamicToolItem(threadId, TurnItemId.make("progress"), before, {
+            runId: plain,
+            ordinal: 0,
+            toolName: "execute",
+            output: { sentMessage: "Working" },
+          }),
+        ),
+      );
+      const reply = "界".repeat(3_000);
+      yield* store.apply(
+        turnItemUpdatedEvent("captain:long", {
+          ...sent,
+          toolName: "execute",
+          output: JSON.stringify({ sentMessage: reply }),
+        }),
+      );
+      const read = mcp.readThread(client, { threadId, maxCharsPerItem: 12 });
+      const expected = ["Working", "Direct reply", reply.slice(0, 12)];
+      assert.deepEqual(
+        (yield* read).items.map((item) => item.text),
+        expected,
+      );
+      // An attachment lookup makes the next read use the cached timeline, as forks do.
+      yield* store.getTimelinePage(threadId, { attachmentId: "absent", limit: 1 });
+      assert.deepEqual(
+        (yield* read).items.map((item) => item.text),
+        expected,
+      );
     }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 

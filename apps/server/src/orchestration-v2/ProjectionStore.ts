@@ -132,7 +132,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
-  SEND_TO_USER_TOOL_NAME,
+  MESSAGE_USER_TOOL_NAME,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
@@ -3027,6 +3027,9 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
   return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
 }
 
+const decodeCaptainCall = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown])),
+);
 const decodeQuietRunTools = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
@@ -13462,29 +13465,42 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // A captain may answer a thread send in plain text. Only replace the assistant text of
     // runs that actually sent a reply, even when the two items are on opposite sides of a cursor.
     const captainReplies = Effect.fn("ProjectionStore.captainReplies")(function* (
-      scope: Statement.Fragment,
+      thread: OrchestrationV2AppThread,
+      scopes: ReadonlyArray<Statement.Fragment>,
       visible?: ReadonlySet<TurnItemId>,
     ) {
+      const ids = new Set<TurnItemId>();
+      const runs = new Set<RunId>();
+      if (scopes.length === 0) return { ids, runs };
+      const queries = scopes.map(
+        (scope) => sql`
+        SELECT turn_item_id AS id, run_id AS runId,
+          json_extract(payload_json, '$.toolName', '$.output') AS call,
+          COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS sentAt
+        FROM orchestration_v2_projection_turn_items ${scope}
+          AND inline_work_output >= 0 AND inline_work_output = 1
+          AND type = 'dynamic_tool' AND status = 'completed' AND payload_json LIKE '%sentMessage%'`,
+      );
       const candidates = yield* sql<{
         id: TurnItemId;
         runId: RunId | null;
-        toolName: string | null;
-        output: string;
-      }>`
-        SELECT turn_item_id AS id, run_id AS runId, json_extract(payload_json, '$.toolName') AS toolName,
-          payload_json -> '$.output' AS output
-        FROM orchestration_v2_projection_turn_items
-        WHERE ${scope}
-          AND inline_work_output >= 0 AND inline_work_output = 1
-          AND type = 'dynamic_tool' AND status = 'completed' AND payload_json LIKE '%sentMessage%'`;
-      const ids = new Set<TurnItemId>();
-      const runs = new Set<RunId>();
+        call: string;
+        sentAt: string;
+      }>`${sql.join(" UNION ALL ", false)(queries)}`;
       for (const tool of candidates) {
         if (visible && !visible.has(tool.id)) continue;
-        if (sentMessageFromToolItem(tool) === undefined) continue;
+        // Decode the SQLite envelope before the tool decoder counts the provider's bytes.
+        const [toolName, output] = yield* decodeCaptainCall(tool.call);
+        if (sentMessageFromToolItem({ toolName, output }) === undefined) continue;
         ids.add(tool.id);
-        // A regular turn before promotion can send an update and still have a visible answer.
-        if (tool.runId !== null && resolveT3McpToolId(tool.toolName) !== SEND_TO_USER_TOOL_NAME) {
+        // OpenCode's execute wraps both a regular progress update and a captain's reply.
+        if (
+          tool.runId !== null &&
+          (resolveT3McpToolId(toolName) === MESSAGE_USER_TOOL_NAME ||
+            (toolName === "execute" &&
+              thread.captain != null &&
+              tool.sentAt >= thread.captain.promotedAt))
+        ) {
           runs.add(tool.runId);
         }
       }
@@ -13504,7 +13520,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // Only inspect sends in the runs being paged. A long-lived captain can have thousands.
     const captainKeys = Effect.fn("ProjectionStore.captainKeys")(function* (
-      threadId: ThreadId,
+      thread: OrchestrationV2AppThread,
       items: Statement.Fragment,
       start: Statement.Fragment,
       descending: boolean,
@@ -13535,9 +13551,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (row.run_id !== null) runIds.add(row.run_id);
           else if (row.type === "dynamic_tool") runless.push(row.turn_item_id);
         }
-        const scope = sql`run_id IN (SELECT value FROM json_each(${encodeIdList([...runIds])}))`;
-        const replies = yield* captainReplies(sql`thread_id = ${threadId}
-          AND (${scope}${runless.length ? sql` OR turn_item_id IN ${sql.in(runless)}` : sql``})`);
+        // An OR between the two lookups lets SQLite scan every completed tool in the thread.
+        const scopes: Statement.Fragment[] = [];
+        if (runIds.size > 0) {
+          scopes.push(sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+            WHERE thread_id = ${thread.id} AND run_id IN (SELECT value FROM json_each(${encodeIdList([...runIds])}))`);
+        }
+        if (runless.length > 0) scopes.push(sql`WHERE turn_item_id IN ${sql.in(runless)}`);
+        const replies = yield* captainReplies(thread, scopes);
         for (const row of rows) {
           if (isMessage(row.type, row.turn_item_id, row.run_id, replies)) keys.push(row);
           if (keys.length === limit) break;
@@ -13619,7 +13640,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const range = cursor ? sql`AND (ordinal, turn_item_id) ${past} ${cursor}` : sql``;
       const limit = Math.min(totalItems, options.limit) + 1;
       const keys = captain
-        ? yield* captainKeys(threadId, matches, range, descending, limit)
+        ? yield* captainKeys(local.records.thread, matches, range, descending, limit)
         : yield* sql<typeof TimelineKey.Type>`
         SELECT ordinal, turn_item_id ${matches}
         ${range}
@@ -13630,7 +13651,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         (activity ||
           (captain
             ? yield* captainKeys(
-                threadId,
+                local.records.thread,
                 matches,
                 sql`AND (ordinal, turn_item_id) ${through} ${cursor}`,
                 !descending,
@@ -13714,7 +13735,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const replies =
                 options.view === "captain" && options.itemId === undefined
                   ? yield* captainReplies(
-                      sql`thread_id IN ${sql.in(index.threadIds)}`,
+                      index.records.thread,
+                      [
+                        sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+                        WHERE thread_id IN ${sql.in(index.threadIds)}`,
+                      ],
                       new Set(index.visible.map((row) => row.sourceItemId)),
                     )
                   : undefined;
