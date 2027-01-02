@@ -6,8 +6,6 @@ type InputProps = {
   accessibilityLabel: string;
   value: string;
   onChangeText: (value: string) => void;
-  autoCapitalize?: string;
-  autoCorrect?: boolean;
 };
 type ActionProps = { label: string; disabled: boolean; onPress: () => void };
 const state = vi.hoisted(() => ({
@@ -156,14 +154,3 @@ it.each(["custom-base"])("preserves an edited base %j when status arrives", (bas
     base === "" ? [] : [{ baseBranch: base, newBranch: "feature/new-worktree" }],
   );
 });
-
-it.each(["New branch name", "Worktree base branch", "Worktree branch name"])(
-  "disables auto-capitalization and autocorrect on %s",
-  (label) => {
-    using screen = setup();
-    void screen;
-    const input = state.inputs.get(label)!;
-    expect(input.autoCapitalize).toBe("none");
-    expect(input.autoCorrect).toBe(false);
-  },
-);

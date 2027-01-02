@@ -147,7 +147,6 @@ export function GitBranchesScreen() {
             <FieldRow
               key={defaultBaseBranch}
               verbatim
-              keepPunctuation
               placeholder="main"
               defaultValue={worktreeBaseBranch}
               onChange={setBaseOverride}

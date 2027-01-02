@@ -430,8 +430,6 @@ export function FieldRow(props: {
   readonly disabled?: boolean;
   /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
-  /** Keeps typed or pasted punctuation as entered when `verbatim` is set. */
-  readonly keepPunctuation?: boolean;
   /** Lines a row with a label up with `GroupedRow`s in the same card. */
   readonly grouped?: boolean;
   /** Masks the text, with an eye to show it. */
@@ -482,14 +480,12 @@ export function FieldRow(props: {
         verbatim={props.verbatim}
         {...(props.grouped === true ? { fontSize: body } : {})}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(disabled || (props.verbatim && (!props.keepPunctuation || props.takesEdit))
+        {...(disabled || props.verbatim === true
           ? {
               onBeforeTextChange: (edit) =>
                 disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
                   ? edit.text
-                  : props.keepPunctuation
-                    ? edit.proposedText
-                    : plainTypedText(edit.text, edit.proposedText),
+                  : plainTypedText(edit.text, edit.proposedText),
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
