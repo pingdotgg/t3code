@@ -133,15 +133,15 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.notifications).toEqual([]);
   });
 
-  it("does not quit on a quick second press in hold mode", async () => {
+  it("quits immediately on a quick second press in hold mode", async () => {
     const harness = makeHarness({ mode: "hold" });
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
     vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
     await harness.send(makeInput({}));
-    await harness.send(makeInput({ type: "keyUp" }));
 
-    expect(harness.quit).not.toHaveBeenCalled();
+    expect(harness.quit).toHaveBeenCalledTimes(1);
+    expect(harness.concealWindow).not.toHaveBeenCalled();
   });
 
   it("quits after a full hold when macOS sends no key repeats", async () => {
@@ -164,13 +164,22 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.quit).toHaveBeenCalledTimes(1);
   });
 
-  it("does not quit after quick presses whose releases macOS drops", async () => {
+  it("does not count unflagged repeats as a double press while the mode read is pending", async () => {
+    const harness = makeHarness({ getMode: () => new Promise(() => {}) });
+    await harness.send(makeInput({}));
+    await harness.holdFor(QUIT_DOUBLE_PRESS_MS, { isAutoRepeat: false });
+
+    expect(harness.quit).not.toHaveBeenCalled();
+  });
+
+  it("does not complete a hold from quick presses whose releases macOS drops", async () => {
     const harness = makeHarness({ mode: "hold" });
     for (let press = 0; press < 20; press += 1) {
       await harness.send(makeInput({}));
       await vi.advanceTimersByTimeAsync(50);
       harness.releaseUnseen();
-      await vi.advanceTimersByTimeAsync(50);
+      // Space the presses past the double-press window so only a misread hold could quit.
+      await vi.advanceTimersByTimeAsync(QUIT_DOUBLE_PRESS_MS);
     }
     await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS * 3);
 
@@ -192,8 +201,8 @@ describe("makeQuitShortcutHandler", () => {
     ]);
   });
 
-  it.each(["direct", "double-click"] as const)(
-    "quits on a quick second press once a pending %s mode read resolves",
+  it.each(["direct", "double-click", "hold"] as const)(
+    "quits on a quick second press without waiting for a pending %s mode read",
     async (mode) => {
       const resolvers: Array<(mode: QuitConfirmationMode) => void> = [];
       const harness = makeHarness({
@@ -203,16 +212,13 @@ describe("makeQuitShortcutHandler", () => {
       await harness.send(makeInput({ type: "keyUp" }));
       vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
       await harness.send(makeInput({}));
+
+      expect(harness.quit).toHaveBeenCalledTimes(1);
+      expect(harness.notifications).toEqual([]);
+
       await harness.send(makeInput({ type: "keyUp" }));
 
-      expect(harness.quit).not.toHaveBeenCalled();
-
       resolvers[0]?.(mode);
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(harness.quit).not.toHaveBeenCalled();
-
-      resolvers[1]?.(mode);
       await Promise.resolve();
       await Promise.resolve();
 

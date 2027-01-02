@@ -142,7 +142,7 @@ export function makeQuitShortcutHandler(
       modifierDown &&
       !extraModifierDown &&
       isQ &&
-      (input.isAutoRepeat || (mode === "hold" && holding && isStillHeld()));
+      (input.isAutoRepeat || (holding && isStillHeld()));
     if (isRepeat) {
       const now = performance.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
@@ -176,14 +176,11 @@ export function makeQuitShortcutHandler(
 
     const now = performance.now();
     const previousPressAt = lastPressAt;
-    const previousMode = mode;
-    const isDoublePress =
-      previousPressAt !== undefined && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS;
     lastPressAt = now;
     if (holding || notified) release();
 
     generation += 1;
-    if (isDoublePress && previousMode === "double-click") {
+    if (previousPressAt !== undefined && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS) {
       quitNow();
       return;
     }
@@ -200,10 +197,6 @@ export function makeQuitShortcutHandler(
           return;
         }
         if (resolvedMode === "double-click") {
-          if (isDoublePress) {
-            quitNow();
-            return;
-          }
           const remainingMs = QUIT_DOUBLE_PRESS_MS - (performance.now() - now);
           if (remainingMs <= 0) {
             release();
