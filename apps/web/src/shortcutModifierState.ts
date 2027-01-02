@@ -88,13 +88,22 @@ function createShortcutModifierStore(ignoreEditable: boolean, view: Window = glo
   const onFocus = (event: FocusEvent) => {
     if (ignoreEditable && isEditableFocused(event.target)) onResetEvent();
   };
+  const onMacCommandReset = () => {
+    if (!state.metaKey) return;
+    for (const [code, modifier] of heldModifierCodes) {
+      if (modifier === "metaKey") heldModifierCodes.delete(code);
+    }
+    updateState({ ...state, metaKey: false });
+  };
   const startTracking = () => {
+    const unsubscribeMacCommandReset = window.desktopBridge?.onMacCommandReset?.(onMacCommandReset);
     view.addEventListener("focusin", onFocus);
     view.addEventListener("keydown", onKeyboardEvent, true);
     view.addEventListener("keyup", onKeyboardEvent, true);
     view.addEventListener("paste", onResetEvent, true);
     view.addEventListener("blur", onResetEvent);
     return () => {
+      unsubscribeMacCommandReset?.();
       view.removeEventListener("focusin", onFocus);
       view.removeEventListener("keydown", onKeyboardEvent, true);
       view.removeEventListener("keyup", onKeyboardEvent, true);

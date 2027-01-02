@@ -1168,6 +1168,7 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  onMacCommandReset?: (listener: () => void) => () => void;
   /** Used only on Windows, where Electron drops clicks on a web notification that timed out. */
   threadNotifications?: {
     /** Returns whether native delivery started. Windows can report a failure later. */
