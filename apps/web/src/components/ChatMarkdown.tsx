@@ -1,8 +1,9 @@
+import { appLinkIcon } from "@t3tools/client-runtime/app-links";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -20,10 +21,7 @@ import {
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  AssetWorkspaceAssetNotFoundError,
-} from "@t3tools/contracts/assets";
+import { AssetWorkspaceAssetNotFoundError } from "@t3tools/contracts/assets";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -59,6 +57,7 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
+import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -113,7 +112,7 @@ import {
   type ExpandedImagePreview,
 } from "./chat/ExpandedImagePreview";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
-import { markdownImageGallery } from "./chat/markdownImageGallery";
+import { markdownImageGallery, resolveMarkdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
@@ -271,6 +270,7 @@ import {
   extractFenceTitle,
   extractPreCodeMeta,
   isClosedCodeFence,
+  isPlainTextFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
@@ -327,6 +327,7 @@ interface ChatMarkdownProps {
   sourceControlContent?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  sourceControlMediaHost?: string | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -484,7 +485,7 @@ function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: 
     pullRequestsEnabled: config !== null,
     issuesEnabled: config?.environment.capabilities.issues === true,
     serverBrowser,
-    isMacOS: config?.environment.platform.os === "darwin",
+    hostOS: config?.environment.platform.os,
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
     homeDirectory: config?.homeDirectory,
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
@@ -503,7 +504,7 @@ function markdownServerConfigFieldsEqual(
     previous.pullRequestsEnabled === next.pullRequestsEnabled &&
     previous.issuesEnabled === next.issuesEnabled &&
     previous.serverBrowser === next.serverBrowser &&
-    previous.isMacOS === next.isMacOS &&
+    previous.hostOS === next.hostOS &&
     previous.windowsDrivePaths === next.windowsDrivePaths &&
     previous.homeDirectory === next.homeDirectory &&
     previous.revealInFileManager === next.revealInFileManager &&
@@ -784,6 +785,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlContent = false,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
   }: ChatMarkdownProps,
   streamingBlocks: MarkdownStreamBlocks | null | undefined,
 ) {
@@ -807,7 +809,7 @@ function useChatMarkdownState(
   } | null>(null);
   const localMediaPreview = localMedia?.scope === mediaScopeKey ? localMedia.preview : null;
   const closeLocalMediaPreview = () => setLocalMedia(null);
-  const expandMedia =
+  const showExpandedMedia =
     onImageExpand ??
     ((preview: ExpandedImagePreview) => setLocalMedia({ scope: mediaScopeKey, preview }));
   const [mediaScope, setMediaScope] = useState(mediaScopeKey);
@@ -841,6 +843,38 @@ function useChatMarkdownState(
   const openFileLink = use(FileLinkOpenerContext);
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
+  const expandMedia = (preview: ExpandedImagePreview) => {
+    if (!sourceControlContent) {
+      showExpandedMedia(preview);
+      return;
+    }
+    const requestId = ++mediaRequestId.current;
+    void resolveMarkdownImageGallery(preview, {
+      cwd,
+      threadRef,
+      environmentId: environmentId ?? undefined,
+      sourceControlMedia: sourceControlContent,
+      sourceControlMediaRepository,
+      sourceControlMediaHost,
+      httpBaseUrl:
+        environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
+      createAssetUrl,
+    }).then(
+      (resolved) => {
+        if (mediaRequestId.current === requestId) showExpandedMedia(resolved);
+      },
+      () => {
+        if (mediaRequestId.current === requestId)
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Media unavailable`,
+              description: gt`Reconnect to this environment and open the media again.`,
+            }),
+          );
+      },
+    );
+  };
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -862,6 +896,10 @@ function useChatMarkdownState(
         resolvedFilePath: await resolveFilePath?.(),
         cwd,
         threadRef,
+        environmentId: environmentId ?? undefined,
+        sourceControlMedia: sourceControlContent,
+        sourceControlMediaRepository,
+        sourceControlMediaHost,
         // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
         // context.
         httpBaseUrl:
@@ -925,7 +963,7 @@ function useChatMarkdownState(
     issuesEnabled,
     availableEditors,
     revealInFileManager,
-    isMacOS,
+    hostOS,
     serverBrowser,
     windowsDrivePaths,
     homeDirectory,
@@ -1268,7 +1306,8 @@ function useChatMarkdownState(
         cwd,
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
-    const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
+    const appIcon = appLinkIcon(fileLinkMeta.filePath, hostOS);
+    const isAppBundle = hostOS === "darwin" && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
       environmentId !== null &&
       isAppBundle &&
@@ -1293,11 +1332,11 @@ function useChatMarkdownState(
         href={fileLinkMeta.targetPath}
         targetPath={fileLinkMeta.targetPath}
         iconPath={
-          isAppBundle && cwd
+          appIcon && cwd
             ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
             : fileLinkMeta.filePath
         }
-        isAppBundle={isAppBundle}
+        appIcon={appIcon}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         label={fileLinkLabel(
@@ -1328,7 +1367,7 @@ function useChatMarkdownState(
               : undefined
         }
         resolveDragPath={async () =>
-          resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
+          resolveLiteralFilePath((await resolveHostPath()).absolutePath, cwd ?? "")
         }
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
@@ -1387,6 +1426,7 @@ function useChatMarkdownState(
     fileLinkChip,
     sourceControlContent,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
     renderContextReference,
     headingLevelOffset,
     homeDirectory,
@@ -1673,7 +1713,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const endsBlock = () => after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
       return (
-        <AssistantCitationEmbed citation={citation} leading={leadsBlock()} trailing={endsBlock()} />
+        <AssistantCitationEmbed
+          citation={citation}
+          threadRef={threadRef ?? null}
+          leading={leadsBlock()}
+          trailing={endsBlock()}
+        />
       );
     }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
@@ -1798,6 +1843,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
+      if (!href) return <span id={props.id}>{linkChildren}</span>;
       const link = (
         <a
           {...props}
@@ -2053,6 +2099,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       sourceControlContent,
       sourceControlMediaRepository,
+      sourceControlMediaHost,
       homeDirectory,
       imageBaseDir,
       mediaSizes,
@@ -2163,27 +2210,26 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     const kind = mediaKind ?? "image";
     const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;
-    const hostMediaUrl =
-      directUri === null
+    const mediaResource =
+      directUri === null || cwd === undefined
         ? null
-        : (sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(directUri))?.fetchUrl ??
-          null);
+        : pullRequestMediaResource(
+            directUri,
+            cwd,
+            sourceControlMediaRepository,
+            sourceControlMediaHost,
+          );
     if (
       sourceControlContent &&
       cwd !== undefined &&
       environmentId !== null &&
       directUri !== null &&
-      hostMediaUrl !== null
+      mediaResource !== null
     ) {
       return (
         <ChatMarkdownAssetImage
           environmentId={environmentId}
-          resource={{
-            _tag: SOURCE_CONTROL_MEDIA_ASSET,
-            cwd,
-            url: hostMediaUrl,
-            ...(sourceControlMediaRepository ? { repository: sourceControlMediaRepository } : {}),
-          }}
+          resource={mediaResource}
           alt={altText}
           kind={kind}
           copyMarkdown={copyMarkdown}
@@ -2194,7 +2240,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           srcFragment={markdownImageSourceFragment(classifiedSrc)}
           originalUrl={resolveProtocolRelativeMediaUrl(directUri)}
           framed={false}
-          fallbackSrc={hostMediaUrl}
+          fallbackSrc={mediaResource.url}
           onImageExpand={imageExpand}
         />
       );
@@ -2316,9 +2362,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
-              {children}
-            </pre>
+            // Plain text looks the same once highlighted. While streaming, the highlighted block
+            // fades in, so showing this first would flash.
+            !isStreaming && isPlainTextFence(language) ? (
+              <pre {...props}>{children}</pre>
+            ) : (
+              <pre {...props} className="invisible" aria-hidden>
+                {children}
+              </pre>
+            )
           }
         >
           <SuspenseShikiCodeBlock

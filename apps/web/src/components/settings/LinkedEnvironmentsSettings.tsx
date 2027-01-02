@@ -25,8 +25,10 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { getMessages, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -99,6 +101,9 @@ const linkFailureToast = (title: string, failure: unknown, message: string) =>
       failure._tag === "PeerLinkError",
   );
 
+/** A machine that links to its short-lived VMs has thousands of links, too many rows to draw at once. */
+const LINKS_PER_PAGE = 100;
+
 export function LinkedEnvironmentsSettings({
   environmentId,
   environmentLabel,
@@ -127,6 +132,7 @@ export function LinkedEnvironmentsSettings({
       refreshOnShow: true,
     },
   );
+  const [shown, setShown] = useState(LINKS_PER_PAGE);
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const search = searchableSetting("linked-environments");
   // A batch needs at least two other machines this app has saved.
@@ -166,13 +172,38 @@ export function LinkedEnvironmentsSettings({
           description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
         />
       ) : (
-        links.data.links.map((link) => (
-          <LinkedEnvironmentRow
-            key={link.environmentId}
-            environmentId={environmentId}
-            link={link}
-          />
-        ))
+        <>
+          {links.data.links.slice(0, shown).map((link) => (
+            <LinkedEnvironmentRow
+              key={link.environmentId}
+              environmentId={environmentId}
+              link={link}
+            />
+          ))}
+          {links.data.links.length > shown ? (
+            <div className={cn(ITEM_ROW_CLASSNAME, "grid")}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={(event) => {
+                  const lastRow = event.currentTarget.parentElement?.previousElementSibling;
+                  flushSync(() => setShown(shown + LINKS_PER_PAGE));
+                  // The new rows are before the button, so without this Tab would skip them.
+                  const firstNewRow = lastRow?.nextElementSibling;
+                  if (firstNewRow instanceof HTMLElement) firstNewRow.focus();
+                }}
+              >
+                {gt`${plural(
+                  { count: links.data.links.length - shown },
+                  {
+                    one: part`Show more (${{ count: links.data.links.length - shown }} left)`,
+                    other: part`Show more (${{ count: links.data.links.length - shown }} left)`,
+                  },
+                )}`}
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </SettingsSection>
   );
@@ -193,7 +224,7 @@ function LinkedEnvironmentRow({
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, m);
   return (
-    <div className={ITEM_ROW_CLASSNAME}>
+    <div className={ITEM_ROW_CLASSNAME} tabIndex={-1}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
@@ -262,6 +293,8 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
 export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
+  /** The access picked at first, for a flow that needs more than the default. */
+  readonly access?: AuthMcpClientAccess;
   readonly address?: string;
   /** With `address`: more addresses for the same machine, used while `address` is left as is. */
   readonly alternateAddresses?: ReadonlyArray<string>;
@@ -288,12 +321,15 @@ export function LinkEnvironmentDialog({
   environmentId,
   open,
   onOpenChange,
+  onLinked,
   trigger = null,
   prefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** Runs once a link is made, before the dialog closes. */
+  readonly onLinked?: () => void;
   readonly trigger?: ReactNode;
   readonly prefill?: LinkEnvironmentPrefill;
 }) {
@@ -328,7 +364,7 @@ export function LinkEnvironmentDialog({
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [access, setAccess] = useState<AuthMcpClientAccess>(prefill?.access ?? "approval-required");
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -425,7 +461,7 @@ export function LinkEnvironmentDialog({
       setAddress(prefill?.address ?? "");
       setPasted({ key: "", code: "" });
       setManualFor(null);
-      setAccess("approval-required");
+      setAccess(prefill?.access ?? "approval-required");
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);
@@ -553,6 +589,7 @@ export function LinkEnvironmentDialog({
           back.detail ?? linkBatchFailureLabel(back.failure, await getMessages()),
         );
       }
+      onLinked?.();
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       linkFailureToast(

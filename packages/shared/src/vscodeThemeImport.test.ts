@@ -211,6 +211,31 @@ describe("VS Code theme import", () => {
     expect(getThemeColorsForMode(themes[2]!, "light")).toBeNull();
   });
 
+  it("pairs same-named files by collection after resolving label collisions", () => {
+    const north = { id: "north", label: "North" };
+    const south = { id: "south", label: "South" };
+    const file = (appearance: "light" | "dark", collection: typeof north) => ({
+      sourceName: `larkspur-${appearance}.json`,
+      theme: parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Larkspur",
+        appearance,
+        collection,
+        colors: { canvas: appearance === "light" ? "#ffffff" : "#000000" },
+      }),
+    });
+    const batch = (darkCollection: typeof north) =>
+      pairVsCodeThemes(
+        resolveThemeLabelCollisions([file("light", north), file("dark", darkCollection)]),
+      );
+
+    expect(batch(south)).toMatchObject([
+      { id: "larkspur-light", collection: north },
+      { id: "larkspur-dark", collection: south },
+    ]);
+    expect(batch(north)).toMatchObject([{ label: "Larkspur", collection: north }]);
+  });
+
   it("pairs light and dark files whose shared name is reserved", () => {
     const make = (name: string, type: "light" | "dark") =>
       parseVsCodeThemeFile({
@@ -345,5 +370,18 @@ describe("VS Code theme import", () => {
     ]);
     expect(numbered.map((theme) => theme.label)).toEqual(["Dracula", "Dracula 2"]);
     expect(numbered.map((theme) => theme.css)).toEqual([css, css]);
+  });
+
+  it("keeps reserved file names when telling same-named variants apart", () => {
+    const unnamed = (type: "light" | "dark", bg: string) =>
+      parseVsCodeThemeFile({ type, colors: { "editor.background": bg } });
+    const themes = resolveThemeLabelCollisions([
+      { theme: unnamed("light", "#ffffff"), sourceName: "Light.json" },
+      { theme: unnamed("dark", "#101014"), sourceName: "Dark.json" },
+    ]);
+    expect(themes.map((theme) => [theme.id, theme.label])).toEqual([
+      ["light-vscode", "Light"],
+      ["dark-vscode", "Dark"],
+    ]);
   });
 });

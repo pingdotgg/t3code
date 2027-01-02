@@ -664,6 +664,11 @@ export function threadGroupHeadingPermissions(input: {
   };
 }
 
+// A member can move to Snoozed on another device while the group picker is open.
+export function threadGroupSnoozeTargets(members: readonly EnvironmentThreadShell[], now: string) {
+  return members.filter((thread) => !effectiveSnoozed(thread, { now }));
+}
+
 /**
  * What a group heading's menu item does to the current threads under it, as the web sidebar's
  * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections.
@@ -700,10 +705,11 @@ export function resolveThreadGroupHeadingAction(input: {
     case "wake":
       return { kind: "unsnooze", threads: members };
     case "snooze": {
-      const blocked = members.find((thread) => !canSnooze(thread, { now: input.now }));
+      const threads = threadGroupSnoozeTargets(members, input.now);
+      const blocked = threads.find((thread) => !canSnooze(thread, { now: input.now }));
       return blocked
         ? { kind: "cannot-snooze", thread: blocked, reason: snoozeBlockedReason(blocked) }
-        : { kind: "snooze", threads: members };
+        : { kind: "snooze", threads };
     }
   }
 }
@@ -753,7 +759,7 @@ function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const outlines = threadGroupRows(threads, input.groupIcons);
+  const outlines = threadGroupRows(threads);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
   for (const thread of threads) {
@@ -1376,7 +1382,8 @@ export function buildThreadListItems(input: {
         thread,
         variant: slim.has(thread) ? "slim" : "card",
         snoozed: snoozedThreads.has(thread),
-        pinned: pinnedThreads.has(thread),
+        // A pinned group brings its unpinned members into Pinned.
+        pinned: pinnedThreads.has(thread) && thread.pinnedAt != null,
         wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
         isLast: index === results.length - 1,
       })),
