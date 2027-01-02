@@ -9,6 +9,7 @@ import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { CommandPaletteEvents, CommandPaletteProps } from "../palette/commandPaletteSchema.ts";
+import { ThreadHandoffDialogEvents, ThreadHandoffDialogProps } from "../thread/ThreadHandoff.ts";
 import { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 
 // apps/web's threadPopoutStore and ThreadPopoutHost: a thread in its own desktop window. The window
@@ -29,6 +30,8 @@ export const ThreadPopoutArgs = Schema.Struct({
   palette: Schema.optional(CommandPaletteProps),
   /** "Continue without project", asked in this window for its thread, as apps/web's DialogWindow. */
   workspaceDialog: Schema.optional(Schema.Boolean),
+  /** "Continue elsewhere", asked in this window for its thread, as apps/web's DialogWindow. */
+  handoffDialog: Schema.optional(ThreadHandoffDialogProps),
   /** The app's keymap, for the app-wide shortcuts this window hands to the main one. */
   keybindings: ResolvedKeybindingsConfig,
 });
@@ -40,6 +43,8 @@ export const ThreadPopoutResult = UiSchema.TaggedEnum({
   EmittedFromPalette: { event: CommandPaletteEvents },
   /** This window's "Continue without project" closed, or moved the thread. */
   ClosedWorkspaceDialog: {},
+  /** What this window's "Continue elsewhere" answered. */
+  EmittedFromHandoffDialog: { event: ThreadHandoffDialogEvents },
   /** An app-wide shortcut pressed in this window, which runs in the main window. */
   PressedMainWindowShortcut: { command: Schema.String },
   /** The user closed the window, or it never opened. */

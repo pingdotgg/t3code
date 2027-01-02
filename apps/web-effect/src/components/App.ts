@@ -112,6 +112,7 @@ import {
   primaryEnvironmentOf,
   openRightPanelKeys,
   paletteOpenInPopout,
+  handoffDialogInPopout,
   workspaceDialogInPopout,
   palettePopoutOf,
   rightPanelKey,
@@ -974,8 +975,10 @@ export const AppNoDeps = Html.component({
                 commandPaletteQuery: null,
               }
             : {}),
-          ...(handoffDialog !== null && (active === null || !sameThreadRef(active, handoffDialog))
-            ? { threadHandoffDialog: null }
+          ...(handoffDialog !== null &&
+          !handoffDialogInPopout($.model) &&
+          (active === null || !sameThreadRef(active, handoffDialog))
+            ? { threadHandoffDialog: null, threadHandoffDialogInPopout: false }
             : {}),
           ...(active !== null
             ? {
@@ -1391,7 +1394,13 @@ export const AppNoDeps = Html.component({
       },
       ClosedThreadWorkspaceDialog: ($) =>
         $.evolve({ threadWorkspaceDialog: null, threadWorkspaceDialogInPopout: false }),
-      RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
+      RequestedThreadHandoff: ($, { thread, fromPopout }) =>
+        // apps/web's DialogWindow: the dialog opens in the window it was asked from.
+        $.evolve({
+          threadHandoffDialog: thread,
+          threadHandoffDialogInPopout:
+            fromPopout === true && threadPopoutOf($.model, thread) !== undefined,
+        }),
       RequestedThreadPopout: ($, { thread, open }) => {
         const entry = threadPopoutOf($.model, thread);
         if (!open) {
@@ -1461,7 +1470,8 @@ export const AppNoDeps = Html.component({
         $.evolve({
           groupRequest: { seq: ($.model.groupRequest?.seq ?? 0) + 1, threads: [thread] },
         }),
-      ClosedThreadHandoffDialog: ($) => $.evolve({ threadHandoffDialog: null }),
+      ClosedThreadHandoffDialog: ($) =>
+        $.evolve({ threadHandoffDialog: null, threadHandoffDialogInPopout: false }),
       RequestedThreadHandoffMove: ($, { thread, environmentId, label, projectId }) =>
         $.evolve({ threadHandoffDialog: null }).run(
           MoveThreadToMachine.make({
@@ -2926,12 +2936,18 @@ const paletteLeavingPopout = (model: AppModel, thread: ScopedThreadRef) => {
 };
 
 /** "Continue without project" in a closing pop-out's window is cancelled with it, as DialogWindow. */
-const dialogLeavingPopout = (model: AppModel, thread: ScopedThreadRef) =>
-  workspaceDialogInPopout(model) &&
+const dialogLeavingPopout = (model: AppModel, thread: ScopedThreadRef) => ({
+  ...(workspaceDialogInPopout(model) &&
   model.threadWorkspaceDialog !== null &&
   sameThreadRef(model.threadWorkspaceDialog, thread)
     ? { threadWorkspaceDialog: null, threadWorkspaceDialogInPopout: false }
-    : {};
+    : {}),
+  ...(handoffDialogInPopout(model) &&
+  model.threadHandoffDialog !== null &&
+  sameThreadRef(model.threadHandoffDialog, thread)
+    ? { threadHandoffDialog: null, threadHandoffDialogInPopout: false }
+    : {}),
+});
 
 /** Archived, or deleted: no longer listed by its environment's loaded thread list. */
 const threadLeftShells = (

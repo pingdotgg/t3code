@@ -60,6 +60,18 @@ export const workspaceDialogInPopout = (
   );
 };
 
+/** "Continue elsewhere" is open in its thread's pop-out window. */
+export const handoffDialogInPopout = (
+  model: Pick<AppModel, "threadHandoffDialog" | "threadHandoffDialogInPopout" | "threadPopouts">,
+): boolean => {
+  const thread = model.threadHandoffDialog;
+  return (
+    thread !== null &&
+    model.threadHandoffDialogInPopout === true &&
+    model.threadPopouts.some((item) => sameThreadRef(item.thread, thread))
+  );
+};
+
 /** The page origin's environment, once the registry has reported it. */
 export const primaryEnvironmentOf = (
   model: Pick<AppModel, "environments">,

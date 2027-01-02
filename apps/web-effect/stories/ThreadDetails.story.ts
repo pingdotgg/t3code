@@ -11,7 +11,12 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { AppMessage, AppNoDeps } from "../src/components/App.ts";
-import { ThreadPopoutResult, ThreadPopoutWindow } from "../src/components/app/threadPopout.ts";
+import {
+  type ThreadPopoutArgs,
+  ThreadPopoutResult,
+  ThreadPopoutWindow,
+} from "../src/components/app/threadPopout.ts";
+import { ThreadHandoffDialogEvents } from "../src/components/thread/ThreadHandoff.ts";
 import {
   type PopoutDialogArgs,
   type PopoutMenuArgs,
@@ -418,6 +423,34 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect("Continue elsewhere asked in a popped-out thread opens in that window, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const popped = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(THREAD) };
+    play.root.send(AppMessage.RequestedThreadPopout({ thread: popped, open: true }));
+    yield* play.mounted(
+      ThreadPopoutWindow,
+      ThreadPopoutResult.Opened({ name: "t3-thread-popout:1" }),
+    );
+    const handoff = Effect.map(TestHost.TestHost, (test) => {
+      const entry = test.host.mounts().find((item) => item.mount.name === "ThreadPopoutWindow");
+      return (entry?.mount.args as ThreadPopoutArgs | undefined)?.handoffDialog;
+    });
+    yield* play.mounted(
+      ThreadPopoutWindow,
+      ThreadPopoutResult.Emitted({ event: ThreadViewEvents.RequestedThreadHandoff() }),
+    );
+    // Not over the main window.
+    yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+    assert.deepStrictEqual((yield* handoff)?.thread, popped);
+    yield* play.mounted(
+      ThreadPopoutWindow,
+      ThreadPopoutResult.EmittedFromHandoffDialog({ event: ThreadHandoffDialogEvents.Closed() }),
+    );
+    assert.isUndefined(yield* handoff);
+  }).pipe(Effect.provide(withParent())),
 );
 
 function withParent(serverConfig?: PlayHost["serverConfig"]) {

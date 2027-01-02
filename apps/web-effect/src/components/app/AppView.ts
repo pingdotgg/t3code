@@ -47,7 +47,11 @@ import { AppRoute, SettingsSectionId } from "../../routes.ts";
 import * as Schema from "effect/Schema";
 import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
-import { ThreadHandoffDialog } from "../thread/ThreadHandoff.ts";
+import {
+  ThreadHandoffDialog,
+  type ThreadHandoffDialogEvents,
+  type ThreadHandoffDialogProps,
+} from "../thread/ThreadHandoff.ts";
 import { AppMessage } from "./appSchema.ts";
 import { newThreadFallbacks, threadedProjects } from "./newThreadProject.ts";
 import {
@@ -82,6 +86,7 @@ import {
   homeEnvironmentOf,
   type PanelStores,
   paletteOpenInPopout,
+  handoffDialogInPopout,
   workspaceDialogInPopout,
   palettePopoutOf,
   rightPanelOpenIn,
@@ -949,6 +954,8 @@ export function AppView(
         return AppMessage.PressedShortcut({ command: result.command });
       case "ClosedWorkspaceDialog":
         return AppMessage.ClosedThreadWorkspaceDialog();
+      case "EmittedFromHandoffDialog":
+        return threadHandoffMessageOf(ref, result.event);
       case "Emitted": {
         const event = result.event;
         switch (event._tag) {
@@ -964,6 +971,8 @@ export function AppView(
               mode: event.mode,
               fromPopout: true,
             });
+          case "RequestedThreadHandoff":
+            return AppMessage.RequestedThreadHandoff({ thread: ref, fromPopout: true });
           // The parent's menu opens at the pointer in this window.
           case "RequestedThreadMenu":
             return AppMessage.RequestedThreadMenu({
@@ -1305,6 +1314,12 @@ export function AppView(
                 sameThreadRef(model.threadWorkspaceDialog, item.thread)
                   ? { workspaceDialog: true }
                   : {}),
+                ...((handoff) =>
+                  handoff !== null &&
+                  handoffDialogInPopout(model) &&
+                  sameThreadRef(handoff.thread, item.thread)
+                    ? { handoffDialog: handoff }
+                    : {})(threadHandoffDialogProps(model)),
                 keybindings: model.keybindings,
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
             ),
@@ -1980,37 +1995,50 @@ function useInAnotherAppDialog(h: Html.H<AppMessage>, model: AppState) {
   });
 }
 
-/** apps/web ThreadHandoffDialogHost: keyed by thread, so each open starts fresh. */
-function threadHandoffDialog(h: Html.H<AppMessage>, model: AppState) {
+/** The handoff dialog's props for its thread, or null while it is closed. */
+function threadHandoffDialogProps(model: AppState): ThreadHandoffDialogProps | null {
   const thread = model.threadHandoffDialog;
   if (thread === null) return null;
   const shell = [...model.threads, ...model.archivedThreads].find((candidate) =>
     sameThreadRef(threadRefOf(candidate), thread),
   );
+  return {
+    thread,
+    projects: model.projects,
+    sourceProjectId: shell?.projectId ?? null,
+    machines: model.environmentMachines,
+    scratchRoots: model.scratchRoots,
+  };
+}
+
+/** What the handoff dialog's answer does, in whichever window it was drawn. */
+function threadHandoffMessageOf(
+  thread: ScopedThreadRef,
+  event: typeof ThreadHandoffDialogEvents.Type,
+) {
+  switch (event._tag) {
+    case "Closed":
+      return AppMessage.ClosedThreadHandoffDialog();
+    case "RequestedMove":
+      return AppMessage.RequestedThreadHandoffMove({
+        thread,
+        environmentId: event.environmentId,
+        label: event.label,
+        ...(event.projectId === undefined ? {} : { projectId: event.projectId }),
+      });
+    case "RequestedLinkSettings":
+      return AppMessage.RequestedSettingsSection({ section: "connections" });
+  }
+}
+
+/** apps/web ThreadHandoffDialogHost: keyed by thread, so each open starts fresh. */
+function threadHandoffDialog(h: Html.H<AppMessage>, model: AppState) {
+  const props = threadHandoffDialogProps(model);
+  if (props === null || handoffDialogInPopout(model)) return null;
   return ThreadHandoffDialog(h, {
-    key: `thread-handoff:${threadKey(thread)}`,
-    props: {
-      thread,
-      projects: model.projects,
-      sourceProjectId: shell?.projectId ?? null,
-      machines: model.environmentMachines,
-      scratchRoots: model.scratchRoots,
-    },
-    onEmit: (event) => {
-      switch (event._tag) {
-        case "Closed":
-          return AppMessage.ClosedThreadHandoffDialog();
-        case "RequestedMove":
-          return AppMessage.RequestedThreadHandoffMove({
-            thread,
-            environmentId: event.environmentId,
-            label: event.label,
-            ...(event.projectId === undefined ? {} : { projectId: event.projectId }),
-          });
-        case "RequestedLinkSettings":
-          return AppMessage.RequestedSettingsSection({ section: "connections" });
-      }
-    },
+    key: `thread-handoff:${threadKey(props.thread)}`,
+    props,
+    onEmit: (event) => threadHandoffMessageOf(props.thread, event),
   });
 }
 
