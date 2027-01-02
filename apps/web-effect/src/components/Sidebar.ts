@@ -3,6 +3,7 @@ import { textDirection } from "@t3tools/shared/textDirection";
 import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Mount from "effect/ui/Mount";
 import * as Router from "effect/ui/Router";
 import * as Subscription from "effect/ui/Subscription";
@@ -171,6 +172,7 @@ import {
   ProjectScopeTriggerRef,
   SearchInputRef,
   shelfKeyOf,
+  ThreadRowRef,
   TreeButtonRef,
   treeKeyOf,
 } from "./sidebar/sidebarTree.ts";
@@ -1279,8 +1281,14 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({
         renaming: (renaming) => (renaming === null ? null : { ...renaming, title: value }),
       }),
-    PressedRenameKey: ($, { key }) =>
-      key === "Escape" ? $.evolve({ renaming: null }) : $.combine(commitRename),
+    PressedRenameKey: ($, { key }) => {
+      const thread = $.model.renaming?.thread;
+      const ended = key === "Escape" ? $.evolve({ renaming: null }) : $.combine(commitRename);
+      // apps/web: Enter or Escape leaves focus on the row, not the page, once the field is gone.
+      return thread === undefined
+        ? ended
+        : ended.run(HtmlCommand.focus(ThreadRowRef.at(threadKey(thread)), () => Component.noop));
+    },
     BlurredRenameInput: ($) =>
       $.model.renaming?.target === "thread" ? $.combine(commitRename) : $.model,
     PressedNewThread: ($, { project }) =>

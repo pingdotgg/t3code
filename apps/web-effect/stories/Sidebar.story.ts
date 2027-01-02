@@ -419,7 +419,7 @@ it.effect(
 );
 
 it.effect(
-  "a modified Enter, Space or F2 on a row neither opens nor renames it, as apps/web (#69249)",
+  "a modified Enter, Space or F2 on a row neither opens nor renames it, and a rename ends on its row, as apps/web (#69249, #70826)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -438,6 +438,14 @@ it.effect(
       yield* play.keydown(target, "F2");
       yield* play.expect(HtmlLocator.label("Thread title")).toExist();
       yield* play.keydown(HtmlLocator.label("Thread title"), "Escape");
+      // Ending a rename leaves focus on its row, where Enter held to save it does not open it.
+      yield* play.expect(target).toBeFocused();
+      yield* play.keydown(target, "F2");
+      yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
+      yield* play.expect(target).toBeFocused();
+      yield* play.keydown(target, "Enter", { repeat: true });
+      yield* play.expectIgnored();
+      assert.strictEqual(router.location().url, opened);
       yield* play.keydown(target, "Enter");
       yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
       assert.strictEqual(router.location().url, "/local/thread-2");
