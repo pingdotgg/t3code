@@ -1238,6 +1238,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           }),
         ).toMatchObject({ source: "path", executablePath: envShimExecutable, version: "1.5.18" });
 
+        const customEnv = { PATH: externalDirectory };
+        yield* writeFakeAgy(externalExecutable, "1.6.5");
+        const before = yield* fs.readFileString(probeLog);
+        expect(yield* installation.probeOverrideVersion(externalExecutable, customEnv)).toBe(
+          "1.6.5",
+        );
+        expect(yield* installation.probeOverrideVersion(externalExecutable, customEnv)).toBe(
+          "1.6.5",
+        );
+        expect((yield* fs.readFileString(probeLog)).slice(before.length)).toBe(
+          "--version|true\nacp --help|true\n",
+        );
+        expect(yield* installation.probeOverrideVersion(envShimExecutable, customEnv)).toBeNull();
+
         // Invalidating caches re-probes a launcher script whose payload changed in place.
         yield* writeFakeAgy(externalExecutable, "1.5.19");
         yield* installation.invalidateUpdateCheck;

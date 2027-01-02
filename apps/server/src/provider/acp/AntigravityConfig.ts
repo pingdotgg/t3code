@@ -40,6 +40,9 @@ const SHARED_PROCESS_RELEASE = [1, 6, 1] as const;
 // sessions that share one can affect each other.
 const SWITCHED_ON = ["1", "true", "yes", "on"];
 
+export const antigravitySharingRequested = (environment: NodeJS.ProcessEnv) =>
+  SWITCHED_ON.includes(environment.T3CODE_ANTIGRAVITY_SHARED_PROCESS?.trim().toLowerCase() ?? "");
+
 /** Whether threads can share one `agy acp`. Windows has no shell shim for their variables. */
 export const antigravitySharesProcess = (input: {
   readonly platform: NodeJS.Platform;
@@ -49,9 +52,8 @@ export const antigravitySharesProcess = (input: {
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
 }) => {
   const parsed = parseAntigravityVersion(input.version);
-  const setting = input.environment.T3CODE_ANTIGRAVITY_SHARED_PROCESS?.trim().toLowerCase();
   return (
-    SWITCHED_ON.includes(setting ?? "") &&
+    antigravitySharingRequested(input.environment) &&
     input.platform !== "win32" &&
     // Its credentials once stopped working an hour after sign-in. Idle release hides that
     // in a process of one thread, but not in a shared one, and nobody has tried it there yet.
