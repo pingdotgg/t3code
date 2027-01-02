@@ -5,12 +5,14 @@ import type {
   RunId,
   EnvironmentId as EnvironmentIdType,
   ThreadId as ThreadIdType,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -67,6 +69,7 @@ import {
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
   recordProjectionArrayReplacement,
+  replaceProjectionArrayItem,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
@@ -220,12 +223,13 @@ function shouldPersistThread(
 function settleTurnItems(
   threadId: ThreadIdType,
   projection: OrchestrationV2ThreadProjection,
-  settled: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  resolve: (id: TurnItemId, item: OrchestrationV2TurnItem) => OrchestrationV2TurnItem | undefined,
 ): OrchestrationV2ThreadProjection {
   let changed = false;
-  const settle = (item: OrchestrationV2TurnItem, id: string) => {
-    const server = settled.get(id);
-    if (server === undefined || !isOrchestrationV2WorkActive(item.status)) return item;
+  const settle = (item: OrchestrationV2TurnItem, id: TurnItemId) => {
+    if (!isOrchestrationV2WorkActive(item.status)) return item;
+    const server = resolve(id, item);
+    if (server === undefined) return item;
     changed = true;
     return server;
   };
@@ -1199,6 +1203,60 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let refreshAfterReplay = false;
+  // A subagent can settle without a replayable event. Keep replay for deletions and
+  // expanded history, then refresh records still active. A live update replaces the object and wins.
+  const refreshSubagent = Effect.fn("EnvironmentThreadState.refreshSubagent")(function* (
+    agent: OrchestrationV2Subagent,
+    original: OrchestrationV2ThreadProjection,
+    input: unknown,
+  ) {
+    if (attempt !== input) return;
+    const result = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+      threadId,
+      fields: ["subagents"],
+      subagentId: agent.id,
+    }).pipe(Effect.timeout("10 seconds"), Effect.option);
+    const settled = Option.getOrNull(result)?.subagents.find((row) => row.id === agent.id);
+    if (!settled || isOrchestrationV2WorkActive(settled.status)) return;
+    yield* applyLock.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* SubscriptionRef.get(state);
+        if (attempt !== input || latest.status !== "live" || Option.isNone(latest.data)) return;
+        const thread = latest.data.value;
+        const index = thread.subagents.indexOf(agent);
+        if (index === -1) return;
+        const subagents = replaceProjectionArrayItem(thread.subagents, index, settled);
+        const updated = settleTurnItems(threadId, thread, (_, item) => {
+          if (
+            item.type !== "subagent" ||
+            item.threadId !== threadId ||
+            item.subagentId !== agent.id
+          ) {
+            return;
+          }
+          // A turn item can also receive a live update independently of its subagent.
+          if (
+            !original.turnItems.includes(item) &&
+            !original.visibleTurnItems.some((row) => row.item === item)
+          ) {
+            return;
+          }
+          const { resultOmitted: _resultOmitted, ...local } = item;
+          return {
+            ...local,
+            status: settled.status,
+            result: settled.result,
+            ...(settled.resultOmitted ? { resultOmitted: true } : {}),
+            completedAt: settled.completedAt,
+            updatedAt: settled.updatedAt,
+          };
+        });
+        yield* setThread({ ...updated, subagents });
+        yield* remember();
+      }),
+    );
+  });
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
@@ -1254,6 +1312,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             break;
           }
           events = [];
+          if (item.kind === "snapshot") refreshAfterReplay = false;
           yield* applyItemLocked(item);
           if (item.kind === "synchronized") live = true;
         }
@@ -1265,6 +1324,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(awaitingCompletion, true);
         }
         yield* remember(items);
+        if (completes && refreshAfterReplay && committed.state.status === "live") {
+          const input = attempt;
+          const original = Option.getOrNull(committed.state.data);
+          if (!original) return;
+          const pending = original.subagents.filter((agent) =>
+            isOrchestrationV2WorkActive(agent.status),
+          );
+          if (!pending.length) return;
+          yield* Effect.forEach(pending, (agent) => refreshSubagent(agent, original, input), {
+            concurrency: 4,
+            discard: true,
+          }).pipe(Effect.forkChild);
+        }
       }),
     );
   });
@@ -1697,7 +1769,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.gen(function* () {
           const latest = yield* SubscriptionRef.get(state);
           if (latest.status === "deleted" || Option.isNone(latest.data)) return;
-          const thread = settleTurnItems(threadId, latest.data.value, settled);
+          const thread = settleTurnItems(threadId, latest.data.value, (id) => settled.get(id));
           if (thread !== latest.data.value) {
             yield* setThread(thread);
             yield* remember();
@@ -1723,7 +1795,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 .pipe(Effect.orElseSucceed(() => Option.none())),
             );
           if (saved === undefined) return;
-          const projection = settleTurnItems(threadId, saved.projection, latestItems);
+          const projection = settleTurnItems(threadId, saved.projection, (id) =>
+            latestItems.get(id),
+          );
           if (projection !== saved.projection) yield* queuePersist({ ...saved, projection });
         }),
       );
@@ -1948,6 +2022,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
             const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+            refreshAfterReplay = canResume && Option.isSome(current.data);
             yield* Ref.set(resuming, canResume);
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;

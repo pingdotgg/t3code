@@ -13,6 +13,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -148,6 +149,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
   readonly historyHttpClient?: HttpClient.HttpClient;
+  readonly getThreadProjection?: (
+    input: OrchestrationV2GetThreadProjectionInput,
+  ) => Effect.Effect<OrchestrationV2ThreadProjection>;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
@@ -211,6 +215,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           ),
         ),
       ),
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: options?.getThreadProjection,
     [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input: { readonly itemId: TurnItemId }) =>
       options?.getTurnItem?.(input) ?? Effect.die("Unexpected getTurnItem request"),
   } as unknown as WsRpcProtocolClient;
@@ -808,53 +813,6 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
-    Effect.gen(function* () {
-      const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
-      const waiting: OrchestrationV2Subagent = {
-        id: NodeId.make("subagent"),
-        threadId: THREAD_ID,
-        runId: null,
-        parentNodeId: NodeId.make("parent-node"),
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: ProviderDriverKind.make("opencode"),
-        providerInstanceId: ProviderInstanceId.make("opencode"),
-        providerThreadId: null,
-        childThreadId: ThreadId.make("thread:child"),
-        nativeTaskRef: null,
-        prompt: "Reply pong",
-        title: "Pong response",
-        model: null,
-        status: "waiting",
-        result: null,
-        startedAt: at,
-        completedAt: null,
-        updatedAt: at,
-      };
-      const completed = { ...waiting, status: "completed" as const, completedAt: at };
-      const harness = yield* makeHarness({
-        cached: { ...BASE_PROJECTION, subagents: [waiting] },
-        completionMarker: true,
-      });
-
-      yield* Queue.offer(
-        harness.inputs,
-        snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
-      );
-      yield* Queue.offer(harness.inputs, synchronized());
-      const live = yield* awaitThreadState(
-        harness.observed,
-        (value) => value.status === "live" && Option.isSome(value.data),
-      );
-
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
-      expect(Option.getOrThrow(live.data).subagents.map((subagent) => subagent.status)).toEqual([
-        "completed",
-      ]);
-    }),
-  );
-
   describe("cached work (#18188)", () => {
     const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const parentThreadId = ThreadId.make("thread:parent");
@@ -911,6 +869,158 @@ describe("EnvironmentThreads", () => {
           ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true } : {}),
         }),
       );
+    const waiting: OrchestrationV2Subagent = {
+      id: NodeId.make("subagent"),
+      threadId: THREAD_ID,
+      runId: null,
+      parentNodeId: NodeId.make("parent-node"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("opencode"),
+      providerInstanceId: ProviderInstanceId.make("opencode"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make("thread:child"),
+      nativeTaskRef: null,
+      prompt: "Reply pong",
+      title: "Pong response",
+      model: null,
+      status: "waiting",
+      result: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+    };
+    const withWaitingAgent = { ...BASE_PROJECTION, subagents: [waiting] };
+    const completed = { ...waiting, status: "completed" as const, completedAt: at, result: "pong" };
+    const waitingItem: OrchestrationV2TurnItem = {
+      ...waiting,
+      id: TurnItemId.make("task-item"),
+      type: "subagent",
+      subagentId: waiting.id,
+      nodeId: waiting.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+    };
+
+    it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ cached: withWaitingAgent, completionMarker: true });
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot({ ...withWaitingAgent, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
+          synchronized(),
+        ]);
+        const live = yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect(Option.getOrThrow(live.data).subagents).toEqual([completed]);
+      }),
+    );
+
+    it.effect.each(["reopen", "reconnect", "deletion", "live update"])(
+      "keeps replay when refreshing live subagents on %s",
+      (kind) =>
+        Effect.gen(function* () {
+          const lookups: OrchestrationV2GetThreadProjectionInput[] = [];
+          const requested = yield* Deferred.make<void>();
+          const reply = yield* Deferred.make<void>();
+          const options = {
+            resumeCache: { owner: undefined, snapshot: undefined },
+            completionMarker: true,
+            getThreadProjection: (input: OrchestrationV2GetThreadProjectionInput) => {
+              lookups.push(input);
+              return Deferred.succeed(requested, undefined).pipe(
+                Effect.andThen(Deferred.await(reply)),
+                Effect.as({ ...BASE_PROJECTION, subagents: [completed] }),
+              );
+            },
+          };
+          const open = Effect.gen(function* () {
+            const first = yield* makeHarness({
+              ...options,
+              httpSnapshot: {
+                _tag: "present",
+                snapshot: {
+                  projection: { ...cachedItem(waitingItem), subagents: [waiting] },
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                },
+                history: { historyCursor: "older", hasMoreHistory: true },
+              },
+              historyHttpClient: HttpClient.make((request) =>
+                Effect.succeed(
+                  historyPage(request, [localRow(command("earlier", "completed", 0, 1), 0)], null),
+                ),
+              ),
+            });
+            yield* Queue.offer(first.inputs, synchronized());
+            yield* awaitThreadState(first.observed, (state) => state.status === "live");
+            expect(yield* Ref.get(first.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+            if (kind === "reconnect")
+              expect(yield* first.loadEarlier()).toEqual({ _tag: "loaded" });
+            return first;
+          });
+
+          const reopened = kind === "reopen";
+          if (reopened) yield* Effect.scoped(open);
+          const harness = reopened ? yield* makeHarness(options) : yield* open;
+          if (!reopened) yield* harness.replaceSession;
+          yield* awaitSubscriptionCount(harness, reopened ? 1 : 2);
+          expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+          if (kind === "deletion") {
+            yield* Queue.offerAll(harness.inputs, [
+              deleted(CACHED_SNAPSHOT_SEQUENCE + 1),
+              synchronized(),
+            ]);
+            yield* awaitThreadState(harness.observed, (state) => state.status === "deleted");
+            expect(lookups).toEqual([]);
+            return;
+          }
+          yield* Queue.offer(harness.inputs, synchronized());
+          const running = { ...waitingItem, status: "running" as const, progress: "Working" };
+          if (kind === "live update") {
+            yield* Deferred.await(requested);
+            const sequence = CACHED_SNAPSHOT_SEQUENCE + 1;
+            yield* Queue.offer(harness.inputs, {
+              kind: "event",
+              sequence,
+              event: {
+                id: EventId.make("live-task"),
+                type: "turn-item.updated",
+                threadId: THREAD_ID,
+                occurredAt: at,
+                payload: running,
+              },
+            });
+            yield* awaitThreadState(harness.observed, (state) => state.sequence === sequence);
+          }
+          yield* Deferred.succeed(reply, undefined);
+          const live = yield* awaitThreadState(
+            harness.observed,
+            (value) =>
+              value.status === "live" &&
+              !isThreadCatchingUp(value) &&
+              Option.getOrNull(value.data)?.subagents[0]?.status === "completed",
+          );
+          expect(lookups).toEqual([
+            { threadId: THREAD_ID, fields: ["subagents"], subagentId: waiting.id },
+          ]);
+          const thread = Option.getOrThrow(live.data);
+          if (kind === "live update") {
+            expect(thread.turnItems).toEqual([running]);
+            expect(thread.visibleTurnItems[0]?.item).toEqual(running);
+            return;
+          }
+          const finished = { ...waitingItem, status: "completed", completedAt: at, result: "pong" };
+          expect(thread.turnItems).toContainEqual(finished);
+          expect(thread.visibleTurnItems.at(-1)?.item).toEqual(finished);
+          expect(pendingBackgroundTurnItems(thread)).toEqual([]);
+          if (kind === "reconnect") {
+            expect(live.history.expanded).toBe(true);
+            expect(thread.visibleTurnItems[0]?.sourceItemId).toBe("earlier");
+          }
+        }),
+    );
+
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
       Effect.gen(function* () {
         const prompt = {
