@@ -481,6 +481,11 @@ export function pullRequestWatchTaskId(
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
+/** Whether a pull request watch still holds its thread. */
+export const awaitsPullRequest = (
+  pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
+): boolean => pullRequestWatchTasks(pullRequests).some((task) => task.awaited === true);
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
