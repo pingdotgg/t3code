@@ -28,5 +28,6 @@ module.exports = {
       filePath: "plugins/android-baseline-prof.txt",
       reasons: ["androidBaselineProfile"],
     },
+    { type: "dir", filePath: "focus-filter", reasons: ["iOS Focus filter native sources"] },
   ],
 };

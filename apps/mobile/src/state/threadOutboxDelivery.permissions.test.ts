@@ -75,6 +75,7 @@ vi.mock("../lib/launchSettled", () => ({ whenLaunchFresh: () => state.launchFres
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
 vi.mock("../features/voice-input/VoiceInputProvider", () => ({ voiceInputAtom: {} }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
+vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("./atom-registry");
