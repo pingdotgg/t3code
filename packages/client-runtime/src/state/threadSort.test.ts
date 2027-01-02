@@ -184,6 +184,28 @@ describe("sortActiveThreadsByOrderKey", () => {
     ]);
   });
 
+  it("moves a thread up when the user writes in it, unless they arranged it or it is in a group", () => {
+    const at = (hour: number) => `2026-03-09T${String(hour).padStart(2, "0")}:00:00.000Z`;
+    const group = { id: "g" };
+    const newer = { id: "newer", createdAt: at(12) };
+    const older = { id: "older", createdAt: at(10) };
+    const arranged = {
+      id: "arranged",
+      createdAt: at(9),
+      activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(newer), activeThreadSortKey(older)),
+    };
+    const grouped = { id: "grouped", createdAt: at(8), group };
+    const written = { latestUserAuthoredMessageAt: at(13) };
+    expect(
+      sortActiveThreadsByOrderKey([
+        newer,
+        { ...arranged, ...written },
+        { ...older, ...written },
+        { ...grouped, ...written },
+      ]).map((thread) => thread.id),
+    ).toEqual(["older", "newer", "arranged", "grouped"]);
+  });
+
   it("places an arranged thread between unarranged ones without arranging them", () => {
     const newer = { id: "newer", createdAt: "2026-03-09T12:00:00.000Z" };
     const older = { id: "older", createdAt: "2026-03-09T10:00:00.000Z", unsettledAt: null };

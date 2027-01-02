@@ -181,6 +181,20 @@ export function activeThreadAnchorTimestampMs(thread: {
   );
 }
 
+interface ThreadSendInput {
+  readonly latestUserAuthoredMessageAt?: string | null | undefined;
+  readonly latestRun?: { readonly requestedAt?: string | null | undefined } | null | undefined;
+}
+
+/** When the user last wrote in this thread. Servers that do not report it fall back to the run. */
+export function threadSentTimestampMs(thread: ThreadSendInput): number {
+  const sentAt =
+    thread.latestUserAuthoredMessageAt === undefined
+      ? thread.latestRun?.requestedAt
+      : thread.latestUserAuthoredMessageAt;
+  return toSortableTimestamp(sentAt ?? undefined) ?? 0;
+}
+
 export function sortThreads<T extends { readonly id: string } & ThreadSortInput>(
   threads: readonly T[],
   sortOrder: SidebarThreadSortOrder,
@@ -453,18 +467,29 @@ function groupMemberKeys<T extends GroupedOrderRow>(
 const IMPLIED_KEY_WIDTH = 10;
 const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
 
+// Shells are immutable, so an unchanged row keeps its key while others stream updates.
+const impliedKeys = new WeakMap<object, string>();
+
 /**
  * Sort key for the Active section. A thread nobody arranged takes an implied key from its
- * anchor time, newest first, in a tier ahead of every arranged key. A move then only writes
- * the moved thread, even beside threads whose server is offline.
+ * anchor time or the user's last message, newest first, in a tier ahead of every arranged key.
+ * A move then only writes the moved thread, even beside threads whose server is offline.
  */
-export function activeThreadSortKey(thread: {
-  readonly createdAt: string;
-  readonly unsettledAt?: string | null | undefined;
-  readonly activeOrderKey?: string | null | undefined;
-}): string {
+export function activeThreadSortKey(
+  thread: ThreadSendInput & {
+    readonly createdAt: string;
+    readonly unsettledAt?: string | null | undefined;
+    readonly activeOrderKey?: string | null | undefined;
+  },
+): string {
   if (thread.activeOrderKey != null) return thread.activeOrderKey;
-  return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+  const cached = impliedKeys.get(thread);
+  if (cached !== undefined) return cached;
+  const key = activeOrderKeyAt(
+    Math.max(activeThreadAnchorTimestampMs(thread), threadSentTimestampMs(thread)),
+  );
+  impliedKeys.set(thread, key);
+  return key;
 }
 
 export function activeOrderKeyAt(timestamp: number): string {
@@ -492,11 +517,12 @@ export function activeOrderKeyAt(timestamp: number): string {
   return `${LEADING_ORDER_TIER}${String.fromCharCode(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9)}n`;
 }
 
-type ActiveOrderRow = GroupedOrderRow & {
-  readonly unsettledAt?: string | null | undefined;
-  readonly activeOrderKey?: string | null | undefined;
-  readonly activeOrderAt?: string | null | undefined;
-};
+type ActiveOrderRow = GroupedOrderRow &
+  ThreadSendInput & {
+    readonly unsettledAt?: string | null | undefined;
+    readonly activeOrderKey?: string | null | undefined;
+    readonly activeOrderAt?: string | null | undefined;
+  };
 
 /** How a shelf mode places Active threads. */
 export interface ActiveOrder<T> {
@@ -515,9 +541,9 @@ const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
 
 /**
  * Sort keys for the Active section. A group sits at its first thread's place and does not follow
- * its members' runs, or move when a member joins. Drop and move planners read these keys so that
- * they match the listed order. `context` adds the visible threads of other sections, so a member
- * that settles or snoozes still holds the group's place.
+ * its members' runs or messages, or move when a member joins. Drop and move planners read these
+ * keys so that they match the listed order. `context` adds the visible threads of other sections,
+ * so a member that settles or snoozes still holds the group's place.
  */
 export function activeSortKeys<T extends ActiveOrderRow>(
   threads: readonly T[],

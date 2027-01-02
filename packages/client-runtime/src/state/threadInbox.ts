@@ -4,6 +4,7 @@ import {
   activeOrderKeyAt,
   activeThreadAnchorTimestampMs,
   sortActiveThreadsByOrderKey,
+  threadSentTimestampMs,
   type ActiveOrder,
   toSortableTimestamp,
 } from "./threadSort.ts";
@@ -177,14 +178,7 @@ export function sortWorkingThreadsBySend<T extends WorkingSortInput>(threads: re
   const timestamps = new Map(
     threads.map((thread) => [
       thread,
-      Math.max(
-        toSortableTimestamp(thread.createdAt) ?? 0,
-        toSortableTimestamp(
-          (thread.latestUserAuthoredMessageAt === undefined
-            ? thread.latestRun?.requestedAt
-            : thread.latestUserAuthoredMessageAt) ?? undefined,
-        ) ?? 0,
-      ),
+      Math.max(toSortableTimestamp(thread.createdAt) ?? 0, threadSentTimestampMs(thread)),
     ]),
   );
   return sortNewestFirst(threads, timestamps);
