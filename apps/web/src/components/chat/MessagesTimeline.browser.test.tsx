@@ -29,6 +29,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -36,7 +37,7 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -3895,4 +3896,273 @@ it("fills a secret request field that holds only whitespace from a composer past
   );
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
+});
+
+it("ignores stale deferred work load failures and resets errors when anchors change", async () => {
+  type LoadResult =
+    | { readonly _tag: "noop" }
+    | { readonly _tag: "error"; readonly message: string };
+  const requests: Array<{
+    workAnchorId: string | undefined;
+    resolve: (result: LoadResult) => void;
+  }> = [];
+  const spy = vi.spyOn(threadEnvironment.loadEarlierHistory, "run").mockImplementation(
+    (_reg, args) =>
+      Effect.promise(
+        () =>
+          new Promise<LoadResult>((resolve) => {
+            requests.push({ workAnchorId: args.input.workAnchorId, resolve });
+          }),
+      ) as never,
+  );
+  onTestFinished(() => spy.mockRestore());
+
+  const threadId = ThreadId.make("thread-deferred-work-stale");
+  const runId = RunId.make("run-deferred-1");
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const makeEntries = (anchorId: string, withProgress = false) =>
+    deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        {
+          id: TurnItemId.make("user-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed" as const,
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          type: "user_message" as const,
+          messageId: MessageId.make("user-1"),
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          inputIntent: "turn_start" as const,
+          text: "Do work",
+          attachments: [],
+        },
+        ...(withProgress
+          ? [
+              {
+                id: TurnItemId.make("progress-1"),
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed" as const,
+                title: null,
+                startedAt: at,
+                completedAt: at,
+                updatedAt: at,
+                type: "assistant_message" as const,
+                messageId: MessageId.make("progress-1"),
+                text: "Checking status.",
+                streaming: false,
+              },
+            ]
+          : []),
+        {
+          id: TurnItemId.make(anchorId),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: withProgress ? 3 : 2,
+          status: "completed" as const,
+          title: "Run checks",
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          type: "command_execution" as const,
+          input: "vp test run",
+          exitCode: 0,
+          deferredWork: {
+            cursor: `cursor-${anchorId}`,
+            itemCount: 160,
+            lastOrdinal: withProgress ? 162 : 161,
+            deferredTurn: true as const,
+          },
+        },
+        {
+          id: TurnItemId.make("answer-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: withProgress ? 163 : 162,
+          status: "completed" as const,
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          type: "assistant_message" as const,
+          messageId: MessageId.make("answer-1"),
+          text: "Done.",
+          streaming: false,
+        },
+      ].map((item, position) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    }) as Entry[];
+
+  const props: Omit<TimelineProps, "timelineEntries"> = {
+    ...baseProps(),
+    routeThreadKey: `${ENVIRONMENT_ID}:${threadId}`,
+    latestRun: {
+      runId,
+      status: "completed",
+      startedAt: CREATED_AT,
+      completedAt: CREATED_AT,
+    },
+  };
+  const skeleton = () =>
+    document.querySelector('[role="status"][aria-label="Loading work history"]');
+  const screen = await renderTimeline(makeEntries("anchor-1"), props);
+  await using _screen = screen;
+
+  const foldButton = () => screen.button(/Worked for|Show work|1 step|Run checks|160/);
+  await click(foldButton());
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]?.workAnchorId).toBe("anchor-1");
+  expect(skeleton()).not.toBeNull();
+
+  // Collapse before the first request fails: the stale failure must not appear on the collapsed fold.
+  await click(foldButton());
+  expect(foldButton().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => {
+    requests[0]!.resolve({ _tag: "error", message: "boom" });
+  });
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+
+  // Re-expand, then change anchors while loading: stale failure from anchor-1 must be ignored.
+  await click(foldButton());
+  await expect.poll(() => requests.length).toBe(2);
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={makeEntries("anchor-2")} />,
+    );
+  });
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests[2]?.workAnchorId).toBe("anchor-2");
+  await act(async () => {
+    requests[1]!.resolve({ _tag: "error", message: "stale" });
+  });
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).not.toBeNull();
+
+  // Let anchor-2 fail, then change to anchor-3: the stale error must clear and loading resume.
+  await act(async () => {
+    requests[2]!.resolve({ _tag: "error", message: "failed" });
+  });
+  await expect.poll(() => screen.text()).toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).toBeNull();
+
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={makeEntries("anchor-3")} />,
+    );
+  });
+  await expect.poll(() => requests.length).toBe(4);
+  expect(requests[3]?.workAnchorId).toBe("anchor-3");
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).not.toBeNull();
+
+  await act(async () => {
+    requests[3]!.resolve({ _tag: "noop" });
+  });
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+
+  // When Find forces a fold open, clicking it while a load is pending must not drop that failure.
+  const findEntries = makeEntries("anchor-4", true);
+  const progressEntry = findEntries.find(
+    (entry) => entry.kind === "message" && entry.message.text === "Checking status.",
+  );
+  expect(progressEntry).toBeDefined();
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={findEntries}
+        findExpanded
+        findQuery="Checking status"
+        activeFindMatch={{ entryId: progressEntry!.id, runId, occurrence: 0 }}
+      />,
+    );
+  });
+  await expect.poll(() => requests.length).toBe(5);
+  expect(requests[4]?.workAnchorId).toBe("anchor-4");
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(skeleton()).not.toBeNull();
+
+  await click(foldButton());
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(requests.length).toBe(5);
+
+  await act(async () => {
+    requests[4]!.resolve({ _tag: "error", message: "find-fail" });
+  });
+  await expect.poll(() => screen.text()).toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).toBeNull();
+
+  // Clearing Find collapses the fold; reopening it via Find must show loading, not the old error.
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={findEntries}
+        findExpanded={false}
+        findQuery=""
+        activeFindMatch={null}
+      />,
+    );
+  });
+  expect(foldButton().getAttribute("aria-expanded")).toBe("false");
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).toBeNull();
+
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={findEntries}
+        findExpanded
+        findQuery="Checking status"
+        activeFindMatch={{ entryId: progressEntry!.id, runId, occurrence: 0 }}
+      />,
+    );
+  });
+  await expect.poll(() => requests.length).toBe(6);
+  expect(requests[5]?.workAnchorId).toBe("anchor-4");
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).not.toBeNull();
+
+  await click(foldButton());
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(requests.length).toBe(6);
+
+  await act(async () => {
+    requests[5]!.resolve({ _tag: "noop" });
+  });
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
 });

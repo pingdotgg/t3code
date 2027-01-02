@@ -155,11 +155,19 @@ export function createRunFoldExpansionController(input: {
           loadAnchors(entry.runId, entry.deferredWorkItemIds ?? [], false);
         }
       }
-      for (const runId of attemptedByRun.keys()) {
-        if (activeAnchorsByRun.get(runId) !== attemptedByRun.get(runId)) {
-          attemptedByRun.delete(runId);
+      for (const [runId, anchorsKey] of attemptedByRun) {
+        if (activeAnchorsByRun.get(runId) !== anchorsKey) attemptedByRun.delete(runId);
+      }
+      for (const [runId, pending] of inFlight) {
+        if (activeAnchorsByRun.get(runId) !== pending.anchorsKey) inFlight.delete(runId);
+      }
+      let failed: Map<RunId, string> | null = null;
+      for (const [runId, anchorsKey] of state.failedAnchorsByRun) {
+        if (activeAnchorsByRun.get(runId) !== anchorsKey) {
+          (failed ??= new Map(state.failedAnchorsByRun)).delete(runId);
         }
       }
+      if (failed) setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun: failed });
     },
     activate: () => {
       disposed = false;
