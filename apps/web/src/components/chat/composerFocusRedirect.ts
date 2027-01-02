@@ -38,6 +38,9 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
+// The narrow right panel is itself a sheet and still handles its shortcuts.
+export const PANEL_SHORTCUT_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+
 /** Whether a dialog, menu or other popup covers the Settings or Usage modal. Layers left open behind that modal are inert. */
 export function isLayerOpenAboveAppModal(): boolean {
   return Array.from(
