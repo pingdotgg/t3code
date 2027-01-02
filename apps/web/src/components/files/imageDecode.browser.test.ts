@@ -457,3 +457,24 @@ it.each([254, 766, 1790])(
     }
   },
 );
+
+it.each([
+  [766, 767],
+  [766, 768],
+  [1790, 1791],
+  [1790, 1792],
+])(
+  "rejects a %i-pixel LZW TIFF strip that ends as its codes widen in a %i-pixel row",
+  async (width, declared) => {
+    const { bytes } = lzwRowTiff(width);
+    new DataView(bytes).setUint16(10 + 8, declared, true);
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await expect(decodeImagePreview(src, false, new AbortController().signal)).rejects.toThrow(
+        /TIFF strip\.$/,
+      );
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  },
+);

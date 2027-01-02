@@ -97,7 +97,7 @@ function validateHeif(bytes: ArrayBuffer) {
 }
 
 // Count LZW output without building strings before the decoder allocates its strip buffer.
-function validateLzw(bytes: Uint8Array, limit: number) {
+function validateLzw(bytes: Uint8Array, limit: number, required: number) {
   const lengths = new Uint16Array(4096).fill(1, 0, 256);
   let bits = 9;
   let bit = 0;
@@ -128,7 +128,7 @@ function validateLzw(bytes: Uint8Array, limit: number) {
       lengths[next++] = previous + 1;
       if (next === (1 << bits) - 1 && bits < 12) {
         // Some writers, such as Windows Photo Viewer, end a strip here without widening the end code.
-        if (bytes.length * 8 - bit < bits + 8 && codeAt(bit) === 257) return;
+        if (total >= required && bytes.length * 8 - bit < bits + 8 && codeAt(bit) === 257) return;
         bits++;
       }
     }
@@ -155,8 +155,11 @@ async function validateTiffStrips(bytes: ArrayBuffer, image: import("tiff").Tiff
     if (offset < 0 || size < 1 || offset + size > bytes.byteLength)
       throw new PreviewError({ code: "tiff-strip-invalid" });
     const strip = new Uint8Array(bytes, offset, size);
-    if (image.compression === 5) validateLzw(strip, limit);
-    else if (image.compression === 8 || image.compression === 32946) {
+    if (image.compression === 5) {
+      // The last strip may hold fewer rows; tiles are always full.
+      const left = image.tiled ? limit : (limit / height) * image.height - expanded;
+      validateLzw(strip, limit, Math.min(limit, left));
+    } else if (image.compression === 8 || image.compression === 32946) {
       const reader = new Blob([strip])
         .stream()
         .pipeThrough(new DecompressionStream("deflate"))
