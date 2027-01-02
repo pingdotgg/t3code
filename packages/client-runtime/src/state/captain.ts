@@ -1017,20 +1017,46 @@ function captainThreadGroup(
   return row.status === "completed" ? "done" : "stopped";
 }
 
-/** Sorts a captain's threads by what the user should know about them first. */
+export interface CaptainThreadEntry {
+  readonly row: ThreadSubagentOverviewRow;
+  /** What this row does, which can differ from the group its thread is listed in. */
+  readonly group: CaptainThreadGroup;
+}
+
+const LIVE_GROUPS: ReadonlySet<CaptainThreadGroup> = new Set(["needsYou", "working", "waiting"]);
+
+/**
+ * Sorts a captain's threads by what the user should know about them first. Each comes with those
+ * of its own subagents that work or need the user, and the most urgent of them decides its group.
+ */
 export function groupCaptainThreads(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
   requestThreads: ReadonlyArray<EnvironmentThreadShell>,
   environmentId: EnvironmentId,
-): ReadonlyMap<CaptainThreadGroup, ReadonlyArray<ThreadSubagentOverviewRow>> {
+): ReadonlyMap<CaptainThreadGroup, ReadonlyArray<ReadonlyArray<CaptainThreadEntry>>> {
   const needsYou = threadKeys(requestThreads);
-  const groups = new Map<CaptainThreadGroup, ThreadSubagentOverviewRow[]>();
+  const threads: CaptainThreadEntry[][] = [];
+  for (const row of rows) {
+    const entry = { row, group: captainThreadGroup(row, needsYou, environmentId) };
+    if (row.depth === 0) threads.push([entry]);
+    else if (LIVE_GROUPS.has(entry.group)) threads.at(-1)?.push(entry);
+  }
+  const groups = new Map<CaptainThreadGroup, CaptainThreadEntry[][]>();
   for (const group of CAPTAIN_THREAD_GROUPS) groups.set(group, []);
-  for (const row of rows) groups.get(captainThreadGroup(row, needsYou, environmentId))!.push(row);
+  for (const entries of threads) {
+    const group = CAPTAIN_THREAD_GROUPS.find((name) =>
+      entries.some((entry) => entry.group === name),
+    )!;
+    groups.get(group)!.push(entries);
+  }
   // The order their cards have.
   const order = [...needsYou];
-  const place = (row: ThreadSubagentOverviewRow) =>
-    order.indexOf(captainRowThreadKey(row, environmentId)!);
+  const place = (entries: ReadonlyArray<CaptainThreadEntry>) =>
+    Math.min(
+      ...entries
+        .filter(({ group }) => group === "needsYou")
+        .map(({ row }) => order.indexOf(captainRowThreadKey(row, environmentId)!)),
+    );
   groups.get("needsYou")!.sort((a, b) => place(a) - place(b));
   return groups;
 }
