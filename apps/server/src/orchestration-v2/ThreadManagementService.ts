@@ -2061,12 +2061,14 @@ const make = Effect.gen(function* () {
               ? []
               : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
-            // A newly queued delivery or a change to its parent's resume choice
-            // can settle a delegated wait without a run status change.
+            // A newly queued delivery, a change to its parent's resume choice or the end of a
+            // pull request watch can settle a delegated wait without a run status change.
             ...(untilDelegatedWorkSettled
               ? ([
                   "run.created",
                   "thread.metadata-updated",
+                  "thread.pull-request-synced",
+                  "thread.pull-request-link-updated",
                   "thread.settled",
                   "thread.archived",
                   "subagent.updated",
