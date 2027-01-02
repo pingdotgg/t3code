@@ -1,4 +1,5 @@
 import {
+  isFavoriteConnectionFailure,
   pendingModelFavoritesAtom,
   pickerFavorites,
   togglePickerFavorite,
@@ -469,7 +470,7 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
   );
   const save = useAtomCommand(serverEnvironment.updateSettings, "model preferences update");
-  return async (patch: ServerSettingsPatch) => {
+  return async (patch: ServerSettingsPatch, resentOnReconnect = false) => {
     if (!environmentId || !settings) return;
     let prepared: ServerSettingsPatch;
     try {
@@ -483,7 +484,11 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
       return;
     }
     const result = await save({ environmentId, input: { patch: prepared } });
-    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
+    if (
+      AsyncResult.isFailure(result) &&
+      !isAtomCommandInterrupted(result) &&
+      !(resentOnReconnect && isFavoriteConnectionFailure(result))
+    ) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -522,10 +527,12 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
       registry,
       environmentId,
       settingsAtom,
+      connectionAtom: environmentCatalog.stateAtom(environmentId),
       legacyFavorites: getClientSettings().favorites,
       row: { provider, model },
       // `save` adds the whole legacy migration, which the favorites-only one would replace.
-      save: ({ migrateModelPreferences: _, ...patch }) => save(patch),
+      save: ({ migrateModelPreferences: _, ...patch }) =>
+        save(patch, settings.favoritesRevision !== null),
     });
   };
 }

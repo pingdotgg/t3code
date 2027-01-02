@@ -67,6 +67,7 @@ import {
   newChatDraftAtom,
   rememberModelPick,
 } from "../../state/newChat.ts";
+import { environmentCatalog } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   isQueuedRunEditSaving,
@@ -935,6 +936,7 @@ function ModelPickerContent() {
           registry: appAtomRegistry,
           environmentId,
           settingsAtom: serverEnvironment.settingsValueAtom(environmentId),
+          connectionAtom: environmentCatalog.stateAtom(environmentId),
           providers,
           row: { provider: option.selection.instanceId, model: option.selection.model },
           save: (patch) =>

@@ -56,6 +56,7 @@
     "deleteOldToolCalls": { "value": false, "locked": true },
     "fastWorktreeCheckout": { "value": false, "locked": true },
     "favorites": { "value": null, "locked": true },
+    "favoritesRevision": { "value": null, "locked": true },
     "ghqCloneLayout": { "value": false, "locked": true },
     "githubStarPromptDismissed": { "value": false, "locked": true },
     "guestSharingEnabled": { "value": false, "locked": true },

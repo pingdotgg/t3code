@@ -1548,6 +1548,10 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  // Counts changes to `favorites`. Clients see null only from servers that ignore `ifFavoritesRevision`.
+  favoritesRevision: Schema.NullOr(Schema.Int).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2355,6 +2359,8 @@ export const ServerSettingsPatch = Schema.Struct({
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
+  // Applies `setModelFavorites` only if no favorite changed since this revision.
+  ifFavoritesRevision: Schema.optionalKey(Schema.Int),
   setModelsHidden: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, hidden: Schema.Boolean })),
   ),

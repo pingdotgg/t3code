@@ -106,6 +106,7 @@ const model = "gpt-6.1-sol";
 const initialSettings = {
   ...DEFAULT_SERVER_SETTINGS,
   favorites: [],
+  favoritesRevision: 0,
   providerModelPreferences: {},
 } satisfies ServerSettings;
 interface Write {
@@ -243,18 +244,36 @@ describe("environment favorite toggles", () => {
     expect(fixture.starred()).toBe(false);
   });
 
-  it("does not resend a star whose reply was lost", async () => {
+  it.each([
+    { lost: "request", starred: true },
+    { lost: "reply", starred: false },
+  ])("after a lost $lost, reconnecting leaves starred=$starred", async ({ lost, starred }) => {
     await using fixture = await setup();
-    const { registry, click, mount } = fixture;
+    const { registry, click, mount, writes, durable } = fixture;
     const connection = state.connections.get(primaryId)!;
     await mount();
     state.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
     await act(click);
-    expect(fixture.starred()).toBe(false);
-    // The star landed, and another client removed it before this one reconnected.
+    expect(fixture.starred()).toBe(true);
+    if (lost === "reply") {
+      // The star landed, and another client removed it before this one reconnected.
+      for (const favorite of [true, false]) {
+        const patch = { setModelFavorites: [{ provider, model, favorite }] };
+        durable.set(primaryId, applyServerSettingsPatch(durable.get(primaryId)!, patch));
+      }
+    }
     await act(() => registry.set(connection, connectionState("offline", 1)));
+    await fixture.show(null);
+    // The connection can be back before its settings are, so the server has to decide.
     await act(() => registry.set(connection, connectionState("connected", 2)));
-    expect(state.persist).toHaveBeenCalledTimes(1);
+    expect(writes).toHaveLength(1);
+    await mount();
+    await act(() => writes[0]!.finish());
+    await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    expect(durable.get(primaryId)!.favorites).toEqual(starred ? [{ provider, model }] : []);
+    expect(fixture.starred()).toBe(starred);
+    await act(() => registry.set(connection, connectionState("connected", 3)));
+    expect(writes).toHaveLength(1);
   });
 
   it("shows another client's unstar on receipt when its own updates were merged", async () => {

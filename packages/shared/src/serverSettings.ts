@@ -17,6 +17,7 @@ import {
   isProviderTextGenerationCapable,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import * as Equal from "effect/Equal";
 import {
   type ModelPreferences,
   type IdleCompactionMode,
@@ -437,7 +438,8 @@ export function applyServerSettingsPatch(
   const selectionPatch = patch.textGenerationModelSelection;
   const {
     migrateModelPreferences,
-    setModelFavorites,
+    setModelFavorites: favoriteChanges,
+    ifFavoritesRevision,
     setModelsHidden,
     setProviderModelOrder,
     providerModelPreferences,
@@ -515,6 +517,11 @@ export function applyServerSettingsPatch(
             },
           }
         : undefined;
+  const favoritesRevision = current.favoritesRevision ?? 0;
+  const setModelFavorites =
+    ifFavoritesRevision === undefined || ifFavoritesRevision === favoritesRevision
+      ? favoriteChanges
+      : undefined;
   const initialFavorites =
     patch.favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null;
   const favorites =
@@ -581,6 +588,9 @@ export function applyServerSettingsPatch(
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,
     favorites,
+    favoritesRevision: Equal.equals(favorites, current.favorites)
+      ? current.favoritesRevision
+      : favoritesRevision + 1,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
       ? {}

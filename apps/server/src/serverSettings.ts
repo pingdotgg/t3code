@@ -199,6 +199,7 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
+    favoritesRevision: shaped.favoritesRevision ?? 0,
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
@@ -304,6 +305,7 @@ export function applyProviderInstanceMutation(
     projectSettingsOverrides,
     favorites:
       settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ?? null,
+    favoritesRevision: (settings.favoritesRevision ?? 0) + 1,
     providerModelPreferences:
       settings.providerModelPreferences === null ? null : providerModelPreferences,
     textGenerationModelSelection: names(settings.textGenerationModelSelection)

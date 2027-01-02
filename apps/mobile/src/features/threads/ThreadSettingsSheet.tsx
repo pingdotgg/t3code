@@ -464,6 +464,7 @@ function ThreadSettingsSessionProvider(
       registry,
       environmentId,
       settingsAtom: serverEnvironment.settingsValueAtom(environmentId),
+      connectionAtom: environmentCatalog.stateAtom(environmentId),
       providers: catalogProviders,
       legacyFavorites,
       row: { provider: option.selection.instanceId, model: option.slug },

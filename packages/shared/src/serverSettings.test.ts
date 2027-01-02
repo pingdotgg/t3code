@@ -681,6 +681,17 @@ describe("synchronized model preferences", () => {
     ).toEqual([]);
   });
 
+  it("skips a resent star once any favorite has changed", () => {
+    const star = { setModelFavorites: [{ provider, model: "sol", favorite: true }] };
+    const resend = { ...star, ifFavoritesRevision: 0 };
+    const landed = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, resend);
+    expect(landed.favorites).toEqual(legacy.favorites);
+    const removed = applyServerSettingsPatch(landed, {
+      setModelFavorites: [{ provider, model: "sol", favorite: false }],
+    });
+    expect(applyServerSettingsPatch(removed, resend).favorites).toEqual([]);
+  });
+
   it("unstars a favorite saved under an alias and stars it again by slug", () => {
     const other = ProviderInstanceId.make("codex_home");
     const model = (slug: string, aliases: ReadonlyArray<string>) => ({
