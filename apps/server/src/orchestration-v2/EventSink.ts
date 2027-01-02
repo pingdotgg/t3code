@@ -219,6 +219,8 @@ export interface EventSinkV2Shape {
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
     readonly expectedLastRunOrdinal: number;
+    /** An earlier write found the thread taken, so check with a plain read before waiting for the writer. */
+    readonly ownerLostBefore?: boolean;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) => Effect.Effect<
     {
@@ -1572,26 +1574,43 @@ const layerBase: Layer.Layer<
       },
     );
 
-    // The enclosing write span already traces this ownership check.
+    // One statement, because every listening run asks this on every background-work update.
+    // "roster" means a newer run claimed the thread but has no provider turn yet.
+    const providerThreadClaim = (
+      input: Parameters<EventSinkV2Shape["writeIfProviderThreadOwner"]>[0],
+    ) =>
+      sql<{ readonly claim: "owner" | "roster" }>`
+        SELECT iif(p.last_run_ordinal = ${input.expectedLastRunOrdinal}, 'owner', 'roster') AS claim
+        FROM orchestration_v2_projection_provider_threads p
+        JOIN orchestration_v2_projection_runs r
+          ON r.run_id = ${input.runId}
+         AND r.thread_id = p.thread_id
+        WHERE p.provider_thread_id = ${input.providerThreadId}
+          AND json_extract(r.payload_json, '$.activeAttemptId') = ${input.activeAttemptId}
+          AND (
+            p.last_run_ordinal = ${input.expectedLastRunOrdinal}
+            OR (
+              p.last_run_ordinal > ${input.expectedLastRunOrdinal}
+              AND EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_runs newer
+                WHERE newer.thread_id = p.thread_id
+                  AND newer.ordinal = p.last_run_ordinal
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM orchestration_v2_projection_provider_turns t
+                    WHERE t.run_attempt_id = json_extract(newer.payload_json, '$.activeAttemptId')
+                  )
+              )
+            )
+          )
+        LIMIT 1
+      `.pipe(Effect.map((rows) => rows[0]?.claim));
+
+    // The enclosing write span already traces this read.
     const rosterBeforeNewerTurn = Effect.fnUntraced(function* (
       input: Parameters<EventSinkV2Shape["writeIfProviderThreadOwner"]>[0],
     ): Effect.fn.Return<ReadonlyArray<OrchestrationV2DomainEvent>, unknown> {
-      const waiting = yield* sql`
-        SELECT 1
-        FROM orchestration_v2_projection_provider_threads p
-        JOIN orchestration_v2_projection_runs r
-          ON r.thread_id = p.thread_id
-         AND r.ordinal = p.last_run_ordinal
-        WHERE p.provider_thread_id = ${input.providerThreadId}
-          AND p.last_run_ordinal > ${input.expectedLastRunOrdinal}
-          AND NOT EXISTS (
-            SELECT 1
-            FROM orchestration_v2_projection_provider_turns t
-            WHERE t.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
-          )
-        LIMIT 1
-      `;
-      if (waiting.length === 0) return [];
       const stored = yield* readStoredProviderThread(input.providerThreadId);
       if (stored === undefined) return [];
       return input.events.flatMap((event) =>
@@ -1622,31 +1641,21 @@ const layerBase: Layer.Layer<
         "orchestration_v2.expected_last_run_ordinal": input.expectedLastRunOrdinal,
       });
 
+      if (input.ownerLostBefore === true) {
+        const claim = yield* providerThreadClaim(input).pipe(NodeSqliteClient.readOnly);
+        if (claim === undefined) return { committed: false, storedEvents: [] };
+      }
+
       return yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
-          const rows = yield* sql<{
-            readonly active_attempt_id: string | null;
-            readonly last_run_ordinal: number | null;
-          }>`
-            SELECT
-              json_extract(r.payload_json, '$.activeAttemptId') AS active_attempt_id,
-              p.last_run_ordinal
-            FROM orchestration_v2_projection_provider_threads p
-            JOIN orchestration_v2_projection_runs r
-              ON r.run_id = ${input.runId}
-             AND r.thread_id = p.thread_id
-            WHERE p.provider_thread_id = ${input.providerThreadId}
-            LIMIT 1
-          `;
-          const current = rows[0];
-          const owned =
-            current !== undefined && current.active_attempt_id === input.activeAttemptId;
-          const events = !owned
-            ? []
-            : current.last_run_ordinal === input.expectedLastRunOrdinal
-              ? input.events
-              : yield* rosterBeforeNewerTurn(input);
+          const claim = yield* providerThreadClaim(input);
+          const events =
+            claim === undefined
+              ? []
+              : claim === "owner"
+                ? input.events
+                : yield* rosterBeforeNewerTurn(input);
           if (events.length === 0) {
             return {
               committed: false as const,

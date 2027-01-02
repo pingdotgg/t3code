@@ -251,6 +251,7 @@ export interface ProviderEventIngestorV2Shape {
         readonly runId: RunId;
         readonly activeAttemptId: RunAttemptId;
         readonly expectedLastRunOrdinal: number;
+        readonly ownerLostBefore?: boolean;
       };
     },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, ProviderEventIngestorV2Error>;
