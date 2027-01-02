@@ -235,16 +235,7 @@ export function hostAccountsNote(
     : undefined;
 }
 
-export const hostAccountsPatch = (
-  kind: SourceControlProviderKind,
-  hosts: HostCredentialSettings["hosts"],
-  host: string,
-  change: Parameters<typeof nextHostAccountChoices>[2],
-): ServerSettingsPatch => ({
-  sourceControlHosts: { [kind]: { hosts: nextHostAccountChoices(hosts, host, change) } },
-});
-
-/** The same from settings as they are when it is sent, since `hosts` is saved whole. */
+/** From settings as they are when it is sent, since `hosts` is saved whole. */
 export function hostAccountsUpdate(
   settings: Pick<ServerSettings, "sourceControlHosts">,
   kind: SourceControlProviderKind,
@@ -254,7 +245,11 @@ export function hostAccountsUpdate(
   ) => Parameters<typeof nextHostAccountChoices>[2],
 ): ServerSettingsPatch {
   const { hosts } = readHostCredentialSettings(settings, kind);
-  return hostAccountsPatch(kind, hosts, host, change(hosts[host]));
+  return {
+    sourceControlHosts: {
+      [kind]: { hosts: nextHostAccountChoices(hosts, host, change(hosts[host])) },
+    },
+  };
 }
 
 /** Sets or, with `null`, clears one owner's or repository's login. */

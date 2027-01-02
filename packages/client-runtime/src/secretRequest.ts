@@ -295,12 +295,18 @@ export function configuredSecretSources(
 
 const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
 
+/** An entered reference without the quotes 1Password's "Copy Secret Reference" puts around it. */
+export const secretReferenceText = (text: string): string => text.trim().replace(/^"(.*)"$/, "$1");
+
 /** The reference `text` names, or undefined when it is not `source`'s syntax. */
 export function secretRequestReference(
   source: SecretRequestSource,
   text: string,
 ): SecretReference | undefined {
-  const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
+  const decoded = decodeSecretReference({
+    provider: source.id,
+    reference: secretReferenceText(text),
+  });
   return Option.isSome(decoded) && source.isReference(decoded.value.reference)
     ? decoded.value
     : undefined;

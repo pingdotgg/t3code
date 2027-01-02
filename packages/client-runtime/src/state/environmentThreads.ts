@@ -51,7 +51,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import { makeFirstFiberScheduler } from "../platform/hostYield.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -2093,21 +2092,42 @@ export class EnvironmentThreads extends Context.Service<
 
 // Covers a slow phone's launch. After this the thread's fibers take their turn like any other.
 const FIRST_THREAD_LIMIT_MS = 10_000;
-let firstThread: { readonly key: string; readonly until: number } | undefined;
+
+/** Runs one sync's fibers ahead of other work until `end`. */
+export interface FirstSyncScheduler {
+  readonly scheduler: Scheduler.Scheduler;
+  readonly end: () => void;
+}
+
+let firstThread:
+  | {
+      readonly key: string;
+      readonly until: number;
+      readonly makeScheduler: (limitMs: number) => FirstSyncScheduler;
+    }
+  | undefined;
 
 /**
- * For the thread a launch opens, on a client whose fibers wait behind renders (`scheduleFiberTask`):
- * the next sync of that thread runs its steps at once until the thread is current or fails.
+ * For the thread a launch opens, on a client whose fibers wait behind renders: the next
+ * sync of that thread runs on a scheduler from `makeScheduler` until the thread is current or fails.
  */
-export const syncThreadFirst = (ref: ScopedThreadRef): void => {
-  firstThread = { key: threadKey(ref), until: performance.now() + FIRST_THREAD_LIMIT_MS };
+export const syncThreadFirst = (
+  ref: ScopedThreadRef,
+  makeScheduler: (limitMs: number) => FirstSyncScheduler,
+): void => {
+  firstThread = {
+    key: threadKey(ref),
+    until: performance.now() + FIRST_THREAD_LIMIT_MS,
+    makeScheduler,
+  };
 };
 
 const takeFirstScheduler = (key: string) => {
   if (firstThread?.key !== key) return undefined;
-  const left = firstThread.until - performance.now();
+  const { makeScheduler, until } = firstThread;
   firstThread = undefined;
-  return left > 0 ? makeFirstFiberScheduler(left) : undefined;
+  const left = until - performance.now();
+  return left > 0 ? makeScheduler(left) : undefined;
 };
 
 const make = Effect.gen(function* () {

@@ -240,7 +240,7 @@ describe("configuredSecretSources", () => {
         sources: Object.fromEntries(picked.map((key) => [key, source])),
       }) as const;
     expect(
-      secretRequestAnswerInput(item, draft({ "": " op://vault/item/field " }))?.answer,
+      secretRequestAnswerInput(item, draft({ "": ' "op://vault/item/field" ' }))?.answer,
     ).toEqual({
       type: "reference",
       reference: { provider: onePassword, reference: "op://vault/item/field" },
