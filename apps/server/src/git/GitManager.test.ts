@@ -5158,7 +5158,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["checkout", "-b", "topic"]);
       yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
       yield* runGit(repoDir, ["push", otherUrl, "topic"]);
-      yield* runGit(repoDir, ["push", unreadableDir, "topic"]);
+      // A single path segment names no owner; the query stands for what a URL can carry.
+      const opaqueUrl = "https://git.example.test/project.git?marker=1";
+      yield* runGit(repoDir, ["config", `url.${unreadableDir}.insteadOf`, opaqueUrl]);
+      yield* runGit(repoDir, ["push", opaqueUrl, "topic"]);
 
       // The host creates change requests in the URL's repository, so its open one is this branch's.
       yield* track("topic", otherUrl);
@@ -5184,12 +5187,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         number: 7,
       });
       expect(created(targeted.calls)).toEqual([]);
-      expect(
-        yield* targetedManager.branchPullRequest({ cwd: repoDir, branch: "topic" }),
-      ).toMatchObject({ number: 7 });
 
-      // A path names no owner, so a refusal says how to make the fork readable.
-      yield* track("topic", unreadableDir);
+      // A refusal for a remote T3 cannot read says how to name the fork, without repeating the URL.
+      yield* track("topic", opaqueUrl);
       const refusing = createFakeSourceControlProvider();
       const { manager: refusingManager } = yield* makeManager({
         sourceControlProvider: {
@@ -5200,15 +5200,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 provider: SourceControlProviderKind.make("github"),
                 operation: "createChangeRequest",
                 cwd: repoDir,
+                reason: "invalid",
                 detail: "head invalid",
               }),
             ),
         },
       });
-      expect(yield* Effect.flip(createPr(refusingManager))).toMatchObject({
+      const refused = yield* Effect.flip(createPr(refusingManager));
+      expect(refused).toMatchObject({
         _tag: "GitPullRequestNotOpenedError",
         cause: { detail: expect.stringContaining("git remote add fork <url>") },
       });
+      expect(JSON.stringify(refused.cause)).not.toContain("git.example.test");
 
       // The URL of origin's own repository is no fork when the host cannot say, so the base
       // branch is still not pushed.

@@ -2262,6 +2262,7 @@ export const make = Effect.gen(function* () {
   const resolveRemoteRepositoryContext = Effect.fn("resolveRemoteRepositoryContext")(function* (
     cwd: string,
     remoteName: string | null,
+    readsUrlRemote = false,
   ) {
     if (!remoteName) {
       return {
@@ -2274,7 +2275,7 @@ export const make = Effect.gen(function* () {
     }
 
     const configuredUrl = yield* readRemoteUrlNullable(cwd, remoteName);
-    const remoteUrl = remoteUrlOrSelf(remoteName, configuredUrl);
+    const remoteUrl = readsUrlRemote ? remoteUrlOrSelf(remoteName, configuredUrl) : configuredUrl;
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
     const knownKind =
       remoteUrl === null ? undefined : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
@@ -2305,14 +2306,18 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const resolveHeadAndOriginContexts = (cwd: string, remoteName: string | null) =>
+  const resolveHeadAndOriginContexts = (
+    cwd: string,
+    remoteName: string | null,
+    readsUrlRemote: boolean | undefined,
+  ) =>
     remoteName === "origin"
       ? resolveRemoteRepositoryContext(cwd, "origin").pipe(
           Effect.map((origin) => [origin, origin] as const),
         )
       : Effect.all(
           [
-            resolveRemoteRepositoryContext(cwd, remoteName),
+            resolveRemoteRepositoryContext(cwd, remoteName, readsUrlRemote),
             resolveRemoteRepositoryContext(cwd, "origin"),
           ],
           { concurrency: "unbounded" },
@@ -2335,9 +2340,16 @@ export const make = Effect.gen(function* () {
   });
 
   // An explicit `remoteName` comes with an `upstreamRef` built as `${remoteName}/${branchName}`.
+  // Only creating a change request reads a branch remote that is a URL: telling a fork from the
+  // host's own target asks the host, which status and background lookups do not wait for.
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
-    details: { branch: string; upstreamRef: string | null; remoteName?: string },
+    details: {
+      branch: string;
+      upstreamRef: string | null;
+      remoteName?: string;
+      readsUrlRemote?: boolean;
+    },
   ) {
     const branchRemote =
       details.remoteName ??
@@ -2356,6 +2368,7 @@ export const make = Effect.gen(function* () {
     const [remoteRepository, originRepository] = yield* resolveHeadAndOriginContexts(
       cwd,
       remoteName,
+      details.readsUrlRemote,
     );
 
     // With no origin to compare against, the only remote is the repository change requests
@@ -3269,6 +3282,7 @@ export const make = Effect.gen(function* () {
       branch: status.branch,
       upstreamRef: `${target.remoteName}/${target.branchName}`,
       remoteName: target.remoteName,
+      readsUrlRemote: true,
     });
     if (headContext.isCrossRepository) return;
     const { baseBranch } = yield* resolvePrBase(
@@ -3392,7 +3406,9 @@ export const make = Effect.gen(function* () {
     // A separate push remote receives the commits while the branch keeps tracking its upstream.
     const headContext = yield* resolveBranchHeadContext(
       cwd,
-      headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
+      headRef
+        ? { branch, ...headRef, readsUrlRemote: true }
+        : { branch, upstreamRef: details.upstreamRef, readsUrlRemote: true },
     );
 
     // Returning an existing PR needs no base lookup. Cancel the speculative read on early return.
@@ -3508,7 +3524,7 @@ export const make = Effect.gen(function* () {
         if (
           remoteName === null ||
           headContext.headRepositoryNameWithOwner !== null ||
-          refusal.reason !== undefined
+          (refusal.reason !== undefined && refusal.reason !== "invalid")
         )
           return Effect.fail(refusal);
         return readLookupRemotes(cwd, "GitManager.runPrStep.remotes").pipe(
@@ -3519,7 +3535,7 @@ export const make = Effect.gen(function* () {
                 ? refusal
                 : new SourceControlProviderError({
                     ...refusal,
-                    detail: `${refusal.detail} T3 Code could not tell which repository ${remoteName} is. If ${branch} is on a fork, add the fork as a remote (git remote add fork <url>), push ${branch} to it, then create the ${terms.singular} again.`,
+                    detail: `${refusal.detail} T3 Code could not tell which repository the remote of ${branch} is. If ${branch} is on a fork, add the fork as a remote (git remote add fork <url>), push ${branch} to it, then create the ${terms.singular} again.`,
                   }),
             ),
           ),
@@ -4137,12 +4153,9 @@ export const make = Effect.gen(function* () {
               ),
             ).pipe(
               Effect.orElseSucceed(() => null),
-              Effect.map((configuredUrl) => {
-                const remoteUrl = remoteUrlOrSelf(remoteName, configuredUrl);
-                return remoteUrl
-                  ? sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl)
-                  : null;
-              }),
+              Effect.map((remoteUrl) =>
+                remoteUrl ? sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl) : null,
+              ),
             );
       const remoteName = publishedRemoteName(
         remoteNameOverride ?? (yield* readConfig(`branch.${branch}.remote`)),
