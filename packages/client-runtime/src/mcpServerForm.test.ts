@@ -65,6 +65,12 @@ describe("MCP server form", () => {
     for (const patch of changed) {
       expect(serverDraftChanged(opened, { ...opened, ...patch })).toBe(true);
     }
+
+    const command = draftOf("notes", { type: "stdio", command: "notes", args: ["a", ""], env: [] });
+    const withArgs = (args: typeof command.args) =>
+      serverDraftChanged(command, { ...command, args });
+    expect(withArgs([...command.args, newArgumentRow()])).toBe(false);
+    expect(withArgs(command.args.slice(0, 1))).toBe(true);
   });
 
   it("keeps arguments exactly unless they're edited", () => {

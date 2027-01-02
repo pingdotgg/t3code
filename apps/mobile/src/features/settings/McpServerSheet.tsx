@@ -174,7 +174,7 @@ export function McpServerSheet(props: {
       open={finished === null && !discarded}
       dismissDisabled={saving && finished === null}
       onCloseRequest={
-        serverDraftChanged(opened, draft) && !targets.complete
+        finished === null && !discarded && serverDraftChanged(opened, draft) && !targets.complete
           ? () =>
               Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
                 { text: gt`Keep editing`, style: "cancel" },

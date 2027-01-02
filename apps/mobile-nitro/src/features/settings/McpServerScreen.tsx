@@ -83,8 +83,10 @@ function McpServerForm({ id, form: editor }: EditorProps) {
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
-  const [removed, setRemoved] = useState(false);
-  if (!removed && targets.removed) setRemoved(true);
+  const removed = editor.removed || targets.removed;
+  useEffect(() => {
+    if (removed) patchMcpServerEditor(id, { removed });
+  }, [id, removed]);
   const problem = editor.attempted ? targets.problem : undefined;
   const asking = useRef(false);
   const leave = useEffectEvent(() => {

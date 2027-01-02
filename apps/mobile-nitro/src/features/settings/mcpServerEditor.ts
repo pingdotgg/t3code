@@ -37,6 +37,8 @@ interface McpServerEditor extends McpServerEditorTarget {
   readonly choice: ToolFormChoice;
   /** Saved everywhere it was meant to go, so its sheet closes without asking. */
   readonly finished: boolean;
+  /** The server it edits went away. Stays set, also once another takes its name. */
+  readonly removed: boolean;
 }
 
 /** The open form's draft, which the form and the variable page pushed over it both edit. */
@@ -52,12 +54,13 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
     attempted: false,
     choice: environmentFormChoice(target.environmentIds),
     finished: false,
+    removed: false,
   });
 }
 
 export const patchMcpServerEditor = (
   id: number,
-  patch: Partial<Pick<McpServerEditor, "attempted" | "choice" | "finished">>,
+  patch: Partial<Pick<McpServerEditor, "attempted" | "choice" | "finished" | "removed">>,
 ): void => mcpServerEditor.update(id, (editor) => ({ ...editor, ...patch }));
 
 export const updateMcpServerDraft = (
