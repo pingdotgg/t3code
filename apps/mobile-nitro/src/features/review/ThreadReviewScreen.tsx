@@ -209,6 +209,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     if (result._tag === "Failure") return "failed" as const;
     return result._tag === "Initial" || result.waiting ? ("loading" as const) : null;
   };
+  /** The first answer leaves untracked files out; the complete one follows it. */
+  const awaitsNewFiles = (kind: ReviewGitSectionKind) => {
+    const { result } = previewFor(kind);
+    return (
+      result?.waiting === true && AsyncResult.getOrElse(result, () => null)?.incomplete === true
+    );
+  };
 
   const checkpoints = useMemo(
     () =>
@@ -423,7 +430,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const loading =
     section?.kind === "turn"
       ? turnResult === null || turnResult._tag === "Initial" || turnResult.waiting
-      : section !== null && (section.isLoading || access.isPending);
+      : section !== null && (section.isLoading || access.isPending || awaitsNewFiles(section.kind));
   const error =
     section?.kind === "turn"
       ? turnResult?._tag === "Failure"
