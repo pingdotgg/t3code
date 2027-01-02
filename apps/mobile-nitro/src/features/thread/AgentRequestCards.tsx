@@ -254,10 +254,8 @@ function PendingSecretRequest(props: {
   // A reference belongs to the source it was entered for, so switching clears it.
   const pickSource = (key: string, id: SecretProviderId | null) => {
     if (id === (draft.sources?.[key]?.id ?? null)) return;
-    const next = { ...picked, [key]: id };
-    setPicked(next);
+    setPicked((current) => ({ ...current, [key]: id }));
     setReferences((current) => ({ ...current, [key]: "" }));
-    if (Object.values(next).every((sourceId) => sourceId === null)) setValues({});
     setError(null);
   };
 
