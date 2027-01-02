@@ -1,4 +1,10 @@
-import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
+import {
+  isDefaultSidebarRowLayout,
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  resolveSidebarRowLayout,
+  type SidebarRowLayout,
+  type SidebarRowToken,
+} from "../threadRowLayout.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -136,7 +142,7 @@ export interface GroupDifferences {
   readonly layout: SidebarRowLayout;
 }
 
-const DIFFERENCES_WITH_SUBAGENTS = new WeakMap<GroupDifferences, SidebarRowLayout>();
+const groupLayouts = new WeakMap<SidebarRowLayout, Map<GroupDifferences, SidebarRowLayout>>();
 
 // One shared object for each combination, so a row re-renders only when its traits change.
 const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, mask) => {
@@ -147,50 +153,73 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
     "title",
     ...(pullRequest ? ["pullRequest"] : []),
   ];
-  const layoutFor = (subagents: boolean) => {
-    const detail = [
-      ...(environment ? ["environment:wide"] : []),
-      ...(subagents ? ["subagents"] : []),
-      ...(model ? ["agents"] : []),
-    ];
-    // An item takes its first place, so a trait placed above is not hidden.
-    return resolveSidebarRowLayout({
-      top: multiline ? top : [...top, ...detail],
-      bottom: multiline ? detail : [],
-      keep: multiline ? ["bottom"] : [],
-      hidden: [
-        "projectIcon",
-        "projectName",
-        "environment",
-        "branch",
-        "terminals",
-        "subagents",
-        "pullRequest",
-        "issues",
-        "agents",
-        "time",
-      ],
-    });
-  };
-  const differences: GroupDifferences = {
+  const detail = [...(environment ? ["environment:wide"] : []), ...(model ? ["agents"] : [])];
+  const layout = resolveSidebarRowLayout({
+    top: multiline ? top : [...top, ...detail],
+    bottom: multiline ? detail : [],
+    keep: multiline ? ["bottom"] : [],
+    hidden: [
+      "projectIcon",
+      "projectName",
+      "environment",
+      "branch",
+      "terminals",
+      "subagents",
+      "pullRequest",
+      "issues",
+      "agents",
+      "time",
+    ],
+  });
+  return {
     environment: environment!,
     model: model!,
     pullRequest: pullRequest!,
     project: project!,
     multiline,
-    layout: layoutFor(false),
+    layout,
   };
-  DIFFERENCES_WITH_SUBAGENTS.set(differences, layoutFor(true));
-  return differences;
 });
 
 export function threadGroupRowLayout(
   differences: GroupDifferences,
   rowLayout: SidebarRowLayout,
 ): SidebarRowLayout {
-  return rowLayout.hidden.some((token) => token.id === "subagents")
-    ? differences.layout
-    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+  let layouts = groupLayouts.get(rowLayout);
+  if (!layouts) {
+    layouts = new Map();
+    groupLayouts.set(rowLayout, layouts);
+  }
+  const cached = layouts.get(differences);
+  if (cached) return cached;
+
+  // Keep the compact group layout until the user customizes their rows.
+  if (isDefaultSidebarRowLayout(rowLayout, MOBILE_DEFAULT_STORED_LAYOUT)) {
+    layouts.set(differences, differences.layout);
+    return differences.layout;
+  }
+
+  const line = (tokens: readonly SidebarRowToken[]) => {
+    const items = tokens.filter(
+      ({ id }) =>
+        id === "title" ||
+        id === "spacer" ||
+        id === "subagents" ||
+        (id === "projectIcon" && differences.project) ||
+        (id === "environment" && differences.environment) ||
+        (id === "pullRequest" && differences.pullRequest) ||
+        (id === "agents" && differences.model),
+    );
+    return items.some(({ id }) => id !== "spacer") ? items : [];
+  };
+  const layout = {
+    ...rowLayout,
+    top: line(rowLayout.top),
+    middle: line(rowLayout.middle),
+    bottom: line(rowLayout.bottom),
+  };
+  layouts.set(differences, layout);
+  return layout;
 }
 
 function groupDifferences<T extends GroupMember>(
