@@ -2180,18 +2180,48 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("approves Devin's plan without choosing a bypass option it lists first", () =>
+  const planBypass = {
+    optionId: "plan_bypass",
+    name: "Yes, implement plan and bypass permissions",
+    kind: "allow_once" as const,
+  };
+  const planAcceptEdits = {
+    optionId: "plan_accept_edits",
+    name: "Yes, implement plan and accept edits",
+    kind: "allow_once" as const,
+  };
+  it.effect.each([
+    {
+      label: "without choosing a bypass option it lists first",
+      runtimeMode: "auto-accept-edits" as const,
+      options: [planBypass, planAcceptEdits],
+      outcome: { outcome: "selected", optionId: "plan_accept_edits" },
+    },
+    {
+      label: "only when an option stays within Supervised",
+      runtimeMode: "approval-required" as const,
+      options: [planBypass, planAcceptEdits],
+      outcome: { outcome: "cancelled" },
+    },
+    {
+      label: "with a bypass option in Full access when it offers nothing else",
+      runtimeMode: "full-access" as const,
+      options: [planBypass],
+      outcome: { outcome: "selected", optionId: "plan_bypass" },
+    },
+  ])("approves an agent's plan $label", ({ runtimeMode, options, outcome }) =>
     Effect.gen(function* () {
       let recordedOutcome: unknown;
       const reg = yield* openRegistryHarness({
-        settings: "devin",
+        settings: { source: "local", commandPath: "/opt/agent/bin/agent" },
         continuationEnabled: false,
+        runtimeMode,
         runtime: {
           initializeResult: defaultAcpInitializeResult({
             protocolVersion: 1,
             agentCapabilities: {},
           }),
-          onPrompt: Effect.fn("devinPlan.onPrompt")(function* (_p, _o, ctrl) {
+          onPrompt: Effect.fn("planExit.onPrompt")(function* (_p, _o, ctrl) {
             yield* emit(
               ctrl,
               u.toolCall("exit-plan", {
@@ -2204,16 +2234,7 @@ describe("AcpRegistryAdapter", () => {
               sessionId: ROOT,
               toolCall: { toolCallId: "exit-plan" },
               options: [
-                {
-                  optionId: "plan_bypass",
-                  name: "Yes, implement plan and bypass permissions",
-                  kind: "allow_once",
-                },
-                {
-                  optionId: "plan_accept_edits",
-                  name: "Yes, implement plan and accept edits",
-                  kind: "allow_once",
-                },
+                ...options,
                 { optionId: "reject_once", name: "No, plan needs changes", kind: "reject_once" },
               ],
             });
@@ -2223,11 +2244,162 @@ describe("AcpRegistryAdapter", () => {
         },
       });
       const turn = yield* reg.thread.startTurn("test prompt");
-      const req = yield* turn.awaitRequest();
-      yield* turn.respond({ requestId: req.id, decision: "accept" });
+      if (runtimeMode !== "full-access") {
+        const req = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: req.id, decision: "accept" });
+      }
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(recordedOutcome, { outcome: "selected", optionId: "plan_accept_edits" });
+      assert.deepEqual(recordedOutcome, outcome);
+      assert.deepEqual(
+        reg.harness
+          .turnItems(turn)
+          .flatMap((item) => (item.type === "system_notice" ? [item.title] : [])),
+        outcome.outcome === "cancelled" ? ["Approval not sent"] : [],
+      );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "answers a background request that offers only broader access without waiting for a turn",
+    () =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          runtimeMode: "auto",
+          runtime: { onPrompt: emitPrompt(...claudeAccept(1), ...claudeChild(), u.idle()) },
+        });
+        yield* reg.thread.turn("test prompt");
+        const reply = yield* reg
+          .controller()
+          .requestPermission({
+            sessionId: "child-1",
+            toolCall: { toolCallId: "exit-plan", title: "Exit plan mode", kind: "switch_mode" },
+            options: [
+              {
+                optionId: "restore_previous",
+                name: "Yes, restore previous mode",
+                kind: "allow_once",
+              },
+              { optionId: "reject", name: "No", kind: "reject_once" },
+            ],
+          })
+          .pipe(Effect.forkScoped);
+        const first = yield* Effect.raceFirst(
+          Queue.take(reg.offered).pipe(Effect.as("waited for a turn")),
+          Fiber.join(reply),
+        );
+        assert.deepEqual(first, { outcome: { outcome: "cancelled" } });
+        assert.lengthOf(reg.offers, 0);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Options, order and resulting modes are Qwen Code 0.34.0's: `toPermissionOptions` in
+  // packages/cli/src/acp-integration/session/permissionUtils.ts and `onConfirm` in
+  // packages/core/src/tools/exitPlanMode.ts, for a session that was in `yolo` before planning.
+  it.effect.each([
+    {
+      runtimeMode: "approval-required" as const,
+      decision: "accept" as const,
+      optionId: "proceed_once",
+      mode: "default",
+    },
+    {
+      runtimeMode: "auto-accept-edits" as const,
+      decision: "accept" as const,
+      optionId: "proceed_once",
+      mode: "default",
+    },
+    {
+      runtimeMode: "approval-required" as const,
+      decision: "acceptForSession" as const,
+      optionId: "proceed_always",
+      mode: "auto-edit",
+    },
+    {
+      runtimeMode: "approval-required" as const,
+      maxRuntimeMode: "approval-required" as const,
+      decision: "acceptForSession" as const,
+      optionId: "proceed_once",
+      mode: "default",
+    },
+    {
+      runtimeMode: "full-access" as const,
+      decision: "auto-approved" as const,
+      optionId: "restore_previous",
+      mode: "yolo",
+    },
+  ])(
+    "answers Qwen's plan exit with $optionId ($decision, $runtimeMode, maximum $maxRuntimeMode)",
+    ({ runtimeMode, maxRuntimeMode, decision, optionId, mode }) =>
+      Effect.gen(function* () {
+        let recordedOutcome: unknown;
+        let agentMode = "yolo";
+        const modeAfterPlan = new Map<unknown, string>([
+          ["restore_previous", "yolo"],
+          ["proceed_always", "auto-edit"],
+          ["proceed_once", "default"],
+        ]);
+        const reg = yield* openRegistryHarness({
+          settings: { source: "local", commandPath: "/opt/qwen/bin/qwen" },
+          continuationEnabled: false,
+          runtimeMode,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: {},
+            }),
+            onPrompt: Effect.fn("qwenPlanExit.onPrompt")(function* (_p, _o, ctrl) {
+              yield* emit(
+                ctrl,
+                { sessionUpdate: "current_mode_update", currentModeId: "plan" },
+                u.toolCall("exit-plan", {
+                  title: "Plan:",
+                  kind: "switch_mode",
+                  status: "pending",
+                }),
+              );
+              const reply = yield* ctrl.requestPermission({
+                sessionId: ROOT,
+                toolCall: { toolCallId: "exit-plan", kind: "switch_mode", status: "pending" },
+                options: [
+                  {
+                    optionId: "restore_previous",
+                    name: "Yes, restore previous mode (yolo)",
+                    kind: "allow_once",
+                  },
+                  {
+                    optionId: "proceed_always",
+                    name: "Yes, and auto-accept edits",
+                    kind: "allow_always",
+                  },
+                  {
+                    optionId: "proceed_once",
+                    name: "Yes, and manually approve edits",
+                    kind: "allow_once",
+                  },
+                  { optionId: "cancel", name: "No, keep planning (esc)", kind: "reject_once" },
+                ],
+              });
+              recordedOutcome = reply.outcome;
+              agentMode =
+                reply.outcome.outcome === "selected"
+                  ? (modeAfterPlan.get(reply.outcome.optionId) ?? "plan")
+                  : "plan";
+              yield* emit(ctrl, { sessionUpdate: "current_mode_update", currentModeId: agentMode });
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* reg.thread.startTurn("test prompt", {
+          runtimePolicy: { maxRuntimeMode },
+        });
+        if (decision !== "auto-approved") {
+          const req = yield* turn.awaitRequest();
+          yield* turn.respond({ requestId: req.id, decision });
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(recordedOutcome, { outcome: "selected", optionId });
+        assert.equal(agentMode, mode);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.each(["error", "end_turn"] as const)(

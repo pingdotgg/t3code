@@ -4591,9 +4591,85 @@ describe("AcpAdapter", () => {
       expectedPrompt: "rm -rf /tmp/probe",
       granted: undefined,
     },
+    {
+      label: "does not grant execution to an approval answered cancelled for offering only bypass",
+      runtimeMode: "approval-required" as const,
+      antigravity: false,
+      tool: u.tc("tracked-tool-call", "Run command", "execute", "in_progress", {
+        rawInput: { command: "git status" },
+      }),
+      reqToolCall: { toolCallId: "tracked-tool-call" },
+      subject: undefined,
+      decision: "accept" as const,
+      expectedPrompt: "git status",
+      granted: false,
+      options: [
+        {
+          optionId: "run-bypass",
+          name: "Yes, and bypass permissions",
+          kind: "allow_once" as const,
+        },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" as const },
+      ],
+      outcome: { outcome: "cancelled" as const },
+    },
+    {
+      label: "approves an ordinary command whose one-time option id reads like a mode",
+      runtimeMode: "approval-required" as const,
+      antigravity: false,
+      tool: u.tc("tracked-tool-call", "Run command", "execute", "in_progress", {
+        rawInput: { command: "git status" },
+      }),
+      reqToolCall: { toolCallId: "tracked-tool-call" },
+      subject: undefined,
+      decision: "accept" as const,
+      expectedPrompt: "git status",
+      granted: true,
+      options: [{ optionId: "auto", name: "Allow once", kind: "allow_once" as const }],
+      outcome: { outcome: "selected" as const, optionId: "auto" },
+    },
+    {
+      // Options from claude-agent-acp 0.120.1, whose session option turns on its accept-edits mode.
+      label: "keeps an edit approved for the session under a managed Supervised maximum",
+      runtimeMode: "approval-required" as const,
+      maxRuntimeMode: "approval-required" as const,
+      antigravity: false,
+      tool: u.tc("tracked-tool-call", "Edit file", "edit", "in_progress", {
+        locations: [{ path: "src/app.ts" }],
+      }),
+      reqToolCall: { toolCallId: "tracked-tool-call" },
+      subject: undefined,
+      decision: "acceptForSession" as const,
+      expectedPrompt: "src/app.ts",
+      expectedKind: "file-change" as const,
+      granted: undefined,
+      options: [
+        { optionId: "allow-once", name: "Yes", kind: "allow_once" as const },
+        {
+          optionId: "allow-with-updates",
+          name: "Yes, allow all edits during this session",
+          kind: "allow_always" as const,
+        },
+        { optionId: "reject", name: "No", kind: "reject_once" as const },
+      ],
+      outcome: { outcome: "selected" as const, optionId: "allow-once" },
+    },
   ])(
     "$label",
-    ({ runtimeMode, antigravity, tool, reqToolCall, subject, decision, expectedPrompt, granted }) =>
+    ({
+      runtimeMode,
+      antigravity,
+      tool,
+      reqToolCall,
+      subject,
+      decision,
+      expectedPrompt,
+      expectedKind,
+      granted,
+      options,
+      outcome,
+      maxRuntimeMode,
+    }) =>
       Effect.gen(function* () {
         const acp = yield* openAcpHarness({
           runtimeMode,
@@ -4609,7 +4685,7 @@ describe("AcpAdapter", () => {
               ctrl.emitSessionUpdate(tool).pipe(Effect.andThen(Effect.never)),
           },
         });
-        const t1 = yield* acp.thread.startTurn("go");
+        const t1 = yield* acp.thread.startTurn("go", { runtimePolicy: { maxRuntimeMode } });
         yield* acp.harness.awaitEventOf(
           "turn_item.updated",
           (e) => e.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
@@ -4620,7 +4696,9 @@ describe("AcpAdapter", () => {
             sessionId: SESSION_ID,
             ...(subject ? { subject } : {}),
             toolCall: reqToolCall,
-            options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+            options: options ?? [
+              { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+            ],
           })
           .pipe(Effect.forkScoped);
         const approvalEvt = yield* acp.harness.awaitEventOf(
@@ -4630,10 +4708,11 @@ describe("AcpAdapter", () => {
         if (approvalEvt.turnItem.type !== "approval_request")
           return assert.fail("expected approval");
         yield* t1.respond({ requestId: approvalEvt.turnItem.requestId, decision });
-        yield* Fiber.join(permFiber);
+        const reply = yield* Fiber.join(permFiber);
+        if (outcome !== undefined) assert.deepEqual(reply.outcome, outcome);
         assert.deepEqual(
           [approvalEvt.turnItem.prompt, approvalEvt.turnItem.requestKind],
-          [expectedPrompt, "command"],
+          [expectedPrompt, expectedKind ?? "command"],
         );
         if (granted !== undefined) {
           const termExit = yield* acp
