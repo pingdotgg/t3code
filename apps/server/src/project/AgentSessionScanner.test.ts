@@ -212,6 +212,69 @@ const claudeTranscript = (cwd: string, sessionId: string) =>
     message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
   })}\n`;
 
+const openCodeInstance = (dataHome: string, serverUrl = "") => ({
+  driver: ProviderDriverKind.make("opencode"),
+  enabled: true,
+  environment: [
+    { name: "XDG_DATA_HOME", value: dataHome, sensitive: false },
+    { name: "OPENCODE_DB", value: "opencode.db", sensitive: false },
+  ],
+  config: { serverUrl },
+});
+
+const runOpenCodeSql = (dataHome: string, statements: string) =>
+  Effect.sync(() => {
+    const database = new NodeSqlite.DatabaseSync(`${dataHome}/opencode/opencode.db`);
+    try {
+      database.exec(statements);
+    } finally {
+      database.close();
+    }
+  });
+
+const openCodeMessageSql = (sessionId: string, seq: number, type: string, data: unknown) =>
+  `INSERT INTO session_message VALUES ('${sessionId}-${seq}', '${sessionId}', '${type}', ${seq},
+     ${Date.parse("2026-08-24T11:00:00.000Z") + seq}, '${encodeTranscriptRecord(data)}');`;
+
+/** An OpenCode 2 database whose sessions each hold one prompt. */
+const writeOpenCodeDatabase = Effect.fn("AgentSessionScanner.test.writeOpenCodeDatabase")(
+  function* (
+    sessions: ReadonlyArray<{
+      readonly id: string;
+      readonly directory: string;
+      readonly mainCheckout?: string;
+      readonly parentId?: string;
+      readonly archivedAt?: number;
+    }>,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const dataHome = yield* makeTempDir("t3code-opencode-data-");
+    yield* fileSystem.makeDirectory(`${dataHome}/opencode`);
+    const value = (input: string | number | undefined) =>
+      input === undefined ? "NULL" : `'${input}'`;
+    yield* runOpenCodeSql(
+      dataHome,
+      [
+        `CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, vcs TEXT);
+         CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT,
+           directory TEXT, title TEXT, model TEXT, revert TEXT, time_updated INTEGER,
+           time_archived INTEGER, metadata TEXT);
+         CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+           seq INTEGER, time_created INTEGER, data TEXT);`,
+        ...sessions.map(
+          ({ id, directory, mainCheckout, parentId, archivedAt }) =>
+            `INSERT INTO project VALUES ('${id}', ${value(mainCheckout)}, 'git');
+             INSERT INTO session_v2 VALUES ('${id}', '${id}', ${value(parentId)}, '${directory}',
+               'Title of ${id}', '{"id":"glm-5.4","providerID":"zai"}', NULL,
+               ${Date.parse("2026-08-24T11:00:00.000Z")}, ${value(archivedAt)}, NULL);
+             ${openCodeMessageSql(id, 1, "user", { text: `Prompt of ${id}` })}`,
+        ),
+      ].join("\n"),
+    );
+    return dataHome;
+  },
+);
+
 const codexRolloutLine = (cwd: string) =>
   `${JSON.stringify({ timestamp: "2026-01-01T00:00:00.000Z", type: "session_meta", payload: { id: "r1", cwd } })}\n`;
 
@@ -2088,6 +2151,212 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           thread: { providerSessionId: "replaced-session" },
           source: { size: imported.source.size, mtimeMs: imported.source.mtimeMs },
         });
+      }),
+    );
+
+    it.effect("imports OpenCode sessions and reads them again after a message or an undo", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-24T12:00:00.000Z"));
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const id = "ses_main";
+        const dataHome = yield* writeOpenCodeDatabase([
+          { id, directory: workspace },
+          { id: "ses_subagent", directory: workspace, parentId: id },
+          { id: "ses_archived", directory: workspace, archivedAt: 1 },
+          { id: "ses_side", directory: workspace },
+          { id: "ses_no_time", directory: workspace },
+          { id: "ses_bad_time", directory: workspace },
+          { id: "ses_no_folder", directory: workspace },
+        ]);
+        yield* runOpenCodeSql(
+          dataHome,
+          `UPDATE session_v2 SET metadata = '{"$opencode_experimental_side":true}'
+             WHERE id = 'ses_side';
+           UPDATE session_v2 SET metadata = '{"Damag' WHERE id = '${id}';
+           UPDATE session_v2 SET time_updated = NULL WHERE id = 'ses_no_time';
+           UPDATE session_v2 SET time_updated = 9e15 WHERE id = 'ses_bad_time';
+           UPDATE session_v2 SET directory = NULL WHERE id = 'ses_no_folder';` +
+            openCodeMessageSql(id, 2, "assistant", {
+              content: [
+                { type: "reasoning", text: "Hidden" },
+                { type: "text", text: "First answer" },
+              ],
+            }) +
+            openCodeMessageSql(id, 3, "assistant", {
+              content: [{ type: "text", text: "and inline" }],
+              model: { id: "glm-5.2", providerID: "zai" },
+            }) +
+            openCodeMessageSql(id, 4, "idle", {}) +
+            `CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT,
+               data TEXT);
+             INSERT INTO session_part VALUES
+               ('${id}-3', '${id}', 2, 'text', '{"text":"in parts"}'),
+               ('${id}-3', '${id}', 1, 'tool', '{"text":"Hidden"}'),
+               ('${id}-3', '${id}', 0, 'text', '{"text":"Second answer"}'),
+               ('${id}-3', '${id}', 3, 'text', '{"text":"Damag');`,
+        );
+        yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          expect((yield* scanner.scan).candidates).toMatchObject([
+            { path: workspace, sources: ["opencode"], threadCount: 1 },
+          ]);
+          // Every read below uses that one scan, as repeated imports from an open page do.
+          const read = Effect.fnUntraced(function* (completed?: AgentSessionImportSource) {
+            const outcomes = yield* scanner
+              .recentThreads(workspace, completed && [completed])
+              .pipe(Stream.runCollect);
+            expect(outcomes).toHaveLength(1);
+            return outcomes[0]!;
+          });
+          const readThread = Effect.fnUntraced(function* (completed?: AgentSessionImportSource) {
+            const outcome = yield* read(completed);
+            if (outcome._tag !== "Importable") throw new Error(`Not importable: ${outcome._tag}`);
+            const texts = outcome.thread.messages.map(({ text }) => text);
+            return { ...outcome, texts };
+          });
+
+          const first = yield* readThread();
+          expect(first.thread).toMatchObject({
+            // The default instance uses an external server, which may not hold these sessions.
+            providerInstanceId: "opencode-local",
+            providerSessionId: id,
+            title: `Title of ${id}`,
+            model: "zai/glm-5.4",
+          });
+          const texts = [`Prompt of ${id}`, "First answer", "Second answer\nin parts\nand inline"];
+          expect(first.texts).toEqual(texts);
+          expect((yield* read(first.source))._tag).toBe("AlreadyImported");
+
+          // New messages leave the session's own row alone. These need more than one page.
+          const added = Array.from({ length: 70 }, (_, index) => `Added ${index}`);
+          yield* runOpenCodeSql(
+            dataHome,
+            added
+              .map((text, index) => openCodeMessageSql(id, 5 + index, "user", { text }))
+              .join("") +
+              openCodeMessageSql(id, 75, "user", { text: 123 }) +
+              openCodeMessageSql(id, 76, "user", { text: "Undated" }) +
+              `UPDATE session_message SET time_created = NULL WHERE seq = 76;` +
+              `UPDATE session_v2 SET model = NULL WHERE id = '${id}';`,
+          );
+          const second = yield* readThread(first.source);
+          expect(second.texts).toEqual([...texts, ...added]);
+          expect(second.thread.model).toBe("zai/glm-5.2");
+
+          yield* runOpenCodeSql(
+            dataHome,
+            `UPDATE session_v2 SET revert = '{"messageID":"${id}-3"}', time_updated = time_updated + 1
+             WHERE id = '${id}'`,
+          );
+          expect((yield* readThread(second.source)).texts).toEqual(texts.slice(0, 2));
+        }).pipe(
+          Effect.provide(
+            layerScannerTest({
+              claudeHomePath: yield* makeTempDir("t3code-claude-home-"),
+              codexHomePath: yield* makeTempDir("t3code-codex-home-"),
+              providerInstances: {
+                [ProviderInstanceId.make("opencode")]: openCodeInstance(dataHome, "http://server"),
+                [ProviderInstanceId.make("opencode-local")]: openCodeInstance(dataHome),
+              },
+            }),
+          ),
+        );
+      }),
+    );
+
+    it.effect("leaves out Claude sessions only OpenCode ran while its database can be read", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const dataHome = yield* writeOpenCodeDatabase([{ id: "ses_main", directory: workspace }]);
+        for (const [sessionId, entrypoints] of [
+          ["copy", ["opencode", "opencode"]],
+          ["continued", ["opencode", "cli", "opencode"]],
+        ] as const) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
+            contents: entrypoints
+              .map((entrypoint) =>
+                encodeTranscriptRecord({
+                  type: "user",
+                  sessionId,
+                  entrypoint,
+                  cwd: workspace,
+                  message: { content: "Prompt" },
+                }),
+              )
+              .join("\n"),
+            mtimeMs: nowMs - 60_000,
+          });
+        }
+        yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const importedIds = scanner.recentThreads(workspace).pipe(
+            Stream.runCollect,
+            Effect.map((outcomes) =>
+              outcomes
+                .flatMap((outcome) =>
+                  outcome._tag === "Importable" ? [outcome.source.providerSessionId] : [],
+                )
+                .toSorted(),
+            ),
+          );
+          expect(yield* importedIds).toEqual(["continued", "ses_main"]);
+          // Still listed, but reading the session fails.
+          yield* runOpenCodeSql(dataHome, "ALTER TABLE session_message DROP COLUMN time_created;");
+          expect(yield* importedIds).toEqual(["continued", "copy"]);
+          yield* fileSystem.writeFileString(`${dataHome}/opencode/opencode.db`, "not a database");
+          expect(yield* importedIds).toEqual(["continued", "copy"]);
+        }).pipe(
+          Effect.provide(
+            layerScannerTest({
+              claudeHomePath,
+              codexHomePath: yield* makeTempDir("t3code-codex-home-"),
+              providerInstances: {
+                [ProviderInstanceId.make("opencode")]: openCodeInstance(dataHome),
+              },
+            }),
+          ),
+        );
+      }),
+    );
+
+    it.effect("imports an OpenCode session whose worktree is gone without rebinding it", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-08-24T12:00:00.000Z"));
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const parent = yield* makeTempDir("t3code-worktrees-");
+        const lost = path.join(parent, "lost");
+        const managed = path.join(parent, ".t3", "worktrees", "repo", "branch");
+        const dataHome = yield* writeOpenCodeDatabase([
+          { id: "ses_lost", directory: lost, mainCheckout: workspace },
+          { id: "ses_t3", directory: managed, mainCheckout: workspace },
+          { id: "ses_no_project", directory: lost },
+        ]);
+        const input = {
+          claudeHomePath: yield* makeTempDir("t3code-claude-home-"),
+          codexHomePath: yield* makeTempDir("t3code-codex-home-"),
+          providerInstances: {
+            [ProviderInstanceId.make("opencode")]: openCodeInstance(dataHome),
+          },
+        };
+        expect((yield* runScan(input)).candidates).toMatchObject([
+          { path: workspace, threadCount: 1 },
+        ]);
+        expect(
+          yield* runRecentThreadOutcomes({ ...input, workspaceRoot: workspace }),
+        ).toMatchObject([
+          {
+            _tag: "Importable",
+            source: { providerSessionId: "ses_lost" },
+            worktree: { path: lost, branch: null },
+          },
+        ]);
       }),
     );
 

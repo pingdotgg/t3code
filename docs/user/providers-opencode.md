@@ -8,6 +8,12 @@ On the host install OpenCode 2.0.18+ (`npm install -g @opencode/cli`), run `open
 - **External server**: Set **Server URL** and password in provider settings (does not forward local `OPENCODE_SERVER_PASSWORD`).
 - **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
+## Import existing sessions
+
+[Import](./install.md#import-projects-and-conversations) the sessions you started in OpenCode 2. OpenCode 1 sessions work once version 2 has converted them. Leave **Server URL** empty. If OpenCode's database is elsewhere, set `XDG_DATA_HOME` or `OPENCODE_DB` in the provider's environment.
+
+Import skips archived sessions, `/btw` side threads and undone messages. It also skips Claude Code sessions that only OpenCode ran, unless an OpenCode session in the project can't be read. If a session's worktree is gone, [choose a folder](./thread-sidebar.md#move-or-repair-a-thread) when you send a message.
+
 ## Approvals and compaction
 
 **Allow for workspace** applies to all sessions sharing it. Prefer **Allow once** on shared servers. Auto behaves like Supervised.
