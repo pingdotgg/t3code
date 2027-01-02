@@ -44,6 +44,7 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -576,10 +577,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       (intent !== undefined || sideThreadKindOf(shell) !== null) &&
       activeThread?.lineage?.parentThreadId !== threadId
     ) {
+      const launchedFrom = detail?.thread.launchedFrom;
+      const isLauncher =
+        launchedFrom != null &&
+        scopedThreadKey(threadReferenceRef(launchedFrom, environmentId)) ===
+          scopedThreadKey(threadRef);
       openSideThread({
         threadRef,
         panelRef: activeThreadRef,
-        intent: intent ?? (detail?.thread.launchedFrom?.threadId === threadId ? "main" : "primary"),
+        intent: intent ?? (isLauncher ? "main" : "primary"),
         navigate: (ref) =>
           void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
       });

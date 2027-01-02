@@ -1,6 +1,7 @@
 import { StackActions, useNavigation, useRoute, type Route } from "@react-navigation/native";
 import { use } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { linkedThreadStep } from "../../lib/android-workspace-navigation";
@@ -13,19 +14,26 @@ import {
   useOpenThreadInspector,
 } from "./thread-inspector-navigation";
 
-const launcherThreadId = (environmentId: string, threadId: string) =>
-  appAtomRegistry.get(
-    environmentThreadDetails.quietThreadAtom(
-      scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId)),
-    ),
-  )?.projection.thread.launchedFrom?.threadId;
+type ThreadTarget = { readonly environmentId: string; readonly threadId: string };
+
+function isLauncherOf(thread: ThreadTarget, target: ThreadTarget) {
+  const ref = scopeThreadRef(
+    EnvironmentId.make(thread.environmentId),
+    ThreadId.make(thread.threadId),
+  );
+  const launchedFrom = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))
+    ?.projection.thread.launchedFrom;
+  if (launchedFrom == null) return false;
+  const launcher = threadReferenceRef(launchedFrom, ref.environmentId);
+  return launcher.environmentId === target.environmentId && launcher.threadId === target.threadId;
+}
 
 export function useOpenLinkedThread() {
   const navigation = useNavigation();
   const route = useRoute<Route<string, { environmentId?: string; threadId?: string }>>();
   const openInspector = useOpenThreadInspector();
   const openInInspector = use(ThreadInspectorNavigationContext);
-  return (target: { readonly environmentId: string; readonly threadId: string }) => {
+  return (target: ThreadTarget) => {
     if (openInInspector) {
       openInInspector({ type: "thread", ...target });
       return;
@@ -38,7 +46,10 @@ export function useOpenLinkedThread() {
       route.params?.environmentId &&
       route.params.threadId &&
       // The thread that launched this one is the way back, so it takes the main view.
-      launcherThreadId(route.params.environmentId, route.params.threadId) !== target.threadId &&
+      !isLauncherOf(
+        { environmentId: route.params.environmentId, threadId: route.params.threadId },
+        target,
+      ) &&
       openInspector(
         { environmentId: route.params.environmentId, threadId: route.params.threadId },
         { type: "thread", ...target },

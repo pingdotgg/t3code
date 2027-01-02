@@ -122,8 +122,8 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
       });
       return opened;
     },
-    openLinked(threadId: string) {
-      act(() => openLinkedThread({ environmentId: source.environmentId, threadId }));
+    openLinked(target: Parameters<typeof openLinkedThread>[0]) {
+      act(() => openLinkedThread(target));
     },
     openLinkedRead(...input: Parameters<typeof openLinkedThreadRead>) {
       act(() => openLinkedThreadRead(...input));
@@ -162,13 +162,15 @@ it("opens the thread that launched this one in the main view, even when the insp
   using screen = setup(false);
   harness.launchedFrom = { threadId: "launcher" };
   const launcher = { environmentId: screen.source.environmentId, threadId: "launcher" };
-  screen.openLinked("other");
+  // Thread ids are only unique within an environment.
+  const namesake = { ...launcher, environmentId: "other-environment" };
+  screen.openLinked(namesake);
   expect(screen.state.routes.at(-1)).toMatchObject({
     key: screen.parentKey,
-    params: { inspector: { type: "thread", threadId: "other" } },
+    params: { inspector: { type: "thread", ...namesake } },
   });
   screen.open({ type: "thread", ...launcher });
-  screen.openLinked("launcher");
+  screen.openLinked(launcher);
   expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread", "Thread"]);
   expect(screen.state.routes.at(-1)?.params).toEqual(launcher);
 });
