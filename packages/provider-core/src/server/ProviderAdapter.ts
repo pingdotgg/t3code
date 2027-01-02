@@ -260,6 +260,10 @@ export const ProviderAdapterEvent = Schema.Union([
     chunk: Schema.String,
     /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
     replace: Schema.optional(Schema.Boolean),
+    /** In-process recovery after hub eviction. Includes this chunk, never sent to clients. */
+    snapshot: Schema.optional(
+      Schema.declare<() => string>((value): value is () => string => typeof value === "function"),
+    ),
   }),
   /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({
@@ -292,6 +296,8 @@ export const ProviderAdapterEvent = Schema.Union([
     reason: Schema.optional(Schema.String),
     /** An answer-only interrupt leaves background agents reporting to this run. */
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
+    /** The turn ended on tool calls the provider blocked without asking the user. */
+    permissionDenied: Schema.optional(Schema.Literal(true)),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
@@ -656,6 +662,11 @@ export interface ProviderAdapterOpenSessionInput {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
+  /**
+   * Fail when `initialNativeThreadId` cannot be loaded instead of opening another session. For a
+   * caller with nothing to carry into a replacement: a history read, or an import T3 holds no copy of.
+   */
+  readonly requireExistingSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 
@@ -691,6 +702,16 @@ export interface ProviderAdapterTurnInput {
    * fails, fail the start without sending the prompt.
    */
   readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
+  /**
+   * Set when `message` carries pending context and the user's own text probably names a grouped
+   * command such as `/git/hello`. An adapter whose provider has that command now sends this text
+   * with no files instead, marks its provider turn `contextDeferred`, and runs `onSend` in place of
+   * `onPromptOffer`. Otherwise it sends `message` as usual.
+   */
+  readonly bareCommand?: {
+    readonly text: string;
+    readonly onSend: Effect.Effect<void>;
+  };
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -783,9 +804,15 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterRollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** Whether files are restored next, which background work left running could overwrite. */
+  readonly restoreFiles?: boolean;
 }
 
 export interface ProviderAdapterForkThreadInput {
+  /** A later run is active, possibly in a different provider session. */
+  readonly sourceBusy?: boolean;
+  /** Recheck after copying an unbounded history outside the source's startup lease. */
+  readonly sourceAdvanced?: Effect.Effect<boolean>;
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
@@ -793,7 +820,14 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
   /** The message that started the run `providerTurnId` belongs to. */
   readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
-    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
+    Partial<
+      Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource" | "notification">
+    >;
+  /** Reads the saved messages of an earlier source turn's run and the turn before it. */
+  readonly readEarlierTurn?: (turn: OrchestrationV2ProviderTurn) => Effect.Effect<{
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    readonly previous: OrchestrationV2ProviderTurn | undefined;
+  }>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -902,6 +936,10 @@ export interface ProviderAdapterSessionRuntime {
   readonly canResumeAfterRestart?: boolean;
   /** How long an idle session stays open, when the provider does useful work while idle. */
   readonly idleTimeoutMs?: number;
+  /** A live process can retain its launch token after the instance settings change. */
+  readonly usageLoginForEvent?: (
+    event: ProviderAdapterEvent,
+  ) => ((workspaceKey?: string) => Effect.Effect<boolean>) | undefined;
   /** A running session may outlive the login whose allowance it reports. */
   readonly isUsageLoginCurrent?: (retryLogin?: ServerProviderAuth) => boolean;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
@@ -912,6 +950,11 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /**
+   * Whether the process holds hooks of a skill, which a resume does not restore. Only the idle
+   * release waits for them: they are not work, so a thread can still settle or detach.
+   */
+  readonly holdsSkillHooks?: Effect.Effect<boolean>;
   /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
@@ -919,6 +962,10 @@ export interface ProviderAdapterSessionRuntime {
     providerThread: OrchestrationV2ProviderThread,
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
+  /** Snapshot of which native tasks may still be running after Stop, excluding reports in flight. */
+  readonly backgroundTaskProbeAfterStop?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<(nativeTaskId: string) => boolean>;
   /** Work ended but its wake turn has not started; the stored roster still lists it as running. */
   readonly owesBackgroundWake?: (
     providerThread: OrchestrationV2ProviderThread,
@@ -930,6 +977,11 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
+   * Resolves once the process that runs this session's work has exited. Set only if T3 owns that
+   * process, so that its exit ends every tool call and task a released session left open.
+   */
+  readonly processExit?: Effect.Effect<void>;
+  /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
    * resume the conversation, and T3 sees the background work and dev servers it started.
@@ -937,6 +989,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
   /** Whether something outside T3 deleted or replaced the program this process runs. */
   readonly programReplaced?: Effect.Effect<boolean>;
+  /**
+   * Called before Force stop closes the session. Set it when the process can outlive its session,
+   * so that this one ends with it and serves no later session.
+   */
+  readonly retireProcess?: Effect.Effect<void>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (
@@ -964,9 +1021,23 @@ export interface ProviderAdapterSessionRuntime {
     readonly runtimePolicy?: ProviderAdapterRuntimePolicy;
     /** The native session is the only copy of the thread's imported history: fail when it is gone. */
     readonly importedNativeSession?: boolean;
+    /** A kept turn reached this provider thread, so an empty native session lost the conversation. */
+    readonly hasDeliveredHistory?: boolean;
     /** The run this load is for, when it continues a run a server restart cut off. */
     readonly restartContinuationRunId?: RunId;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
+  /**
+   * How a native subagent's first run since `startedAt` ended, waiting for it if it still runs.
+   * Undefined if the session itself tracks the subagent, is already asked, unloads `providerThread`,
+   * or gets only errors for minutes.
+   */
+  readonly subagentOutcome?: (input: {
+    /** The loaded parent thread. */
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly subagentId: OrchestrationV2Subagent["id"];
+    readonly nativeThreadId: string;
+    readonly startedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
+  }) => Effect.Effect<ProviderAdapterSubagentOutcome | undefined, ProviderAdapterError>;
   /**
    * Stops what a restart load keeps running for `runId`, once that run ended for good before
    * its turn started. A load for another run is left alone.
@@ -1011,10 +1082,15 @@ export interface ProviderAdapterSessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<ProviderAdapterPreparedCompaction | null, ProviderAdapterError, Scope.Scope>;
+  /** The source still owns work that switching to a copy would end. The caller keeps the copy. */
+  readonly preparedCompactionBlocked?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<boolean>;
   /**
    * Called only while no turn runs on the provider thread. Adds what the source session gained
    * after the cut to the copy and returns the same provider thread on the copy, or null when the
-   * source moved on (its cut is gone, or work would be lost) and the caller compacts as before.
+   * source moved on (its cut is gone) and the caller compacts as before. A thread still on the
+   * source means it owns work a switch would end; the caller keeps the unchanged copy.
    */
   readonly applyPreparedCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
@@ -1040,6 +1116,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
+  /** Like `reportsSteerAcceptance`, but only for steers sent with `requeuedIfUnread`. */
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -1085,6 +1163,8 @@ export interface ProviderAdapterSessionRuntime {
    * thread cannot leave Working. Marks with `needsUserAction` are then refused.
    */
   readonly holdsTurnForBackgroundWait?: true;
+  /** Time allowed to register a wait. Clearing a wait always uses the default timeout. */
+  readonly backgroundWaitTimeoutMs?: number;
   readonly interruptTurn: (
     input: ProviderAdapterInterruptInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -1094,6 +1174,8 @@ export interface ProviderAdapterSessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
+  /** Identifies a loaded native thread when multiple loads share the same app thread and session. */
+  readonly listenerLoadId?: (thread: OrchestrationV2ProviderThread) => string | undefined;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */
@@ -1167,11 +1249,24 @@ export class ProviderAdapter extends Context.Service<
     /**
      * True when `steerTurn` on the provider thread's running turn would decline this text, so
      * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
+     * `text` is the expanded prompt `steerTurn` would receive, not the stored message.
      */
     readonly needsOwnTurn?: (input: {
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /**
+     * The steers the provider's own record shows it read. A server that stopped before it stored
+     * the acknowledgement would otherwise send them again.
+     */
+    readonly readSteers?: (input: {
+      readonly cwd: string | null;
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly steers: ReadonlyArray<{
+        readonly providerTurnId: ProviderTurnId;
+        readonly messageId: MessageId;
+      }>;
+    }) => Effect.Effect<ReadonlyArray<MessageId>>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;

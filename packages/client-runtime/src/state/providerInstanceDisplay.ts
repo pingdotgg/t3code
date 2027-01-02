@@ -2,8 +2,9 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
   type ProviderDriverKind,
+  type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -51,7 +52,8 @@ function providerInstanceWords(label: string): string[] {
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
       .filter(hasVisibleGlyph);
-  let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
+  // Hermes never matches [^\P{P}'’], so a lookahead keeps the apostrophes.
+  let words = toWords(label.normalize("NFC").replace(/(?:(?!['’])\p{P})+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
 }
@@ -97,13 +99,17 @@ function distinguishingInitials(
  * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
  * are both JH), so their badges drop the words they all start with and read OW and AN. Every
  * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ * The default account picks first, so every client gives an account the same letters.
  */
 export function resolveProviderInstanceInitials(
   entry: ProviderInstanceInitialsEntry,
   entries: Iterable<ProviderInstanceInitialsEntry>,
 ): string {
   const initials = providerInstanceInitials(entry.displayName);
-  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const defaultId = defaultInstanceIdForDriver(entry.driverKind);
+  const siblings = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    .sort((a, b) => Number(b.instanceId === defaultId) - Number(a.instanceId === defaultId));
   const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
   const taken = new Set(siblingInitials);
   for (const [index, sibling] of siblings.entries()) {
@@ -187,6 +193,62 @@ export function shouldShowInstanceBadge(
     if (isBadgeSibling(entry, candidate) && ++sharedProviderCount > 1) return true;
   }
   return false;
+}
+
+export interface ProviderInstanceBadge {
+  readonly displayName: string;
+  readonly accentColor?: string;
+  readonly showBadge: boolean;
+  readonly initials: string;
+}
+
+/** Looks up the badge a model picker or composer draws on one of the server's instances. */
+export function createProviderInstanceBadgeResolver(
+  config: Pick<ServerConfig, "providers" | "settings"> | null | undefined,
+): (instanceId: ProviderInstanceId) => ProviderInstanceBadge | undefined {
+  const registryAgentId = (instanceId: ProviderInstanceId) => {
+    const configValue = config?.settings?.providerInstances[instanceId]?.config;
+    if (configValue === null || typeof configValue !== "object") return undefined;
+    const agentId = "agentId" in configValue ? configValue.agentId : undefined;
+    return "source" in configValue && configValue.source === "local"
+      ? undefined
+      : typeof agentId === "string"
+        ? agentId.trim() || undefined
+        : undefined;
+  };
+  const badgeEntries = (config?.providers ?? []).map((provider) => ({
+    instanceId: provider.instanceId,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    driverKind: provider.driver,
+    enabled: provider.enabled,
+    acpRegistryAgentId: registryAgentId(provider.instanceId),
+  }));
+  return (instanceId) => {
+    const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
+    const instance = config?.settings?.providerInstances[instanceId];
+    const driver = snapshot?.driver ?? instance?.driver;
+    if (!driver) return undefined;
+    const accentColor = normalizeProviderAccentColor(
+      snapshot?.accentColor ?? instance?.accentColor,
+    );
+    const entry = {
+      instanceId,
+      displayName: resolveProviderInstanceDisplayName({
+        instanceId,
+        driver,
+        displayName: snapshot?.displayName ?? instance?.displayName,
+      }),
+      driverKind: driver,
+      acpRegistryAgentId: registryAgentId(instanceId),
+      enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+    };
+    return {
+      displayName: entry.displayName,
+      ...(accentColor ? { accentColor } : {}),
+      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
+      initials: resolveProviderInstanceInitials(entry, badgeEntries),
+    };
+  };
 }
 
 type ProviderReadinessSnapshot = Pick<

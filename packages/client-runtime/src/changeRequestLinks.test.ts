@@ -173,6 +173,23 @@ describe("projectChangeRequestUrl", () => {
       "https://dev.azure.com/org/project/_git/web/pullrequest/42",
     );
   });
+
+  it("keeps a Bitbucket Data Center's port and path for a parsed link in an SSH checkout", () => {
+    const bitbucket: RepositoryIdentity = {
+      canonicalKey: "git.acme.test/web/shop",
+      provider: SourceControlProviderKind.make("bitbucket-data-center"),
+      displayName: "WEB/shop",
+      webUrl: "https://git.acme.test:8443/bitbucket/projects/WEB/repos/shop",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "ssh://git@ssh.acme.test:7999/web/shop.git",
+      },
+    };
+    expect(projectChangeRequestUrl(bitbucket, "web/shop", 7)).toBe(
+      "https://git.acme.test:8443/bitbucket/projects/WEB/repos/shop/pull-requests/7",
+    );
+  });
 });
 
 describe("pullRequestReferenceHostTarget", () => {
