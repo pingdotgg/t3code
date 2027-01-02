@@ -80,4 +80,4 @@ t3 workflow store set <key> '<json>'
 
 Keep the original server online and Workflows enabled. In the command palette choose **Open workflows → Needs you**. Select the run, press a choice number and Enter. **All runs** shows steps, agent threads and failures.
 
-Failed code steps retry after 5, 20 and 80 minutes. Choose **Resume** to retry now or restart a failed agent step. Cancel permanently stops active turns and child runs.
+Failed code steps retry after 5, 20 and 80 minutes. If the server stops unexpectedly twice in a row, each time within two minutes of starting, every run in the middle of a step pauses. Choose **Resume** to retry now or restart a failed agent step. Cancel permanently stops active turns and child runs.

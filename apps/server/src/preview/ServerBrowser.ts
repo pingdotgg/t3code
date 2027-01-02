@@ -69,6 +69,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
@@ -334,6 +335,7 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly sessionId?: string;
       readonly paused?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
@@ -379,7 +381,9 @@ interface SentFrame {
 }
 
 interface ViewerState {
-  readonly id: string;
+  id: string;
+  /** The signed-in client, which stays the same when its viewer reconnects. */
+  readonly sessionId: string | undefined;
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
   readonly pressedButtons: Map<"left" | "middle" | "right", { x: number; y: number }>;
@@ -577,6 +581,8 @@ const UNWATCHED_PAINT_MS = 2 * 60 * 1000;
 const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
+/** Longer than the 10 seconds a disconnected viewer waits at most before it tries again. */
+const HELD_CONTROL_MS = 15_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
@@ -691,6 +697,13 @@ const make = Effect.gen(function* () {
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
   >();
   const closedSessions = new Set<string>();
+  /** Crashed pages the desktop has yet to remove. A setup that connects to one never finishes. */
+  const crashedPages = new Map<string, Deferred.Deferred<void>>();
+  /** Who controlled a page that went away. The next page stays theirs until they reconnect. */
+  const heldControl = new Map<
+    string,
+    { readonly viewerId: string; readonly sessionId: string | undefined }
+  >();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
@@ -731,9 +744,13 @@ const make = Effect.gen(function* () {
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
   const reopenCrashedTab = async (tab: ServerTab) => {
-    if (tab.desktop) return dropTab(tab, true);
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
+    if (tab.desktop) {
+      // The desktop mounts a fresh page for this session, which attaches again.
+      crashedPages.set(key, Deferred.makeUnsafe());
+      return dropTab(tab, false);
+    }
     const crash = {
       url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048),
       code: -2,
@@ -1231,6 +1248,9 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     tab.closing = true;
+    const controller = tab.viewers.values().find(({ id }) => id === tab.control.controller);
+    if (controller && !closeSession && sessionOpen(tab))
+      heldControl.set(key, { viewerId: controller.id, sessionId: controller.sessionId });
     tab.onViewerActive?.();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
@@ -1688,6 +1708,16 @@ const make = Effect.gen(function* () {
     }
     page.on("close", () => dropTab(tab, true));
     page.on("crash", () => reopenCrashedTab(tab));
+    const held = heldControl.get(key);
+    if (held) {
+      void control.take(held.viewerId).catch(Function.constVoid);
+      setTimeout(() => {
+        if (tabs.get(key) !== tab || heldControl.get(key) !== held) return;
+        heldControl.delete(key);
+        void control.disconnect(held.viewerId).catch(Function.constVoid);
+        broadcastControl(tab);
+      }, HELD_CONTROL_MS);
+    }
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
@@ -2118,23 +2148,73 @@ const make = Effect.gen(function* () {
     return stalled ? Promise.race([opening, stalled]) : opening;
   };
 
+  const readServerSession = (threadId: string, tabId: string) =>
+    manager
+      .list({ threadId: ThreadId.make(threadId) })
+      .pipe(
+        Effect.map(({ sessions }) =>
+          sessions.find((session) => session.tabId === tabId && session.runtime === "server"),
+        ),
+      );
+
   const findTab = Effect.fn("ServerBrowser.findTab")(function* (
     threadId: string,
     tabId: string,
+    /** When an agent's request runs out. A viewer waits as long as it is connected. */
+    deadlineMs?: number,
+    wanted: (snapshot: PreviewSessionSnapshot) => boolean = () => true,
     ensure: (snapshot: PreviewSessionSnapshot) => Promise<ServerTab> = ensureTab,
   ) {
     const existing = tabs.get(tabKey(threadId, tabId));
     if (existing) return existing;
-    const { sessions } = yield* manager.list({ threadId: ThreadId.make(threadId) });
-    const snapshot = sessions.find(
-      (session) => session.tabId === tabId && session.runtime === "server",
-    );
-    if (!snapshot) return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
+    const readSession = readServerSession(threadId, tabId);
+    let snapshot = yield* readSession;
+    if (!snapshot || !wanted(snapshot))
+      return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
+    const crashed = crashedPages.get(tabKey(threadId, tabId));
+    if (crashed && deadlineMs === undefined) yield* Deferred.await(crashed);
+    if (crashed && deadlineMs !== undefined) {
+      const leftMs = Math.max(0, deadlineMs - performance.now());
+      yield* Deferred.await(crashed).pipe(
+        Effect.timeoutOrElse({
+          duration: Math.min(DESKTOP_SETUP_TIMEOUT_MS, leftMs),
+          orElse: () =>
+            Effect.fail(
+              new ServerBrowserLaunchError({
+                cause: new ServerBrowserPage.ServerBrowserOperationError({
+                  tag: "PreviewAutomationTimeoutError",
+                  message: "The page crashed and has not come back yet.",
+                }),
+              }),
+            ),
+        }),
+      );
+    }
+    if (crashed) {
+      // The tab can have been closed meanwhile, and setting it up again would leave a hidden page.
+      snapshot = yield* readSession;
+      if (!snapshot) return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
+    }
+    const session = snapshot;
     return yield* Effect.tryPromise({
-      try: () => ensure(snapshot),
+      try: () => ensure(session),
       catch: (cause) => (isTabNotFound(cause) ? cause : new ServerBrowserLaunchError({ cause })),
     });
   });
+
+  /** Nothing when the tab is closed. A tab that is only not ready fails with its own error. */
+  const findAgentTab = (...input: Parameters<typeof findTab>) =>
+    runPromise(
+      findTab(...input).pipe(
+        Effect.catchTags({
+          ServerBrowserTabNotFoundError: () => Effect.void,
+          ServerBrowserLaunchError: (error) =>
+            Effect.fail(
+              ServerBrowserPage.isServerBrowserOperationError(error.cause) ? error.cause : error,
+            ),
+        }),
+      ),
+    );
 
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
@@ -3073,7 +3153,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const requireTab = async (request: PreviewAutomationRequest) => {
+  const requireTab = async (request: PreviewAutomationRequest, deadlineMs: number) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
         message: "The agent session is missing. Reconnect the provider.",
@@ -3090,9 +3170,7 @@ const make = Effect.gen(function* () {
     const tab =
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
-        : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
-          );
+        : await findAgentTab(request.threadId, request.tabId, deadlineMs);
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationTabNotFoundError",
@@ -3144,6 +3222,17 @@ const make = Effect.gen(function* () {
           tab?.control.assertOpen();
           return { url: tab ? statusUrlOf(tab) : null };
         }
+        // A tab waiting for its next page is still open. Without its id the broker would forget it.
+        if (
+          !requested &&
+          request.tabId !== undefined &&
+          (await runPromise(readServerSession(request.threadId, request.tabId)))
+        )
+          return {
+            ...(await statusWithTitle(undefined)),
+            tabId: request.tabId,
+            tabs: (await statusWithTitle(tab, request.agentSessionId)).tabs,
+          };
         return statusWithTitle(tab, request.agentSessionId);
       }
       case "open": {
@@ -3169,23 +3258,14 @@ const make = Effect.gen(function* () {
 
         const found =
           reuse && request.tabId !== undefined
-            ? await runPromise(
-                findTab(request.threadId, request.tabId, (snapshot) =>
-                  // Only a tab the agent named or owns gets reused, so do not wait for another.
-                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId
-                    ? ensureTabUnlessStalled(snapshot)
-                    : Promise.reject(new ServerBrowserTabNotFoundError(snapshot)),
-                ).pipe(
-                  Effect.catchTags({
-                    ServerBrowserTabNotFoundError: () => Effect.void,
-                    ServerBrowserLaunchError: (error) =>
-                      Effect.fail(
-                        ServerBrowserPage.isServerBrowserOperationError(error.cause)
-                          ? error.cause
-                          : error,
-                      ),
-                  }),
-                ),
+            ? await findAgentTab(
+                request.threadId,
+                request.tabId,
+                deadlineMs,
+                // Only a tab the agent named or owns gets reused, so do not wait for another.
+                (snapshot) =>
+                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId,
+                ensureTabUnlessStalled,
               )
             : undefined;
         if (reuse && request.tabIdExplicit && !found) {
@@ -3352,7 +3432,7 @@ const make = Effect.gen(function* () {
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
-    const found = requireTab(request);
+    const found = requireTab(request, deadlineMs);
     const start = { request, found };
     if (request.operation === "recordingStart") startsFindingTab.add(start);
     let tab: ServerTab;
@@ -3361,6 +3441,12 @@ const make = Effect.gen(function* () {
     } finally {
       startsFindingTab.delete(start);
     }
+    // The agent was told this request failed, so it must not act on a tab that came back since.
+    if (performance.now() >= deadlineMs)
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationTimeoutError",
+        message: "This browser request expired before its tab was ready.",
+      });
     request[PreviewAutomationBroker.onEvaluationTarget]?.(tab.tabId);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
@@ -3695,6 +3781,7 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
+      if (event.type === "closed") heldControl.delete(key);
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       if (!tab) return;
       if (event.type === "closed") {
@@ -4206,6 +4293,7 @@ const make = Effect.gen(function* () {
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
+      sessionId: input.sessionId,
       canOperate: input.canOperate,
       pressedKeys: new Map(),
       pressedButtons: new Map(),
@@ -4274,6 +4362,16 @@ const make = Effect.gen(function* () {
     };
     yield* Effect.acquireRelease(
       Effect.sync(() => {
+        const key = tabKey(tab.threadId, tab.tabId);
+        const held = heldControl.get(key);
+        if (
+          held?.viewerId === tab.control.controller &&
+          held?.sessionId === viewer.sessionId &&
+          viewer.canOperate
+        ) {
+          viewer.id = held.viewerId;
+          heldControl.delete(key);
+        }
         tab.viewers.add(viewer);
         if (tab.ended) viewer.push({ _tag: tab.ended });
         syncPainting(tab);
@@ -4551,7 +4649,11 @@ const make = Effect.gen(function* () {
   yield* desktopChannel.detached.pipe(
     Stream.runForEach((key) =>
       Effect.sync(() => {
-        const tab = tabs.get(tabKey(key.threadId, key.tabId));
+        const id = tabKey(key.threadId, key.tabId);
+        const crashed = crashedPages.get(id);
+        if (crashed) Deferred.doneUnsafe(crashed, Effect.void);
+        crashedPages.delete(id);
+        const tab = tabs.get(id);
         if (tab?.desktop) dropTab(tab, false);
       }),
     ),

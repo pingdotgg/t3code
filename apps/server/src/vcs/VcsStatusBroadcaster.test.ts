@@ -97,6 +97,7 @@ function makeTestWorkflowService(
     readRefSnapshot: () => Effect.succeed(null),
     invalidateStatus: () => Effect.void,
     headPath: () => Effect.succeed(null),
+    trackingRefPath: () => Effect.succeed(null),
     pullCurrentBranch: () => unimplemented("pullCurrentBranch"),
     autoPullDefaultBranch: () => unimplemented("autoPullDefaultBranch"),
     runStackedAction: () => unimplemented("runStackedAction"),

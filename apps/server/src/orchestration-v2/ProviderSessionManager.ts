@@ -1137,7 +1137,7 @@ export const layerWithOptions = (
                 const watches = threadPullRequestsOf(thread).flatMap((link) =>
                   link.watch !== undefined &&
                   pullRequestWatchWillWake(link) &&
-                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link.number))
+                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link))
                     ? [link.watch]
                     : [],
                 );
@@ -2946,7 +2946,7 @@ export const layerWithOptions = (
           });
           // The task record of a child from a linked environment is there, and its result is read
           // from the projection here, so only its own work decides.
-          if (thread.delegatedFrom != null) {
+          if (thread.delegatedFrom != null && thread.takenOver == null) {
             const status = runs.at(-1)?.status;
             return status === undefined ||
               (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
@@ -3840,6 +3840,7 @@ export const layerWithOptions = (
               failure: { ...stalled.failure, retryable: false },
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
+              ...(event.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
               threadDisposition: event.threadDisposition,
               ...(event.retainedRuntimeRequestIds === undefined
                 ? {}
@@ -4802,9 +4803,46 @@ export const layerWithOptions = (
                   projection.value.providerThreads.map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
+                const { thread, providerTurns } = projection.value;
+                const deleted = thread.deletedAt !== null;
+                const activeTurns = providerTurns.filter(
                   (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
                 );
+                if (deleted) {
+                  const { runtime } = currentEntry;
+                  // The read above holds running turns only, and the deletion already ended this one.
+                  const ended = yield* Effect.option(
+                    projectionStore.getThreadRecords(input.threadId, ["providerTurns"]),
+                  );
+                  // Turns are read in ordinal order, so each provider thread keeps its latest.
+                  const latestTurns = new Map(
+                    (Option.isSome(ended) ? ended.value.providerTurns : []).map(
+                      (turn) => [turn.providerThreadId, turn] as const,
+                    ),
+                  );
+                  for (const providerThread of detachedProviderThreads) {
+                    const turn = latestTurns.get(providerThread.id);
+                    if (
+                      turn === undefined ||
+                      turn.status === "running" ||
+                      providerThread.appThreadId !== input.threadId
+                    ) {
+                      continue;
+                    }
+                    // The deletion recorded a running turn as cancelled. A turn that ended before
+                    // it only needs stopping for the background work it left.
+                    if (
+                      turn.status === "cancelled" ||
+                      (yield* (
+                        runtime.hasPendingBackgroundWorkForThread?.(providerThread) ??
+                        runtime.hasPendingBackgroundWork ??
+                        Effect.succeed(false)
+                      ))
+                    ) {
+                      activeTurns.push(turn);
+                    }
+                  }
+                }
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>
@@ -4812,6 +4850,7 @@ export const layerWithOptions = (
                       .interruptTurn({
                         providerThread: providerThreads.get(turn.providerThreadId)!,
                         providerTurnId: turn.id,
+                        ...(deleted ? { requestRuntimeRestart: true } : {}),
                       })
                       .pipe(
                         Effect.catchCause((cause) =>
