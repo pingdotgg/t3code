@@ -151,11 +151,14 @@ export const make = Effect.gen(function* () {
         if (window?.runId !== run.id) return;
         if (!current.compactSnoozedThreads && idleCompactionWindow(records, nowMs) === null) {
           // Snoozed: turning `compactSnoozedThreads` on while the cache is warm still compacts it.
-          const turnedOn = yield* settings.streamChanges.pipe(
-            Stream.filter((next) => next.compactSnoozedThreads),
-            Stream.runHead,
-            Effect.timeoutOption(Duration.millis(window.endMs - nowMs)),
-          );
+          const turnedOn = yield* Effect.gen(function* () {
+            const changes = yield* settings.subscribeChanges;
+            return yield* Stream.fromEffect(settings.getSettings).pipe(
+              Stream.concat(changes),
+              Stream.filter((next) => next.compactSnoozedThreads),
+              Stream.runHead,
+            );
+          }).pipe(Effect.scoped, Effect.timeoutOption(Duration.millis(window.endMs - nowMs)));
           if (Option.isNone(turnedOn)) return;
           continue;
         }

@@ -464,6 +464,7 @@ describe("IdleCompactionService", () => {
         };
         let historyReads = 0;
         let dispatches = 0;
+        const historyRead = yield* Deferred.make<void>();
         const done = yield* Deferred.make<void>();
         const tracer = Tracer.make({
           span(options) {
@@ -502,6 +503,7 @@ describe("IdleCompactionService", () => {
           },
           onHistoryRead: () => {
             historyReads++;
+            Deferred.doneUnsafe(historyRead, Effect.void);
           },
           onDispatch: () => {
             dispatches++;
@@ -526,7 +528,7 @@ describe("IdleCompactionService", () => {
             ],
           });
           if ("turnedOnLater" in test) {
-            for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+            yield* Deferred.await(historyRead);
             expect(dispatches).toBe(0);
             const settings = yield* ServerSettings.ServerSettingsService;
             yield* settings.updateSettings({ compactSnoozedThreads: true });
