@@ -372,17 +372,20 @@ export function ForgeListNotice(props: { readonly message: string }) {
 export function ForgeListMoreRow(props: {
   readonly loading: boolean;
   readonly error: string | null;
+  readonly retry?: boolean;
   readonly onLoadMore: () => void;
   readonly onRetry: () => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const idle = !props.loading && props.error === null;
+  const idle = !props.loading && props.error === null && !props.retry;
   // The native List mounts this cell as it nears the viewport; give it a new key per page.
   useEffect(() => {
     if (idle) props.onLoadMore();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mounted footer, not per render
   }, []);
+  if (props.retry && props.error === null && !props.loading)
+    return <TextButton label={m(msg("Try again"))} onPress={props.onRetry} />;
   if (props.error !== null && !props.loading)
     return (
       <View

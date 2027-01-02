@@ -81,7 +81,7 @@ type Rows = {
   skeleton: { readonly index: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
-  more: { readonly loading: boolean; readonly failure: string | null };
+  more: { readonly loading: boolean; readonly failure: string | null; readonly retry: boolean };
 };
 
 const STATES: ReadonlyArray<{ value: IssueListState; label: string | Msg }> = [
@@ -167,6 +167,7 @@ function MoreRow(props: Rows["more"]) {
     <ForgeListMoreRow
       loading={props.loading}
       error={props.failure}
+      retry={props.retry}
       onLoadMore={() => loadMore(false)}
       onRetry={() => loadMore(true)}
     />
@@ -181,7 +182,7 @@ const renderers: ListRenderers<Rows> = {
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
-  more: ({ item }) => <MoreRow loading={item.data.loading} failure={item.data.failure} />,
+  more: ({ item }) => <MoreRow {...item.data} />,
 };
 
 /** What the list shows for the pages it holds: rows, notices, and the empty state. */
@@ -356,11 +357,12 @@ export function IssuesScreen() {
     [list.answers, pagesState.map, listKey],
   );
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
+  const needsRetry = continuable.some(([, page]) => page.moreFailed);
 
   const loadMore = (retry: boolean) => {
     if (pagesState.loadingMore || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
-    if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
+    if (!retry && needsRetry) return;
     const requestListKey = listKey;
     const requestGeneration = pagesState.generation;
     setPagesState((current) =>
@@ -643,8 +645,12 @@ export function IssuesScreen() {
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: pagesState.loadingMore, failure: model.moreFailure },
+              key: `more:${model.entries.length}:${needsRetry ? "error" : ""}`,
+              data: {
+                loading: pagesState.loadingMore,
+                failure: model.moreFailure,
+                retry: needsRetry,
+              },
             },
           ]
         : []),
