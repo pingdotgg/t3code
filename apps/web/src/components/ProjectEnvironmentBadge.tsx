@@ -45,6 +45,7 @@ export function ProjectEnvironmentBadge(props: {
         />
       }
       label={description}
+      clickThrough
     >
       <EnvironmentMachineIcon
         aria-hidden
