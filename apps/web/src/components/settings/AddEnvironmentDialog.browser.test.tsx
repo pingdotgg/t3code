@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -105,6 +106,24 @@ describe("AddEnvironmentDialog", () => {
 
     await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
     expect(mocks.connectPairing.mock.calls[0]![0]).toMatchObject({ expectedEnvironmentId: vm });
+  });
+
+  it("announces why adding a remote link failed", async () => {
+    using _bridge = setup();
+    mocks.connectPairing.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Pairing code expired"))),
+    );
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await userEvent.fill(page.getByPlaceholder("backend.example.com"), "desk.example.com");
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+
+    await expect.element(page.getByText("Pairing code expired")).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Pairing code expired");
   });
 
   it("connects over SSH to a machine chosen elsewhere only if it answers as that machine", async () => {
