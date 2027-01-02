@@ -86,6 +86,10 @@ it("redacts cookie headers in every shape a provider error carries them", () => 
     redacted('{"cookie":"next=\\"https://example.test/path\\"; csrf=after-url","message":"no"}'),
     '{"cookie":[REDACTED],"message":"no"}',
   );
+  assert.equal(
+    redacted('{"password":"secret-prefix cookie=x","message":"no"}'),
+    '{"password":"[REDACTED]","message":"no"}',
+  );
 });
 
 it("reports an oversized provider request as not retryable instead of the gateway's error page", () => {
