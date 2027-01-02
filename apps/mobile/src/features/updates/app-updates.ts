@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
-import { AppState } from "react-native";
+import { AppState, type AppStateStatus } from "react-native";
 import { type M, getMessages, msg } from "gt-react-native";
 
 import {
@@ -33,6 +33,9 @@ export interface AppUpdateClient {
   readonly reloadAsync: () => Promise<void>;
 }
 
+/** The signal aborts once the app leaves the background, even if it is back there by the time a save ends. */
+type BackgroundInstall = (signal: AbortSignal) => Promise<void>;
+
 export interface AppUpdateEnvironment {
   readonly confirmInstallNow: () => Promise<boolean>;
   readonly flushPendingWrites: () => Promise<void>;
@@ -41,7 +44,7 @@ export interface AppUpdateEnvironment {
   /** Re-check background state after flushing; exclude app-initiated handoffs such as image pickers. */
   readonly isSafeToRestartInBackground: () => Promise<boolean>;
   /** includeCurrent covers module-load backgrounding; omit after failure to prevent tight same-session retries. */
-  readonly onNextBackground: (apply: () => void, includeCurrent: boolean) => void;
+  readonly onNextBackground: (apply: BackgroundInstall, includeCurrent: boolean) => void;
   readonly onForegroundStay: (apply: () => void) => void;
 }
 
@@ -362,15 +365,17 @@ function scheduleDeferredAppUpdateInstall(
   deferral: AppUpdateDeferral,
   includeCurrent: boolean,
 ): void {
-  environment.onNextBackground(() => {
-    void applyDeferredAppUpdateInstall(client, environment, deferral);
-  }, includeCurrent);
+  environment.onNextBackground(
+    (signal) => applyDeferredAppUpdateInstall(client, environment, deferral, signal),
+    includeCurrent,
+  );
 }
 
 async function applyDeferredAppUpdateInstall(
   client: AppUpdateClient,
   environment: AppUpdateEnvironment,
   deferral: AppUpdateDeferral,
+  signal: AbortSignal,
 ): Promise<void> {
   const m = await getMessages();
   if (!deferral.pendingInstall || deferral.installInProgress) return;
@@ -383,7 +388,7 @@ async function applyDeferredAppUpdateInstall(
   }
   const flushed = await settlePromise(() => environment.flushPendingWrites());
   const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
-  if (flushed._tag === "Failure" || safe._tag !== "Success" || !safe.value) {
+  if (signal.aborted || flushed._tag === "Failure" || safe._tag !== "Success" || !safe.value) {
     if (flushed._tag === "Failure") {
       reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
     }
@@ -443,8 +448,12 @@ async function defaultHasUnsavedDictation(): Promise<boolean> {
       import("../../state/atom-registry"),
       import("../voice-input/VoiceInputProvider"),
     ]);
-  const state = appAtomRegistry.get(voiceInputAtom).session.controller.currentState;
-  return voiceInputBlocksSubmission(state) || state.hasRetainedRetry === true;
+  const { currentState, holdsRecorder } = appAtomRegistry.get(voiceInputAtom).session.controller;
+  return (
+    holdsRecorder ||
+    voiceInputBlocksSubmission(currentState) ||
+    currentState.hasRetainedRetry === true
+  );
 }
 
 async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
@@ -453,16 +462,19 @@ async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
   return AppState.currentState === "background";
 }
 
-function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): void {
-  const subscription = AppState.addEventListener("change", (state) => {
-    if (state !== "background") return;
-    subscription.remove();
-    apply();
-  });
-  if (includeCurrent && AppState.currentState === "background") {
-    subscription.remove();
-    apply();
-  }
+function defaultOnNextBackground(apply: BackgroundInstall, includeCurrent: boolean): void {
+  let attempt: AbortController | undefined;
+  const onChange = (state: AppStateStatus) => {
+    if (state !== "background") {
+      attempt?.abort();
+      return;
+    }
+    if (attempt) return;
+    attempt = new AbortController();
+    void apply(attempt.signal).finally(() => subscription.remove());
+  };
+  const subscription = AppState.addEventListener("change", onChange);
+  if (includeCurrent && AppState.currentState === "background") onChange("background");
 }
 
 const DEFERRED_INSTALL_PROMPT_AFTER_MS = 30 * 60 * 1000;

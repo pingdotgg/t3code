@@ -445,6 +445,11 @@ export class VoiceInputController {
     return this.state;
   }
 
+  /** The recorder can still be closing after the state returns to idle or shows an error. */
+  get holdsRecorder(): boolean {
+    return this.sessionToken !== null;
+  }
+
   async start(): Promise<void> {
     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
     const initiatingDraft = this.dependencies.readDraft();
@@ -600,6 +605,11 @@ export class VoiceInputController {
         return;
       case "preparing":
         this.invalidateOperation();
+        // A retry waiting for the last recorder to close has not taken over its recording yet.
+        if (this.retryRecording) {
+          this.retryRecording = null;
+          this.deleteOwnedRecordings();
+        }
         this.setState(IDLE_STATE);
         return;
       case "recording":
@@ -668,19 +678,7 @@ export class VoiceInputController {
   }
 
   dispose(): void {
-    switch (this.state.phase) {
-      case "idle":
-        return;
-      case "error":
-        this.cancel();
-        return;
-      case "recording":
-        this.discardRecording(null);
-        return;
-      default:
-        this.invalidateOperation();
-        this.setState(IDLE_STATE);
-    }
+    this.cancel();
   }
 
   private async finishRecording(

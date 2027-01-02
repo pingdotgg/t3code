@@ -83,7 +83,8 @@ vi.mock("react-native-reanimated", () => ({
   makeMutable: (value: unknown) => ({ value, set: () => {} }),
 }));
 vi.mock("../../state/use-composer-drafts", () => ({ flushComposerDrafts: async () => {} }));
-vi.mock("../../state/thread-outbox", () => ({ flushThreadOutbox: async () => {} }));
+const flushOutbox = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../state/thread-outbox", () => ({ flushThreadOutbox: flushOutbox }));
 
 vi.mock("expo-updates", () => ({
   isEnabled: true,
@@ -116,12 +117,14 @@ function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateCl
   };
 }
 
+type BackgroundInstall = Parameters<AppUpdateEnvironment["onNextBackground"]>[0];
+
 function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
-  readonly backgroundCallbacks: Array<() => void>;
+  readonly backgroundCallbacks: BackgroundInstall[];
   readonly environment: AppUpdateEnvironment;
   readonly foregroundStayCallbacks: Array<() => void>;
 } {
-  const backgroundCallbacks: Array<() => void> = [];
+  const backgroundCallbacks: BackgroundInstall[] = [];
   const foregroundStayCallbacks: Array<() => void> = [];
   return {
     backgroundCallbacks,
@@ -131,7 +134,7 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
       flushPendingWrites: vi.fn(async () => {}),
       hasUnsavedDictation: vi.fn(async () => false),
       isSafeToRestartInBackground: vi.fn(async () => true),
-      onNextBackground: vi.fn((apply: () => void, _includeCurrent: boolean) => {
+      onNextBackground: vi.fn((apply: BackgroundInstall, _includeCurrent: boolean) => {
         backgroundCallbacks.push(apply);
       }),
       onForegroundStay: vi.fn((apply: () => void) => {
@@ -211,11 +214,9 @@ describe("runAppUpdateCheck", () => {
     },
   ])("holds a rollback until $name", async ({ check }) => {
     const rollback = { isAvailable: false, isNew: false, isRollBackToEmbedded: true };
-    const reloaded = Promise.withResolvers<void>();
     const client = makeUpdateClient({
       checkForUpdateAsync: vi.fn(async () => rollback),
       fetchUpdateAsync: vi.fn(async () => rollback),
-      reloadAsync: vi.fn(async () => reloaded.resolve()),
     });
     const { backgroundCallbacks, environment } = makeUpdateEnvironment({
       hasUnsavedDictation: vi.fn(async () => false).mockImplementationOnce(check),
@@ -224,8 +225,7 @@ describe("runAppUpdateCheck", () => {
     await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
     expect(client.reloadAsync).not.toHaveBeenCalled();
 
-    backgroundCallbacks[0]!();
-    await reloaded.promise;
+    await backgroundCallbacks[0]!(new AbortController().signal);
     expect(client.reloadAsync).toHaveBeenCalledOnce();
   });
 
@@ -285,12 +285,14 @@ describe("a downloaded update and dictation", () => {
   afterEach(() => {
     AppState.currentState = "active";
     vi.mocked(AppState.addEventListener).mockReset();
+    flushOutbox.mockReset();
   });
 
   it.each([
-    { name: "while transcribing", failFirst: false },
-    { name: "with a failed recording kept for Retry", failFirst: true },
-  ])("keeps the transcript when the app is left $name", async ({ failFirst }) => {
+    { name: "while transcribing", failFirst: false, duringSave: false },
+    { name: "with a failed recording kept for Retry", failFirst: true, duringSave: false },
+    { name: "again before the last save ends", failFirst: false, duringSave: true },
+  ])("keeps the transcript when the app is left $name", async ({ failFirst, duringSave }) => {
     voice.attempt = Promise.withResolvers();
     const reloaded = Promise.withResolvers<void>();
     let listenerAdded = Promise.withResolvers<void>();
@@ -313,6 +315,17 @@ describe("a downloaded update and dictation", () => {
       }),
     });
     await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral() });
+    const save = Promise.withResolvers<void>();
+    if (duringSave) {
+      const saving = Promise.withResolvers<void>();
+      flushOutbox.mockImplementationOnce(() => {
+        saving.resolve();
+        return save.promise;
+      });
+      moveTo("background");
+      await saving.promise;
+      moveTo("active");
+    }
 
     const { session } = appAtomRegistry.get(voiceInputAtom);
     await session.start(
@@ -332,6 +345,7 @@ describe("a downloaded update and dictation", () => {
 
     listenerAdded = Promise.withResolvers();
     moveTo("background");
+    save.resolve();
     // A postponed update listens for the next background.
     await Promise.race([listenerAdded.promise, reloaded.promise]);
     if (failFirst) {
