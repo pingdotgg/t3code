@@ -1,70 +1,127 @@
 # Mobile experiments
 
-`vp run mobile:experiment` answers one question: does commit B make the mobile app faster than commit A on this phone? It builds both, alternates them on the phone, checks every run, and stops when the answer is clear. "Not enough evidence" is a real answer. Do not turn it into a win.
+`vp run mobile:experiment` tells you whether version B of the mobile app launches or reconnects faster than version A on a given phone. It builds both versions and runs them in alternating pairs on that phone. It stops when the result is clear or when it reaches the pair limit.
+
+## Start
 
 ```sh
-# 5 test machines on this computer, one of them slow. Needs no account.
-vp run mobile:experiment run --a origin/main --b HEAD --device <id> --hosts 5 --delay 40,40,40,40,200
-
-# The machines the phone is signed in to
-vp run mobile:experiment run --a origin/main --b . --device <id> --scenario resume
+vp run mobile:experiment run --a origin/main --b HEAD --device <id> --hosts 5
 ```
 
-`.` is the working tree with uncommitted changes. To compare two code paths of one commit, read `globalThis.__t3Experiment?.variant` in throwaway code and pass `--a .:off --b .:on`. Run the command without arguments for every option.
+This starts five temporary test machines on your computer and compares cold launches. You need no account.
+
+- `--a` is the baseline and `--b` is the change. Use `.` for your working tree, including uncommitted changes.
+- `--device` takes an ID from `adb devices`, `xcrun devicectl list devices` or `xcrun simctl list devices booted`.
+- `--delay 40,40,200` adds round-trip delay in ms to each test machine. The last value applies to the rest.
+- `--offline 2` makes the last two test machines stop responding after pairing.
+- To compare two code paths in one commit, read `globalThis.__t3Experiment?.variant` in temporary code and pass `--a .:off --b .:on`.
+- Run `vp run mobile:experiment` alone to see all options.
 
 ## Scenarios
 
-- **cold** ends the app and starts it. Times count from the start of the process, so the launcher's animation is not in them.
-- **expired** is a cold launch whose saved tokens all read as expired, as after an hour away. The app renews them for real.
-- **thread** is a cold launch from a link to a thread. Signed-in phones need `--thread <environment>/<thread>`.
-- **resume** leaves the app, comes back, and drops every connection on return, as a longer absence does. Each run is the median of three returns.
+Choose one with `--scenario`. Times start when the process starts, or when the app comes back to the foreground.
 
-For more machines, change `--hosts`. `--offline 2` turns two of them off after pairing.
+| Scenario         | What happens                                                                    | Deciding time          |
+| ---------------- | ------------------------------------------------------------------------------- | ---------------------- |
+| `cold` (default) | The app is stopped and launched.                                                | `allCurrentVisible`    |
+| `expired`        | A cold launch where saved tokens read as expired. The app renews them for real. | `allCurrentVisible`    |
+| `thread`         | A cold launch from a link to a thread.                                          | `threadCurrentVisible` |
+| `resume`         | The app goes to the background. On return, all connections drop.                | `allCurrent`           |
 
-## Phones
+- `allCurrent`: every reachable machine has up-to-date thread rows.
+- `allCurrentVisible`: `allCurrent`, and the first frame is on screen.
+- `threadCurrentVisible`: the linked thread is up to date, and the first frame is on screen.
 
-Pass `--device` several times to use identical phones at once. Each phone is compared with itself, and phones of one model count together. A phone that is in use makes the command wait for its turn. Agents that do not use this command do not see that lock, so also follow whatever your lab uses.
+Without `--hosts`, `thread` needs `--thread <environment>/<thread>`. Each `resume` run is the median of three returns. Use `--metric` to decide on another time, such as `allConnected`.
 
-|                     | With `--hosts`                               | Without                                                                                       |
-| ------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Android             | Installs a separate app and removes it after | Replaces T3 Code Dev and puts the old one back. Data and sign-in stay                         |
-| iPhone or simulator | Needs a phone without T3 Code Dev            | Replaces T3 Code Dev. An iPhone keeps the test build, because iOS cannot hand out the old one |
+## Phone setup
 
-- **Android** needs USB debugging and the Android SDK. Test machines are reached over USB, not Wi-Fi. The Moto e15 is 32-bit, which the command detects.
-- **iPhone** needs Auto-Lock set to Never and an Xcode that supports its iOS. It reaches test machines over the local network.
-- Simulators and emulators prove that an experiment works. Never quote their times.
-- Runs never change a thread: the recorder does not send those commands. Without a running experiment, a test build is the plain app.
+**With `--hosts`**, the tool installs a separate app, `com.t3tools.t3code.experiment`, next to T3 Code Dev. It removes that app at the end. This works on every platform, including a phone where someone is signed in. If a run crashes, the next run with `--hosts` removes the leftover app.
 
-## What makes a run invalid
+**Without `--hosts`**, the tool uses the machines that T3 Code Dev on the phone is signed in to. It replaces T3 Code Dev during the run.
 
-The command stops, or repeats the pair, when the installed app or its bundle is not the one asked for, the app restarted, lost the screen, never opened the linked thread, or left no complete recording, a machine is missing, the phone is throttling or in Low Power Mode, or nothing was expired or dropped in a scenario that needs it. It waits for a phone above `--max-temp`. Three invalid pairs end the experiment, and its numbers must not be used.
+- Android phones and simulators get their original app back, with its data and sign-in.
+- An iPhone keeps the test build, because iOS does not let the tool copy the original app. Outside an experiment, the test build behaves like the normal app.
 
-It also stops when machines run different T3 versions or resend their whole config after the warm-up. That means the app and the machines are from different commits, which once hid real gains. `--allow-skew` measures it anyway.
+In both modes, a run sends no command that changes a thread. Messages the app had queued stay in the queue.
 
-## Reading the report
+### Android
 
-- **allCurrentVisible** decides a cold launch: the first frame is on screen and every machine that is on has current rows. **allConnected** comes later and is not something a person sees.
-- The 95% interval holds for the whole experiment, although it looks at the data several times. It holds for the deciding time only. Other rows are there to spot a regression, and with this many one can look different by chance.
-- **p90** is the slow tail. With under 24 pairs its interval is rough.
-- A time that never came counts as the whole wait, and the report says how often.
-- Socket times are when JS handled a message, so they include the time JS was busy.
-- `report <directory>` prints a finished experiment again from its recordings.
+- Turn on USB debugging. Install the Android SDK, and JDK 17 if you build on that computer. macOS and Linux both work.
+- The phone reaches test machines over USB through `adb reverse`.
+- `run` detects 32-bit phones.
+- After a killed run, the next run restores the "stay awake" setting. The next run without `--hosts` also restores the saved original app.
 
-## Builds
+### iPhone
 
-Builds, checkouts and test machines are cached in `~/.cache/t3-experiment` (`T3_EXPERIMENT_CACHE`), shared by all worktrees. Delete it only when no experiment is running: it also holds the app that a run will put back.
+- Connect the iPhone with a cable and set Auto-Lock to Never.
+- Use an Xcode version that supports its iOS. Set `DEVELOPER_DIR` to choose one.
+- The iPhone reaches test machines over the cable. On the local network, iOS would ask a person for permission.
+- For `--hosts`, the Mac needs an existing wildcard development profile to sign the separate app. The tool registers nothing with Apple. If a team other than T3's owns the profile, set `T3_EXPERIMENT_APPLE_TEAM=<team id>` before you build.
 
-A commit that changes only JS reuses the native app, and both commits go into one installed app, so runs alternate without an install. Commits with different native code or images become two apps. The command then reinstalls and warms up between them, which is slower.
+### Several phones, slow phones and simulators
 
-To keep builds away from the computer that times the phones, build elsewhere and copy the folder:
+- Repeat `--device` to use several phones of one platform. Each pair runs on one phone. Phones of the same model share one result.
+- If another experiment holds a phone, the tool waits. Other tools ignore this lock, so reserve shared phones as usual.
+- On a phone with 2 GB of memory, pairing 20 test machines takes minutes. A launch takes about 15 to 25 s, so set `--hold 60`. A system update check can also keep the phone busy.
+- Use simulators and emulators only to check that an experiment works. Their times are not evidence of speed.
+
+## Read the result
+
+Each phone model gets one answer. The difference is B minus A in ms, so a negative number means B is faster.
+
+- **B is faster** or **B is slower**: the 95% interval is entirely on one side of zero.
+- **No meaningful difference**: the whole interval is within `--worthwhile` (default 50 ms).
+- **Inconclusive**: the interval is too wide to tell. Report it as inconclusive.
+
+The 95% interval accounts for the tool checking the data several times. It is valid only for the deciding time. Use the other rows to look for regressions. With many rows, one can look different by chance.
+
+- The difference comes from the pairs, so it can differ from B's median minus A's median.
+- p90 shows the slow runs. Its interval is approximate.
+- If an event never happens, the tool counts the full wait. The report shows how often this happened for the deciding time.
+- Socket events are timed when JS handles them, so they include time when JS was busy.
+
+Recordings and `report.md` go to `.t3/mobile-experiment/`. Run `vp run mobile:experiment report <directory>` to print a report again.
+
+## Invalid runs
+
+An invalid pair is discarded and repeated. Causes:
+
+- The phone ran a different app or bundle than expected.
+- The recording is missing or incomplete.
+- The app restarted, iOS prewarmed it, or it was off screen or covered.
+- The number of saved machines changed.
+- The phone was throttling or in Low Power Mode.
+- The link did not open the thread, no tokens were expired, or there was no connection to drop.
+- The version or config check failed (see below).
+
+The experiment is marked **INVALID** if a warm-up fails, one phone has three invalid pairs, the phone is locked, or the run is stopped. Discard all numbers from an invalid experiment. On Android, the tool waits up to 15 minutes for a battery hotter than `--max-temp` to cool.
+
+### Version and config checks
+
+- **Version check:** fails when machines run different T3 versions.
+- **Config check:** fails when more than a third (rounded up) of the checked machines resend their full config. A few machines change their own config from time to time. If the app and the machines come from different commits, nearly all machines resend it, which can hide a real gain.
+
+`--old-hosts <n>` allows up to n machines on a different version from the majority. The config check skips those machines and still covers the rest. `--allow-skew` disables both checks.
+
+## Builds and cache
+
+You can build on one computer and run on the computer connected to the phones:
 
 ```sh
-vp run mobile:experiment build --target android --abi armeabi-v7a --a origin/main --b HEAD --out /tmp/builds
-vp run mobile:experiment run --builds /tmp/builds --device <id>
+vp run mobile:experiment build --target android --a origin/main --b HEAD --hosts 1 --out /tmp/builds
+# Copy /tmp/builds to the other computer, then:
+vp run mobile:experiment run --builds /tmp/builds --device <id> --hosts 5
 ```
 
-Add `--hosts 1` to `build` when the run will use `--hosts`, because Android then needs the separate app.
+- Add `--hosts 1` to `build` if the run will use `--hosts`, so that it builds the separate app. Omit it in both commands otherwise.
+- `--target` is `android`, `ios` or `ios-simulator`. For a 32-bit Android phone, add `--abi armeabi-v7a` to `build`.
+- A run with `--hosts` still needs A's commit (or `--hosts-ref`) in the local repo to start the test machines.
 
-## How it stays out of the app
+If only JS changed, both commits share one native app and runs alternate without reinstalling. Different native code, images or fonts produce two apps, and the tool reinstalls and warms up between runs.
 
-No file in `apps/mobile` knows about this. [`build.ts`](build.ts) checks each commit out into the cache and adds [`recorder/`](recorder) there, to `index.ts` and the generated `ios/` and `android/` projects. Store builds and the native fingerprint do not change. When app code the recorder uses moves, type checking fails here, and a build fails instead of recording nothing.
+All worktrees share the cache in `~/.cache/t3-experiment` (change it with `T3_EXPERIMENT_CACHE`). During a run it also holds an Android phone's original app. Delete the cache only when nothing is running and no killed run is waiting for recovery.
+
+## How it works
+
+[`build.ts`](build.ts) checks out each commit in the cache and adds the [`recorder/`](recorder) there. Nothing in `apps/mobile` changes, so store builds and the native fingerprint stay the same. If app code that the recorder depends on moves, the recorder's type check or the build fails.

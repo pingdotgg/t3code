@@ -32,8 +32,9 @@ vp run report:wire compare /tmp/before.json /tmp/after.json
 
 ## Mobile launches and reconnects
 
-Use [`vp run mobile:experiment`](../../scripts/mobile-experiment) to compare two commits on a real phone.
-It builds both, starts test machines, alternates runs and rejects invalid ones.
+To find out if a change makes mobile launches or reconnects faster, run
+[`vp run mobile:experiment`](../../scripts/mobile-experiment) on a real phone. It alternates both
+versions in pairs and reports the difference with a 95% interval.
 
 ## Mobile switch metrics
 

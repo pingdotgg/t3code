@@ -70,8 +70,8 @@ const signed = (value: number) => (value > 0 ? `+${ms(value)}` : ms(value));
 const ANSWERS = {
   faster: "B is faster",
   slower: "B is slower",
-  same: "No difference that matters",
-  "not enough evidence": "Not enough evidence",
+  same: "No meaningful difference",
+  "not enough evidence": "Inconclusive",
 };
 
 export function markdown(
@@ -81,13 +81,11 @@ export function markdown(
   errors: ReadonlyArray<string>,
 ): string {
   const lines = [
-    `# ${plan.scenario}: A \`${plan.a}\`, B \`${plan.b}\``,
+    `# ${plan.scenario}: A \`${plan.a}\` vs B \`${plan.b}\``,
     "",
-    ...(errors.length === 0
-      ? []
-      : [`**INVALID. Do not use these numbers.** ${errors.join(" ")}`, ""]),
-    `Decided by ${plan.metric}. Times in ms. Differences under ${plan.worthwhile} ms do not matter. Pairs thrown away as invalid: ${discarded.length}${discarded.length === 0 ? "" : ` (${[...new Set(discarded)].join("; ")})`}.`,
-    "Other times are only hints: with this many, one can look different by chance.",
+    ...(errors.length === 0 ? [] : [`**INVALID. Discard these results.** ${errors.join(" ")}`, ""]),
+    `Deciding time: ${plan.metric}. All times are in ms. A negative difference means B is faster. Smallest meaningful difference: ${plan.worthwhile} ms. Invalid pairs discarded: ${discarded.length}${discarded.length === 0 ? "" : ` (${[...new Set(discarded)].join("; ")})`}.`,
+    "The 95% interval is valid only for the deciding time. Other rows are hints and can differ by chance.",
   ];
   for (const { model, phones, answer, metrics, runs } of groups) {
     const side = (arm: "a" | "b") => runs.filter((run) => run.arm === arm);
@@ -102,15 +100,15 @@ export function markdown(
     const celsius = runs.flatMap((run) => (run.celsius === null ? [] : [run.celsius]));
     lines.push(
       "",
-      `## ${model}${phones > 1 ? `, ${phones} phones` : ""}: ${answer === null ? "no complete pairs" : ANSWERS[answer.verdict]}`,
+      `## ${model}${phones > 1 ? ` (${phones} phones)` : ""}: ${answer === null ? "No complete pairs" : ANSWERS[answer.verdict]}`,
       "",
       ...(answer === null
         ? []
         : [
-            `B minus A is ${signed(answer.difference)} ms, and between ${signed(answer.low)} and ${signed(answer.high)} with 95% confidence, from ${answer.pairs} pairs.`,
+            `Difference (B - A): ${signed(answer.difference)} ms. 95% interval: ${signed(answer.low)} to ${signed(answer.high)} ms. Pairs: ${answer.pairs}.`,
             "",
           ]),
-      "| Time | A median | B median | B - A (95%) | A p90 | B p90 | p90 B - A (rough) |",
+      "| Metric | A median | B median | B - A (95% interval) | A p90 | B p90 | p90 B - A (approx. interval) |",
       "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
       ...Object.entries(metrics).map(
         ([name, row]) =>
@@ -118,15 +116,15 @@ export function markdown(
       ),
       "",
       `- Config cache hits: A ${hits("a")}, B ${hits("b")}.`,
-      `- Per run: requests A ${each("a", (sample) => sample.requests)}, B ${each("b", (sample) => sample.requests)}; kB received A ${each("a", (sample) => sample.kilobytes)}, B ${each("b", (sample) => sample.kilobytes)}.`,
-      `- Host versions: ${[...new Set(runs.flatMap((run) => Object.values(run.sample.versions)))].join(", ") || "unknown"}.`,
+      `- Average per run: requests A ${each("a", (sample) => sample.requests)}, B ${each("b", (sample) => sample.requests)}. kB received A ${each("a", (sample) => sample.kilobytes)}, B ${each("b", (sample) => sample.kilobytes)}.`,
+      `- T3 versions on machines: ${[...new Set(runs.flatMap((run) => Object.values(run.sample.versions)))].join(", ") || "unknown"}.`,
       ...(celsius.length === 0
         ? []
-        : [`- Battery: ${Math.min(...celsius)} to ${Math.max(...celsius)} °C.`]),
+        : [`- Battery temperature: ${Math.min(...celsius)} to ${Math.max(...celsius)} °C.`]),
       ...(never("a") + never("b") === 0
         ? []
         : [
-            `- **${plan.metric} never came in ${never("a")} runs of A and ${never("b")} of B.** They count as the whole wait.`,
+            `- **Runs where ${plan.metric} did not happen: A ${never("a")}, B ${never("b")}.** A missed event counts as the full wait.`,
           ]),
     );
   }

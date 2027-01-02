@@ -27,7 +27,10 @@ export interface Phone {
   readonly prepare: () => Promise<void>;
   readonly restore: () => Promise<void>;
   readonly hasApp: (appId: string) => Promise<boolean>;
-  /** Copies the installed app into `directory` to put it back later; null where that is impossible. */
+  /**
+   * Saves a copy of the installed app to restore later. Android keeps it in the cache, simulators
+   * in `directory`. Returns null if no copy is possible.
+   */
   readonly backUp: (appId: string, directory: string) => Promise<string | null>;
   readonly install: (app: Pick<App, "file" | "appId">) => Promise<void>;
   readonly uninstall: (appId: string) => Promise<void>;
@@ -42,7 +45,7 @@ export interface Phone {
 
 const temporary = (name: string) => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), name));
 
-/** This machine's address on the local network, for an iPhone. */
+/** This machine's local network address. Used by the `hosts` command and as an iPhone fallback. */
 export function lanAddress(): string {
   const found = Object.values(NodeOS.networkInterfaces())
     .flatMap((entries) => entries ?? [])

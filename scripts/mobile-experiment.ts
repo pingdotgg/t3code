@@ -15,34 +15,51 @@ import { parseEvents, readSample, type Expected } from "./mobile-experiment/samp
 import { planLooks } from "./mobile-experiment/stats.ts";
 import { REPO, git, interrupt, log } from "./mobile-experiment/system.ts";
 
-const USAGE = `vp run mobile:experiment <command> [options]
+const USAGE = `Usage: vp run mobile:experiment <command> [options]
+Compares the speed of two versions of the mobile app on a phone.
 
-  run     Build, install, measure, answer, and restore the phones
-            --a <ref> --b <ref>       Commits. "." is the working tree, and "<ref>:<variant>" a switch in the code
-            --device <id>             A phone or booted simulator. Repeat it for several of one platform
-            --scenario <name>         ${Object.keys(SCENARIOS).join(", ")}. Default: cold
-            --builds <directory>      Uses what "build --out" made instead of building
-  build   Only build                  --a --b --target <android|ios|ios-simulator> --out <directory>
-  hosts   Start test machines and print their links for this network, until you stop it
-  report  Print a finished experiment again                          report <directory>
+Commands
+  run                 Build both versions, measure them, print the result and restore the phones
+  build               Build both versions only. Needs --a, --b and --target
+  hosts               Start test machines and print pairing links for this network. Ctrl-C stops them
+  report <directory>  Print the result of a finished experiment again
 
-Machines. Without --hosts, the phone's own signed-in ones
-  --hosts <n>           Starts n disposable machines with made-up history here, and removes the app after
-  --hosts-ref <ref>     The commit they run. Default: A
-  --threads <n>         Threads on each. Default: 40
-  --delay <ms,ms,...>   Added round trip per machine. The last one is for the rest
-  --offline <n>         For "run": the last n stop answering after pairing
+Versions and phones
+  --a <ref> --b <ref>   Baseline (A) and change (B). "." is the working tree.
+                        "<ref>:<variant>" sets globalThis.__t3Experiment.variant
+  --device <id>         Phone or booted simulator. Repeat for more phones of the same platform
+  --scenario <name>     ${Object.keys(SCENARIOS).join(", ")}. Default: cold
+  --builds <directory>  For "run": use builds saved by "build --out"
 
-Measuring
-  --thread <environment>/<thread>   What "thread" opens. Default with --hosts: a long thread
-  --metric <name>       The time that decides. Default: when everything on screen is current
-  --worthwhile <ms>     Smaller differences count as the same. Default: 50
-  --max-pairs <n>       Stops here without an answer. Default: 24
-  --hold <s>            The longest wait for one launch or return. Default: 30
-  --away <s>            Time out of the app before a return. Default: 5
-  --max-temp <°C>       Waits for the phone to cool down to this. Default: 38
-  --allow-skew          Measures even when machines differ in version or resend their config
-  --abi <name>          For "build". Default: arm64-v8a. The Moto e15 needs armeabi-v7a`;
+Build only
+  --target <target>     android, ios or ios-simulator
+  --out <directory>     Save the builds here for "run --builds"
+  --abi <name>          Android ABI. Use armeabi-v7a for 32-bit phones. Default: arm64-v8a
+  Add --hosts 1 if the run will use --hosts.
+
+Test machines. Without --hosts, "run" uses the machines the phone is signed in to
+  --hosts <n>           Start n temporary machines with sample data. "run" then uses a separate
+                        app and removes it at the end
+  --hosts-ref <ref>     Commit the machines run. Default: A for "run", HEAD for "hosts"
+  --threads <n>         Threads per machine. Default: 40
+  --delay <ms,ms,...>   Added round-trip delay per machine. The last value applies to the rest
+  --offline <n>         For "run": the last n machines stop responding after pairing
+
+Measurement
+  --metric <name>       Time that decides the result. Default: allCurrentVisible (cold, expired),
+                        threadCurrentVisible (thread), allCurrent (resume)
+  --worthwhile <ms>     Smallest difference that matters. Default: 50
+  --max-pairs <n>       Stop after n valid pairs. Minimum 8. Default: 24
+  --hold <s>            Maximum wait per launch or return. Default: 30
+  --away <s>            Time in the background before each return. Default: 5
+  --max-temp <°C>       Wait until the battery cools to this temperature. Default: 38
+  --thread <environment>/<thread>
+                        Thread to open in "thread". Default with --hosts: a long thread
+
+Version and config checks
+  --old-hosts <n>       Allow up to n machines on a different T3 version from the majority.
+                        Their config is not checked. Default: 0
+  --allow-skew          Disable the version and config checks`;
 
 const { values, positionals } = NodeUtil.parseArgs({
   allowPositionals: true,
