@@ -103,6 +103,11 @@ const started = {
   modelConfigId: "model",
 } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult;
 
+const emptyCatalog = {
+  ...started,
+  sessionSetupResult: { sessionId: "session-1", configOptions: [] },
+};
+
 const commands = [
   { name: "plan", description: "Create a plan", input: { type: "text", hint: "What to plan" } },
   { name: "logout", description: "Sign out of Google" },
@@ -150,10 +155,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
+    readonly refreshModels?: Effect.Effect<void>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly clearUsage?: Effect.Effect<void>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
     readonly rememberedMetadata?: ServerProvider;
   } = {},
 ) {
@@ -169,14 +177,18 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      refreshModels: options.refreshModels ?? Effect.void,
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
-      rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      rememberRuntimeModes:
+        options.rememberRuntimeModes ??
+        ((modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes])),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -279,6 +291,19 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  const thinking = (
+    currentValue: string,
+    levels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh"],
+  ) =>
+    ({
+      id: "thought_level",
+      name: "Thinking Level",
+      category: "thought_level",
+      type: "select",
+      currentValue,
+      options: levels.map((value) => ({ value, name: value })),
+    }) satisfies EffectAcpSchema.SessionConfigOption;
+
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });
@@ -455,6 +480,276 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect(
+    "coalesces empty catalog probes and stops retrying even if the network stays offline",
+    () =>
+      Effect.gen(function* () {
+        let retries = 0;
+        const harness = yield* makeHarness({
+          refreshModels: Effect.suspend((): Effect.Effect<void> => {
+            retries++;
+            return harness.provider.onSessionStarted(emptyCatalog);
+          }),
+        });
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(emptyCatalog);
+        yield* harness.provider.onSessionStarted(emptyCatalog);
+        expect(retries).toBe(0);
+        yield* TestClock.adjust("30 seconds");
+        expect(retries).toBe(1);
+        yield* TestClock.adjust("10 minutes");
+        expect(retries).toBe(2);
+      }),
+  );
+
+  it.effect("recovers an empty catalog and skips pending retries after recovery or sign-out", () =>
+    Effect.gen(function* () {
+      let retries = 0;
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          retries++;
+          return harness.provider.onSessionStarted(started);
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("3 minutes");
+      expect((yield* harness.provider.snapshot.getSnapshot).models.length).toBeGreaterThan(0);
+      expect(retries).toBe(1);
+
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      yield* TestClock.adjust("30 seconds");
+      expect(retries).toBe(1);
+
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* harness.provider.onSignedOut;
+      yield* TestClock.adjust("3 minutes");
+      expect(retries).toBe(1);
+    }),
+  );
+
+  it.effect("restarts both timers on sign-in and stops an active retry on sign-out", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const stopped = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend(() => {
+          attempts++;
+          return attempts < 3
+            ? Effect.void
+            : Effect.never.pipe(Effect.ensuring(Deferred.succeed(stopped, undefined)));
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(1);
+      yield* harness.provider.onSignedOut;
+      yield* harness.provider.onSignedIn;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(2);
+      yield* TestClock.adjust("119 seconds");
+      expect(attempts).toBe(2);
+      yield* TestClock.adjust("1 second");
+      expect(attempts).toBe(3);
+      yield* harness.provider.onSignedOut;
+      expect(yield* Deferred.isDone(stopped)).toBe(true);
+    }),
+  );
+
+  it.effect("shares the final retry with a concurrent manual refresh", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          attempts++;
+          if (attempts === 1) return harness.provider.onSessionStarted(emptyCatalog);
+          return Deferred.await(release).pipe(
+            Effect.andThen(harness.provider.onSessionStarted(started)),
+          );
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("150 seconds");
+      expect(attempts).toBe(2);
+      const manual = yield* harness.provider.refreshModels.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      expect(attempts).toBe(2);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(manual);
+      expect((yield* harness.provider.snapshot.getSnapshot).models.length).toBeGreaterThan(0);
+      yield* harness.provider.refreshModels;
+      expect(attempts).toBe(3);
+    }),
+  );
+
+  it.effect("keeps models and commands restored while the final retry is in flight", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      let attempts = 0;
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          attempts++;
+          if (attempts === 1) return harness.provider.onSessionStarted(emptyCatalog);
+          return Deferred.await(release).pipe(
+            Effect.andThen(harness.provider.onSessionStarted(emptyCatalog)),
+            Effect.andThen(harness.provider.onConfigOptionsUpdated([], { fromCatalogProbe: true })),
+            Effect.andThen(harness.provider.onAvailableCommands([])),
+          );
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("150 seconds");
+      expect(attempts).toBe(2);
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
+      const restored = (yield* harness.provider.snapshot.getSnapshot).models;
+      expect(restored.length).toBeGreaterThan(0);
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust("1 second");
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        models: restored,
+        slashCommands: expectedCommands,
+      });
+      yield* harness.provider.onConfigOptionsUpdated([]);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
+    }),
+  );
+
+  it.effect("ignores a retry sign-in error only when a live session has restored models", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      let attempts = 0;
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          attempts++;
+          return Deferred.await(release).pipe(Effect.andThen(harness.provider.onAuthRequired));
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(1);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const live = yield* harness.provider.snapshot.getSnapshot;
+      expect(live.models.length).toBeGreaterThan(0);
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust("1 second");
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: live.models,
+      });
+
+      yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
+      yield* harness.provider.onSignedIn;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(2);
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        status: "warning",
+        auth: { status: "unauthenticated" },
+      });
+    }),
+  );
+
+  it.effect("keeps the CLI email and limits when live recovery interrupts retry cleanup", () =>
+    Effect.gen(function* () {
+      const stopping = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const email = "cached@example.com";
+      let cached: string | undefined = email;
+      const limits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 20 }],
+      } satisfies ServerProviderUsageLimits;
+      let reads = 0;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => cached),
+        clearUsage: Effect.sync(() => {
+          cached = undefined;
+        }),
+        probeUsage: Effect.suspend(() =>
+          reads++ === 0
+            ? Effect.succeed(limits)
+            : Effect.never.pipe(
+                Effect.ensuring(
+                  Deferred.succeed(stopping, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
+                ),
+              ),
+        ),
+        refreshModels: Effect.suspend((): Effect.Effect<void> => harness.provider.onAuthRequired),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      yield* initial;
+      // Limits can publish before the first read exits. Let it finish so refresh starts a new read.
+      yield* TestClock.adjust(0);
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Deferred.isDone(stopping)).toBe(true);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        auth: { status: "authenticated", email },
+        usageLimits: limits,
+      });
+      yield* harness.provider.onSignedOut;
+      expect(cached).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps defaults restored while a retry sign-in error saves runtime modes", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => harness.provider.onAuthRequired),
+        rememberRuntimeModes: (modes) =>
+          modes.includes("auto") ? Effect.void : Deferred.await(release),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted({
+        ...emptyCatalog,
+        sessionSetupResult: {
+          ...emptyCatalog.sessionSetupResult,
+          modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] },
+        },
+      });
+      yield* TestClock.adjust("30 seconds");
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            configOptions: [modelConfig, thinking("high")],
+          },
+        },
+        "/workspace",
+      );
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust(0);
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig, thinking("low")]);
+      const { models } = yield* harness.provider.snapshot.getSnapshot;
+      expect(models.find((model) => model.slug === modelConfig.currentValue)).toMatchObject({
+        isDefault: true,
+        capabilities: { optionDescriptors: [{ id: "thought_level", currentValue: "high" }] },
+      });
+    }),
+  );
+
   it.effect("replaces live model choices and accepts an empty catalog", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -503,18 +798,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         yield* harness.initialize;
-        const thinking = (
-          currentValue: string,
-          levels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh"],
-        ) =>
-          ({
-            id: "thought_level",
-            name: "Thinking Level",
-            category: "thought_level",
-            type: "select",
-            currentValue,
-            options: levels.map((value) => ({ value, name: value })),
-          }) satisfies EffectAcpSchema.SessionConfigOption;
         const catalogModels = {
           ...modelConfig,
           currentValue: "neon",

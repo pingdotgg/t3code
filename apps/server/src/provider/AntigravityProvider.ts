@@ -53,6 +53,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
+import type { ProviderDriverError } from "./Errors.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -70,6 +71,12 @@ const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
 });
+
+// Only the caller starting a shared probe determines its profile and publication order.
+export const AntigravityCatalogRetry = Context.Reference<number | undefined>(
+  "t3/provider/AntigravityCatalogRetry",
+  { defaultValue: () => undefined },
+);
 
 type SessionSetupResult = Pick<
   AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
@@ -282,6 +289,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly refreshModels: Effect.Effect<void, ProviderDriverError>;
   readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
@@ -402,6 +410,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
+  const catalogRetry = yield* FiberHandle.make();
+  let liveCatalogRevision = 0;
+  const isStaleRetry = (revision: number | undefined) =>
+    revision !== undefined && revision !== liveCatalogRevision;
+  // Manual refreshes and retries share only the running probe. Never reuse its result.
+  const refreshModels = yield* Effect.cachedWithTTL(options.refreshModels, 0);
+  const needsCatalog = SubscriptionRef.get(metadata).pipe(
+    Effect.map(({ draft }) => draft.status === "ready" && draft.models.length === 0),
+  );
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const managedProvider = yield* Deferred.make<ManagedServerProvider>();
   const scope = yield* Effect.scope;
@@ -487,15 +504,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       });
     }
   });
-  const resetUsage = Effect.gen(function* () {
+  const resetUsage = Effect.fnUntraced(function* (retryRevision?: number) {
+    if (isStaleRetry(retryRevision)) return;
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
-    if (options.clearUsage) yield* options.clearUsage;
+    // A live session can restore the CLI email while the usage read is stopping.
+    if (options.clearUsage && !isStaleRetry(retryRevision)) yield* options.clearUsage;
   });
   // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
   // Also resets the throttle, so a new grant reads at once.
   const denyUsage = Effect.gen(function* () {
-    yield* resetUsage;
+    yield* resetUsage();
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
     const changed = yield* SubscriptionRef.modify(metadata, (state) => {
@@ -538,7 +557,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const email = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, email);
     // A read already running belongs to the previous account; stop it before the address changes.
-    if (accountChanged) yield* resetUsage;
+    if (accountChanged) yield* resetUsage();
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -656,6 +675,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
+    const retryRevision = yield* AntigravityCatalogRetry;
+    if (isStaleRetry(retryRevision)) return;
     const fresh = session?.resumed !== true;
     const modelSlug = sessionModelSlug(started.sessionSetupResult);
     // A new chat can start at another level than the one the catalog probe recorded for the model.
@@ -666,22 +687,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         thinkingLevels.get(modelSlug)?.currentValue === undefined);
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
-    if (fresh && modelSlug) defaultModelSlug = modelSlug;
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
-    if (accountChanged) yield* resetUsage;
+    if (accountChanged) yield* resetUsage(retryRevision);
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
+        isStaleRetry(retryRevision) ||
+        (state.authRevision !== before.authRevision &&
+          state.draft.auth.status === "unauthenticated")
       ) {
         return [supportedRuntimeModes, state] as const;
       }
+      if (fresh && modelSlug) defaultModelSlug = modelSlug;
+      observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
       const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
@@ -729,6 +751,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
         },
       } satisfies AntigravityProviderState;
+      if ((session !== undefined || cwd !== undefined) && next.draft.models.length > 0) {
+        liveCatalogRevision++;
+      }
       return [draft.supportedRuntimeModes, next] as const;
     });
     // Only a health check publishes limits. Publish the cleared ones before any read of the new
@@ -759,6 +784,27 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    // ACP can authenticate before the network is ready and return no models. Health checks
+    // never open a session. Keep the handle occupied during each retry so an empty result
+    // from the fresh process cannot start another retry loop.
+    if (session === undefined && cwd === undefined && (yield* needsCatalog)) {
+      yield* FiberHandle.run(
+        catalogRetry,
+        Effect.gen(function* () {
+          for (const delay of ["30 seconds", "2 minutes"] as const) {
+            yield* Effect.sleep(delay);
+            const revision = liveCatalogRevision;
+            if (!(yield* needsCatalog)) return;
+            yield* refreshModels.pipe(
+              Effect.provideService(AntigravityCatalogRetry, revision),
+              Effect.ignore({ log: true }),
+            );
+            if (!(yield* needsCatalog)) return;
+          }
+        }),
+        { onlyIfMissing: true },
+      );
+    }
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
@@ -770,14 +816,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
-    observeThinkingLevels(configOptions, authoritative);
+    const retryRevision = yield* AntigravityCatalogRetry;
     yield* SubscriptionRef.updateSome(metadata, (state) => {
+      if (isStaleRetry(retryRevision)) return Option.none();
       if (state.draft.auth.status !== "authenticated") return Option.none();
+      observeThinkingLevels(configOptions, authoritative);
       const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
         supportsAudioInput: state.supportsAudioInput,
       });
+      if (!authoritative && models.length > 0) liveCatalogRevision++;
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
@@ -788,12 +837,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     cwd?: string,
   ) {
     if (!settings.enabled) return;
+    const retryRevision = yield* AntigravityCatalogRetry;
     const slashCommands = nativeCommands(commands);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const skills = cwd ? discoveredSkills.get(cwd) : undefined;
-    yield* SubscriptionRef.update(metadata, (state) => {
-      if (state.draft.auth.status === "unauthenticated") return state;
-      return {
+    yield* SubscriptionRef.updateSome(metadata, (state) => {
+      if (isStaleRetry(retryRevision)) return Option.none();
+      if (state.draft.auth.status === "unauthenticated") return Option.none();
+      return Option.some({
         ...state,
         draft: {
           ...state.draft,
@@ -816,17 +867,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               }
             : {}),
         },
-      };
+      });
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
-    yield* resetUsage;
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    retryRevision?: number,
+  ) {
+    yield* resetUsage(retryRevision);
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
+    const previousModes = yield* SubscriptionRef.modifySome(metadata, (state) => {
+      if (isStaleRetry(retryRevision)) return [null, Option.none()] as const;
+      // A live session can repopulate these caches while the runtime modes are being saved.
+      discoveredSkills.clear();
+      workspaceCommands.clear();
+      thinkingLevels.clear();
+      defaultModelSlug = undefined;
+      const cleared = {
         authRevision: state.authRevision + 1,
         supportsAudioInput: false,
         draft: {
@@ -846,8 +904,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           supportsTextGeneration: false,
           usageLimits: undefined,
         },
-      } satisfies AntigravityProviderState,
-    ]);
+      } satisfies AntigravityProviderState;
+      return [state.draft.supportedRuntimeModes, Option.some(cleared)] as const;
+    });
+    if (previousModes === null) return;
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
@@ -856,10 +916,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(scope),
     );
-    discoveredSkills.clear();
-    workspaceCommands.clear();
-    thinkingLevels.clear();
-    defaultModelSlug = undefined;
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
@@ -921,12 +977,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
+    refreshModels,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.
-    onSignedIn: resetUsage.pipe(
+    onSignedIn: FiberHandle.clear(catalogRetry).pipe(
+      Effect.andThen(resetUsage()),
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
@@ -941,8 +999,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
       Effect.asVoid,
     ),
-    onSignedOut: clearAccountMetadata(),
-    onAuthRequired: clearAccountMetadata(),
+    onSignedOut: FiberHandle.clear(catalogRetry).pipe(Effect.andThen(clearAccountMetadata())),
+    // A retry can itself report an auth error. Let it exit after publishing the warning.
+    onAuthRequired: Effect.flatMap(AntigravityCatalogRetry, clearAccountMetadata),
     snapshotForCwd,
   };
 });
