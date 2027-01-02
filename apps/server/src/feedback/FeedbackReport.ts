@@ -97,6 +97,9 @@ export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 // day's reports of a problem count machines. Repeats are kept here and not sent.
 export const REPEAT_REPORT_WINDOW_HOURS = 24;
 
+// Storing a report deletes those older than this. Must stay above the windows the limits read.
+export const REPORT_RETENTION_DAYS = 90;
+
 export class FeedbackLimitError extends Schema.TaggedError<FeedbackLimitError>()(
   "FeedbackLimitError",
   { scope: Schema.Literals(["turn", "hour", "cards"]) },
