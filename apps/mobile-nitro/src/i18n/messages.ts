@@ -91,6 +91,14 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+/** Calls `listener` after the UI language changes. */
+export const subscribeLocale = subscribe;
+
+/** Non-hook snapshot of the catalog locale, for text written outside the app such as relay pushes. */
+export function currentLocale(): string {
+  return activeLocale;
+}
+
 /** `m` for render: the component re-renders, with a new resolver, when the language changes. */
 export function useMessages(): MessageResolver {
   return useSyncExternalStore(subscribe, () => activeResolver);

@@ -602,6 +602,7 @@ export const User = {
               ? {}
               : { pushToStartToken: device.pushToStartToken }),
             preferences: device.preferences,
+            ...(device.locale === undefined ? {} : { locale: device.locale }),
           },
         })
         .pipe(Effect.asVoid),
@@ -1091,6 +1092,7 @@ export const Device = {
       readonly pushToken?: string | null;
       readonly pushToStartToken?: string | null;
       readonly preferences?: Partial<Runner.DevicePreferences>;
+      readonly locale?: string;
     },
   ): Runner.DeviceRef => ({
     _tag: "DeviceRef",
@@ -1106,6 +1108,7 @@ export const Device = {
       ? {}
       : { pushToStartToken: options.pushToStartToken }),
     preferences: { ...Runner.ALL_ENABLED_PREFERENCES, ...options?.preferences },
+    ...(options?.locale === undefined ? {} : { locale: options.locale }),
   }),
 
   android: (
@@ -1116,6 +1119,7 @@ export const Device = {
       readonly appVersion?: string;
       readonly pushToken?: string | null;
       readonly preferences?: Partial<Runner.DevicePreferences>;
+      readonly locale?: string;
     },
   ): Runner.DeviceRef => ({
     _tag: "DeviceRef",
@@ -1126,6 +1130,7 @@ export const Device = {
     appVersion: options?.appVersion ?? "2.4.0",
     pushToken: options?.pushToken === undefined ? `fcm-${deviceId}` : options.pushToken,
     preferences: { ...Runner.ALL_ENABLED_PREFERENCES, ...options?.preferences },
+    ...(options?.locale === undefined ? {} : { locale: options.locale }),
   }),
 };
 

@@ -1,3 +1,4 @@
+import { agentActivityProps, agentActivityText } from "@t3tools/client-runtime/agent-activity";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -17,7 +18,7 @@ import { Platform } from "nitro-ui-core";
 
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { m } from "../../i18n/messages.ts";
+import { currentLocale, m, subscribeLocale } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
@@ -27,7 +28,6 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-  agentActivityText,
   publishAgentActivityWidget,
 } from "../../widgets/agentActivityWidget.ts";
 
@@ -196,6 +196,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         ...(build.version ? { appVersion: build.version } : {}),
         bundleId: build.bundleId,
         ...(pushToken ? { pushToken } : {}),
+        locale: currentLocale(),
         preferences: {
           liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
           notificationsEnabled: permission === "granted",
@@ -212,6 +213,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         bundleId: build.bundleId,
         apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
         ...(pushToken ? { pushToken } : {}),
+        locale: currentLocale(),
         preferences: {
           liveActivitiesEnabled,
           ...(environmentId ? { liveActivityEnvironmentId: environmentId } : {}),
@@ -452,14 +454,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     pendingFilterChange = null;
     const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
     if (isLiveActivitiesEnabled() && aggregate && aggregate.activeCount > 0) {
-      const props = {
-        text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
-        title: aggregate.title,
-        subtitle: aggregate.subtitle,
-        activeCount: aggregate.activeCount,
-        updatedAt: aggregate.updatedAt,
-        activities: aggregate.activities,
-      };
+      const props = agentActivityProps(aggregate, m);
       const startedId = await startLiveActivity(JSON.stringify(props));
       if (!isCurrent()) return;
       if (startedId) activeIds = [startedId];
@@ -632,12 +627,20 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     });
   }
   publishAgentActivityWidget({ kind: "loading" });
-  stopForegroundListener ??= onAppStateChange((state) => {
-    if (state === "active") {
-      void refreshPushRegistration();
-      void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
-    }
-  });
+  if (stopForegroundListener === null) {
+    const stopAppState = onAppStateChange((state) => {
+      if (state === "active") {
+        void refreshPushRegistration();
+        void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
+      }
+    });
+    // The relay writes pushes in the registered language, so a switch must reach it right away.
+    const stopLocale = subscribeLocale(() => void refreshPushRegistration());
+    stopForegroundListener = () => {
+      stopAppState();
+      stopLocale();
+    };
+  }
   void refreshPushRegistration();
   // Defer initial Live Activity / widget snapshot reconciliation past cold launch.
   initialReconcileTimer = setTimeout(() => {

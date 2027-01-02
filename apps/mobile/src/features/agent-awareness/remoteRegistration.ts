@@ -17,6 +17,11 @@ import {
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
+import {
+  agentActivityProps,
+  agentActivityText,
+  type AgentActivityProps,
+} from "@t3tools/client-runtime/agent-activity";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { liveActivityEnvironmentId } from "@t3tools/client-runtime/state/thread-alert-kinds";
@@ -27,6 +32,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { getActiveLocale, subscribeActiveLocale } from "../../i18n/messages";
 import { whenLaunchQuiet } from "../../lib/launchSettled";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -37,11 +43,7 @@ import {
   clearAgentAwarenessRegistrationRecord,
   loadPreferences,
 } from "../../persistence/imperative";
-import type { AgentActivityProps } from "../../widgets/AgentActivity";
-import {
-  agentActivityText,
-  type AgentActivityWidgetSource,
-} from "../../widgets/agentActivityWidgetTimeline";
+import type { AgentActivityWidgetSource } from "../../widgets/agentActivityWidgetTimeline";
 import { publishAgentActivityWidget } from "../../widgets/publishAgentActivityWidget";
 import {
   dismissEndedAgentLiveActivities,
@@ -179,6 +181,8 @@ let pendingDeviceRegistration: {
 
 interface DeviceRegistrationInput {
   readonly observedPushToken?: string;
+  // A registration already in flight may have read the previous language.
+  readonly locale?: string;
 }
 
 interface RegisterDeviceInput extends DeviceRegistrationInput {
@@ -440,6 +444,7 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
     body.preferences.notifyOnInput,
     body.preferences.notifyOnCompletion,
     body.preferences.notifyOnFailure,
+    body.locale ?? "",
   ].join("|");
 }
 
@@ -711,7 +716,8 @@ function mergeDeviceRegistrationInput(
   next: DeviceRegistrationInput,
 ): DeviceRegistrationInput {
   const observedPushToken = next.observedPushToken ?? current.observedPushToken;
-  return observedPushToken ? { observedPushToken } : {};
+  const locale = next.locale ?? current.locale;
+  return { ...(observedPushToken ? { observedPushToken } : {}), ...(locale ? { locale } : {}) };
 }
 
 function registrationAddsInformation(
@@ -719,7 +725,9 @@ function registrationAddsInformation(
   next: DeviceRegistrationInput,
 ): boolean {
   return (
-    next.observedPushToken !== undefined && next.observedPushToken !== current.observedPushToken
+    (next.observedPushToken !== undefined &&
+      next.observedPushToken !== current.observedPushToken) ||
+    (next.locale !== undefined && next.locale !== current.locale)
   );
 }
 
@@ -763,6 +771,7 @@ function startPendingDeviceRegistration(): void {
 function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: string): void {
   if (
     activeDeviceRegistration &&
+    !pendingDeviceRegistration &&
     !registrationAddsInformation(activeDeviceRegistration.input, input)
   ) {
     return;
@@ -857,6 +866,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
             : {}),
           notificationsEnabled: pushTokenRegistration.notificationsEnabled,
           preferences,
+          locale: getActiveLocale(),
         }),
         expectedGeneration,
         input.force,
@@ -889,7 +899,7 @@ function ensureAppStateListener(): void {
     return;
   }
 
-  appStateSubscription = AppState.addEventListener("change", (state) => {
+  const appState = AppState.addEventListener("change", (state) => {
     if (state !== "active") {
       return;
     }
@@ -899,6 +909,19 @@ function ensureAppStateListener(): void {
       "active live activity reconciliation after app foreground failed",
     );
   });
+  // The relay writes pushes in the registered language, so a switch must reach it right away.
+  const unsubscribeLocale = subscribeActiveLocale(() =>
+    enqueueDeviceRegistration(
+      { locale: getActiveLocale() },
+      "device registration after language change failed",
+    ),
+  );
+  appStateSubscription = {
+    remove: () => {
+      appState.remove();
+      unsubscribeLocale();
+    },
+  };
 }
 
 function publishWidget(source: AgentActivityWidgetSource): void {
@@ -1271,20 +1294,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       } else if (aggregate && aggregate.activeCount > 0) {
         const primed = yield* Effect.try({
           try: () =>
-            startAgentLiveActivity(
-              {
-                text: agentActivityText(
-                  Math.max(aggregate.activeCount, aggregate.activities.length),
-                  m,
-                ),
-                title: aggregate.title,
-                subtitle: aggregate.subtitle,
-                activeCount: aggregate.activeCount,
-                updatedAt: aggregate.updatedAt,
-                activities: aggregate.activities,
-              },
-              liveActivityStaleDate(),
-            ),
+            startAgentLiveActivity(agentActivityProps(aggregate, m), liveActivityStaleDate()),
           catch: (cause) =>
             new AgentAwarenessOperationError({
               operation: "prime-live-activity",
