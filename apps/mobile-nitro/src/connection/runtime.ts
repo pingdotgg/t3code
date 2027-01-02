@@ -179,7 +179,8 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      // Android stops the timers that a route race needs while the app is closed.
+      routeOrder: Platform.OS === "android" ? "responsive-in-foreground" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",

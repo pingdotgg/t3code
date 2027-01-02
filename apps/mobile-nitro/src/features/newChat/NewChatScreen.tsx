@@ -270,6 +270,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     projectId: project?.id ?? null,
     workspaceMode,
     baseBranch,
+    repositories:
+      context.repositorySelection.strategyRepositories?.map((repository) => repository.path) ??
+      null,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
   const prepareWorktree = () => {
