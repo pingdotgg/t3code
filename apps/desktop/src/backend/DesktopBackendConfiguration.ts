@@ -531,6 +531,7 @@ const buildObservabilityFragment = (observabilitySettings: BackendObservabilityS
 const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolvePrimary")(
   function* (
     input: SharedBootstrapInput & {
+      readonly computerUsePath: string | undefined;
       readonly resourceMonitorPath: Option.Option<string>;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
@@ -562,6 +563,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       desktopAppUpdate: input.desktopAppUpdate,
       desktopBrowserFd: 6,
       desktopBrowserControlFd: 7,
+      ...(input.computerUsePath ? { computerUsePath: input.computerUsePath } : {}),
       ...Option.match(input.resourceMonitorPath, {
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
@@ -897,6 +899,26 @@ export const make = Effect.gen(function* () {
 
   const buildWindowsPrimaryConfig = Effect.gen(function* () {
     const shared = yield* sharedInputs;
+    let computerUsePath: string | undefined;
+    if (environment.platform === "darwin") {
+      // The system picker reports the selected window starting in macOS 15.2.
+      const [major = 0, minor = 0] = (yield* HostProcess.KernelRelease).split(".").map(Number);
+      if (major > 24 || (major === 24 && minor >= 2)) {
+        const candidate = environment.isPackaged
+          ? environment.path.join(environment.resourcesPath, "computer-use", "t3-computer-use")
+          : environment.path.join(
+              environment.rootDir,
+              "native",
+              "computer-use",
+              "build",
+              environment.processArch,
+              "t3-computer-use",
+            );
+        if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+          computerUsePath = candidate;
+        }
+      }
+    }
     const resourceMonitorPath = yield* resolveResourceMonitorPath().pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -908,6 +930,7 @@ export const make = Effect.gen(function* () {
     const shellEnvironmentPrepared = yield* shellEnvironment.installIntoProcess;
     return yield* resolvePrimaryStartConfig({
       ...shared,
+      computerUsePath,
       resourceMonitorPath,
       cliPath,
       shellEnvironmentPrepared,

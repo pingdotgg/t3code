@@ -270,6 +270,8 @@ export interface ThreadManagementWaitInput {
   readonly untilOutput?: boolean;
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
+  /** Release resources owned by this run as soon as it ends, even if another run takes over. */
+  readonly untilRunEnds?: boolean;
   /** Gives up the wait early, as its timeout does. */
   readonly giveUp?: Effect.Effect<void>;
 }
@@ -1507,7 +1509,11 @@ const make = Effect.gen(function* () {
       getProjectThreadRecords(
         input,
         ["runs"],
-        runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
+        runIds === undefined
+          ? undefined
+          : input.untilRunEnds
+            ? { runIds }
+            : { runIds, includeRestartContinuations: true },
       ).pipe(Effect.map(({ runs }) => runs));
     const messageRunId = (messageId: MessageId) =>
       getProjectThreadRecords(input, ["messages"], { messageIds: [messageId] }).pipe(
@@ -1638,6 +1644,9 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: requestedId,
         });
+      }
+      if (input.runId !== undefined && input.untilRunEnds) {
+        return { run: found, held: false, settled: isTerminalRunStatus(found.status) };
       }
       let current = found;
       let chain = runs;

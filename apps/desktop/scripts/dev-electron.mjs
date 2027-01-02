@@ -75,7 +75,7 @@ NodeChildProcess.execFileSync(
 );
 NodeChildProcess.execFileSync(
   process.execPath,
-  [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
+  [NodePath.join(desktopDir, "scripts/build-mac-swift.mjs")],
   { stdio: "inherit" },
 );
 NodeChildProcess.execFileSync(

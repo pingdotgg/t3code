@@ -12,10 +12,12 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   CircleAlertIcon,
+  EyeIcon,
   FileIcon,
   FolderIcon,
   ImageIcon,
   KeyRoundIcon,
+  MousePointerClickIcon,
   PaperclipIcon,
   PlayIcon,
   XIcon,
@@ -51,7 +53,15 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
@@ -865,8 +875,10 @@ export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
   onAddSecret,
+  onComputerUse,
 }: {
   readonly onOpenPicker: () => void;
+  readonly onComputerUse?: ((control: boolean) => void) | undefined;
   /** Present when a folder can be attached; the button then opens a menu. */
   readonly onPickFolder?: (() => void) | undefined;
   /** Present when the environment can keep a key out of chat; the button then opens a menu. */
@@ -875,7 +887,7 @@ export function ComposerAttachButton({
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
   const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined && onAddSecret === undefined) {
+  if (!onPickFolder && !onAddSecret && !onComputerUse) {
     return (
       <SharedTooltipTrigger
         render={
@@ -898,8 +910,9 @@ export function ComposerAttachButton({
       </SharedTooltipTrigger>
     );
   }
-  const label =
-    onAddSecret === undefined
+  const label = onComputerUse
+    ? gt`Attach`
+    : onAddSecret === undefined
       ? gt`Attach files or a folder`
       : onPickFolder === undefined
         ? gt`Attach files or a secret`
@@ -934,6 +947,22 @@ export function ComposerAttachButton({
               Secret…
             </T>
           </MenuItem>
+        ) : null}
+        {onComputerUse ? (
+          <MenuGroup>
+            <MenuSeparator />
+            <MenuGroupLabel>
+              <T>Computer use</T>
+            </MenuGroupLabel>
+            <MenuItem onClick={() => onComputerUse(false)}>
+              <EyeIcon />
+              <T>View only</T>
+            </MenuItem>
+            <MenuItem onClick={() => onComputerUse(true)}>
+              <MousePointerClickIcon />
+              <T>View and control</T>
+            </MenuItem>
+          </MenuGroup>
         ) : null}
       </MenuPopup>
     </Menu>

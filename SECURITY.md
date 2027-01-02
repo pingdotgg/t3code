@@ -39,6 +39,16 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Managed policy                                                                                   | Admin-deployed or signed remote file, read at startup                    | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
 | Preview pages, HTML renders, file previews, agent output                                         | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
 
+### Mac window sharing
+
+Only an active local parent thread with MCP orchestration access can request
+[`computer_use`](docs/internals/04_environment-auth.md#mac-window-sharing).
+On the Mac, the user must approve sharing and select one window before its
+screenshots go to the model provider. Input requires separate consent and
+Accessibility permission. Plan mode allows viewing only. Stop, the end of
+the owning run (including restart), timeout or disconnect revokes the share.
+Another run or provider session must obtain fresh consent.
+
 ## A real finding crosses one of these
 
 1. **No credential → session.** Any route or socket granting access without

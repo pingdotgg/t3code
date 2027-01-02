@@ -270,6 +270,7 @@ const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
 
 const SUMMARY_TOOL_SYMBOL = {
   browser: "safari",
+  computer: "browser.app",
   device: "iphone",
   "pull-request": "arrow.triangle.pull",
   "t3-code": "sparkles",

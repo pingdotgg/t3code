@@ -309,6 +309,7 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
         </button>
       ))}
       <span>{draft?.environmentId}</span>
+      <button onClick={routing.pinDraftEnvironment}>Use this Mac</button>
       <button onClick={routing.onAutoEnvironmentStable}>Auto balance</button>
       <button
         disabled={routing.isEnvironmentChanging}
@@ -459,6 +460,19 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
+});
+
+it("keeps an automatic draft on the selected Mac after a computer use request", async () => {
+  const { a, draftId, input, store } = setup();
+  await using screen = await render(<Harness input={input} />);
+  await screen.getByRole("button", { name: "Use this Mac" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(resources.refreshSelection).not.toHaveBeenCalled();
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: a,
+    environmentSelection: "manual",
+    loadBalancedEnvironmentId: null,
+  });
 });
 
 it.each(["manual", "attachments", "promoted"] as const)(

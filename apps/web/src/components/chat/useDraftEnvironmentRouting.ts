@@ -387,7 +387,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     );
     if (!target?.projectId) return;
     const draft = getDraftSession(draftId);
-    if (!draft) return;
+    if (!draft || draft.environmentSelection === "manual") return;
     const projectRef = scopeProjectRef(target.environmentId, target.projectId);
     const base = worktreeBase(draft);
     carryFanoutSelections(draft, target.environmentId);
@@ -467,6 +467,24 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const pending = environmentChangeRef.current;
     return pending !== null && pending.scope === environmentChangeScopeRef.current ? pending : null;
   };
+  // The user picked a feature on this machine. Keep the draft here even if load changes before send.
+  const pinDraftEnvironment = useStableCallback(() => {
+    if (!draftId) return true;
+    const draft = getDraftSession(draftId);
+    if (
+      !draft ||
+      draft.promotedTo ||
+      draft.environmentId !== draftThread?.environmentId ||
+      sendInFlightRef.current ||
+      readPendingEnvironmentChange()
+    )
+      return false;
+    setDraftThreadContext(draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    return true;
+  });
   const onAutoEnvironment = () => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
     if (composerHasAttachments) {
@@ -681,6 +699,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
 
   return {
     needsLoadBalancing,
+    pinDraftEnvironment,
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,

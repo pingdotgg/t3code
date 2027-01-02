@@ -2267,6 +2267,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const {
     needsLoadBalancing,
+    pinDraftEnvironment,
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
@@ -4762,6 +4763,15 @@ export default function ChatView(props: ChatViewProps) {
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
                                 environmentId={environmentId}
+                                prepareComputerUse={
+                                  serverConfig?.environment.capabilities.computerUse &&
+                                  canOperateThread &&
+                                  !isSubagentThread &&
+                                  activeThread?.linkOrigin == null &&
+                                  !isEnvironmentChanging
+                                    ? pinDraftEnvironment
+                                    : undefined
+                                }
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                                 supportsAttachmentUploads={supportsAttachmentUploads}
                                 supportsQuestionAttachments={supportsQuestionAttachments}

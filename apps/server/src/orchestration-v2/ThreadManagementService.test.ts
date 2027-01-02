@@ -1272,6 +1272,47 @@ it.effect("waitForThread leaves a cut run when its answer was steered into anoth
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("a run-scoped wait ends at restart while normal waits follow the continuation", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:run-lifetime"), now);
+    const owner = makeRun(thread.id, RunId.make("owner"), now, {
+      status: "running",
+      completedAt: null,
+    });
+    yield* sink.write({
+      events: [threadCreatedEvent("thread", thread), runEvent("owner", "run.created", owner)],
+    });
+    const input = {
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: owner.id,
+      timeoutMs: 1000,
+    };
+    const lifetime = yield* threads
+      .waitForThread({ ...input, untilRunEnds: true })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+      ordinal: 2,
+      restartContinuationOfRunId: owner.id,
+    });
+    yield* sink.write({
+      events: [
+        runEvent("cut", "run.updated", { ...owner, status: "cancelled", completedAt: now }),
+        runEvent("continuation", "run.created", continuation),
+      ],
+    });
+    expect(yield* Fiber.join(lifetime)).toMatchObject({
+      timedOut: false,
+      run: { id: owner.id, status: "cancelled" },
+    });
+    expect((yield* threads.waitForThread(input)).run?.id).toBe(continuation.id);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 // The first run awaits a command that a later message's run leaves open.
 const awaitedCommandBeforeLaterRun = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;

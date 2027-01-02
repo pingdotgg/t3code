@@ -52,6 +52,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Interrupt a T3 thread", msg("Interrupt a T3 thread")],
   ["Hand off thread to a git worktree", msg("Hand off thread to a git worktree")],
   ["Get thread worktree status", msg("Get thread worktree status")],
+  ["Computer use", msg("Computer use")],
   ["Get preview browser status", msg("Get preview browser status")],
   ["Open a page in the preview browser", msg("Open a page in the preview browser")],
   ["Navigate the preview browser", msg("Navigate the preview browser")],
