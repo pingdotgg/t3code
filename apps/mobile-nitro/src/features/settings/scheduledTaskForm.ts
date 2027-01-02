@@ -8,7 +8,10 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  intervalWindowFromDraft,
+  scheduleTimeZoneLabel,
+} from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
   isWebhookDedupeTemplate,
@@ -29,6 +32,9 @@ export type ScheduleDraft = WebhookDedupeDraft & {
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
   readonly intervalMinutes: string;
+  readonly intervalWindowEnabled: boolean;
+  readonly intervalWindowStart: string;
+  readonly intervalWindowEnd: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
@@ -42,6 +48,9 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
   intervalMinutes: "15",
+  intervalWindowEnabled: false,
+  intervalWindowStart: "10:00",
+  intervalWindowEnd: "20:00",
   signature: null,
   maxDeliveryAgeMinutes: "",
   replayKey: "",
@@ -68,6 +77,12 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
         ...DEFAULT_SCHEDULE,
         mode: "interval",
         intervalMinutes: String(scheduledTaskEffectiveIntervalMs(task.schedule.everyMs) / 60_000),
+        intervalWindowEnabled: task.schedule.window !== undefined,
+        intervalWindowStart: task.schedule.window?.start ?? "10:00",
+        intervalWindowEnd: task.schedule.window?.end ?? "20:00",
+        weekdays: task.schedule.window?.weekdays?.length
+          ? [...new Set(task.schedule.window.weekdays)].sort((a, b) => a - b)
+          : [0, 1, 2, 3, 4, 5, 6],
       };
     case "webhook":
       return {
@@ -146,7 +161,14 @@ export function scheduleFromDraft(
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);
     const everyMs = Math.round(minutes * 60_000);
-    return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
+    if (!(minutes >= 1 && Number.isSafeInteger(everyMs))) return null;
+    if (!draft.intervalWindowEnabled) return { type: "interval", everyMs };
+    const window = intervalWindowFromDraft(
+      draft.intervalWindowStart,
+      draft.intervalWindowEnd,
+      draft.weekdays,
+    );
+    return window === null ? null : { type: "interval", everyMs, window };
   }
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
   if (
@@ -224,8 +246,20 @@ export function describeSchedule(
       msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  if (task.schedule.type === "interval") {
+    const interval = formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+    const window = task.schedule.window;
+    if (window === undefined) return interval;
+    const days = window.weekdays?.length
+      ? repeatLabel(window.weekdays, resolve, locale)
+      : resolve(msg("Every day"));
+    const start = formatTime(window.start);
+    const end = formatTime(window.end);
+    const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+    return zone === undefined
+      ? resolve(msg`${{ interval }}, ${{ days }} ${{ start }}–${{ end }}`)
+      : resolve(msg`${{ interval }}, ${{ days }} ${{ start }}–${{ end }} ${{ zone }}`);
+  }
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));

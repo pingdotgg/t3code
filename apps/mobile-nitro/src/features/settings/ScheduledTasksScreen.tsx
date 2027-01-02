@@ -11,7 +11,10 @@ import {
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
-import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  isIntervalWindowRange,
+  nextLocalHour,
+} from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
@@ -595,6 +598,7 @@ function ScheduledTaskEditor(props: {
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersIntervalWindow = config?.environment.capabilities.intervalScheduleWindows === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
@@ -660,6 +664,19 @@ function ScheduledTaskEditor(props: {
         m(msg("Invalid age limit")),
         m(
           msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+        ),
+      );
+      return;
+    }
+    if (
+      currentDraft.schedule.mode === "interval" &&
+      currentDraft.schedule.intervalWindowEnabled &&
+      !offersIntervalWindow
+    ) {
+      void showAlert(
+        m(msg("Time windows are not available here")),
+        m(
+          msg`This environment runs an older ${{ product: "T3 Code" }}. Update it to limit an interval to set hours.`,
         ),
       );
       return;
@@ -792,6 +809,49 @@ function ScheduledTaskEditor(props: {
   ];
   const runAt = new Date(draft.schedule.runAt);
   const intervalValid = parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1;
+  const dayPicker = (
+    <View
+      key="days"
+      layout={{
+        flexDirection: "row",
+        justifyContent: "space-between",
+        paddingLeft: 14,
+        paddingRight: 14,
+        paddingTop: 8,
+        paddingBottom: 12,
+      }}
+    >
+      {DAYS.map((day) => {
+        const on = draft.schedule.weekdays.includes(day);
+        return (
+          <Pressable
+            key={day}
+            onPress={() => {
+              if (disabled) return;
+              updateDraft((current) => ({
+                ...current,
+                schedule: {
+                  ...current.schedule,
+                  weekdays: toggleWeekday(current.schedule.weekdays, day),
+                },
+              }));
+            }}
+            layout={{
+              width: 40,
+              height: 32,
+              justifyContent: "center",
+              alignItems: "center",
+            }}
+            style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
+          >
+            <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
+              {weekdayShortLabel(day, locale)}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
   const destinationFooter =
     draft.threadMode === "new_thread"
       ? m(msg("Each run starts a new thread."))
@@ -1113,7 +1173,8 @@ function ScheduledTaskEditor(props: {
       </GroupedSection>
       <GroupedSection
         title={m(msg({ context: "noun, section heading" })`Schedule`)}
-        {...(draft.schedule.mode === "fixed_time"
+        {...(draft.schedule.mode === "fixed_time" ||
+        (draft.schedule.mode === "interval" && draft.schedule.intervalWindowEnabled)
           ? {
               footer: m(
                 msg("Time uses the environment's time zone, which may differ from your phone's."),
@@ -1159,47 +1220,7 @@ function ScheduledTaskEditor(props: {
               disabled={disabled}
               onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
             />
-            <View
-              key="days"
-              layout={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                paddingLeft: 14,
-                paddingRight: 14,
-                paddingTop: 8,
-                paddingBottom: 12,
-              }}
-            >
-              {DAYS.map((day) => {
-                const on = draft.schedule.weekdays.includes(day);
-                return (
-                  <Pressable
-                    key={day}
-                    onPress={() => {
-                      if (disabled) return;
-                      updateDraft((current) => ({
-                        ...current,
-                        schedule: {
-                          ...current.schedule,
-                          weekdays: toggleWeekday(current.schedule.weekdays, day),
-                        },
-                      }));
-                    }}
-                    layout={{
-                      width: 40,
-                      height: 32,
-                      justifyContent: "center",
-                      alignItems: "center",
-                    }}
-                    style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
-                  >
-                    <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayShortLabel(day, locale)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {dayPicker}
           </>
         ) : draft.schedule.mode === "once" ? (
           <ValueRow
@@ -1233,6 +1254,63 @@ function ScheduledTaskEditor(props: {
               disabled={disabled}
               onChange={(intervalMinutes) => updateSchedule({ intervalMinutes })}
             />
+            {offersIntervalWindow || draft.schedule.intervalWindowEnabled ? (
+              <View
+                key="window-toggle"
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  minHeight: 52,
+                  paddingLeft: 18,
+                  paddingRight: 18,
+                }}
+              >
+                <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                  {m(msg("Only between set hours"))}
+                </Text>
+                <Switch
+                  value={draft.schedule.intervalWindowEnabled}
+                  disabled={disabled}
+                  accessibilityTitle={m(msg("Only between set hours"))}
+                  onChange={(intervalWindowEnabled) => updateSchedule({ intervalWindowEnabled })}
+                />
+              </View>
+            ) : null}
+            {draft.schedule.intervalWindowEnabled ? (
+              <>
+                <FormField
+                  key={`window-start:${base.schedule.intervalWindowStart}`}
+                  label={m(msg({ context: "start of a daily time window" })`From`)}
+                  placeholder="09:00"
+                  defaultValue={draft.schedule.intervalWindowStart}
+                  disabled={disabled}
+                  onChange={(intervalWindowStart) => updateSchedule({ intervalWindowStart })}
+                />
+                <FormField
+                  key={`window-end:${base.schedule.intervalWindowEnd}`}
+                  label={m(msg({ context: "end of a daily time window" })`To`)}
+                  placeholder="17:00"
+                  defaultValue={draft.schedule.intervalWindowEnd}
+                  disabled={disabled}
+                  onChange={(intervalWindowEnd) => updateSchedule({ intervalWindowEnd })}
+                />
+                {!isIntervalWindowRange(
+                  draft.schedule.intervalWindowStart,
+                  draft.schedule.intervalWindowEnd,
+                ) ? (
+                  <Caption key="window-error" tone="danger">
+                    {m(msg("End must be after start."))}
+                  </Caption>
+                ) : null}
+                {dayPicker}
+                {draft.schedule.weekdays.length === 0 ? (
+                  <Caption key="window-days-error" tone="danger">
+                    {m(msg("Choose days"))}
+                  </Caption>
+                ) : null}
+              </>
+            ) : null}
             {!intervalValid ? (
               <Caption key="interval-error" tone="danger">
                 {m(msg("Intervals must be at least 1 minute. Update this interval before saving."))}

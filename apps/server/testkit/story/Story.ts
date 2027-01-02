@@ -28,6 +28,7 @@ export const Story = {
   closeSession: Step.closeSession,
   failWrites: Step.failWrites,
   advance: Step.advance,
+  scheduledTask: Step.scheduledTask,
   reconcile: Step.reconcile,
   restartWhileLocked: Step.restartWhileLocked,
   runningTurn: Step.runningTurn,

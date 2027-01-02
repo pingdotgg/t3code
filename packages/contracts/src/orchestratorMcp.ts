@@ -76,18 +76,13 @@ export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema
   .annotate({ description: "Reuse it to retry the same call. A new call gets a new key." });
 
 // OpenCode 1.15 serializes nested MCP union objects as JSON strings; decode that form at the boundary.
-const OrchestratorMcpScheduleFromJsonString = Schema.fromJsonString(
-  ScheduledTaskUpsertSchedule,
-).annotate({
-  description: "JSON-text schedule. Prefer the object form.",
-});
+const OrchestratorMcpScheduleFromJsonString = Schema.fromJsonString(ScheduledTaskUpsertSchedule);
 
 const OrchestratorMcpSchedule = Schema.Union([
   ScheduledTaskUpsertSchedule,
   OrchestratorMcpScheduleFromJsonString,
 ]).annotate({
-  description:
-    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, {type:'once',runAt}, or {type:'webhook'}.",
+  description: "Times: local HH:MM. Window start<end; weekdays 0-6 (Sun=0), daily.",
 });
 
 const OrchestratorMcpTargetOptionsFromRecord = Schema.Record(
@@ -1152,17 +1147,17 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Post here, else new thread per run. Unset: true in own project; updates keep it.",
+        "Post here or new thread per run. Default here in own project; updates retain it.",
     }),
   ),
   freshSession: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Runs share one thread, each in a fresh session.",
+      description: "Shared thread, fresh session each run.",
     }),
   ),
   sendMode: Schema.optional(
     Schema.Literals(["queue", "auto"]).annotate({
-      description: "Use `auto` when the bound thread's agent waits in one long turn.",
+      description: "`auto` steers a bound thread's waiting turn.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

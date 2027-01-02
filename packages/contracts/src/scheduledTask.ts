@@ -22,7 +22,7 @@ import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
-).annotate({ description: "Local time as HH:MM, such as 09:30." });
+).annotate({ description: "Local HH:MM, e.g. 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 
@@ -33,9 +33,33 @@ export function scheduledTaskEffectiveIntervalMs(everyMs: number): number {
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
+const clockMinutes = (value: string) => {
+  const [hour, minute] = value.split(":");
+  return Number(hour) * 60 + Number(minute);
+};
+
+/**
+ * Local hours an interval may run in, ending the day they start. Fields read like the
+ * fixed-time schedule's; they are undescribed and checked by filter to keep the MCP schema small.
+ */
+const ScheduledTaskIntervalWindow = Schema.Struct({
+  start: TimeOfDay,
+  end: TimeOfDay,
+  weekdays: Schema.optionalKey(Schema.Array(Schema.Int)),
+}).check(
+  Schema.makeFilter((window) =>
+    clockMinutes(window.end) <= clockMinutes(window.start)
+      ? "End must be after start."
+      : window.weekdays?.some((day) => day < 0 || day > 6)
+        ? "Weekdays run from 0 (Sunday) to 6."
+        : true,
+  ),
+);
+
 const ScheduledTaskIntervalSchedule = Schema.Struct({
   type: Schema.Literal("interval"),
   everyMs: ScheduledTaskIntervalMs,
+  window: Schema.optionalKey(ScheduledTaskIntervalWindow),
 });
 
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
@@ -82,11 +106,11 @@ const ScheduledTaskOnceSchedule = Schema.Struct({
 
 const ScheduledTaskWebhookSignatureFields = {
   header: TrimmedNonEmptyString.annotate({
-    description: "Header with the signature, such as x-hub-signature-256.",
+    description: "Signature header, e.g. x-hub-signature-256.",
   }),
   encoding: Schema.Literals(["hex", "base64"]),
   prefix: Schema.String.annotate({
-    description: "Text before the digest, e.g. 'sha256='. Empty for none.",
+    description: "Digest prefix, e.g. 'sha256='; empty for none.",
   }),
 };
 
@@ -101,7 +125,7 @@ export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
 const WebhookMaxDeliveryAgeMinutes = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }),
 ).annotate({
-  description: "Skip requests held offline longer than this. Omit to run all.",
+  description: "Skip requests offline longer than this; omit to run all.",
 });
 
 export function isWebhookDedupeTemplate(template: string): boolean {
@@ -133,7 +157,7 @@ const ScheduledTaskWebhookDedupe = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })),
   ),
 }).annotate({
-  description: "Key templates such as {{body.id}}. Window in seconds, default 120.",
+  description: "Key templates e.g. {{body.id}}; window seconds default 120.",
 });
 
 export const MAX_WEBHOOK_FILTERS = 16;
@@ -153,7 +177,7 @@ const WebhookFilterPath = TrimmedNonEmptyString.check(
  */
 const WebhookFilterListValue = Schema.String.check(
   Schema.isPattern(/^[^,\s](?:[^,]*[^,\s])?$/),
-).annotate({ description: "Non-empty, without commas or surrounding whitespace." });
+).annotate({ description: "Non-empty; no commas or surrounding whitespace." });
 
 const makeScheduledTaskWebhookFilter = (path: typeof WebhookFilterPath) =>
   Schema.Union([
@@ -170,7 +194,7 @@ const makeScheduledTaskWebhookFilter = (path: typeof WebhookFilterPath) =>
     Schema.Struct({ path, op: Schema.Literal("exists") }),
   ]).annotate({
     description:
-      "Path: `headers.x-event` or `body.action`. String compare. Objects pass only 'exists'. A `[]` segment matches any array item. `notEquals` passes only if no item equals.",
+      "Path e.g. `headers.x-event` or `body.action`. String compare; objects pass only 'exists'. `[]` matches any item; `notEquals` requires no equal item.",
   });
 
 export const ScheduledTaskWebhookFilter = makeScheduledTaskWebhookFilter(LegacyWebhookFilterPath);
@@ -181,7 +205,7 @@ export const ScheduledTaskUpsertWebhookFilter = makeScheduledTaskWebhookFilter(W
 
 const makeScheduledTaskWebhookFilters = (filter: typeof ScheduledTaskWebhookFilter) =>
   Schema.Array(filter).check(Schema.isMaxLength(MAX_WEBHOOK_FILTERS)).annotate({
-    description: "All must match. Max 16. Omitted: keep stored. [] clears.",
+    description: "All must match. Omit to keep; [] clears.",
   });
 
 const ScheduledTaskWebhookFilters = makeScheduledTaskWebhookFilters(ScheduledTaskWebhookFilter);
@@ -209,7 +233,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
           description: "Default: stored secret.",
         }),
         secretRef: Schema.optional(SecretRef).annotate({
-          description: "From `request_secret`. Instead of `secret`. Spent by this save.",
+          description: "From `request_secret`, instead of `secret`; spent on save.",
         }),
       }),
     ),
@@ -221,7 +245,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
   filters: Schema.optional(ScheduledTaskUpsertWebhookFilters),
 }).annotate({
   description:
-    "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
+    "Per request. Prompt placeholders: {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
 });
 
 /** Accept legacy sub-minute schedules so users can still manage them. */
@@ -238,9 +262,8 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     type: Schema.Literal("interval"),
     everyMs: ScheduledTaskIntervalMs.check(
       Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
-    ).annotate({
-      description: "Min 60000.",
-    }),
+    ),
+    window: Schema.optionalKey(ScheduledTaskIntervalWindow),
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,

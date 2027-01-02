@@ -113,12 +113,16 @@ export function rebaseScheduledTaskFields<T extends { readonly projectId: unknow
 function belongsToScheduleType(key: PropertyKey, type: unknown) {
   switch (key) {
     case "timeOfDay":
-    case "weekdays":
       return type === "fixed" || type === "fixed_time";
+    case "weekdays":
+      return type === "fixed" || type === "fixed_time" || type === "interval";
     case "runAt":
     case "savedRunAt":
       return type === "once";
     case "intervalMinutes":
+    case "intervalWindowEnabled":
+    case "intervalWindowStart":
+    case "intervalWindowEnd":
       return type === "interval";
     default:
       return type === "webhook";
@@ -175,6 +179,9 @@ type MobileScheduleDraft = WebhookDedupeDraft & {
   readonly runAt: unknown;
   readonly weekdays: unknown;
   readonly intervalMinutes: unknown;
+  readonly intervalWindowEnabled: unknown;
+  readonly intervalWindowStart: unknown;
+  readonly intervalWindowEnd: unknown;
   readonly signature: unknown;
   readonly maxDeliveryAgeMinutes: unknown;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
@@ -228,7 +235,7 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
     [
       ["timeOfDay"],
       ["runAt"],
-      ["weekdays"],
+      ["weekdays", "intervalWindowEnabled", "intervalWindowStart", "intervalWindowEnd"],
       ["intervalMinutes"],
       ["signature"],
       ["maxDeliveryAgeMinutes"],
