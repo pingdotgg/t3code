@@ -34,6 +34,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   filePath: Schema.String,
   startIndex: Schema.Number,
   endIndex: Schema.Number,
+  insertionOffset: Schema.optional(Schema.Number),
   rangeLabel: Schema.String,
   text: Schema.String,
   diff: Schema.String,
@@ -49,6 +50,7 @@ export interface ReviewCommentContext {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
+  readonly insertionOffset?: number | undefined;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -227,6 +229,7 @@ function buildDiffReviewLines(
           newLineNumber,
           oldPosition: oldLineNumber,
           newPosition: newLineNumber,
+          insertionOffset: index,
           content: stripTrailingNewline(fileDiff.additionLines[additionLineIndex] ?? ""),
         });
         newLineNumber += 1;
@@ -538,6 +541,7 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
+  const insertionOffset = selectedLines[0]?.insertionOffset;
   return {
     id: input.id,
     sectionId: input.sectionId,
@@ -545,6 +549,7 @@ export function buildDiffReviewComment(input: {
     filePath: input.filePath,
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
+    ...(insertionOffset !== undefined ? { insertionOffset } : {}),
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
     diff: formatDiffExcerpt(selectedLines),
@@ -600,21 +605,28 @@ function relocateDiffReviewCommentUncached(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
-  // Identical text at the saved selection can belong to a different base line after a refresh.
+  // The saved selection can hold a different copy of the quote after a refresh.
   const inPlace = comment.selection
     ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
     : null;
-  if (inPlace?.diff === comment.diff) return inPlace;
+  if (
+    inPlace?.diff === comment.diff &&
+    (comment.insertionOffset === undefined || inPlace.insertionOffset === comment.insertionOffset)
+  ) {
+    return inPlace;
+  }
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
   const found = findDiffExcerpt(
     rows,
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
+    comment.insertionOffset,
   );
   if (!found) return null;
-  if (inPlace?.startIndex === found.startIndex && inPlace.endIndex === found.endIndex)
+  if (inPlace?.startIndex === found.startIndex && inPlace.endIndex === found.endIndex) {
     return inPlace;
+  }
   const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
   const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
   if (!start || !end) return null;

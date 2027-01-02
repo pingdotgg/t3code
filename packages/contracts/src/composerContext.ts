@@ -203,6 +203,8 @@ export const ReviewCommentContextRecord = Schema.Struct({
   filePath: Schema.NonEmptyString.check(Schema.isMaxLength(2_048)),
   startIndex: NonNegativeInt,
   endIndex: NonNegativeInt,
+  /** Added lines above the first quoted line in its added block. */
+  insertionOffset: Schema.optionalKey(NonNegativeInt),
   rangeLabel: ShortString,
   text: BoundedString(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
   diff: BoundedString(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),

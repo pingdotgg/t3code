@@ -7,17 +7,32 @@ import {
 } from "./diffExcerpt.ts";
 
 describe("findDiffExcerpt", () => {
-  it("uses the new line to distinguish identical additions at one insertion point", () => {
-    const lines = [80, 81].map((newLineNumber) => ({
+  it("keeps the copy inside an added block when earlier deletions are undone", () => {
+    // Undoing one deletion moved the copies from new lines 79 and 80 to 80 and 81.
+    const lines = [80, 81].map((newLineNumber, insertionOffset) => ({
       change: "add" as const,
       content: "dup",
       oldPosition: 81,
       newLineNumber,
+      insertionOffset,
     }));
-    expect(findDiffExcerpt(lines, "@@ -80,0 +81,1 @@\n+dup", 0)).toEqual({
-      startIndex: 1,
-      endIndex: 1,
+    const find = (newLine: number, offset?: number) =>
+      findDiffExcerpt(lines, `@@ -80,0 +${newLine},1 @@\n+dup`, 9, 1, offset)?.startIndex;
+    expect(find(79, 0)).toBe(0);
+    expect(find(80, 1)).toBe(1);
+    // Older comments have no offset, so the new line decides.
+    expect(find(80)).toBe(0);
+  });
+
+  it("does not take a copy from another insertion point", () => {
+    const line = (oldPosition: number, newLineNumber: number) => ({
+      change: "add" as const,
+      content: "dup",
+      oldPosition,
+      newLineNumber,
     });
+    const lines = [line(79, 81), line(81, 84), line(81, 85)];
+    expect(findDiffExcerpt(lines, "@@ -80,0 +81,1 @@\n+dup", 8)?.startIndex).toBe(2);
   });
 
   it("follows a truncated excerpt and keeps its full span", () => {
@@ -62,10 +77,8 @@ describe("findDiffExcerpt", () => {
 
 describe("findDiffExcerptInRows", () => {
   it.each([
-    ["add", "@@ -80,0 +80,1 @@\n+return null;"],
     ["add", "@@ -80,0 +78,1 @@\n+return null;"],
     ["delete", "@@ -80,1 +79,0 @@\n-return null;"],
-    ["context", "@@ -80,1 +80,1 @@\n return null;"],
     ["context", "@@ -80,1 +78,1 @@\n return null;"],
     ["context", "@@ -82,1 +80,1 @@\n return null;"],
   ] as const)(

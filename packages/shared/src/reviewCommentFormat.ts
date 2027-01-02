@@ -168,6 +168,7 @@ export function relocateReviewComment<
     readonly endIndex: number;
     readonly rangeLabel: string;
     readonly diff: string;
+    readonly insertionOffset?: number;
     readonly label?: string;
   },
 >(
@@ -179,6 +180,7 @@ export function relocateReviewComment<
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
+    comment.insertionOffset,
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -194,12 +196,14 @@ export function relocateReviewComment<
     return null;
   }
   const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
+  const insertionOffset = lines[found.startIndex]!.insertionOffset;
   const suffix = ` ${comment.rangeLabel}`;
   return {
     ...comment,
     ...found,
     rangeLabel,
     diff,
+    ...(insertionOffset !== undefined ? { insertionOffset } : {}),
     ...(comment.label?.endsWith(suffix)
       ? {
           label: sanitizeComposerContextLabel(
@@ -265,6 +269,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
+    insertionOffset: selectedLines[0]?.insertionOffset,
     rangeLabel,
     text,
     diff,
@@ -292,6 +297,7 @@ export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
     filePath: fields.filePath,
     startIndex: fields.startIndex,
     endIndex: fields.endIndex,
+    ...(fields.insertionOffset !== undefined ? { insertionOffset: fields.insertionOffset } : {}),
     rangeLabel,
     text: fields.text,
     diff: fields.diff,

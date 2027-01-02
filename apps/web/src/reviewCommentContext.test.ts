@@ -357,6 +357,20 @@ describe("review comment context parsing", () => {
     expect(restoreDiffReviewCommentRange(refreshed, commentOn(81, original))).toEqual(at(83));
     const pair = reviewCommentFromRecord(reviewCommentContextRecord(commentOn(80, original, 81)));
     expect(restoreDiffReviewCommentRange(refreshed, pair)).toEqual(at(82, 83));
+
+    // Copies in one added block share their base line, and the first now has the second's header.
+    const block = ["+dup", "+dup"];
+    const blockBefore = patch("block", ["@@ -10 +9,0 @@", "-x", "@@ -80,0 +80,2 @@", ...block]);
+    const blockAfter = patch("block-undone", ["@@ -80,0 +81,2 @@", ...block]);
+    for (const line of [80, 81]) {
+      const saved = reviewCommentFromRecord(
+        reviewCommentContextRecord(commentOn(line, blockBefore)),
+      );
+      expect(restoreDiffReviewCommentRange(blockAfter, saved)).toEqual(at(line + 1));
+      expect(restoreDiffReviewCommentRange(blockAfter, commentOn(line, blockBefore))).toEqual(
+        at(line + 1),
+      );
+    }
   });
 
   it("relocates a patch comment onto CRLF working-tree lines", () => {

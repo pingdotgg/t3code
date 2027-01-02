@@ -68,6 +68,7 @@ export interface ReviewRenderableLineRow {
   /** Where the row sits on each side, including the side it does not consume. */
   readonly oldPosition: number;
   readonly newPosition: number;
+  readonly insertionOffset?: number;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -444,6 +445,7 @@ function buildRenderableRows(
           newLineNumber: additionLineNumber,
           oldPosition: deletionLineNumber,
           newPosition: additionLineNumber,
+          insertionOffset: index,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,
           deletionTokenIndex: null,

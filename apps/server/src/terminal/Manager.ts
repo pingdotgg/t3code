@@ -119,6 +119,8 @@ const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 // eCryptfs permits 143-byte names.
 const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
+// Reading a full history for the cursor position would block every client.
+const CURSOR_HISTORY_LENGTH = 64 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
@@ -420,6 +422,7 @@ type DrainProcessEventAction =
       sequence: number;
       history: BoundedTerminalHistory | null;
       data: string;
+      asksCursor: boolean;
     }
   | {
       type: "exit";
@@ -669,6 +672,45 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
+}
+
+/**
+ * Where the end of the history leaves the cursor, counted from its last absolute move, or from the
+ * bottom row when that is too far back. Relative moves are not followed and lines from before a
+ * resize keep their old rows. Null inside a full-screen program.
+ */
+function cursorPositionReport(session: TerminalSessionState): string | null {
+  const history = session.history.suffix(CURSOR_HISTORY_LENGTH);
+  const isCut = history.length === CURSOR_HISTORY_LENGTH;
+  if (history.lastIndexOf("\u001b[?1049h") > history.lastIndexOf("\u001b[?1049l")) return null;
+  let text = history.replace(/\u001b\[\?1049h[^]*?\u001b\[\?1049l/g, "");
+  // The start of a full-screen program may be cut off.
+  if (isCut) text = text.replace(/^[^]*\u001b\[\?1049l/, "");
+  const move = /^[^]*\u001b\[(\d*)(?:;(\d*))?H/.exec(text);
+  let row = Math.min(Number(move ? move[1] : isCut && session.rows) || 1, session.rows);
+  let column = Math.min(Number(move?.[2]) || 1, session.cols);
+  const output = text
+    .slice(move?.[0].length)
+    .replace(/\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[ -?]*[@-~]|[ -/]*[0-Z\\^-~])/g, "");
+  for (const char of output) {
+    if (char === "\n") row += 1;
+    else if (char === "\r") column = 1;
+    else if (char === "\t") column = Math.min(column + 8 - ((column - 1) % 8), session.cols);
+    else if (char >= " " && !/\p{M}/u.test(char)) {
+      const width =
+        /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]|\p{Emoji_Presentation}/u.test(
+          char,
+        )
+          ? 2
+          : 1;
+      if (column + width > session.cols + 1) {
+        row += 1;
+        column = 1;
+      }
+      column += width;
+    }
+  }
+  return `\u001b[${Math.min(row, session.rows)};${Math.min(column, session.cols)}R`;
 }
 
 /**
@@ -1401,19 +1443,23 @@ export class BoundedTerminalHistory {
     this.cachedValue = "";
   }
 
+  /** The final `length` UTF-16 code units, or everything when there are fewer. */
+  suffix(length: number): string {
+    const parts: string[] = [];
+    for (let index = this.chunks.length - 1; length > 0 && index >= this.start; index -= 1) {
+      const part = this.chunks[index]!.data.slice(-length);
+      parts.push(part);
+      length -= part.length;
+    }
+    return parts.toReversed().join("");
+  }
+
   persistenceUpdate(previous?: TerminalHistoryPersistenceCursor) {
     const offset = this.appendedLength;
     let data: string | undefined;
     if (previous?.generation === this.generation) {
-      let remaining = offset - previous.offset;
-      const tail: string[] = [];
-      for (let index = this.chunks.length - 1; remaining > 0 && index >= this.start; index -= 1) {
-        const chunk = this.chunks[index]!.data;
-        const suffix = chunk.slice(Math.max(0, chunk.length - remaining));
-        tail.push(suffix);
-        remaining -= suffix.length;
-      }
-      if (remaining === 0) data = tail.toReversed().join("");
+      const added = this.suffix(offset - previous.offset);
+      if (added.length === offset - previous.offset) data = added;
     }
     // Keep the on-disk log bounded while amortizing compaction across new output.
     // Readers already cap the plain-text tail by bytes and lines.
@@ -1721,6 +1767,7 @@ const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
+const CURSOR_QUERY = "\u001b[6n";
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -3461,11 +3508,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         if (nextEvent.type === "output") {
           const omitted: string[] = [];
-          const sanitized = sanitizeTerminalHistoryChunk(
-            session.pendingHistoryControlSequence,
-            nextEvent.data,
-            omitted,
-          );
+          const held = session.pendingHistoryControlSequence;
+          const sanitized = sanitizeTerminalHistoryChunk(held, nextEvent.data, omitted);
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
@@ -3474,6 +3518,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
           }
+          // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
+          // that attaches later never gets the query, so without one the server answers it.
+          const asksCursor =
+            platform !== "win32" &&
+            omitted.at(-1) === CURSOR_QUERY &&
+            `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
+            /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
+            !terminalViewers.has(toSessionKey(session.threadId, session.terminalId));
           recordOutputDelta(
             session,
             eventStamp.sequence,
@@ -3488,6 +3540,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             sequence: eventStamp.sequence,
             history: sanitized.visibleText.length > 0 ? session.history : null,
             data: nextEvent.data,
+            asksCursor,
           } as const;
         }
 
@@ -3531,6 +3584,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (action.type === "output") {
         if (action.history !== null) {
           yield* queuePersist(action.threadId, action.terminalId, action.history);
+        }
+
+        if (action.asksCursor) {
+          // A program in the shell may never read an answer, which would then spoil the next command.
+          yield* fetchProcessTableSnapshot(CLOSE_IDLE_QUERY_TIMEOUT.posix).pipe(
+            Effect.timeoutOption(CLOSE_IDLE_QUERY_TIMEOUT.posix),
+            Effect.map((table) => {
+              if (
+                Option.isSome(table) &&
+                Result.isSuccess(table.value.snapshot) &&
+                !table.value.snapshot.success.childrenByParent.has(expectedPid) &&
+                session.outputDeltas.at(-1)?.sequence === action.sequence &&
+                session.pendingProcessEvents.length === 0
+              ) {
+                const report = cursorPositionReport(session);
+                if (report !== null) session.process?.write(report);
+              }
+            }),
+            // Writing fails only while the PTY closes, when nothing waits for the answer.
+            Effect.ignoreCause,
+            Effect.forkIn(workerScope),
+          );
         }
 
         yield* publishEvent({
