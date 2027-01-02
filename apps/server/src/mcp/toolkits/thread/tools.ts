@@ -20,6 +20,8 @@ import {
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  OrchestratorMcpDelegationClaimsInput,
+  OrchestratorMcpDelegationClaimsResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
@@ -110,6 +112,20 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
+
+const CaptainThreadTool = Tool.make("t3_captain_thread", {
+  ...commandTool,
+  description:
+    "Take over a user thread or give back one you run. Use only when the user asks. `take_over`: move it under you with its history; no turn starts, and any active work keeps running and wakes you when it finishes. `give_back`: return it to the user; it keeps running and stops reporting to you.",
+  parameters: Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literals(["take_over", "give_back"]),
+  }),
+})
+  .annotate(Tool.Title, "Take over a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.captainsOnly);
 
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
@@ -314,14 +330,28 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
+  ...commandTool,
+  description:
+    "List the threads here that claim a parent in `parentEnvironmentId`, or release the claims in `release` so those threads stand on their own.",
+  parameters: OrchestratorMcpDelegationClaimsInput,
+  success: OrchestratorMcpDelegationClaimsResult,
+  dependencies: [...commandTool.dependencies, RemoteDelegation.RemoteDelegation],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
+  CaptainThreadTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  ThreadDelegationClaimsTool,
 );
