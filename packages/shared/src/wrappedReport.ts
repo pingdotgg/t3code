@@ -250,6 +250,8 @@ interface Sent {
   readonly threadId: string;
   readonly sentAt: number;
   readonly fromPhone: boolean;
+  /** Its device is unknown, so it is left out of shares of prompts. */
+  readonly serverReply: boolean;
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
   readonly family: WrappedFamily;
@@ -668,6 +670,16 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = dedupe ? new Set<string>() : null;
+  // The first copy kept can be from an older server, which does not mark replies.
+  const serverReplies = new Set<string>();
+  const promptKey = (threadId: string, at: number) => `${threadId} ${at}`;
+  if (dedupe) {
+    for (const { threads, prompts: sent } of histories) {
+      for (const { t, at, serverReply } of sent) {
+        if (serverReply === 1) serverReplies.add(promptKey(threads[t] ?? "", at));
+      }
+    }
+  }
   for (const history of histories) {
     const own = dedupe ? new Set<string>() : null;
     const isNew = (...parts: ReadonlyArray<string | number>) => {
@@ -683,7 +695,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       family,
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
-    for (const { t, at, f, m, phone, untyped } of history.prompts) {
+    for (const { t, at, f, m, phone, serverReply, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
         threadId: thread(t),
@@ -691,6 +703,10 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
         family: f,
         model: model(m),
         fromPhone: phone === 1,
+        serverReply:
+          history.marksServerReplies === 1
+            ? serverReply === 1
+            : phone !== 1 && serverReplies.has(promptKey(thread(t), at)),
         typed: untyped !== 1,
       });
     }
@@ -968,13 +984,16 @@ export function buildWrappedReport(
   }
   // Shares of a handful of prompts say nothing.
   if (compared.length >= 50) {
-    const share = (matches: (prompt: (typeof compared)[number]) => boolean) =>
-      compared.filter(matches).length / compared.length;
     const agentMinutes = history.turns.reduce(
       (total, turn) => total + Math.min(turn.endedAt - turn.startedAt, DAY_MS) / 60_000,
       0,
     );
     rank("agentMinutesPerPrompt", "agentMinutesPerPrompt", agentMinutes / compared.length);
+  }
+  const attributed = compared.filter((prompt) => !prompt.serverReply);
+  if (attributed.length >= 50) {
+    const share = (matches: (prompt: Prompt) => boolean) =>
+      attributed.filter(matches).length / attributed.length;
     rank(
       "nightPrompts",
       "night",
