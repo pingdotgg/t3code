@@ -28,6 +28,7 @@ import {
   applyAntigravityAcpModelSelection,
   applyAntigravityThinkingLevel,
   buildAntigravityPrompt,
+  isAntigravityEmptyModelCatalogError,
   legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
@@ -550,6 +551,7 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
+    restartRuntimeAfterConfigurationError: isAntigravityEmptyModelCatalogError,
     promptFailure: antigravityPromptFailure,
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
