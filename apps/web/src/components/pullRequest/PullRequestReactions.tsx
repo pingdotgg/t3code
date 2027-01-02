@@ -107,8 +107,13 @@ export function ReactionBar({
             "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
           )}
           onKeyDown={(event) => {
-            if (event.key !== "Tab" || !event.shiftKey || !pickerOpen) return;
-            setPickerOpen(false);
+            if (event.key !== "Tab" || !pickerOpen) return;
+            if (event.shiftKey) {
+              setPickerOpen(false);
+              return;
+            }
+            event.preventDefault();
+            pickerPopupRef.current?.querySelector("button")?.focus();
           }}
           onClick={(event) => {
             // Safari does not focus a clicked button, and closing returns focus to what had it.
@@ -147,17 +152,22 @@ export function ReactionBar({
             side="top"
             padding="compact"
             initialFocus={() => (pressedByTouchRef.current ? pickerPopupRef.current : true)}
-          >
-            <div
-              className="flex items-center gap-0.5"
-              onKeyDown={(event) => {
-                if (event.key !== "Tab" || event.shiftKey) return;
-                if (event.target !== event.currentTarget.lastElementChild) return;
-                // The popup is portaled, so Tab continues the page from the button, not from here.
+            // The popup is portaled, so Tab leaves it through the button. Without a PopoverTrigger,
+            // Base UI would look for the next tab stop in the main window, even from a pop-out.
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") return;
+              const choices = event.currentTarget.querySelectorAll("button");
+              if (event.shiftKey) {
+                if (event.target !== choices[0] && event.target !== event.currentTarget) return;
+                event.preventDefault();
+                pickerButtonRef.current?.focus({ preventScroll: true });
+              } else if (event.target === choices[choices.length - 1]) {
                 pickerButtonRef.current?.focus({ preventScroll: true });
                 setPickerOpen(false);
-              }}
-            >
+              }
+            }}
+          >
+            <div className="flex items-center gap-0.5">
               {PULL_REQUEST_REACTION_ORDER.map((content) => {
                 const reacted =
                   shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;
