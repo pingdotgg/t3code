@@ -9,6 +9,7 @@ import { imageStore } from "../connection/cache.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
+import { confirmAsset, signedAsset } from "../state/assets.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
@@ -136,4 +137,51 @@ export function useAssetImageLoader(
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
   if (asset === null) return null;
   return image === null ? imageLoaderFor(asset.url) : image.loader;
+}
+
+/** What the server's answer lets a viewer draw in place of the shared URL `url`. */
+export interface ConfirmedImage {
+  /** The file on the phone, a new URL when the image has changed, or null when it was refused. */
+  readonly source: string | null;
+  readonly url: string;
+  /** Null when it was refused. */
+  readonly fileRevision: string | null | undefined;
+  /** Only when `source` is a URL. */
+  readonly expiresAt?: number;
+}
+
+/**
+ * Confirms an image that is already on the phone, or null when it has to be downloaded. The URL it
+ * was shown from can be half an hour old, so the server first says whether the file may be read and
+ * names its revision. Undefined when it cannot answer, as a download may still work then.
+ *
+ * A viewer that can replace a picture draws the file given to `onStored` while the server answers.
+ */
+export async function confirmStoredImage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal: AbortSignal,
+  onStored?: (image: ConfirmedImage) => void,
+): Promise<ConfirmedImage | null | undefined> {
+  const storedFile = async (fileRevision: string | undefined) => {
+    const key = assetImageCacheKey(environmentId, resource, fileRevision);
+    return key === undefined ? null : imageStore.fileUrl(environmentId, key);
+  };
+  const shown = signedAsset(environmentId, resource);
+  const shownFile = shown && (await storedFile(shown.fileRevision));
+  if (shown === null || shownFile === null) return null;
+  const { url } = shown;
+  const stored = { source: shownFile, url, fileRevision: shown.fileRevision };
+  // A key without a revision names content that cannot change, so there is nothing to ask.
+  if (assetImageCacheKey(environmentId, resource) !== undefined) return stored;
+  onStored?.(stored);
+  const current = await confirmAsset(environmentId, resource, url, signal);
+  if (current === undefined) return undefined;
+  if (current === null) return { source: null, url, fileRevision: null };
+  const { fileRevision, expiresAt } = current;
+  if (fileRevision === shown.fileRevision) return stored;
+  const file = await storedFile(fileRevision);
+  return file === null
+    ? { source: current.url, url, fileRevision, expiresAt }
+    : { source: file, url, fileRevision };
 }

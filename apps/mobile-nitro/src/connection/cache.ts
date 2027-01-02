@@ -289,6 +289,7 @@ export const imageStore = createImageStore({
   writeFile: (path, bytes) => t3Platform().writeCacheFileBytes(path, bytes),
   removeFiles: (path) => t3Platform().removeCacheFiles(path),
   filesSize: (path) => t3Platform().cacheFilesSize(path),
+  fileUrl: (path) => t3Platform().cacheFileUrl(path),
   fileName: (key) =>
     Hex.encode(
       new Uint8Array(t3Platform().digest("SHA-256", toArrayBuffer(new TextEncoder().encode(key)))),

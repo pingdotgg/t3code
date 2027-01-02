@@ -8,6 +8,7 @@ export interface ImageStoreBackend {
   readonly writeFile: (path: string, bytes: ArrayBuffer) => Promise<void>;
   readonly removeFiles: (path: string) => Promise<void>;
   readonly filesSize: (path: string) => Promise<number>;
+  readonly fileUrl: (path: string) => Promise<string | undefined>;
   readonly fileName: (key: string) => string;
 }
 
@@ -83,6 +84,17 @@ export function createImageStore(files: ImageStoreBackend) {
           .catch(() => undefined);
       }
       return bytes;
+    },
+    /** The stored file of `key`, for native code that reads it. */
+    fileUrl: async (environmentId: EnvironmentId, key: string): Promise<string | null> => {
+      const name = files.fileName(key);
+      for (const folder of [0, 1]) {
+        const url = await files
+          .fileUrl(`${imagesPath(environmentId)}/${folder}/${name}`)
+          .catch(() => undefined);
+        if (url !== undefined) return url;
+      }
+      return null;
     },
     /** Resolves once every write before it is done, so that the files can be deleted. */
     clearEnvironment: (environmentId: EnvironmentId): Promise<void> => {
