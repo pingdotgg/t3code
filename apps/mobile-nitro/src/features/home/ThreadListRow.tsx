@@ -81,6 +81,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
+import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
@@ -808,6 +809,8 @@ interface ThreadCardLive {
 
 interface ThreadCardProps {
   readonly thread: EnvironmentThreadShell;
+  /** The thread's links with newer host answers laid over them, for the badge. */
+  readonly pullRequests: EnvironmentThreadShell["pullRequests"];
   readonly wokeAt: string | null;
   readonly pinned: boolean;
   readonly hasQueuedMessages: boolean;
@@ -930,7 +933,7 @@ function threadCardError(
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
-  const pr = threadPrBadge(thread);
+  const pr = threadPrBadge(props.pullRequests);
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1131,7 +1134,7 @@ function defaultThreadCard(
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
   const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
-  const pr = threadPrBadge(thread);
+  const pr = threadPrBadge(props.pullRequests);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -1444,6 +1447,11 @@ function ThreadListRowView(props: ThreadRowData) {
       : noSnoozePresets;
 
   const outline = item.item.outline;
+  // Slim and folder rows draw no badge.
+  const pullRequests = useReconciledThreadPullRequests(
+    thread.environmentId,
+    variant === "card" || outline !== undefined ? thread.pullRequests : undefined,
+  );
 
   const handleAction = (
     id: string,
@@ -1865,6 +1873,7 @@ function ThreadListRowView(props: ThreadRowData) {
           {threadCardLines(
             {
               thread,
+              pullRequests,
               wokeAt: item.item.wokeAt,
               pinned: item.item.pinned,
               hasQueuedMessages: item.hasQueuedMessages,
@@ -1887,6 +1896,7 @@ function ThreadListRowView(props: ThreadRowData) {
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
+            pullRequests,
             wokeAt: item.item.wokeAt,
             pinned: item.item.pinned,
             hasQueuedMessages: item.hasQueuedMessages,

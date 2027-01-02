@@ -16,6 +16,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { useLaunchFresh } from "./launch-fresh";
 import {
   observePullRequestSummary,
+  useReconciledPullRequestSummary,
   useReconciledThreadPullRequests,
 } from "./pull-request-observations";
 import { serverEnvironment } from "./server";
@@ -137,8 +138,10 @@ export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPres
           },
         }),
   );
-  const summary =
-    thread === null || pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
+  const summary = useReconciledPullRequestSummary(
+    thread?.environmentId ?? null,
+    pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot),
+  );
   // Rows pass `pr` into callbacks; a fresh object per render would invalidate them.
   const summaryPresentation =
     summary === undefined
