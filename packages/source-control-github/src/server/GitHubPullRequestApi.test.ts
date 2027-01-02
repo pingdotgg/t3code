@@ -3340,21 +3340,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("expands a pull request file from its merge base, not the moved base tip", () =>
     Effect.gen(function* () {
+      // The tests share one client, so a repository of its own keeps other answers out.
       const answers: Record<string, string> = {
-        "repos/acme/web/pulls/7": pullRequestRefs,
-        "repos/acme/web/compare/a1b2c3d...b1c2d3e?per_page=1&page=2": pullRequestMergeBase,
-        "repos/acme/web/contents/src/a.ts?ref=a1b2c3d": "base tip\n",
-        "repos/acme/web/contents/src/a.ts?ref=c1d2e3f": "merge base\n",
-        "repos/acme/web/contents/src/a.ts?ref=b1c2d3e": "head\n",
+        "repos/acme/expand/pulls/7": pullRequestRefs,
+        "repos/acme/expand/compare/a1b2c3d...b1c2d3e?per_page=1&page=2": pullRequestMergeBase,
+        "repos/acme/expand/contents/src/a.ts?ref=a1b2c3d": "base tip\n",
+        "repos/acme/expand/contents/src/a.ts?ref=c1d2e3f": "merge base\n",
+        "repos/acme/expand/contents/src/a.ts?ref=b1c2d3e": "head\n",
       };
+      const charged: Array<string> = [];
       mockedExecute.mockImplementation((call) =>
-        Effect.succeed(output(call.kind === "rest" ? (answers[call.path] ?? "") : "")),
+        Effect.sync(() => {
+          if (call.kind !== "rest") return output("");
+          if (call.ifNoneMatch) return output("", false, false, {}, 304);
+          charged.push(call.path);
+          return output(answers[call.path] ?? "", false, false, { etag: 'W/"v1"' });
+        }),
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const contents = yield* cli.getPullRequestDiffFileContents({
+      const expand = cli.getPullRequestDiffFileContents({
         cwd: "/w",
-        repository: "acme/web",
+        repository: "acme/expand",
         host: "github.com",
         number: 7,
         changeType: "change",
@@ -3362,7 +3369,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
         newPath: "src/a.ts",
       });
 
-      expect(contents).toEqual({ oldContents: "merge base\n", newContents: "head\n" });
+      const contents = { oldContents: "merge base\n", newContents: "head\n" };
+      expect(yield* expand).toEqual(contents);
+      expect(charged).toHaveLength(4);
+      // Only the file itself is read again for the next expansion.
+      expect(yield* expand).toEqual(contents);
+      expect(charged.slice(4).toSorted()).toEqual([
+        "repos/acme/expand/contents/src/a.ts?ref=b1c2d3e",
+        "repos/acme/expand/contents/src/a.ts?ref=c1d2e3f",
+      ]);
+      expect(mockedExecute.mock.calls).toHaveLength(7);
     }),
   );
 

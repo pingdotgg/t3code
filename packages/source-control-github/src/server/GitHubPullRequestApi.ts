@@ -1324,6 +1324,7 @@ interface RestReadInput<A> {
   readonly operation: string;
   readonly path: string;
   readonly allowReserve?: boolean;
+  readonly timeout?: typeof DIFF_TIMEOUT;
   readonly decode: (raw: string) => Result.Result<A, unknown>;
 }
 
@@ -1665,6 +1666,7 @@ export const make = Effect.gen(function* () {
         host,
         operation: input.operation,
         path: input.path,
+        ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
         ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
       })
       .pipe(
@@ -1746,13 +1748,21 @@ export const make = Effect.gen(function* () {
       );
   };
 
+  // Two commits always have the same merge base, and every file expanded in a diff asks for it.
+  const mergeBases = yield* Cache.make({
+    capacity: 256,
+    timeToLive: "1 hour",
+    lookup: (_key: string) => Effect.succeed<string | null>(null),
+  });
+
   const diffRevisions = Effect.fn("GitHubPullRequestApi.diffRevisions")(function* (
     input: DiffInput,
     operation: "getPullRequestDiff" | "getPullRequestDiffFileContents",
     onlyNew: boolean,
   ) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const refsResponse = yield* api.rest({
+    const refs = yield* revalidatedRestRead({
+      cwd: input.cwd,
       host: input.host,
       operation,
       path:
@@ -1760,8 +1770,8 @@ export const make = Effect.gen(function* () {
           ? `repos/${owner}/${name}/pulls/${input.number}`
           : `repos/${owner}/${name}/commits/${input.commit}`,
       timeout: DIFF_TIMEOUT,
+      decode: (body) => Result.succeed(decodeRevisionRefs(body)),
     });
-    const refs = decodeRevisionRefs(refsResponse.body);
     const baseRef = Option.isSome(refs)
       ? input.commit === undefined
         ? refs.value.base?.sha
@@ -1787,9 +1797,11 @@ export const make = Effect.gen(function* () {
     // Page 2 of a compare leaves out the file list. Content reads can fall back to the base
     // tip, but comparing modes there could attribute someone else's chmod to this PR.
     const fallback = operation === "getPullRequestDiff" ? "" : (baseRef ?? "");
+    const mergeBaseKey = `${normalizeHost(input.host)}/${owner}/${name}/${baseRef}...${headRef}`;
     const oldRef =
       input.commit === undefined && !onlyNew
-        ? yield* api
+        ? ((yield* Cache.get(mergeBases, mergeBaseKey)) ??
+          (yield* api
             .rest({
               host: input.host,
               operation,
@@ -1801,11 +1813,16 @@ export const make = Effect.gen(function* () {
                 decodeMergeBase(response.body).pipe(
                   Option.map((compare) => compare.merge_base_commit.sha),
                   Option.filter(isCommitSha),
-                  Option.getOrElse(() => fallback),
                 ),
               ),
+              Effect.tap((mergeBase) =>
+                Option.isSome(mergeBase)
+                  ? Cache.set(mergeBases, mergeBaseKey, mergeBase.value)
+                  : Effect.void,
+              ),
+              Effect.map(Option.getOrElse(() => fallback)),
               Effect.orElseSucceed(() => fallback),
-            )
+            )))
         : (baseRef ?? "");
 
     return { oldRef, headRef };
