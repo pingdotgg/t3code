@@ -10,14 +10,14 @@ import * as Schema from "effect/Schema";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 
 const requestKey = Schema.fromJsonString(Schema.Tuple([Schema.String, PullRequestListStatsInput]));
+const exactStatKey = (ref: PullRequestRef) =>
+  JSON.stringify(["pull-request-stat", ref.projectId, ref.host ?? "", ref.repository, ref.number]);
 const statKey = (ref: PullRequestRef) =>
-  JSON.stringify([
-    "pull-request-stat",
-    ref.projectId,
-    ref.host?.toLowerCase() ?? "",
-    ref.repository.toLowerCase(),
-    ref.number,
-  ]);
+  exactStatKey({
+    ...ref,
+    host: ref.host?.toLowerCase(),
+    repository: ref.repository.toLowerCase(),
+  });
 
 export function persistPullRequestStats(): QueryPersistence<PullRequestListStatsResult> {
   const row = persistQuery(PullRequestDiffStat);
@@ -27,7 +27,15 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
         const [, input] = yield* Schema.decodeEffect(requestKey)(key);
         const rows = yield* Effect.forEach(
           input.refs,
-          (ref) => row.load(environmentId, statKey(ref)),
+          Effect.fnUntraced(function* (ref) {
+            const key = statKey(ref);
+            const saved = yield* row.load(environmentId, key);
+            // Earlier releases saved rows under the request's own capitalization.
+            const exactKey = exactStatKey(ref);
+            return Option.isSome(saved) || exactKey === key
+              ? saved
+              : yield* row.load(environmentId, exactKey);
+          }),
           { concurrency: "unbounded" },
         );
         const stats = rows.flatMap((value) => (Option.isSome(value) ? [value.value] : []));
