@@ -5,6 +5,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -468,6 +469,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(
             ownership === "remote",
           );
+          expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(ownership === "now local");
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
           expect(state.storage.credentials.has("via-old-relay")).toBe(false);
         }),
@@ -523,16 +525,6 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             }),
           ]
         : []),
-      ...(action === "cross-window sign-out"
-        ? [
-            Story.do("another window replaces the old relay", ({ storage }) => {
-              storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
-                environmentId,
-                label: "Current relay",
-              });
-            }),
-          ]
-        : []),
       ...(action === "manual registration"
         ? [
             Story.Relay.linkHost(box),
@@ -540,7 +532,41 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             Story.Connection.expectEntry(box, { alternateRouteCount: 1 }),
           ]
         : []),
-      Story.Relay.signOut(),
+      ...(action === "cross-window sign-out"
+        ? [
+            Story.Client.registerRelay(otherAddress),
+            Story.do("re-pair while sign-out removes a second machine", (state) =>
+              Effect.gen(function* () {
+                // Another window has replaced the old relay with the current one.
+                state.storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
+                  environmentId,
+                  label: "Current relay",
+                });
+                const removing = yield* Deferred.make<void>();
+                const release = yield* Deferred.make<void>();
+                state.storage.beforeRegistrationRemove = (id) =>
+                  id === otherAddress.environmentId
+                    ? Deferred.succeed(removing, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                      )
+                    : Effect.void;
+                const signOut = yield* Story.Relay.signOut()
+                  .run(state)
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                yield* Deferred.await(removing);
+                const registration = yield* Story.Client.registerBearer(box)
+                  .run(state)
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                yield* Deferred.succeed(release, undefined);
+                yield* Fiber.join(signOut);
+                yield* Fiber.join(registration);
+                expect(state.storage.targetsByEnv.get(environmentId)?.map((t) => t._tag)).toEqual([
+                  "BearerConnectionTarget",
+                ]);
+              }),
+            ),
+          ]
+        : [Story.Relay.signOut()]),
       Story.Connection.expectEntry(box, {
         targetTag: "BearerConnectionTarget",
         pinned: true,

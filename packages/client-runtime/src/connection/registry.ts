@@ -143,6 +143,7 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
+     * A pending migration retries storage cleanup and restores surviving routes before the check.
      */
     readonly assertKnownAddress: (
       route: ConnectionRoute,
@@ -830,7 +831,9 @@ export const make = Effect.gen(function* () {
     // Resolve a hidden pairing before onboarding redeems a one-time code.
     const { environmentId } = route.target;
     if (deferredDrops.has(environmentId)) {
-      yield* withLeaseLock(environmentId, restoreStoredLocked(environmentId, "pairing"));
+      yield* relayAdoptionLock.withPermits(1)(
+        withLeaseLock(environmentId, restoreStoredLocked(environmentId, "pairing")),
+      );
     }
     yield* assertKnownAddress(route);
   });
@@ -909,9 +912,13 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
-    return yield* options?.adopt === undefined && options?.directPairing === undefined
-      ? save
-      : relayAdoptionLock.withPermits(1)(save);
+    // A retry can restore a relay route saved by another window. Like adoption,
+    // it must run entirely before or after the sign-out cleanup.
+    const mayRestoreRelay =
+      options?.adopt !== undefined ||
+      options?.directPairing !== undefined ||
+      deferredDrops.has(environmentId);
+    return yield* mayRestoreRelay ? relayAdoptionLock.withPermits(1)(save) : save;
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (

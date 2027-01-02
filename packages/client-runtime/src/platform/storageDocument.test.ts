@@ -250,6 +250,12 @@ describe("ConnectionCatalogDocument", () => {
     const direct = removeConnectionFromCatalog(paired, ENVIRONMENT_ID, { connectOnly: true });
     expect(direct).toEqual({ ...paired, targets: [BEARER_TARGET] });
 
+    const local = removeConnectionFromCatalog(connected, ENVIRONMENT_ID, {
+      connectOnly: true,
+      preservePin: true,
+    });
+    expect(local.pinnedEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+
     // With no route left it can come back, as a new machine.
     const gone = removeConnectionFromCatalog(connected, ENVIRONMENT_ID, { connectOnly: true });
     expect(gone).toEqual({
