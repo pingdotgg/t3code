@@ -10,7 +10,6 @@ import {
 import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   DIFF_EXCERPT_TRUNCATION_MARKER,
-  addedLineCopies,
   diffChangeMarker,
   diffExcerptAnchor,
   diffExcerptAnchorChanged,
@@ -186,7 +185,7 @@ export function relocateReviewComment<
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
   baseFileId?: string,
 ): Comment | null {
-  const { lines, found, copies } = findDiffExcerptInRows(
+  const { lines, found } = findDiffExcerptInRows(
     rows,
     comment.diff,
     comment.startIndex,
@@ -200,7 +199,7 @@ export function relocateReviewComment<
     formatDiffExcerpt(getSelectedReviewCommentLines(target)),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
-  const anchor = diffExcerptAnchor(copies, baseFileId);
+  const anchor = diffExcerptAnchor(lines, found.startIndex, baseFileId);
   if (
     !diffExcerptAnchorChanged(comment.anchor, anchor) &&
     diff === comment.diff &&
@@ -282,9 +281,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
-    anchor: isFile
-      ? undefined
-      : diffExcerptAnchor(addedLineCopies(target.lines, startIndex), target.baseFileId),
+    anchor: isFile ? undefined : diffExcerptAnchor(target.lines, startIndex, target.baseFileId),
     rangeLabel,
     text,
     diff,

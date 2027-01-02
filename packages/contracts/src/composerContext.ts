@@ -199,10 +199,10 @@ export type PreviewAnnotationContextRecord = typeof PreviewAnnotationContextReco
 export const ReviewCommentAnchor = Schema.Struct({
   /** Git's id of the old file; old line numbers hold only while it is the same. */
   baseFileId: Schema.optionalKey(BoundedString(64)),
-  /** Which of the lines in its added block that read the same the first quoted line is. */
-  copyIndex: Schema.optionalKey(NonNegativeInt),
-  /** How many there were; `copyIndex` holds only while that is the same. */
-  copyCount: Schema.optionalKey(NonNegativeInt),
+  /** Added lines above the first quoted line in its added block. */
+  blockOffset: Schema.optionalKey(NonNegativeInt),
+  /** Lines in that block; `blockOffset` holds only while it is the same. */
+  blockLength: Schema.optionalKey(NonNegativeInt),
 });
 export type ReviewCommentAnchor = typeof ReviewCommentAnchor.Type;
 

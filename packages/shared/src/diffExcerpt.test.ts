@@ -29,17 +29,24 @@ describe("findDiffExcerpt", () => {
         added(85, "dup"),
       ],
       83,
-      0,
       2,
+      6,
       2,
     ],
-    // The first of three copies was edited, so the copy number no longer holds.
-    ["another copy changing", [added(81, "X"), added(82, "dup"), added(83, "dup")], 82, 1, 3, 1],
+    // The block stayed where it was, while an earlier copy was edited and a later one added.
+    [
+      "other copies changing",
+      [added(81, "X"), added(82, "dup"), added(83, "Y"), added(84, "dup")],
+      82,
+      1,
+      3,
+      1,
+    ],
   ] as const)(
     "keeps the copy inside an added block after %s",
-    (_, lines, newLine, copyIndex, copyCount, expected) => {
+    (_, lines, newLine, blockOffset, blockLength, expected) => {
       const excerpt = `@@ -80,0 +${newLine},1 @@\n+dup`;
-      expect(findDiffExcerpt(lines, excerpt, 4, 1, { copyIndex, copyCount })?.startIndex).toBe(
+      expect(findDiffExcerpt(lines, excerpt, 4, 1, { blockOffset, blockLength })?.startIndex).toBe(
         expected,
       );
     },

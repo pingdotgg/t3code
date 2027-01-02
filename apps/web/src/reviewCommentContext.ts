@@ -10,10 +10,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   type DiffExcerptLine,
   baseFileChanged,
-  countAddedLineCopies,
   diffChangeMarker,
-  diffExcerptAnchor,
-  isOtherAddedLineCopy,
   findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
@@ -511,7 +508,7 @@ export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange)
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
 
-function addedFileLineCopies(fileDiff: FileDiffMetadata, newLine: number) {
+function addedBlockAnchor(fileDiff: FileDiffMetadata, newLine: number) {
   for (const hunk of fileDiff.hunks) {
     if (newLine >= hunk.additionStart + hunk.additionCount) continue;
     const index = hunk.additionLineIndex + newLine - hunk.additionStart;
@@ -527,10 +524,9 @@ function addedFileLineCopies(fileDiff: FileDiffMetadata, newLine: number) {
       }
       if (segment.type === "change") end += segment.additions;
     }
-    if (index < start || index >= end) return undefined;
-    return countAddedLineCopies(start, end, index, (at) =>
-      stripTrailingNewline(fileDiff.additionLines[at] ?? ""),
-    );
+    return index >= start && index < end
+      ? { blockOffset: index - start, blockLength: end - start }
+      : undefined;
   }
   return undefined;
 }
@@ -572,12 +568,11 @@ export function buildDiffReviewComment(input: {
     endIndex: normalizedEndIndex,
   });
   const firstLine = selectedLines[0];
-  const anchor = diffExcerptAnchor(
+  const baseFileId = input.fileDiff.prevObjectId;
+  const block =
     firstLine?.change === "add"
-      ? addedFileLineCopies(input.fileDiff, firstLine.newPosition)
-      : undefined,
-    input.fileDiff.prevObjectId,
-  );
+      ? addedBlockAnchor(input.fileDiff, firstLine.newPosition)
+      : undefined;
   return {
     id: input.id,
     sectionId: input.sectionId,
@@ -585,7 +580,9 @@ export function buildDiffReviewComment(input: {
     filePath: input.filePath,
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
-    ...(anchor !== undefined ? { anchor } : {}),
+    ...(baseFileId !== undefined || block
+      ? { anchor: { ...(baseFileId !== undefined ? { baseFileId } : {}), ...block } }
+      : {}),
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
     diff: formatDiffExcerpt(selectedLines),
@@ -648,11 +645,13 @@ function relocateDiffReviewCommentUncached(
     ? buildDiffReviewComment({ ...comment, fileDiff, range: selection })
     : null;
   if (selection && inPlace && quoted(inPlace.diff) === quoted(comment.diff)) {
-    // In the same base file, another old line or copy number means another copy of the quote.
+    // In the same base file, another old line or place in the same block means another copy.
     const unmoved = baseFileChanged(comment.anchor?.baseFileId, fileDiff.prevObjectId)
-      ? selection.side === "additions" && selection.endSide === "additions"
+      ? inPlace.diff === comment.diff ||
+        (selection.side === "additions" && selection.endSide === "additions")
       : oldStart(inPlace.diff) === oldStart(comment.diff) &&
-        (comment.anchor === undefined || !isOtherAddedLineCopy(comment.anchor, inPlace.anchor));
+        (comment.anchor?.blockLength !== inPlace.anchor?.blockLength ||
+          comment.anchor?.blockOffset === inPlace.anchor?.blockOffset);
     if (unmoved) return inPlace;
   }
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);

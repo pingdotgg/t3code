@@ -385,6 +385,19 @@ describe("review comment context parsing", () => {
     for (const line of [83, 85]) {
       expect(restoreDiffReviewCommentRange(apart, commentOn(line, together))).toEqual(at(line));
     }
+
+    // An earlier copy is edited and another one added below; the commented line is untouched.
+    const body = (name: string, value: string) => [`+${name}() {`, `+  return ${value};`, "+}"];
+    const twoCopies = [...body("a", "null"), ...body("b", "null"), ...body("c", "1")];
+    const edited = ["undefined", "null", "1", "null"].flatMap((value, i) =>
+      body("abcd"[i]!, value),
+    );
+    const created = patch("created", ["@@ -0,0 +1,9 @@", ...twoCopies]);
+    const grown = patch("grown", ["@@ -0,0 +1,12 @@", ...edited]);
+    const live = commentOn(5, created);
+    for (const saved of [live, reviewCommentFromRecord(reviewCommentContextRecord(live))]) {
+      expect(restoreDiffReviewCommentRange(grown, saved)).toEqual(at(5));
+    }
   });
 
   it("keeps a queued diff comment on its new line when the base file changes", () => {
@@ -416,6 +429,34 @@ describe("review comment context parsing", () => {
     // In the new base the first copy has the second's old line number.
     const range = restoreDiffReviewCommentRange(patch("2222222", 78), queued);
     expect(range).toMatchObject({ start: 80, end: 80 });
+  });
+
+  it("keeps a queued comment on its deleted line when an earlier edit is committed", () => {
+    const deletions = ["@@ -79,5 +79,3 @@", " a", "-dup", " b", "-dup", " c"];
+    const patch = (base: string, hunks: string[]) =>
+      parsePatchFiles(
+        [
+          "diff --git a/src/app.ts b/src/app.ts",
+          `index ${base}..3333333 100644`,
+          "--- a/src/app.ts",
+          "+++ b/src/app.ts",
+          ...hunks,
+        ].join("\n"),
+        { cacheKeyPrefix: `review-deleted-${base}` },
+      )[0]!.files[0]!;
+    const queued = buildDiffReviewComment({
+      id: "comment",
+      sectionId: "diff",
+      sectionTitle: "Diff",
+      filePath: "src/app.ts",
+      fileDiff: patch("1111111", ["@@ -10 +10 @@", "-before", "+after", ...deletions]),
+      range: { start: 80, side: "deletions", end: 80 },
+      text: "check this",
+    })!;
+    const committed = patch("2222222", deletions);
+    for (const saved of [queued, reviewCommentFromRecord(reviewCommentContextRecord(queued))]) {
+      expect(restoreDiffReviewCommentRange(committed, saved)).toMatchObject({ start: 80, end: 80 });
+    }
   });
 
   it("relocates a patch comment onto CRLF working-tree lines", () => {
