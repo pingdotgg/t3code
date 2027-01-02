@@ -25,6 +25,8 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.HapticFeedbackConstants
@@ -270,6 +272,7 @@ internal class TableSegment(
     val maxText = (TABLE_MAX_COLUMN_DP * density).roundToInt()
     val columns = alignments.size
     val widths = IntArray(columns)
+    val spanPaint = TextPaint()
     for (column in 0 until columns) {
       var widest = 0
       var unbreakableWidth = 0
@@ -277,11 +280,16 @@ internal class TableSegment(
         val cell = row.getOrNull(column) ?: continue
         if (cell.isEmpty()) continue
         if (cell is Spanned) {
-          for (span in cell.getSpans(0, cell.length, FormulaSpan::class.java)) {
-            unbreakableWidth = max(unbreakableWidth, span.getSize(paint, cell, cell.getSpanStart(span), cell.getSpanEnd(span), null))
-          }
-          for (span in cell.getSpans(0, cell.length, MarkdownImageSpan::class.java)) {
-            unbreakableWidth = max(unbreakableWidth, span.getSize(paint, cell, cell.getSpanStart(span), cell.getSpanEnd(span), null))
+          for (span in cell.getSpans(0, cell.length, ReplacementSpan::class.java)) {
+            val start = cell.getSpanStart(span)
+            val end = cell.getSpanEnd(span)
+            spanPaint.set(paint)
+            if (start < end) {
+              for (metric in cell.getSpans(start, start + 1, MetricAffectingSpan::class.java)) {
+                if (metric !is ReplacementSpan) metric.updateMeasureState(spanPaint)
+              }
+            }
+            unbreakableWidth = max(unbreakableWidth, span.getSize(spanPaint, cell, start, end, null))
           }
         }
         widest = max(widest, ceil(Layout.getDesiredWidth(cell, paint)).toInt())
