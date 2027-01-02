@@ -125,7 +125,13 @@ export function preserveReadingPosition(
       capture();
     }, SCROLL_IDLE_MS);
     if (frame !== null) return;
-    if (!scrolling || !anchor || !enabled() || scroller.clientWidth !== width) {
+    if (
+      !scrolling ||
+      !anchor ||
+      !enabled() ||
+      scroller.scrollTop === 0 ||
+      scroller.clientWidth !== width
+    ) {
       capture();
       return;
     }
