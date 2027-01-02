@@ -3,6 +3,7 @@ import {
   allowedPullRequestMergeMethods,
   type PullRequestActionSubject,
 } from "@t3tools/client-runtime/pull-request-actions";
+import { isRunningCheck, isWaitingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import type {
   PullRequestActivity,
   PullRequestCheck,
@@ -27,7 +28,7 @@ export function mergeMethodKind(method: PullRequestMergeMethod | undefined) {
   return method === "fast-forward" ? "fastForward" : (method ?? "other");
 }
 
-export type Tone = "success" | "merged" | "danger" | "warning" | "muted";
+export type Tone = "success" | "merged" | "danger" | "warning" | "muted" | "waiting";
 
 export function toneColor(theme: Theme, tone: Tone): string {
   switch (tone) {
@@ -41,6 +42,8 @@ export function toneColor(theme: Theme, tone: Tone): string {
       return theme.warningForeground;
     case "muted":
       return theme.secondary;
+    case "waiting":
+      return theme.muted;
   }
 }
 
@@ -71,7 +74,13 @@ export function pullRequestStatus(pr: Pick<PullRequestListEntry, "state" | "isDr
   } as const;
 }
 
+// The icon and tone a waiting thread has in the thread list.
+const WAITING_CHECKS = { icon: "circle.dashed.inset.filled", tone: "waiting" } as const;
+const RUNNING_CHECKS = { icon: "clock", tone: "warning" } as const;
+
 export function checkStatus(check: PullRequestCheck, resolve: MessageResolver) {
+  if (isWaitingCheck(check))
+    return { label: resolve(msg({ context: "CI check status" })`Waiting`), ...WAITING_CHECKS };
   switch (check.status) {
     case "success":
       return {
@@ -92,11 +101,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver) {
         tone: "warning",
       } as const;
     case "pending":
-      return {
-        label: resolve(msg({ context: "CI check status" })`Pending`),
-        icon: "clock",
-        tone: "warning",
-      } as const;
+      return { label: resolve(msg({ context: "CI check status" })`Running`), ...RUNNING_CHECKS };
     case "cancelled":
       return {
         label: resolve(msg({ context: "CI check status" })`Cancelled`),
@@ -161,15 +166,16 @@ export function pullRequestChecksSummary(
       icon: "exclamationmark.circle",
       tone: "warning",
     } as const;
-  if (pending)
+  if (pending) {
+    const running = checks.some(isRunningCheck);
     return {
-      title: resolve(msg("Checks running")),
+      title: running ? resolve(msg("Checks running")) : resolve(msg("Checks waiting")),
       count: resolve(
         msg`${plural({ count: pending }, { one: part`${{ count: pending }} pending`, other: part`${{ count: pending }} pending` })}`,
       ),
-      icon: "clock",
-      tone: "warning",
-    } as const;
+      ...(running ? RUNNING_CHECKS : WAITING_CHECKS),
+    };
+  }
   if (passed)
     return {
       title:
@@ -317,10 +323,13 @@ export function mergeUnavailableReason(
 }
 
 /** A list row's checks glyph, like apps/mobile's `pullRequestChecksStatus`. */
-export function pullRequestListChecks(state: PullRequestListEntry["checksState"]) {
+export function pullRequestListChecks(
+  state: PullRequestListEntry["checksState"],
+  waiting: boolean | undefined,
+) {
   if (state === "passing") return { icon: "checkmark.circle", tone: "success" } as const;
   if (state === "failing") return { icon: "xmark.circle.fill", tone: "danger" } as const;
-  if (state === "pending") return { icon: "clock", tone: "warning" } as const;
+  if (state === "pending") return waiting === true ? WAITING_CHECKS : RUNNING_CHECKS;
   return null;
 }
 

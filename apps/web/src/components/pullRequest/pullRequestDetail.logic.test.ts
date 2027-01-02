@@ -42,6 +42,7 @@ import {
   pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
+  resolvePullRequestDetailChecksState,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
   pullRequestTabUsesActivity,
@@ -137,6 +138,77 @@ describe("pull request primary control", () => {
     expect(resolvePullRequestPrimaryControl({ ...open, checksState: "failing" })).toBe(
       "enable-auto-merge",
     );
+  });
+});
+
+describe("detail checks against the newest summary", () => {
+  const check = (status: PullRequestCheck["status"], waiting = false): PullRequestCheck => ({
+    name: "ci",
+    status,
+    description: null,
+    url: null,
+    ...(waiting ? { waiting: true } : {}),
+  });
+  const resolve = (
+    summary: { checksState?: "pending" | "passing" | "failing"; checksWaiting?: boolean } | null,
+    checks: ReadonlyArray<PullRequestCheck>,
+  ) => {
+    const pending = checks.some(
+      ({ status }) => status === "pending" || status === "action-required",
+    );
+    return resolvePullRequestDetailChecksState({
+      summary,
+      checks,
+      detailChecksState: pending ? "pending" : "passing",
+    });
+  };
+
+  it("is stale once the summary's state moved on", () => {
+    expect(resolve({ checksState: "passing" }, [check("pending")])).toEqual({
+      checksState: "passing",
+      stale: true,
+      waiting: false,
+    });
+  });
+
+  // regression: a summary whose pending checks waited or ran otherwise than the detail's was
+  // taken for the same state, so the detail kept drawing its older checks.
+  it("is stale once pending checks wait or run otherwise than the summary says", () => {
+    expect(resolve({ checksState: "pending", checksWaiting: true }, [check("pending")])).toEqual({
+      checksState: "pending",
+      stale: true,
+      waiting: true,
+    });
+    expect(
+      resolve({ checksState: "pending", checksWaiting: false }, [check("pending", true)]),
+    ).toEqual({ checksState: "pending", stale: true, waiting: false });
+    expect(
+      resolve({ checksState: "pending", checksWaiting: true }, [check("pending", true)]).stale,
+    ).toBe(false);
+    expect(
+      resolve({ checksState: "pending", checksWaiting: false }, [check("pending")]).stale,
+    ).toBe(false);
+  });
+
+  it("keeps its own checks where the summary cannot tell waiting from running", () => {
+    expect(resolve({ checksState: "pending" }, [check("pending", true)])).toEqual({
+      checksState: "pending",
+      stale: false,
+      waiting: false,
+    });
+    expect(resolve(null, [check("pending", true)]).stale).toBe(false);
+  });
+
+  it("keeps a workflow awaiting approval whatever the summary says of waiting", () => {
+    const checks = [check("action-required"), check("pending", true)];
+    for (const checksWaiting of [true, false]) {
+      expect(resolve({ checksState: "pending", checksWaiting }, checks)).toEqual({
+        checksState: "pending",
+        stale: false,
+        waiting: false,
+      });
+    }
+    expect(resolve({ checksState: "passing" }, checks).stale).toBe(false);
   });
 });
 

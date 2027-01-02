@@ -110,7 +110,34 @@ fragment PullRequestRowPages on PullRequest {
 
 # GitHub's rollup for the head commit, one enum, rather than the whole check list, which is 425 KB
 # against 15 KB at a hundred rows. Enterprise Server may not have it on the pull request itself.
+#
+# The counts tell a rollup with nothing running from one in progress. `contexts` has no `first`, so
+# it adds no page to the cost: measured at a hundred rows, the same points, 66 KB and ~0.3s more.
+# A token without access to checks is refused them, hence `$checkCounts`.
 fragment PullRequestRowChecks on PullRequest {
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          state
+          contexts @include(if: $checkCounts) {
+            checkRunCountsByState {
+              state
+              count
+            }
+            statusContextCountsByState {
+              state
+              count
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+# Enterprise Server 3.9 to 3.11 is asked for the rollup alone, as before the counts.
+fragment PullRequestRowRollup on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
@@ -127,6 +154,16 @@ fragment PullRequestRowChecks on PullRequest {
 fragment PullRequestRowDotCom on PullRequest {
   statusCheckRollup {
     state
+    contexts @include(if: $checkCounts) {
+      checkRunCountsByState {
+        state
+        count
+      }
+      statusContextCountsByState {
+        state
+        count
+      }
+    }
   }
   stack {
     number
@@ -147,6 +184,7 @@ query PullRequestSearch(
   $after: String
   $stats: Boolean!
   $brief: Boolean!
+  $checkCounts: Boolean!
 ) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
@@ -174,7 +212,7 @@ query PullRequestSearchLegacy(
     }
     nodes {
       ...PullRequestRowLegacy
-      ...PullRequestRowChecks
+      ...PullRequestRowRollup
     }
   }
 }
@@ -189,6 +227,7 @@ query PullRequestList(
   $after: String
   $stats: Boolean!
   $brief: Boolean!
+  $checkCounts: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     pullRequests(
@@ -231,7 +270,7 @@ query PullRequestListLegacy(
       }
       nodes {
         ...PullRequestRowLegacy
-        ...PullRequestRowChecks
+        ...PullRequestRowRollup
       }
     }
   }
@@ -243,6 +282,7 @@ query PullRequestSearchWithStacks(
   $after: String
   $stats: Boolean!
   $brief: Boolean!
+  $checkCounts: Boolean!
 ) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
@@ -259,7 +299,13 @@ query PullRequestSearchWithStacks(
 # A list for one point, not three. GitHub charges a hundredth for each page that a row may have, and
 # only a row that moved has new pages. Such a row is at the top, where `moved` brings them, for as
 # many rows as fit into the point.
-query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: Boolean!) {
+query PullRequestSearchMoved(
+  $q: String!
+  $first: Int!
+  $after: String
+  $brief: Boolean!
+  $checkCounts: Boolean!
+) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
       hasNextPage

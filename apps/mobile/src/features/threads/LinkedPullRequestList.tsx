@@ -70,7 +70,9 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);
   const open = snapshot === null || snapshot.state === "open";
   const checks =
-    open && snapshot?.checksState ? pullRequestChecksStatus(snapshot.checksState) : null;
+    open && snapshot?.checksState
+      ? pullRequestChecksStatus(snapshot.checksState, snapshot.checksWaiting, messages)
+      : null;
   const review =
     open && snapshot?.reviewDecision
       ? pullRequestListReviewStatus(
@@ -118,13 +120,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
             )}`
           : undefined,
         watching ? gt`watching` : undefined,
-        checks === null
-          ? undefined
-          : snapshot?.checksState === "passing"
-            ? gt`checks passing`
-            : snapshot?.checksState === "failing"
-              ? gt`checks failing`
-              : gt`checks pending`,
+        checks?.spoken,
         review?.accessibleLabel,
       ]
         .filter(Boolean)

@@ -119,6 +119,8 @@ export const PullRequestCheck = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  /** Pending and not started: queued for a runner or held for approval. Only set when the host says so. */
+  waiting: Schema.optional(Schema.Boolean),
   /**
    * Not a check: it stands for ones the host could not list, such as workflow runs awaiting
    * approval when that read fails, so nothing waits on it or counts it as passing.
@@ -406,6 +408,12 @@ export const PullRequestListEntry = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
+  /**
+   * True while `checksState` is pending and no check has started or needs a person, false while
+   * one has, absent where the source cannot tell. Belongs to the `checksState` it came with, so
+   * replace both together.
+   */
+  checksWaiting: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),
 });
@@ -596,6 +604,8 @@ export const PullRequestSummary = Schema.Struct({
   changedFiles: Schema.optional(NonNegativeInt),
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+  /** See `PullRequestListEntry.checksWaiting`. Read only where `checksState` is present. */
+  checksWaiting: Schema.optional(Schema.Boolean),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Null when the host says the pull request is in no stack; absent when the read did not ask. */

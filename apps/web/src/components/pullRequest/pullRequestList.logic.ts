@@ -1070,8 +1070,10 @@ export function linkedPullRequestRowDetails(
   summary: PullRequestSummary | null,
   snapshot: ThreadPullRequestSnapshot | null,
 ) {
+  const checks = summary?.checksState !== undefined ? summary : snapshot;
   return {
-    checksState: summary?.checksState !== undefined ? summary.checksState : snapshot?.checksState,
+    checksState: checks?.checksState,
+    checksWaiting: checks?.checksState === "pending" && checks.checksWaiting === true,
     reviewDecision:
       summary?.reviewDecision !== undefined ? summary.reviewDecision : snapshot?.reviewDecision,
     author: summary?.author !== undefined ? summary.author : snapshot?.author,

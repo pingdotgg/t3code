@@ -1150,6 +1150,7 @@ export function PullRequestOverviewLoading(props: {
       reviewDecision: summary.reviewDecision ?? undefined,
       viewerReviewRequested: "viewerReviewRequested" in summary && summary.viewerReviewRequested,
     });
+    const waiting = summary.checksState === "pending" && summary.checksWaiting === true;
     const conflicting = summary.mergeability === "conflicting";
     const clean = summary.mergeability === "mergeable";
     const labels = "labels" in summary ? summary.labels : [];
@@ -1166,7 +1167,9 @@ export function PullRequestOverviewLoading(props: {
                   : summary.checksState === "failing"
                     ? m(msg("Checks failing"))
                     : summary.checksState === "pending"
-                      ? m(msg("Checks running"))
+                      ? waiting
+                        ? m(msg("Checks waiting"))
+                        : m(msg("Checks running"))
                       : m(msg({ context: "CI checks row" })`Checks`)
               }
               icon={
@@ -1174,7 +1177,9 @@ export function PullRequestOverviewLoading(props: {
                   ? "checkmark.circle"
                   : summary.checksState === "failing"
                     ? "exclamationmark.circle"
-                    : "clock"
+                    : waiting
+                      ? "circle.dashed.inset.filled"
+                      : "clock"
               }
               tint={
                 summary.checksState === "passing"

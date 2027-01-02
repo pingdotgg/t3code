@@ -85,21 +85,9 @@ export const PullRequestListRow = memo(
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
-    const checksSpoken = item.checksState
-      ? {
-          passing: gt`checks passing`,
-          failing: gt`checks failing`,
-          pending: gt`checks pending`,
-        }[item.checksState]
+    const checks = item.checksState
+      ? pullRequestChecksStatus(item.checksState, item.checksWaiting, m)
       : null;
-    const checksLabel = item.checksState
-      ? {
-          passing: gt`Checks passing`,
-          failing: gt`Checks failing`,
-          pending: gt`Checks pending`,
-        }[item.checksState]
-      : undefined;
-    const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
     return (
       <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
         <Menu
@@ -130,7 +118,7 @@ export const PullRequestListRow = memo(
               conflict ? conflict.label.toLowerCase() : null,
               gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
               review ? review.accessibleLabel : null,
-              checksSpoken,
+              checks?.spoken,
               item.stack
                 ? gt`stack ${{ position: item.stack.position }} of ${{ size: item.stack.size }}`
                 : null,
@@ -229,7 +217,7 @@ export const PullRequestListRow = memo(
                   ) : null}
                 </View>
                 {checks ? (
-                  <View className="shrink-0" accessibilityLabel={checksLabel}>
+                  <View className="shrink-0" accessibilityLabel={checks.label}>
                     <SymbolView name={checks.icon} size={13} tintColorClassName={checks.tint} />
                   </View>
                 ) : null}

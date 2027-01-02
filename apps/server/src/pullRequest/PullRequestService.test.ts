@@ -1,6 +1,7 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
+  type PullRequestCheck,
   type PullRequestListInput,
   type PullRequestReviewCapabilities,
   type PullRequestReviewerCapabilities,
@@ -2525,6 +2526,39 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
     yield* service.invalidate({ reference });
     yield* service.checks(reference);
     expect(checksReads).toBe(3);
+  }),
+);
+
+it.effect("says whether a held summary's pending checks wait from the newest detail read", () =>
+  Effect.gen(function* () {
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const queued = { name: "Test", status: "pending" as const, description: null, url: null };
+    let checks: ReadonlyArray<PullRequestCheck> = [queued];
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestSummary: () =>
+            Effect.succeed({
+              ...changeRequest(1, "2026-07-02T00:00:00Z"),
+              checksState: "pending" as const,
+              checksWaiting: true,
+            }),
+          getChangeRequest: () => Effect.sync(() => ({ ...hostedChangeRequest("Body"), checks })),
+        }),
+      ],
+    });
+    const waitsAfterDetail = Effect.gen(function* () {
+      yield* TestClock.adjust("61 seconds");
+      yield* service.detail({ ...reference, allowStale: false });
+      return (yield* service.summary(reference)).checksWaiting;
+    });
+
+    expect((yield* service.summary(reference)).checksWaiting).toBe(true);
+    // The check started: the summary's own answer is older than the detail's.
+    expect(yield* waitsAfterDetail).toBe(false);
+    checks = [{ ...queued, waiting: true }];
+    expect(yield* waitsAfterDetail).toBe(true);
   }),
 );
 

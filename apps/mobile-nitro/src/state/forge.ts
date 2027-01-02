@@ -267,6 +267,9 @@ export function findCachedPullRequestSummary(
           ...(snap.changedFiles !== undefined ? { changedFiles: snap.changedFiles } : {}),
           ...(snap.reviewDecision !== undefined ? { reviewDecision: snap.reviewDecision } : {}),
           ...(snap.checksState !== undefined ? { checksState: snap.checksState } : {}),
+          ...(snap.checksState === "pending" && snap.checksWaiting === true
+            ? { checksWaiting: true }
+            : {}),
           ...(snap.mergeability !== undefined ? { mergeability: snap.mergeability } : {}),
           ...(snap.rebaseRequired !== undefined ? { rebaseRequired: snap.rebaseRequired } : {}),
         };

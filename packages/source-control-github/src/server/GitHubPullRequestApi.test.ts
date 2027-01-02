@@ -1096,6 +1096,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   contexts: {
                     nodes: [{ __typename: "StatusContext", context: "build" }],
                     pageInfo: lastPage,
+                    checkRunCountsByState: [],
+                    statusContextCountsByState: [{ state: "SUCCESS", count: 1 }],
                   },
                 }
               : null,
@@ -1105,6 +1107,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
           contexts: {
             nodes: [{ __typename: "StatusContext", context: "lint" }],
             pageInfo: lastPage,
+            checkRunCountsByState: [],
+            statusContextCountsByState: [{ state: "SUCCESS", count: 1 }],
           },
         },
         stack: number === 7 ? { number: 3, size: 2, baseRefName: "main" } : null,
@@ -1162,6 +1166,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       assert.strictEqual(eight?.headBranch, "feat/8");
       assert.strictEqual(eight?.checksState, "pending");
+      // The required check that never reported is all that is left, so nothing runs.
+      assert.deepStrictEqual([seven?.checksWaiting, eight?.checksWaiting], [undefined, true]);
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
@@ -1301,6 +1307,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         for (const query of queries) {
           expect(query).not.toContain("stack");
           expect(query.includes("isMinimized")).toBe(version === "3.19.0");
+          expect(query.includes("CountsByState")).toBe(version === "3.19.0");
         }
         expect(mockedStackMemberships).not.toHaveBeenCalled();
       }),
@@ -2123,6 +2130,97 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(batch.items.length, 0);
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("lists without the check counts for a token GitHub refuses them", () =>
+    Effect.gen(function* () {
+      const refusal = {
+        data: { search: null },
+        errors: [
+          {
+            type: "FORBIDDEN",
+            message: "Resource not accessible by integration",
+            path: [
+              "search",
+              "nodes",
+              0,
+              "commits",
+              "nodes",
+              0,
+              "commit",
+              "statusCheckRollup",
+              "contexts",
+            ],
+          },
+        ],
+      };
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson(refusal))))
+        .mockReturnValue(Effect.succeed(output(pullRequests(1, 7, () => ({ checks: "PENDING" })))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = {
+        cwd: "/w",
+        // Its own repository: the refusal is remembered past this test.
+        repository: "acme/unreadable-checks",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      } as const;
+
+      const batch = yield* cli.listPullRequests(input);
+      yield* cli.listPullRequests(input);
+
+      assert.deepStrictEqual(
+        batch.items.map((item) => [item.number, item.checksState, item.checksWaiting]),
+        [[7, "pending", undefined]],
+      );
+      // The refusal is remembered, so the second listing does not ask again.
+      assert.deepStrictEqual(
+        [0, 1, 2].map((call) => varsAt(call)["checkCounts"]),
+        [true, false, false],
+      );
+    }),
+  );
+
+  it.effect("fails a listing whose answer names another error beside the refused counts", () =>
+    Effect.gen(function* () {
+      const contexts = ["commits", "nodes", 0, "commit", "statusCheckRollup", "contexts"];
+      const mixed = {
+        data: { search: null },
+        errors: [
+          {
+            type: "FORBIDDEN",
+            message: "Resource not accessible by integration",
+            path: ["search", "nodes", 0, ...contexts],
+          },
+          { type: "NOT_FOUND", message: "Could not resolve", path: ["search", "nodes", 1] },
+        ],
+      };
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson(mixed))))
+        .mockReturnValue(Effect.succeed(output(pullRequests(1, 7, () => ({ checks: "PENDING" })))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = {
+        cwd: "/w",
+        repository: "acme/half-readable-checks",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      } as const;
+
+      yield* Effect.flip(cli.listPullRequests(input));
+      yield* cli.listPullRequests(input);
+
+      // Neither retried without the counts nor remembered as a refusal.
+      assert.deepStrictEqual(
+        [0, 1].map((call) => varsAt(call)["checkCounts"]),
+        [true, true],
+      );
     }),
   );
 
@@ -3123,7 +3221,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
         "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
       );
       expect(runs).toEqual([
-        { pullRequestNumbers: [], id: 0, name: "queued", url: null, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 0,
+          name: "queued",
+          url: null,
+          status: "pending",
+          waiting: true,
+        },
         { pullRequestNumbers: [], id: 1, name: "in_progress", url: null, status: "pending" },
         {
           pullRequestNumbers: [],
@@ -3131,8 +3236,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
           name: "deploy-0",
           url: "https://github.com/acme/web/actions/runs/2/job/0",
           status: "action-required",
+          waiting: true,
         },
-        { pullRequestNumbers: [], id: 3, name: "waiting", url: null, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 3,
+          name: "waiting",
+          url: null,
+          status: "pending",
+          waiting: true,
+        },
       ]);
     }),
   );
@@ -3738,7 +3851,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const detail = yield* cli.getPullRequestDetail(pullRequestInput);
       expect(detail.checksState).toBe("pending");
       expect(detail.checks.filter((check) => check.status === "pending")).toEqual(
-        shards.map((name) => expect.objectContaining({ name, required: true, url: null })),
+        shards.map((name) =>
+          expect.objectContaining({ name, required: true, url: null, waiting: true }),
+        ),
       );
       const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(refresh?.checks).toEqual(detail.checks);

@@ -54,6 +54,8 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   changedFiles: Schema.optional(NonNegativeInt),
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+  /** See `PullRequestListEntry.checksWaiting`. Only ever true: a thread row draws the rest alike. */
+  checksWaiting: Schema.optional(Schema.Boolean),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
 });

@@ -7,6 +7,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeability,
 } from "@t3tools/contracts/pullRequest";
+import { isRunningCheck, isWaitingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { mSource, msg, plural, part, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -72,7 +73,16 @@ export function pullRequestConflict(
   };
 }
 
+// The icon and tone a waiting thread has in the thread list.
+const WAITING_CHECKS = {
+  icon: "circle.dashed.inset.filled",
+  tint: "accent-foreground-muted",
+} as const;
+const RUNNING_CHECKS = { icon: "clock", tint: "accent-warning-foreground" } as const;
+
 export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = mSource) {
+  if (isWaitingCheck(check))
+    return { label: resolve(msg({ context: "CI check status" })`Waiting`), ...WAITING_CHECKS };
   switch (check.status) {
     case "success":
       return {
@@ -93,11 +103,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
         tint: "accent-warning-foreground",
       } as const;
     case "pending":
-      return {
-        label: resolve(msg({ context: "CI check status" })`Pending`),
-        icon: "clock",
-        tint: "accent-warning-foreground",
-      } as const;
+      return { label: resolve(msg({ context: "CI check status" })`Running`), ...RUNNING_CHECKS };
     case "cancelled":
       return {
         label: resolve(msg({ context: "CI check status" })`Cancelled`),
@@ -175,18 +181,12 @@ export function pullRequestChecksSummary(
       icon: "exclamationmark.circle",
       tint: "accent-warning-foreground",
     } as const;
-  if (pending)
+  if (pending) {
+    const running = pr.checks.some(isRunningCheck);
     return {
-      label: resolve(
-        msg`${plural(
-          { count: pending },
-          {
-            one: part`${{ count: pending }} pending`,
-            other: part`${{ count: pending }} pending`,
-          },
-        )}`,
-      ),
-      title: resolve(msg("Checks running")),
+      // The row's own text says whether they run or wait, so a screen reader reads that.
+      label: undefined,
+      title: running ? resolve(msg("Checks running")) : resolve(msg("Checks waiting")),
       count: resolve(
         msg`${plural(
           { count: pending },
@@ -196,9 +196,9 @@ export function pullRequestChecksSummary(
           },
         )}`,
       ),
-      icon: "clock",
-      tint: "accent-warning-foreground",
-    } as const;
+      ...(running ? RUNNING_CHECKS : WAITING_CHECKS),
+    };
+  }
   if (passed)
     return {
       label: resolve(msg`${{ passed }} of ${{ total }} passed`),
@@ -336,10 +336,35 @@ export function pullRequestBranchSummary(
     : resolve(msg("Not reported"));
 }
 
-export function pullRequestChecksStatus(state: PullRequestChecksState) {
+/** A summary's checks glyph and its words; `waiting` is the summary's `checksWaiting`. */
+export function pullRequestChecksStatus(
+  state: PullRequestChecksState,
+  waiting: boolean | undefined,
+  resolve: MessageResolver = mSource,
+) {
   if (state === "passing")
-    return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
+    return {
+      icon: "checkmark.circle",
+      tint: "accent-adaptive-emerald-600-400",
+      label: resolve(msg("Checks passing")),
+      spoken: resolve(msg("checks passing")),
+    } as const;
   if (state === "failing")
-    return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
-  return { icon: "clock", tint: "accent-warning-foreground" } as const;
+    return {
+      icon: "xmark.circle.fill",
+      tint: "accent-danger-foreground",
+      label: resolve(msg("Checks failing")),
+      spoken: resolve(msg("checks failing")),
+    } as const;
+  return waiting === true
+    ? {
+        ...WAITING_CHECKS,
+        label: resolve(msg("Checks waiting")),
+        spoken: resolve(msg("checks waiting")),
+      }
+    : {
+        ...RUNNING_CHECKS,
+        label: resolve(msg("Checks running")),
+        spoken: resolve(msg("checks running")),
+      };
 }

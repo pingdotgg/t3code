@@ -375,11 +375,12 @@ function WatchRow({
   onOpen: (url: string) => Promise<boolean>;
 }) {
   const m = useMessages();
-  const gt = useGT();
   const pr = link.snapshot;
   const state = pr ? pullRequestStatus(pr, m) : null;
   const checks =
-    pr?.state === "open" && pr.checksState ? pullRequestChecksStatus(pr.checksState) : null;
+    pr?.state === "open" && pr.checksState
+      ? pullRequestChecksStatus(pr.checksState, pr.checksWaiting, m)
+      : null;
   const conflict = pr ? pullRequestConflict(pr, m) : null;
   const review =
     pr?.state === "open" && pr.reviewDecision
@@ -401,13 +402,7 @@ function WatchRow({
         state?.label,
         conflict?.label,
         review?.accessibleLabel,
-        checks
-          ? pr?.checksState === "passing"
-            ? gt`checks passing`
-            : pr?.checksState === "failing"
-              ? gt`checks failing`
-              : gt`checks pending`
-          : null,
+        checks?.spoken,
       ]
         .filter(Boolean)
         .join(", ")}

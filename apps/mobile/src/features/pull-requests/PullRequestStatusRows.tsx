@@ -144,7 +144,7 @@ export function PullRequestChecksRow(props: RowProps) {
         tint={checks.tint}
         value={checks.count}
         compact
-        accessibilityLabel={gt`Checks, ${{ summary: checks.label }}`}
+        accessibilityLabel={checks.label && gt`Checks, ${{ summary: checks.label }}`}
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
       />

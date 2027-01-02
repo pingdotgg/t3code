@@ -64,6 +64,20 @@ export function rollupCheckStatuses(
   return statuses.includes("success") ? "passing" : null;
 }
 
+/** Whether the unfinished checks have all yet to start: none runs and none needs a person. */
+export function checksOnlyWait(
+  checks: ReadonlyArray<Pick<PullRequestCheck, "status" | "waiting">>,
+): boolean {
+  return (
+    checks.some((check) => check.status === "pending" && check.waiting === true) &&
+    checks.every(
+      (check) =>
+        check.status !== "action-required" &&
+        (check.status !== "pending" || check.waiting === true),
+    )
+  );
+}
+
 export function sortChecks<Check extends PullRequestCheck>(
   checks: ReadonlyArray<Check>,
 ): ReadonlyArray<Check> {

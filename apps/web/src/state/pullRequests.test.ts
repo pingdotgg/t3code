@@ -123,6 +123,14 @@ describe("pull request summary cache", () => {
     });
     const cleared = observed(summary({ checksState: null, observedAt: 300 }), 300);
     expect(newestPullRequestObservation(list, cleared)?.summary.checksState).toBeNull();
+    const waiting = observed(
+      summary({ checksState: "pending", checksWaiting: true, observedAt: 100 }),
+      100,
+    );
+    expect(newestPullRequestObservation(waiting, sparse)?.summary).toMatchObject({
+      checksState: "pending",
+      checksWaiting: true,
+    });
   });
 
   it("treats merged as final and otherwise prefers the later host update", () => {
@@ -152,7 +160,8 @@ describe("pull request observations", () => {
     checksState: "passing" | "failing" | "pending" | null,
     readAt: number | undefined,
     observedAt: number,
-  ) => ({ checksState, readAt, observedAt });
+    checksWaiting = false,
+  ) => ({ checksState, checksWaiting, readAt, observedAt });
 
   it("keeps a newer list's mergeability when a checks read lands after it", () => {
     const detail = summary({
@@ -170,6 +179,32 @@ describe("pull request observations", () => {
       mergeability: "mergeable",
       checksState: "passing",
     });
+  });
+
+  it("drops the waiting flag once a later read finds the checks running or finished", () => {
+    let state = fromSummary(
+      summary({ checksState: "pending", checksWaiting: true, observedAt: 100 }),
+      1,
+    );
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBe(true);
+    state = observePullRequestChecks(state, checksRead("pending", 200, 2));
+    expect(observedPullRequestSummary(state)).toMatchObject({ checksState: "pending" });
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBe(false);
+    state = observePullRequestChecks(state, checksRead("pending", 300, 3, true));
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBe(true);
+    // A list that cannot tell waiting from running says neither, so nothing is read into it.
+    state = observePullRequestMetadata(
+      state,
+      observed(summary({ checksState: "pending", observedAt: 350 }), 4),
+    );
+    expect(observedPullRequestSummary(state)).toMatchObject({ checksState: "pending" });
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBeUndefined();
+    state = observePullRequestMetadata(
+      state,
+      observed(summary({ checksState: "passing", observedAt: 400 }), 5),
+    );
+    expect(observedPullRequestSummary(state)).toMatchObject({ checksState: "passing" });
+    expect(observedPullRequestSummary(state)?.checksWaiting).toBeUndefined();
   });
 });
 

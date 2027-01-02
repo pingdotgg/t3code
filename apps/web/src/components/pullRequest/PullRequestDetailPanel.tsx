@@ -168,6 +168,7 @@ import {
   seenPullRequestHead,
   readableFailure,
   resolvePullRequestReferenceHost,
+  resolvePullRequestDetailChecksState,
   resolvePullRequestPrimaryControl,
   resolvePullRequestViewerReview,
   allowsSinglePullRequestMerge,
@@ -1648,16 +1649,15 @@ export function PullRequestDetailPanel({
   );
   const can = (action: PullRequestAction) =>
     detail !== null && canPerformPullRequestAction(detail, action);
-  const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
-  const latestChecksState =
-    sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
-  // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
-  const checksState =
-    latestChecksState !== "failing" &&
-    detail?.checks.some((check) => check.status === "action-required")
-      ? "pending"
-      : latestChecksState;
-  const checksStale = checksState !== detailChecksState;
+  const {
+    checksState,
+    stale: checksStale,
+    waiting: checksWaiting,
+  } = resolvePullRequestDetailChecksState({
+    summary: sharedSummary,
+    checks: detail?.checks ?? [],
+    detailChecksState: detail ? pullRequestChecksState(detail.checks) : null,
+  });
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,
@@ -1711,7 +1711,7 @@ export function PullRequestDetailPanel({
   const checksSummary = checksStale
     ? checksState === null
       ? gt`No checks reported`
-      : pullRequestChecksStatePresentation(checksState, resolve).label
+      : pullRequestChecksStatePresentation(checksState, resolve, checksWaiting).label
     : detail
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
@@ -2262,6 +2262,7 @@ export function PullRequestDetailPanel({
                         checks={detail.checks}
                         stale={checksStale}
                         checksState={checksState}
+                        checksWaiting={checksWaiting}
                         threadRef={threadRef}
                       />
                     ) : (

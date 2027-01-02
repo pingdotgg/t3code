@@ -28,6 +28,7 @@ export function PullRequestOverviewLoading({
     },
     m,
   );
+  const waiting = summary.checksState === "pending" && summary.checksWaiting === true;
   const conflicting = summary.mergeability === "conflicting";
   const clean = summary.mergeability === "mergeable";
   return (
@@ -46,7 +47,9 @@ export function PullRequestOverviewLoading({
               : summary.checksState === "failing"
                 ? gt`Checks failing`
                 : summary.checksState === "pending"
-                  ? gt`Checks running`
+                  ? waiting
+                    ? gt`Checks waiting`
+                    : gt`Checks running`
                   : gt({ context: "CI checks row" })`Checks`
           }
           icon={
@@ -54,7 +57,9 @@ export function PullRequestOverviewLoading({
               ? "checkmark.circle"
               : summary.checksState === "failing"
                 ? "exclamationmark.circle"
-                : "clock"
+                : waiting
+                  ? "circle.dashed.inset.filled"
+                  : "clock"
           }
           tint={
             summary.checksState === "passing"

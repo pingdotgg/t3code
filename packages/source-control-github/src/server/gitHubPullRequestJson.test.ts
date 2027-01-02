@@ -300,6 +300,38 @@ describe("pull request list decoding", () => {
     expect(batch.items).toHaveLength(1);
     expect(batch.rawCount).toBe(2);
   });
+
+  it.each([
+    ["only queued runs", "PENDING", { QUEUED: 2, SUCCESS: 1 }, {}, true],
+    ["an expected commit status", "EXPECTED", { SUCCESS: 1 }, { EXPECTED: 1 }, true],
+    ["a run in progress beside queued ones", "PENDING", { QUEUED: 1, IN_PROGRESS: 1 }, {}, false],
+    ["a pending commit status", "PENDING", { QUEUED: 1 }, { PENDING: 1 }, false],
+    ["a run that needs a person", "PENDING", { QUEUED: 1, ACTION_REQUIRED: 1 }, {}, false],
+    // Mostly a deployment awaiting approval, which the counts cannot tell from a held run.
+    ["a run held for its reviewers", "PENDING", { QUEUED: 1, WAITING: 1 }, {}, undefined],
+    ["a running one beside a held one", "PENDING", { WAITING: 1, IN_PROGRESS: 1 }, {}, false],
+    ["a failed run beside queued ones", "FAILURE", { QUEUED: 1, FAILURE: 1 }, {}, undefined],
+    ["no counts", "PENDING", null, null, undefined],
+  ] as const)("tells whether the checks only wait from %s", (_, state, runs, statuses, waits) => {
+    const counts = (byState: Readonly<Record<string, number>> | null) =>
+      byState && Object.entries(byState).map(([state, count]) => ({ state, count }));
+    const contexts = {
+      checkRunCountsByState: counts(runs),
+      statusContextCountsByState: counts(statuses),
+    };
+    const batch = expectSuccess(
+      decodePullRequestListJson(
+        listJson([
+          // Enterprise Server reads the rollup off the last commit, github.com off the row.
+          { commits: { nodes: [{ commit: { statusCheckRollup: { state, contexts } } }] } },
+          { statusCheckRollup: { state, contexts }, stack: null, stackEntry: null },
+          // A credential refused the counts, or a legacy server, leaves them out.
+          { checks: state },
+        ]),
+      ),
+    );
+    expect(batch.items.map((entry) => entry.checksWaiting)).toEqual([waits, waits, undefined]);
+  });
 });
 
 describe("pull request detail decoding", () => {
@@ -557,16 +589,20 @@ describe("pull request detail decoding", () => {
     const queued = { ...running, status: "QUEUED", startedAt: "0001-01-01T00:00:00Z" };
     const checksOf = (rollup: ReadonlyArray<Record<string, unknown>>) => {
       const detail = detailOf(rollup.map(inWorkflow));
-      return [detail.checks.map((check) => [check.name, check.status]), detail.checksState];
+      return [
+        detail.checks.map((check) => [check.name, check.status, check.waiting]),
+        detail.checksState,
+      ];
     };
 
-    for (const rollup of [
-      [finished, running],
-      [running, finished],
-      [finished, queued],
-      [queued, finished],
-    ]) {
-      expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
+    // regression: #60116 a check waiting for a runner was reported like a running one
+    for (const [rollup, notStarted] of [
+      [[finished, running], undefined],
+      [[running, finished], undefined],
+      [[finished, queued], true],
+      [[queued, finished], true],
+    ] as const) {
+      expect(checksOf(rollup)).toEqual([[["check", "pending", notStarted]], "pending"]);
     }
     const held = {
       ...running,
@@ -577,16 +613,16 @@ describe("pull request detail decoding", () => {
       [finished, held],
       [held, finished],
     ]) {
-      expect(checksOf(rollup)).toEqual([[["check", "action-required"]], "pending"]);
+      expect(checksOf(rollup)).toEqual([[["check", "action-required", undefined]], "pending"]);
     }
     const timer = { ...held, pendingDeploymentRequest: { reviewers: { totalCount: 0 } } };
-    for (const rollup of [
-      [timer, held],
-      [held, timer],
-      [running, held],
-      [held, running],
-    ]) {
-      expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
+    for (const [rollup, notStarted] of [
+      [[timer, held], true],
+      [[held, timer], true],
+      [[running, held], undefined],
+      [[held, running], undefined],
+    ] as const) {
+      expect(checksOf(rollup)).toEqual([[["check", "pending", notStarted]], "pending"]);
     }
   });
 
@@ -1347,7 +1383,16 @@ describe("head workflow runs", () => {
     const queued = { ...suite, status: "QUEUED", conclusion: null };
     expect(read([suite, queued])).toEqual({
       awaitingApproval: false,
-      unfinished: [{ pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" }],
+      unfinished: [
+        {
+          pullRequestNumbers: [],
+          id: 51531903326,
+          name: "CI",
+          url,
+          status: "pending",
+          waiting: true,
+        },
+      ],
     });
     expect(read([{ ...suite, conclusion: "ACTION_REQUIRED" }])).toEqual({
       awaitingApproval: true,
