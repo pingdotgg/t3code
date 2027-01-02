@@ -719,6 +719,8 @@ export const Composer = memo(function Composer(props: {
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
+  /** Sits on the message box, below a question the agent asks. */
+  readonly captainBar?: React.ReactNode;
   readonly onFocusChange?: (focused: boolean) => void;
   /** Runs on each edit of the message. */
   readonly onEdit?: () => void;
@@ -2110,6 +2112,7 @@ export const Composer = memo(function Composer(props: {
           composerShowsStop={showStop}
         />
       ) : null}
+      {props.captainBar}
       {queuedEdit === null ? null : (
         <View
           layout={{

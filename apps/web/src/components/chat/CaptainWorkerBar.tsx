@@ -12,7 +12,11 @@ export function CaptainWorkerBar(props: {
 }) {
   const gt = useGT();
   return (
-    <div className="flex items-center gap-3 border-b border-border/60 py-1.5 ps-4 pe-1.5 text-sm">
+    <div
+      // Its buttons leave a collapsed composer collapsed.
+      data-chat-composer-collapsed-controls="true"
+      className="flex items-center gap-3 border-b border-border/60 py-1.5 ps-4 pe-1.5 text-sm"
+    >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <span
           className="min-w-0 truncate font-medium text-foreground"
