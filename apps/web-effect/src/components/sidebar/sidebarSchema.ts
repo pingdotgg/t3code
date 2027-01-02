@@ -548,7 +548,12 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ToggledProjectInFilter: { project: ScopedProjectRef },
   ClosedProjectFilter: {},
   /** A project-menu action (pin, unpin, project-settings) from a project filter row. */
-  PressedProjectRowAction: { project: ScopedProjectRef, menuItemId: Schema.String },
+  PressedProjectRowAction: {
+    project: ScopedProjectRef,
+    menuItemId: Schema.String,
+    /** A held key's auto-repeat, which must not undo the pin it made, as apps/web. */
+    held: Schema.optional(Schema.Boolean),
+  },
   PressedProjectQueryKey: { key: Schema.String, shift: Schema.Boolean },
   PressedAddProject: {},
   UpdatedAddProjectPath: { value: Schema.String },

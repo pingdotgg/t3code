@@ -41,6 +41,7 @@ import {
 } from "./imageAnnotation.ts";
 import { inputClass } from "./Input.ts";
 import { LucideIcon } from "./Lucide.ts";
+import * as RadioGroup from "./RadioGroup.ts";
 import * as ToggleGroup from "./ToggleGroup.ts";
 import { isPressMove } from "../lib/pressPointer.ts";
 
@@ -518,34 +519,45 @@ export const AnnotationOverlay = <M>(
                   ),
                 ),
           }),
-          h.div
-            .attr("role", "radiogroup")
-            .attr("aria-label", m(msg("Stroke color")))
-            .class("flex items-center px-1")
-            .children(
-              STROKE_COLORS.map((swatch) =>
-                h.button
-                  .key(swatch)
-                  .attr("type", "button")
-                  .attr("role", "radio")
-                  .attr("aria-checked", state.color === swatch ? "true" : "false")
-                  .attr("aria-label", colorLabels[swatch] ?? swatch)
-                  .class(
-                    "flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                    state.color === swatch
-                      ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-                      : "",
-                  )
-                  .on("click", on.pickedColor(swatch))
-                  .children(
-                    h.span
-                      .class(
-                        "size-4 rounded-full ring-1 ring-foreground/20 ring-inset forced-color-adjust-none",
-                      )
-                      .style({ background: swatch }),
+          // apps/web: arrow keys move through the swatches and pick the one they reach.
+          RadioGroup.Root(h, {
+            key: "annotation-color",
+            props: {
+              value: state.color,
+              items: STROKE_COLORS.map((value) => ({ value })),
+            },
+            onEmit: ({ value }) => on.pickedColor(value),
+            view: (group) =>
+              group
+                .root(h.div)
+                .attr("aria-label", m(msg("Stroke color")))
+                .class("flex items-center px-1")
+                .children(
+                  STROKE_COLORS.map((swatch) =>
+                    group
+                      .radio({
+                        element: h.button
+                          .attr("aria-label", colorLabels[swatch] ?? swatch)
+                          .class(
+                            "flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                            state.color === swatch
+                              ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                              : "",
+                          ),
+                        value: swatch,
+                      })
+                      // apps/web: pressing the picked color leaves the eraser too.
+                      .on("click", on.pickedColor(swatch))
+                      .children(
+                        h.span
+                          .class(
+                            "size-4 rounded-full ring-1 ring-foreground/20 ring-inset forced-color-adjust-none",
+                          )
+                          .style({ background: swatch }),
+                      ),
                   ),
-              ),
-            ),
+                ),
+          }),
           Button(h, {
             variant: "ghost",
             size: "sm",

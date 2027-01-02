@@ -401,8 +401,19 @@ export class CloneLinkedRepository extends Command.Service<CloneLinkedRepository
 
 type Link = NewThreadLink;
 
-const parsed = (search: string): Link | null => {
-  const result = parseNewThreadLink(search);
+/**
+ * The link as read against the projects, as apps/web's: a project on a host whose name does not
+ * say its forge, such as a self-hosted Forgejo, vouches for it. Until they load, any host reads.
+ */
+const parseLink = (props: NewThreadLinkProps, m?: Messages) =>
+  parseNewThreadLink(props.search, m, {
+    ...(m === undefined ? {} : { locale: localeOf(m) }),
+    projects: props.projects,
+    anyHost: !props.ready,
+  });
+
+const parsed = (props: NewThreadLinkProps): Link | null => {
+  const result = parseLink(props);
   return result.ok ? result.value : null;
 };
 
@@ -531,7 +542,7 @@ const projectPlan = (props: NewThreadLinkProps, link: Link): Plan => {
 
 /** The first decision: a pull request's thread this client holds, or one to ask about. */
 const firstPlan = (props: NewThreadLinkProps): Plan => {
-  const link = parsed(props.search);
+  const link = parsed(props);
   if (link === null || !props.ready) return showing({});
   if (link.kind !== "pull-request") return projectPlan(props, link);
   const local = findPromptLinkPullRequestThread(props.threads, link.pullRequest);
@@ -594,7 +605,7 @@ const NewThreadLinkViewBase = Html.component({
     return $.set(plan.model).run(...plan.commands);
   },
   update: ($, message) => {
-    const link = parsed($.props.search);
+    const link = parsed($.props);
     if (link === null) return $.model;
     const m = messagesFor($.props.locale);
     const follow = (plan: Plan) => $.set(plan.model).run(...plan.commands);
@@ -702,7 +713,7 @@ const NewThreadLinkViewBase = Html.component({
   },
   view: (h, model) => {
     const m = messagesFor(h.props.locale);
-    const result = parseNewThreadLink(h.props.search, m, { locale: localeOf(m) });
+    const result = parseLink(h.props, m);
     const couldNotOpen = m(msg("Could not open the link"));
     if (!result.ok) return linkPage(h, { title: couldNotOpen, description: result.error });
     const repository = repositoryName(model.repository);

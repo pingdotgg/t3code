@@ -35,6 +35,41 @@ it("leaving a gallery slide cancels its unfinished image download, as apps/web",
   dialog.remove();
 });
 
+it("a zoomed image keeps its zoom and pan after a cancelled drawing, as apps/web (#70185)", async () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1600;
+  canvas.height = 1200;
+  const src = canvas.toDataURL();
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  const node = dialog.appendChild(document.createElement("div"));
+  const show = async () => {
+    const detach = attachZoomableImage(
+      node,
+      { src, name: "shot.png", navigable: false },
+      messagesFor("en"),
+      () => undefined,
+    );
+    const image = node.querySelector("img")!;
+    await new Promise((resolve) => image.addEventListener("load", resolve, { once: true }));
+    return { detach, image, viewport: node.querySelector<HTMLElement>('[role="region"]')! };
+  };
+  const zoomed = await show();
+  const fitWidth = zoomed.image.getBoundingClientRect().width;
+  zoomed.viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  zoomed.viewport.scrollTo({ left: 120, top: 80 });
+  const pan = { left: zoomed.viewport.scrollLeft, top: zoomed.viewport.scrollTop };
+  expect(pan.left).toBeGreaterThan(0);
+  // Drawing replaces the image; cancelling it shows the image again.
+  zoomed.detach();
+  node.replaceChildren();
+  const back = await show();
+  expect(back.image.getBoundingClientRect().width).toBeCloseTo(fitWidth * 2, 0);
+  expect({ left: back.viewport.scrollLeft, top: back.viewport.scrollTop }).toEqual(pan);
+  back.detach();
+  dialog.remove();
+});
+
 it("names a linked audio file by its decoded filename and plays the escaped URL, as apps/web (#60804)", () => {
   const template = document.createElement("template");
   template.innerHTML = renderWordsHtml(

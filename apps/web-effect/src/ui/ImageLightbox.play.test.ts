@@ -15,7 +15,11 @@ import { makePlayApp } from "../../testkit/PlayApp.ts";
 import { Button } from "./Button.ts";
 import { ImageLightbox, ImageLightboxRelay, ShowLightbox } from "./ImageLightbox.ts";
 
-const Msg = UiSchema.TaggedEnum({ PressedPreview: {}, PressedEditablePreview: {} });
+const Msg = UiSchema.TaggedEnum({
+  PressedPreview: {},
+  PressedEditablePreview: {},
+  PressedDrawablePreview: {},
+});
 
 // The gallery's media avoid the zoomable image, whose mount draws with the real DOM.
 const Preview = Html.component({ name: "Preview", model: Schema.Null, message: Msg })
@@ -47,6 +51,22 @@ const Preview = Html.component({ name: "Preview", model: Schema.Null, message: M
             index: 0,
           }),
         ),
+      PressedDrawablePreview: ($) =>
+        $.run(
+          ShowLightbox.make({
+            items: [
+              {
+                src: "/one.png",
+                name: "one.png",
+                kind: "image",
+                remote: false,
+                edit: { key: "draft-image-1", mimeType: "image/png" },
+              },
+              { src: "/two.png", name: "two.png", kind: "image", remote: false },
+            ],
+            index: 0,
+          }),
+        ),
     },
     view: (h) =>
       I18n(h, {
@@ -55,6 +75,7 @@ const Preview = Html.component({ name: "Preview", model: Schema.Null, message: M
           h.div(
             Button(h, { onPress: Msg.PressedPreview() }).children("Preview"),
             Button(h, { onPress: Msg.PressedEditablePreview() }).children("Editable preview"),
+            Button(h, { onPress: Msg.PressedDrawablePreview() }).children("Drawable preview"),
             ImageLightboxRelay(h, {}),
           ),
       }),
@@ -96,4 +117,22 @@ it.effect(
         .expect(Locator.inside(header, HtmlLocator.role("button", { name: "Close image preview" })))
         .toExist();
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("arrow keys pick drawing colors without switching images, as apps/web (#70184)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Preview, {});
+    yield* play.click(HtmlLocator.role("button", { name: "Drawable preview" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Draw on image" }));
+    const theme = HtmlLocator.role("radio", { name: "Theme color" });
+    const red = HtmlLocator.role("radio", { name: "Red" });
+    yield* play.expect(theme).toBeChecked();
+    yield* play.keydown(theme, "ArrowRight");
+    yield* play.expect(red).toBeChecked();
+    yield* play.expect(red).toBeFocused();
+    yield* play.keydown(red, "ArrowLeft");
+    yield* play.keydown(theme, "ArrowLeft");
+    yield* play.expect(HtmlLocator.role("radio", { name: "Black" })).toBeChecked();
+    yield* play.expect(Locator.text("one.png (1/2)", { exact: false })).toExist();
+  }).pipe(Effect.provide(testLayer)),
 );

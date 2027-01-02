@@ -596,6 +596,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     project: ScopedProjectRef,
     members: Schema.Array(ScopedProjectRef),
     pinned: Schema.Boolean,
+    /** A held key's auto-repeat, which must not undo the pin it made, as apps/web. */
+    held: Schema.optional(Schema.Boolean),
   },
   FailedPinProject: { message: Schema.String },
   PressedPinEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
@@ -3354,12 +3356,14 @@ export const NewThreadViewNoDeps = Html.component({
             ...(fits && tall && $.model.detailsPopoverOpen ? { detailsOpen: true } : {}),
           }),
     DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
-    PressedPinProject: ($, { project, members, pinned }) =>
-      $.run(
-        PinProjectGroup.make({
-          operation: SidebarOperation.PinProject({ project, members: [...members], pinned }),
-        }),
-      ),
+    PressedPinProject: ($, { project, members, pinned, held }) =>
+      held === true
+        ? $.model
+        : $.run(
+            PinProjectGroup.make({
+              operation: SidebarOperation.PinProject({ project, members: [...members], pinned }),
+            }),
+          ),
     FailedPinProject: ($, { message }) => $.evolve({ error: message }),
     PressedPinEnvironment: ($, { environmentId, pinned }) =>
       $.run(
@@ -3836,6 +3840,7 @@ export const NewThreadViewNoDeps = Html.component({
           project: projectRefOf(highlightedRow.target),
           members: highlightedRow.members.map(projectRefOf),
           pinned: !highlightedRow.pinned,
+          held: press.repeat,
         });
       }
       if (press.key === "ArrowDown" || press.key === "ArrowUp") {
@@ -3997,6 +4002,7 @@ export const NewThreadViewNoDeps = Html.component({
                     project: projectRefOf(row.target),
                     members: row.members.map(projectRefOf),
                     pinned: !row.pinned,
+                    held: press.repeat,
                   })
                 : undefined,
             { preventDefault: true },

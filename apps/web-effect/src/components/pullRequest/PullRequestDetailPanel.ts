@@ -1872,7 +1872,11 @@ export const PullRequestDetailPanel = Html.component({
           : h.div
               // Each tab has its own scroller, as apps/web's, which comes back where it was left.
               .key(`scroller:${tab}`)
-              .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
+              .class(
+                "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none",
+                // apps/web: focused checks scroll clear of the summary's sticky section headings.
+                tab === "summary" && "scroll-pt-10",
+              )
               .onMount(
                 KeepTabScroll({
                   key: `${tab}:${timelineKey(h.props.reference)}`,

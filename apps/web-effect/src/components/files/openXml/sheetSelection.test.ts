@@ -12,6 +12,7 @@ import {
   LAST_CELL,
   selectCell,
   settleMerges,
+  sheetSelectionKey,
   skipHidden,
   type Span,
 } from "./sheetSelection.ts";
@@ -344,5 +345,27 @@ describe("Shift+Arrow ranges around merged cells", () => {
     const a1 = selectionAt(cell(0, 0));
     assert.deepStrictEqual(press(a1, ["ArrowRight"], [box(0, 0, 0, 4)], jump), a1);
     assert.deepStrictEqual(press(a1, ["Enter"], [box(0, 0, 2, 0)], jump), selectionAt(cell(3, 0)));
+  });
+});
+
+it("Ctrl+A selects every cell on a non-Latin layout, as apps/web (#70274)", () => {
+  // Ctrl+A on a Russian layout types "ф" on the A key.
+  const action = selectionKeyReducer(
+    selectionAt({ row: 2, col: 1 }),
+    sheetSelectionKey({
+      key: "ф",
+      code: "KeyA",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+    }),
+    { rows: 10, cols: 4, rowsPerPage: 10 },
+  );
+  assert.strictEqual(action.type, "move");
+  if (action.type !== "move") return;
+  assert.deepStrictEqual(action.selection, {
+    anchor: { row: 0, col: 0 },
+    focus: { row: 9, col: 3 },
   });
 });
