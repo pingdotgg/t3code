@@ -108,7 +108,8 @@ export function ReactionBar({
           aria-haspopup="dialog"
           aria-expanded={false}
           onClick={(event) => {
-            const hadFocus = document.activeElement === event.currentTarget;
+            const button = event.currentTarget;
+            const hadFocus = button.ownerDocument.activeElement === button;
             // Mounted closed first, because Base UI skips the opening animation of one mounted open.
             flushSync(() => setPickerMounted(true));
             // Replacing the focused button would otherwise drop focus to the page.
