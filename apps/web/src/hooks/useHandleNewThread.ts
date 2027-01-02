@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
@@ -123,6 +124,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       group?: ThreadGroup;
       /** The draft starts as a captain when sent. An ordinary call opens an ordinary draft. */
       captain?: boolean;
+      /** A model the user picked for this thread, which outranks the project's default. */
+      modelSelection?: ModelSelection;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -215,6 +218,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
+      options?.modelSelection ??
       resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,
         carrySelection: carryModelSelection,
@@ -353,6 +357,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           if (modelSelectionOverride) {
             setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
               replaceOptions: true,
+              explicit: options?.modelSelection !== undefined,
             });
           }
         }
@@ -451,7 +456,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
+        setModelSelection(draftId, modelSelectionOverride, {
+          replaceOptions: true,
+          explicit: options?.modelSelection !== undefined,
+        });
       }
       seedPrompt(draftId);
       seedCaptain(draftId, false);

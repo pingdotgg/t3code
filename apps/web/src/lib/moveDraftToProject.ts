@@ -1,23 +1,33 @@
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
+import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { draftHasUnsentWork } from "./draftHasUnsentWork";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import { getClientSettings } from "../hooks/useSettings";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { hasExplicitComposerModelSelection } from "./chatThreadActions";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
  * Moves an unsent draft with content, preparing images, pending keys or active dictation to
- * `project`. For an empty draft with none of these, the caller should open the project's own
- * draft to avoid replacing it and stranding browser tabs on it.
+ * `project`. For an empty draft with none of these, the caller should use `openProjectDraftFrom`
+ * to avoid replacing the project's own draft and stranding browser tabs on it.
  */
 export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
   const store = useComposerDraftStore.getState();
@@ -57,4 +67,31 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   }
   seedDraftModelSelection(draftId, projectRef);
   return true;
+}
+
+/** Opens the project's own draft in place of `draftId`, with that draft's group and picked models. */
+export async function openProjectDraftFrom(
+  draftId: DraftId,
+  projectRef: ScopedProjectRef,
+  openDraft: NewThreadHandler,
+) {
+  const store = useComposerDraftStore.getState();
+  const session = store.getDraftSession(draftId);
+  const draft = store.getComposerDraft(draftId);
+  const picked =
+    draft?.activeProvider && hasExplicitComposerModelSelection(draft)
+      ? draft.modelSelectionByProvider[draft.activeProvider]
+      : undefined;
+  const selectionsOn = (environmentId: EnvironmentId, threadId: ThreadId) =>
+    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
+  const several =
+    session && appAtomRegistry.get(selectionsOn(session.environmentId, session.threadId));
+  const opened = await openDraft(projectRef, {
+    ...(session?.group ? { group: session.group } : {}),
+    ...(picked ? { modelSelection: picked } : {}),
+  });
+  if (opened && (picked || several)) {
+    appAtomRegistry.set(selectionsOn(projectRef.environmentId, opened.threadId), several);
+  }
+  return opened;
 }

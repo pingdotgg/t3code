@@ -13,6 +13,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
+import { createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
@@ -21,11 +22,12 @@ import {
   cancelPreparingComposerImages,
 } from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { createNewThreadHandler } from "../hooks/useHandleNewThread";
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { startFollowingWorkspaceDefaults } from "./followWorkspaceDefaults";
-import { moveDraftToProject } from "./moveDraftToProject";
+import { moveDraftToProject, openProjectDraftFrom } from "./moveDraftToProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
@@ -38,6 +40,10 @@ vi.mock("../components/chat/pendingKeys", async (importOriginal) => ({
 }));
 vi.mock("../speech/voiceInputSession", () => ({
   hasActiveVoiceInput: (ownerKey: string) => voiceInput.ownerKey === ownerKey,
+}));
+vi.mock("../state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/entities")>()),
+  readProjects: () => [current, addedWithDefault],
 }));
 vi.mock("./retargetDraftWorkspace", () => ({
   retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
@@ -62,6 +68,8 @@ function makeProject(name: string): EnvironmentProject {
 
 const current = makeProject("current");
 const added = makeProject("added");
+const projectDefault = createModelSelection(ProviderInstanceId.make("codex"), "project-default");
+const addedWithDefault = { ...added, defaultModelSelection: projectDefault };
 const currentRef = scopeProjectRef(environmentId, current.id);
 const addedRef = scopeProjectRef(environmentId, added.id);
 
@@ -172,6 +180,37 @@ describe("moveDraftToProject", () => {
     await sendWaits;
     expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
   });
+});
+
+it("keeps the models picked on an empty draft when its project changes", async () => {
+  const openDraft = createNewThreadHandler(
+    createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() }),
+  );
+  const store = useComposerDraftStore.getState();
+  const picked = createModelSelection(ProviderInstanceId.make("claudeAgent"), "picked");
+  const several = [picked, projectDefault];
+  const modelIn = (id: DraftId) => {
+    const draft = store.getComposerDraft(id);
+    return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : undefined;
+  };
+  const selectionsFor = (id: DraftId) =>
+    draftFanoutSelectionsAtom(
+      scopedThreadKey(scopeThreadRef(environmentId, store.getDraftSession(id)!.threadId)),
+    );
+
+  store.setModelSelection(draftId, picked);
+  const unpicked = await openProjectDraftFrom(draftId, addedRef, openDraft);
+  expect(modelIn(unpicked!.draftId)).toEqual(projectDefault);
+
+  store.setModelSelection(draftId, picked, { explicit: true });
+  appAtomRegistry.set(selectionsFor(draftId), several);
+  const opened = await openProjectDraftFrom(draftId, addedRef, openDraft);
+
+  // The project's own draft opens instead of being replaced, so its browser tabs stay reachable.
+  expect(opened?.draftId).toBe(unpicked?.draftId);
+  expect(modelIn(opened!.draftId)).toEqual(picked);
+  expect(store.getComposerDraft(opened!.draftId)?.modelSelectionExplicit).toBe(true);
+  expect(appAtomRegistry.get(selectionsFor(opened!.draftId))).toEqual(several);
 });
 
 it("moves only drafts without their own workspace onto a changed default", async () => {
