@@ -101,7 +101,7 @@ export function MicrophoneTest({
     const current: Capture = {};
     capture.current = current;
     try {
-      const stream = await requestMicrophone(microphoneId);
+      const stream = await requestMicrophone(microphoneId ? [microphoneId] : []);
       if (capture.current !== current) {
         stream.getTracks().forEach((track) => track.stop());
         return;

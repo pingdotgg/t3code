@@ -3,12 +3,7 @@ import {
   isClientSettingsHydrated,
   updateClientSettings,
 } from "../hooks/useSettings";
-import {
-  type MicrophoneEntry,
-  microphoneOrder,
-  preferredMicrophoneId,
-  rememberMicrophones,
-} from "./microphoneOrder";
+import { type MicrophoneEntry, microphoneOrder, preferredMicrophoneIds } from "./microphoneOrder";
 import { getMessages, msg } from "gt-react";
 
 export type BrowserMicrophone = Pick<MediaDeviceInfo, "deviceId" | "label">;
@@ -40,12 +35,10 @@ export function updateMicrophoneOrder(
   return next;
 }
 
-/** Remembers newly seen microphones and returns the device id to record from, empty for System default. */
-export async function chooseRecordingMicrophone(): Promise<string> {
-  // Rejects where the browser has no media devices, such as plain HTTP.
-  const devices = await listAudioInputs().catch(() => []);
-  return preferredMicrophoneId(
-    updateMicrophoneOrder((order) => rememberMicrophones(order, devices)),
-    devices,
-  );
+/**
+ * Saved microphone ids to try in order without calling `enumerateDevices()`.
+ * Chromium can enumerate cameras and trigger a Windows Camera prompt even for audio-only recording.
+ */
+export function recordingMicrophoneIds(): ReadonlyArray<string> {
+  return preferredMicrophoneIds(microphoneOrder(getClientSettings()));
 }

@@ -13,7 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
-import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
+import { recordingMicrophoneIds } from "../../speech/browserMicrophones";
 import {
   useEnvironmentSpeechInput,
   useVoiceTranscriptionDestination,
@@ -808,25 +808,40 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
   const row = (index: number) => list.getByRole("listitem").nth(index);
   await expect.element(row(0)).toHaveTextContent("1Blue YetiIn use");
-  expect(await chooseRecordingMicrophone()).toBe("yeti");
+  devices.mockClear();
+  expect(recordingMicrophoneIds()).toEqual(["yeti"]);
+  expect(devices).not.toHaveBeenCalled();
 
   devices.mockResolvedValue([airpods]);
   await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
   await expect.element(row(0)).toHaveTextContent("1Blue YetiNot connected");
   await expect.element(row(1)).toHaveTextContent("2System defaultIn use");
-  expect(await chooseRecordingMicrophone()).toBe("");
+  devices.mockClear();
+  expect(recordingMicrophoneIds()).toEqual(["yeti"]);
+  expect(devices).not.toHaveBeenCalled();
 
   await userEvent.click(screen.getByRole("button", { name: "Move AirPods Pro up" }));
   await userEvent.click(screen.getByRole("button", { name: "Move AirPods Pro up" }));
   expect(saved()).toEqual(["AirPods Pro", "Blue Yeti", "System default"]);
   await expect.element(screen.getByRole("button", { name: "Move AirPods Pro up" })).toBeDisabled();
-  expect(await chooseRecordingMicrophone()).toBe("airpods");
+  expect(recordingMicrophoneIds()).toEqual(["airpods", "yeti"]);
 
   await userEvent.click(screen.getByRole("button", { name: "Forget Blue Yeti" }));
   expect(saved()).toEqual(["AirPods Pro", "System default"]);
+  expect(recordingMicrophoneIds()).toEqual(["airpods"]);
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
+
+  // Preserve a legacy Windows communications preference without enumerating devices.
+  __setClientSettingsForTests({
+    ...previous,
+    voiceMicrophone: "communications",
+    voiceMicrophones: [],
+  });
+  devices.mockClear();
+  expect(recordingMicrophoneIds()).toEqual(["communications"]);
+  expect(devices).not.toHaveBeenCalled();
 });
 
 it("keeps device-only voice preferences read-only while a project is selected", async () => {

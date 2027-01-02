@@ -10,11 +10,7 @@ it("records from the chosen microphone, cancels an unanswered prompt, and stops 
   });
   using microphone = vi.spyOn(navigator.mediaDevices, "getUserMedia").mockReturnValue(permission);
   const capture = createBrowserPcmCapture(
-    {
-      getMicrophoneId: async () => "blue-yeti",
-      onLevel: vi.fn(),
-      onError: vi.fn(),
-    },
+    { getMicrophoneIds: () => ["blue-yeti"], onLevel: vi.fn(), onError: vi.fn() },
     async () => ({ locale: "en", transcribe: async () => "" }),
   );
   const abort = new AbortController();
@@ -37,19 +33,35 @@ it("records from the chosen microphone, cancels an unanswered prompt, and stops 
   await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
 });
 
-it("falls back to the system default when the saved microphone is gone, and reports other failures", async () => {
+it("tries saved microphones in order, falls back to the system default, and reports other failures", async () => {
   const media = {} as MediaStream;
   using microphone = vi
     .spyOn(navigator.mediaDevices, "getUserMedia")
     .mockRejectedValueOnce(new DOMException("gone", "OverconstrainedError"))
     .mockResolvedValueOnce(media);
-  await expect(requestMicrophone("blue-yeti")).resolves.toBe(media);
-  expect(microphone).toHaveBeenLastCalledWith({ audio: true });
+  await expect(requestMicrophone(["blue-yeti", "airpods"])).resolves.toBe(media);
+  expect(microphone.mock.calls).toEqual([
+    [{ audio: { deviceId: { exact: "blue-yeti" } } }],
+    [{ audio: { deviceId: { exact: "airpods" } } }],
+  ]);
 
+  microphone.mockReset();
+  microphone
+    .mockRejectedValueOnce(new DOMException("missing", "NotFoundError"))
+    .mockRejectedValueOnce(new DOMException("gone", "OverconstrainedError"))
+    .mockResolvedValueOnce(media);
+  await expect(requestMicrophone(["blue-yeti", "airpods"])).resolves.toBe(media);
+  expect(microphone.mock.calls).toEqual([
+    [{ audio: { deviceId: { exact: "blue-yeti" } } }],
+    [{ audio: { deviceId: { exact: "airpods" } } }],
+    [{ audio: true }],
+  ]);
+
+  microphone.mockReset();
   const denied = new DOMException("denied", "NotAllowedError");
   microphone.mockRejectedValueOnce(denied);
-  await expect(requestMicrophone("blue-yeti")).rejects.toBe(denied);
-  expect(microphone).toHaveBeenCalledTimes(3);
+  await expect(requestMicrophone(["blue-yeti", "airpods"])).rejects.toBe(denied);
+  expect(microphone).toHaveBeenCalledOnce();
 });
 
 async function recordingMicrophone(
@@ -119,7 +131,7 @@ async function recordingMicrophone(
   );
   const onError = vi.fn();
   const capture = createBrowserPcmCapture(
-    { getMicrophoneId: async () => "default", onLevel: vi.fn(), onError },
+    { getMicrophoneIds: () => ["default"], onLevel: vi.fn(), onError },
     async () => ({ locale: "en", transcribe: async () => "" }),
   );
   const abort = new AbortController();

@@ -94,6 +94,18 @@ export function preferredMicrophoneId(
   return entry.kind === "device" ? entry.deviceId : "";
 }
 
+/** Saved device ids ahead of System default, in priority order. */
+export function preferredMicrophoneIds(
+  order: ReadonlyArray<MicrophoneEntry>,
+): ReadonlyArray<string> {
+  const ids: string[] = [];
+  for (const entry of order) {
+    if (entry.kind === "default") break;
+    if (entry.deviceId) ids.push(entry.deviceId);
+  }
+  return ids;
+}
+
 export function moveMicrophone(
   order: ReadonlyArray<MicrophoneEntry>,
   key: string,
