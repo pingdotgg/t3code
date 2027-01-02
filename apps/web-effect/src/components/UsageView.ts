@@ -69,6 +69,7 @@ import {
   DEFAULT_USAGE_PREFERENCES,
   selectedKeys,
   connectedSelectedKeys,
+  SaveUsagePreferences,
   usagePreferences,
   UsageEvents,
   UsageMessage,
@@ -638,11 +639,7 @@ const UsageViewBase = Html.component({
         days === $.model.days
           ? $.model
           : $.evolve({ days, headerSelect: null }).run(
-              usagePreferences.save({
-                metric: $.model.metric,
-                windowDays: days,
-                hiddenProviders: $.model.hiddenProviders,
-              }),
+              SaveUsagePreferences.make({ patch: { windowDays: days } }),
             ),
       PickedMetric: ($, { metric }) =>
         metric === $.model.metric
@@ -651,13 +648,7 @@ const UsageViewBase = Html.component({
               metric,
               headerSelect: null,
               limitsRefreshed: $.model.limitsRefreshed || metric === "limits",
-            }).run(
-              usagePreferences.save({
-                metric,
-                windowDays: $.model.days,
-                hiddenProviders: $.model.hiddenProviders,
-              }),
-            ),
+            }).run(SaveUsagePreferences.make({ patch: { metric } })),
       RequestedOpenHeaderSelect: ($, { select }) => $.evolve({ headerSelect: select }),
       RequestedCloseHeaderSelect: ($) => $.evolve({ headerSelect: null }),
       RequestedOpenProviderMenu: ($) => $.evolve({ providerMenuOpen: true }),
@@ -673,11 +664,7 @@ const UsageViewBase = Html.component({
                 provider === value ? !hidden.has(provider) : hidden.has(provider),
               );
         return $.evolve({ hiddenProviders: next }).run(
-          usagePreferences.save({
-            metric: $.model.metric,
-            windowDays: $.model.days,
-            hiddenProviders: next,
-          }),
+          SaveUsagePreferences.make({ patch: { hiddenProviders: next } }),
         );
       },
       RequestedOpenEnvironmentMenu: ($) =>
@@ -757,24 +744,12 @@ const UsageViewBase = Html.component({
             : $.evolve({
                 metric,
                 limitsRefreshed: $.model.limitsRefreshed || metric === "limits",
-              }).run(
-                usagePreferences.save({
-                  metric,
-                  windowDays: $.model.days,
-                  hiddenProviders: $.model.hiddenProviders,
-                }),
-              );
+              }).run(SaveUsagePreferences.make({ patch: { metric } }));
         }
         const days = periodOfCommand(command);
         return days === undefined || $.model.metric === "limits" || days === $.model.days
           ? $.model
-          : $.evolve({ days }).run(
-              usagePreferences.save({
-                metric: $.model.metric,
-                windowDays: days,
-                hiddenProviders: $.model.hiddenProviders,
-              }),
-            );
+          : $.evolve({ days }).run(SaveUsagePreferences.make({ patch: { windowDays: days } }));
       },
       RequestedOpenSegment: ($, { key }) => $.evolve({ openSegment: key }),
       RequestedCloseSegment: ($) => $.evolve({ openSegment: null }),

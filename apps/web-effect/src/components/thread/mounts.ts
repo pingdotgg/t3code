@@ -30,7 +30,11 @@ import {
   type CanvasLane,
   type LaneTransition,
 } from "./chatCanvasLane.ts";
-import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
+import {
+  createPageScrollController,
+  getPageScrollEnv,
+  getTimelinePageScrollKey,
+} from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded, splitMathRange } from "../../lib/findRuns.ts";
 import { resolveFindMath } from "../../lib/markdown/findMath.ts";
@@ -1432,6 +1436,8 @@ export const TrackTimelineNavigation = Mount.makeStream(
             ? null
             : scrollerOf(node, initial.scrollContainer);
         if (scroller === null) return;
+        // A pop-out's frames: the main window's stop while it is hidden.
+        const frames = scroller.ownerDocument.defaultView ?? window;
         let args = initial;
         let onChange = (_next: typeof initial) => {};
         yield* Effect.acquireRelease(
@@ -1447,7 +1453,7 @@ export const TrackTimelineNavigation = Mount.makeStream(
             let toStart: { frame: number; last: number; still: number; tries: number } | null =
               null;
             const cancelToStart = () => {
-              if (toStart !== null) cancelAnimationFrame(toStart.frame);
+              if (toStart !== null) frames.cancelAnimationFrame(toStart.frame);
               toStart = null;
             };
             const settleToStart = () => {
@@ -1462,17 +1468,17 @@ export const TrackTimelineNavigation = Mount.makeStream(
                 toStart.still = 0;
                 scroller.scrollTo({ top: 0, behavior: smoothBehavior() });
               }
-              toStart.frame = requestAnimationFrame(settleToStart);
+              toStart.frame = frames.requestAnimationFrame(settleToStart);
             };
             const easeToStart = () => {
               cancelToStart();
               // A frame later, once rows the history load added are laid out.
               toStart = {
-                frame: requestAnimationFrame(() => {
+                frame: frames.requestAnimationFrame(() => {
                   if (toStart === null) return;
                   toStart.last = scroller.scrollTop;
                   scroller.scrollTo({ top: 0, behavior: smoothBehavior() });
-                  toStart.frame = requestAnimationFrame(settleToStart);
+                  toStart.frame = frames.requestAnimationFrame(settleToStart);
                 }),
                 last: scroller.scrollTop,
                 still: 0,
@@ -1588,6 +1594,7 @@ export const TrackTimelineNavigation = Mount.makeStream(
             };
             const pages = createPageScrollController({
               getContainer: () => scroller,
+              env: getPageScrollEnv(frames),
               getScrollPaddingBottomPx: composerOverlap,
               onScrollStart: (pageKey) => {
                 const atEnd =
@@ -1743,6 +1750,8 @@ export const PrefetchEarlierHistory = Mount.makeStream(
         if (typeof window === "undefined" || !("closest" in node)) return;
         const scroller = scrollerOf(node, initial.scrollContainer);
         if (scroller === null) return;
+        // A pop-out's frames: the main window's stop while it is hidden.
+        const frames = scroller.ownerDocument.defaultView ?? window;
         let args = initial;
         let state = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
         let frame: number | null = null;
@@ -1790,16 +1799,16 @@ export const PrefetchEarlierHistory = Mount.makeStream(
           }
         };
         const cancelFrame = () => {
-          if (frame !== null) cancelAnimationFrame(frame);
+          if (frame !== null) frames.cancelAnimationFrame(frame);
           frame = null;
           pendingType = null;
         };
         // A landed page settles once the list has laid it out, the frame after.
         const settleLater = () => {
           if (state.phase !== "settling") return;
-          if (frame !== null) cancelAnimationFrame(frame);
+          if (frame !== null) frames.cancelAnimationFrame(frame);
           pendingType = null;
-          frame = requestAnimationFrame(() => {
+          frame = frames.requestAnimationFrame(() => {
             frame = null;
             if (state.phase === "settling") dispatch("layout-settled");
           });
@@ -1813,7 +1822,7 @@ export const PrefetchEarlierHistory = Mount.makeStream(
             pendingType = type;
           }
           if (frame !== null) return;
-          frame = requestAnimationFrame(() => {
+          frame = frames.requestAnimationFrame(() => {
             const nextType = pendingType ?? "sync";
             frame = null;
             pendingType = null;

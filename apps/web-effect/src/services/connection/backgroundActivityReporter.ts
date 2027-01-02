@@ -24,6 +24,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { isElectron } from "../../lib/desktop.ts";
+import { onPopoutWindowsChange, openPopoutWindows } from "../../lib/ownerWindow.ts";
+import { browserDeviceType } from "./clientMetadata.ts";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
 const REPORT_INTERVAL_MS = 75_000;
@@ -124,7 +126,10 @@ function getClientId(): string {
 }
 
 function resolveClientKind(): ClientActivityReportInput["clientKind"] {
-  return isElectron ? "desktop-renderer" : "web";
+  if (isElectron) return "desktop-renderer";
+  const device = browserDeviceType(navigator);
+  // As apps/web: the web app on a phone or tablet is not someone at a computer.
+  return device === "mobile" || device === "tablet" ? "mobile" : "web";
 }
 
 function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number): boolean {
@@ -372,7 +377,22 @@ export const startReporting = Effect.fn("BackgroundActivityReporter.start")(func
       requestReport();
     }
   };
-  const passiveListenerOptions = { passive: true } as const;
+  // A thread pop-out is its own window, and its listeners end with it.
+  const listenForInput = (view: Window) => {
+    view.addEventListener("pointermove", recordInteraction);
+    view.addEventListener("keydown", recordInteraction);
+    view.addEventListener("wheel", recordInteraction, { passive: true });
+    view.addEventListener("touchstart", recordInteraction, { passive: true });
+  };
+  const watchedPopouts = new WeakSet<Window>();
+  const listenToPopouts = () => {
+    for (const popout of openPopoutWindows()) {
+      if (watchedPopouts.has(popout)) continue;
+      watchedPopouts.add(popout);
+      listenForInput(popout);
+    }
+  };
+  let stopWatchingPopouts = () => {};
 
   const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
     entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
@@ -648,10 +668,9 @@ export const startReporting = Effect.fn("BackgroundActivityReporter.start")(func
       window.addEventListener("focus", requestReport);
       window.addEventListener("blur", requestReport);
       window.addEventListener("online", handleOnline);
-      window.addEventListener("pointermove", recordInteraction);
-      window.addEventListener("keydown", recordInteraction);
-      window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-      window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+      listenForInput(window);
+      listenToPopouts();
+      stopWatchingPopouts = onPopoutWindowsChange(listenToPopouts);
     }),
     () =>
       Effect.sync(() => {
@@ -665,6 +684,7 @@ export const startReporting = Effect.fn("BackgroundActivityReporter.start")(func
         window.removeEventListener("focus", requestReport);
         window.removeEventListener("blur", requestReport);
         window.removeEventListener("online", handleOnline);
+        stopWatchingPopouts();
         window.removeEventListener("pointermove", recordInteraction);
         window.removeEventListener("keydown", recordInteraction);
         window.removeEventListener("wheel", recordInteraction);

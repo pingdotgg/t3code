@@ -173,6 +173,8 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   draft: Schema.NullOr(TaskDraft),
   /** Per field, the task as the server last sent it while the draft still matched it. */
   draftBase: Schema.NullOr(TaskDraft),
+  /** The fields both this form and another client changed: one put back to its base stays. */
+  draftKept: Schema.Array(Schema.String),
   secret: Schema.NullOr(SigningSecret),
   draftError: Schema.NullOr(Schema.String),
   saving: Schema.Boolean,
@@ -579,8 +581,12 @@ const rebasedEditor = (
       ? undefined
       : tasks.tasks.find((entry) => entry.id === draft.editingId);
   if (draft === null || draftBase === null || task === undefined) return {};
-  const rebased = rebaseTaskDraft({ base: draftBase, draft }, task);
-  return { draft: rebased.draft, draftBase: rebased.base };
+  const rebased = rebaseTaskDraft({ base: draftBase, draft, kept: new Set(model.draftKept) }, task);
+  return {
+    draft: rebased.draft,
+    draftBase: rebased.base,
+    draftKept: [...(rebased.kept ?? [])].map(String),
+  };
 };
 
 const updateDraft = (
@@ -614,6 +620,7 @@ const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   ...model,
   draft,
   draftBase: draft,
+  draftKept: [],
   secret: null,
   draftError: null,
   deliveries: null,
@@ -723,6 +730,7 @@ export const ScheduledTasksSettings = Html.component({
         timestampFormat: "locale",
         draft: null,
         draftBase: null,
+        draftKept: [],
         secret: null,
         draftError: null,
         saving: false,

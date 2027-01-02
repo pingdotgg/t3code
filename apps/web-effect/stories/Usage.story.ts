@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { storedLocally, writeFromAnotherTab } from "../testkit/FakeBrowser.ts";
 import { codex, provider, replay } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -58,6 +59,8 @@ const answered: ServerSettings = {
     },
   },
 };
+
+const PREFERENCES_KEY = "t3code:usage-page-preferences:v1";
 
 const usageApp = (settings: ServerSettings, usageLimitSources?: UsageLimitSourceSnapshots) =>
   Layer.mergeAll(
@@ -235,4 +238,23 @@ it.effect("Usage asks which agents' usage to read and saves the answer for each"
       host.serverConfig.settings.providerInstances[ProviderInstanceId.make(id)]?.usageAccess;
     assert.deepStrictEqual([access("claudeAgent"), access("codex")], ["allowed", "denied"]);
   }).pipe(Effect.provide(usageApp(DEFAULT_SERVER_SETTINGS))),
+);
+
+it.effect(
+  "Usage keeps a filter another tab saved when this tab picks a metric, as apps/web (#70186)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("35%", { exact: false })).toExist();
+      yield* writeFromAnotherTab(
+        PREFERENCES_KEY,
+        '{"metric":"limits","windowDays":7,"hiddenProviders":["codex"]}',
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Cost" }));
+      yield* play.expect(Locator.text("$4.82", { exact: false })).toExist();
+      assert.strictEqual(
+        (yield* storedLocally).local?.[PREFERENCES_KEY],
+        '{"metric":"cost","windowDays":7,"hiddenProviders":["codex"]}',
+      );
+    }).pipe(Effect.provide(usageApp(answered))),
 );

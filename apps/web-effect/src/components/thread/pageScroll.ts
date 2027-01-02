@@ -86,14 +86,15 @@ type PageScrollEnv = {
   prefersReducedMotion: () => boolean;
 };
 
-function getDefaultEnv(): PageScrollEnv {
+/** The timers and frames of `view`: a thread pop-out's list pages on its own window's frames. */
+export function getPageScrollEnv(view: Window = window): PageScrollEnv {
   return {
-    now: () => performance.now(),
-    requestAnimationFrame: (callback) => window.requestAnimationFrame(callback),
-    cancelAnimationFrame: (handle) => window.cancelAnimationFrame(handle),
-    setTimeout: (callback, delay) => window.setTimeout(callback, delay),
-    clearTimeout: (handle) => window.clearTimeout(handle),
-    prefersReducedMotion: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    now: () => view.performance.now(),
+    requestAnimationFrame: (callback) => view.requestAnimationFrame(callback),
+    cancelAnimationFrame: (handle) => view.cancelAnimationFrame(handle),
+    setTimeout: (callback, delay) => view.setTimeout(callback, delay),
+    clearTimeout: (handle) => view.clearTimeout(handle),
+    prefersReducedMotion: () => view.matchMedia("(prefers-reduced-motion: reduce)").matches,
   };
 }
 
@@ -153,7 +154,7 @@ export function createPageScrollController({
   getContainer,
   getScrollPaddingBottomPx,
   onScrollStart,
-  env = getDefaultEnv(),
+  env = getPageScrollEnv(),
 }: {
   getContainer: () => PageScrollContainer | null;
   getScrollPaddingBottomPx: () => number;

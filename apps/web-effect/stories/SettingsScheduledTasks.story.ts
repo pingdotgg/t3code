@@ -594,6 +594,27 @@ it.effect(
     }).pipe(Effect.provide(tasksApp({ scheduledTasks: { tasks: [checkIn] } }))),
 );
 
+it.effect(
+  "an open task form keeps its opening name typed again after another client renamed the task, as apps/web (#70331)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Check in" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      yield* play.type(HtmlLocator.label("Name"), "Team summary");
+      const live = { ...checkIn, title: "Morning report" } satisfies ScheduledTask;
+      server.scheduledTasks.saveElsewhere(live);
+      yield* play.type(HtmlLocator.label("Name"), "Check in");
+      // Any task's run sends the whole list again.
+      server.scheduledTasks.saveElsewhere({ ...live });
+      yield* play.expect(HtmlLocator.label("Name")).toHaveValue("Check in");
+      yield* play.click(Locator.text("Save task", { exact: false }));
+      yield* play.expect(Locator.text("Save task", { exact: false })).toBeAbsent();
+      assert.strictEqual(server.scheduledTasks.current()[0]?.title, "Check in");
+    }).pipe(Effect.provide(tasksApp({ scheduledTasks: { tasks: [checkIn] } }))),
+);
+
 const daily = {
   ...checkIn,
   schedule: { type: "fixed_time", timeOfDay: "09:00" },
