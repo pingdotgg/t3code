@@ -1897,6 +1897,185 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "fails a background-task continuation turn with usage_limit when Antigravity hits quota",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-cont-quota-");
+        const agy = yield* openRunningCommand(
+          { IsDaemon: true, WaitMsBeforeAsync: 500 },
+          { profileDirectory: profile.dir },
+        );
+        yield* profile.appendStep(14, 3, "run tests");
+        yield* profile.appendStep(15, 3, "Started tests.");
+        assert.equal((yield* agy.thread.turn("run tests")).terminal.status, "completed");
+
+        // First continuation completes cleanly and launches a second background command.
+        const secondCmd = {
+          toolCallId: "call_cmd_2",
+          kind: "execute",
+          title: "run_command",
+          rawInput: { CommandLine: "sleep 60", IsDaemon: true, WaitMsBeforeAsync: 500 },
+        } as const;
+        yield* agy.send(u.cmdDone(agy.command));
+        assert.lengthOf(agy.offers, 1);
+        const cont1 = yield* agy.thread.startTurn("Background task completed.", agy.continuation);
+        yield* agy.send({ sessionUpdate: "tool_call", ...secondCmd, status: "in_progress" });
+        yield* agy.send(u.msg("Running second command."));
+        yield* profile.appendStep(101, 3, "Task 1 done.");
+        yield* profile.appendStep(15, 3, "Running second command.");
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* cont1.awaitTerminal()).status, "completed");
+
+        // Second continuation wakes up, hits quota, and streams the notice with no usage_update.
+        yield* agy.send(u.cmdDone(secondCmd));
+        assert.lengthOf(agy.offers, 2);
+        const cont2 = yield* agy.thread.startTurn("Background task completed.", agy.continuation);
+        yield* TestClock.adjust("1 second");
+        yield* agy.send(
+          u.msg(
+            "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.\n",
+          ),
+        );
+        yield* profile.appendStep(
+          17,
+          3,
+          "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
+        );
+        yield* profile.appendStep(101, 3, "Late background notice.");
+        yield* TestClock.adjust("2 minutes");
+        const terminal = yield* cont2.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.class, "usage_limit");
+        // Relative reset delay anchors to when the error arrived (t=4s), not 2m later (t=124s).
+        assert.equal(terminal.failure?.resetAt, "1970-01-01T00:04:46.000Z");
+        assert.equal(terminal.threadDisposition, "reusable");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "fails a continuation turn on post-settle hold expiry when quota hit while another command ran",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-cont-hold-quota-");
+        const agy = yield* openRunningCommand(
+          { IsDaemon: true, WaitMsBeforeAsync: 500 },
+          { profileDirectory: profile.dir },
+        );
+        yield* profile.appendStep(14, 3, "run tests");
+        yield* profile.appendStep(15, 3, "Started tests.");
+        assert.equal((yield* agy.thread.turn("run tests")).terminal.status, "completed");
+
+        const slowCmd = {
+          toolCallId: "call_slow_cmd",
+          kind: "execute",
+          title: "run_command",
+          rawInput: { CommandLine: "xcodebuild test", WaitMsBeforeAsync: 500 },
+        } as const;
+        yield* agy.send(u.cmdDone(agy.command));
+        assert.lengthOf(agy.offers, 1);
+        const cont = yield* agy.thread.startTurn("Background task completed.", agy.continuation);
+        yield* agy.send({ sessionUpdate: "tool_call", ...slowCmd, status: "in_progress" });
+        yield* agy.send(
+          u.msg(
+            "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h30m0s.\n",
+          ),
+        );
+        yield* profile.appendStep(
+          17,
+          3,
+          'RESOURCE_EXHAUSTED (code 429): Individual quota reached. {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetTimeStamp":"2027-01-02T05:46:27Z"}}]}}',
+        );
+        yield* TestClock.adjust("30 minutes");
+        const terminal = yield* cont.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.class, "usage_limit");
+        assert.equal(terminal.failure?.resetAt, "2027-01-02T05:46:27.000Z");
+        assert.equal(terminal.threadDisposition, "reusable");
+        // The still-running command survives because the reusable runtime is not restarted.
+        assert.equal(agy.spawnCount(), 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #52905 a subagent's wake hit the quota that had already failed its parent
+  it.effect("fails the wake of a subagent whose parent already failed on quota", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-failed-parent-quota-");
+      yield* profile.seedSubagent("child-1");
+      const quotaError = profile.appendStep(
+        17,
+        3,
+        "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
+      );
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          detachedChild: true,
+          skipInitialUsage: true,
+          beforeFirstPromptEnds: profile
+            .appendStep(14, 3, "research")
+            .pipe(Effect.andThen(quotaError)),
+        },
+      );
+      const parent = (yield* agy.thread.turn("research")).terminal;
+      assert.equal(parent.failure?.class, "usage_limit");
+
+      yield* TestClock.adjust("2 seconds");
+      yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+      yield* profile.appendStep(101, 3, "Subagent finished.");
+      yield* quotaError;
+      yield* agy.send(u.msg("Individual quota reached. Resets in 4m42s."));
+      assert.lengthOf(agy.offers, 1);
+      const wake = yield* agy.thread.startTurn("Background task completed.", agy.continuation);
+      yield* TestClock.adjust("2 minutes");
+      const terminal = yield* wake.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.class, "usage_limit");
+      assert.equal(terminal.failure?.resetAt, "1970-01-01T00:04:44.000Z");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a turn open for a steer that lands while its expired hold is checked", () =>
+    Effect.gen(function* () {
+      const holdCheckStarted = yield* Deferred.make<void>();
+      const releaseHoldCheck = yield* Deferred.make<void>();
+      let checks = 0;
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          skipInitialUsage: true,
+          watchPromptOutcome: () =>
+            Effect.succeed(() =>
+              Effect.gen(function* () {
+                checks += 1;
+                if (checks !== 2) return undefined;
+                yield* Deferred.succeed(holdCheckStarted, undefined);
+                yield* Deferred.await(releaseHoldCheck);
+                return undefined;
+              }),
+            ),
+        },
+      );
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("30 minutes");
+      yield* Deferred.await(holdCheckStarted);
+      yield* turn.steer("Skip the fetch");
+      yield* Deferred.succeed(releaseHoldCheck, undefined);
+      yield* TestClock.adjust("1 second");
+
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.send(u.msg("Skipped it."));
+      yield* agy.send(AGY_USAGE);
+      yield* agy.releaseSteer;
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(turn), "Skipped it.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);

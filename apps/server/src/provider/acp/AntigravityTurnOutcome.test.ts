@@ -18,6 +18,7 @@ const PLANNER_RESPONSE = 15;
 const TOOL = 8;
 const CHECKPOINT = 23;
 const ERROR_MESSAGE = 17;
+const TASK_NOTICE = 101;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
 const errorPayload = (error: string) =>
@@ -629,6 +630,24 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "QUOTA_EXHAUSTED",
           retryable: true,
         }),
+      );
+      // A trailing task-completion notice (step_type 101) does not hide an immediately preceding error.
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_QUOTA_ERROR],
+          [TASK_NOTICE, Buffer.from("Background task completed.")],
+        ]))?.failure,
+        { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
+      );
+      // A planner response after the notice still clears the earlier error.
+      assert.isUndefined(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_QUOTA_ERROR],
+          [TASK_NOTICE, Buffer.from("Background task completed.")],
+          [PLANNER_RESPONSE, reply],
+        ]),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
