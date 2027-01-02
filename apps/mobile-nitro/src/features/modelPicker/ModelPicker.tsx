@@ -15,6 +15,7 @@ import {
   shownModelFavorites,
 } from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
+import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
@@ -78,6 +79,7 @@ import {
   type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
+  environmentThreadDetails,
   environmentThreadShells,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
@@ -140,6 +142,8 @@ export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
 
 // The picker is one native sheet, reused: these say which thread or draft it edits and what it shows.
 const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
+/** The thread the sheet is open for. Null once it closes, so the kept root stops loading it. */
+const openThreadAtom = Atom.make<ThreadRef | null>(null).pipe(Atom.keepAlive);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
@@ -196,8 +200,23 @@ const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
+/** The option values the thread's session runs with. `ref` must name a thread the server has. */
+export function useReportedModelSelection(ref: ThreadRef | null) {
+  return useAtomValue(
+    ref ? environmentThreadDetails.structureValueAtom(ref, reportedSelectionOf) : NO_REPORT,
+  );
+}
+const reportedSelectionOf = (
+  projection: Parameters<typeof deriveReportedModelSelection>[0] | null,
+) => (projection === null ? null : deriveReportedModelSelection(projection));
+const NO_REPORT = Atom.make(null);
+
 /** What the composer chip shows: the model's short name and its reasoning effort. */
-export function useModelSummary(current: ModelOption | null, selection: ModelSelection | null) {
+export function useModelSummary(
+  current: ModelOption | null,
+  selection: ModelSelection | null,
+  reported: ModelSelection | null,
+) {
   const m = useMessages();
   const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
@@ -205,7 +224,7 @@ export function useModelSummary(current: ModelOption | null, selection: ModelSel
     iconUrl: current?.providerIconUrl ?? null,
     badge: current?.providerBadge,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
-    effortLabel: getProviderOptionCurrentLabel(effort, selection),
+    effortLabel: getProviderOptionCurrentLabel(effort, selection, reported),
   };
 }
 
@@ -269,6 +288,7 @@ type PickerActions = {
 type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly selection: ModelSelection | null;
+  readonly reported: ModelSelection | null;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly currentModelLabel: string | null;
@@ -658,7 +678,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   const rows: Array<{ readonly key: string; readonly node: ReactNode }> = [];
   for (const item of state.descriptors) {
     if (item.type === "select" && item.options.length > 0) {
-      const selectedValue = getProviderOptionCurrentValue(item, state.selection) as
+      const selectedValue = getProviderOptionCurrentValue(item, state.selection, state.reported) as
         | string
         | undefined;
       const valueLabel =
@@ -679,7 +699,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
         ),
       });
     } else if (item.type === "boolean") {
-      const value = getProviderOptionCurrentValue(item, state.selection) === true;
+      const value = getProviderOptionCurrentValue(item, state.selection, state.reported) === true;
       rows.push({
         key: `bool:${item.id}`,
         node: (
@@ -798,6 +818,8 @@ function ModelPickerContent() {
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
+  const openThread = useAtomValue(openThreadAtom);
+  const reported = useReportedModelSelection(threadPicks.stored ? openThread : null);
   const draftEnvironmentConfig = useAtomValue(
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
@@ -1037,7 +1059,10 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
     descriptors
-      .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
+      .map(
+        (item) =>
+          `${item.id}=${String(getProviderOptionCurrentValue(item, selection, reported) ?? "")}`,
+      )
       .join("|"),
   ].join("\0");
   const hasOptions = runtimeMode !== undefined || descriptors.length > 0;
@@ -1049,6 +1074,7 @@ function ModelPickerContent() {
   const optionsState: OptionsState = {
     descriptors,
     selection,
+    reported,
     runtimeMode,
     runtimeModes,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
@@ -1288,7 +1314,9 @@ const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 function presentModelSheet(target: PickerTarget): void {
+  const openThread = isDraftTarget(target) ? null : { ...target };
   appAtomRegistry.set(targetAtom, target);
+  appAtomRegistry.set(openThreadAtom, openThread);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
@@ -1308,7 +1336,13 @@ function presentModelSheet(target: PickerTarget): void {
     mNow(msg("Find a model")),
     false,
     (text) => appAtomRegistry.set(queryAtom, text),
-    () => appAtomRegistry.set(queryAtom, ""),
+    () => {
+      appAtomRegistry.set(queryAtom, "");
+      // Android reports a replaced sheet's dismissal after the next one has opened.
+      if (appAtomRegistry.get(openThreadAtom) === openThread) {
+        appAtomRegistry.set(openThreadAtom, null);
+      }
+    },
   );
 }
 

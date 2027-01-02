@@ -99,6 +99,11 @@ export const isAcpThoughtLevelOption = (
   option.category === "thought_level" ||
   (option.category === "thinking" && option.type === "select");
 
+/** An option that describes only the session's current model, not the whole session. */
+export const isAcpModelSpecificOption = (
+  option: Pick<EffectAcpSchema.SessionConfigOption, "category" | "type">,
+): boolean => isAcpThoughtLevelOption(option) || option.category === "model_config";
+
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,
 ): ReadonlyArray<EffectAcpSchema.SessionConfigSelectOption> {

@@ -36,6 +36,7 @@ import {
 import {
   acpProviderOptionDescriptors,
   flattenSelectChoices,
+  isAcpModelSpecificOption,
   isAcpThoughtLevelOption,
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -258,9 +259,7 @@ export function normalizeAcpRegistryLiveConfiguration(
   });
   const descriptors = acpProviderOptionDescriptors({ configOptions, modeState });
   const modelOptionIds = new Set(
-    configOptions
-      .filter((option) => isAcpThoughtLevelOption(option) || option.category === "model_config")
-      .map((option) => option.id),
+    configOptions.filter(isAcpModelSpecificOption).map((option) => option.id),
   );
   return {
     models,

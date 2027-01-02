@@ -1,9 +1,10 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  getReportedOptionValue,
   isClaudeUltrathinkPrompt,
   serviceTierSpeed,
   settleProviderOptionConflicts,
@@ -63,6 +64,20 @@ export function getDescriptorStringValue(
   return typeof value === "string" ? value : null;
 }
 
+/** On/off options as the session runs them, for display only. A pick is built from the originals. */
+export function withReportedToggles<Descriptor extends ProviderOptionDescriptor>(
+  descriptors: ReadonlyArray<Descriptor>,
+  selection?: ModelSelection | null,
+  reportedSelection?: ModelSelection | null,
+): ReadonlyArray<Descriptor> {
+  return descriptors.map((descriptor) => {
+    const reported = getReportedOptionValue(descriptor.id, selection, reportedSelection);
+    return descriptor.type === "boolean" && typeof reported === "boolean"
+      ? { ...descriptor, currentValue: reported }
+      : descriptor;
+  });
+}
+
 export function getPromptControlledTraits(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   prompt: string,
@@ -77,6 +92,22 @@ export function getPromptControlledTraits(
   const ultrathinkInBodyText =
     ultrathinkPromptControlled && isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, ""));
   return { primarySelectDescriptor, ultrathinkPromptControlled, ultrathinkInBodyText };
+}
+
+/**
+ * A pick saves every option at its catalog value. Options the user never set but the session
+ * reports are left out, or the pick would also move them off what the session runs with.
+ */
+export function withoutReportedOptions(
+  options: ReadonlyArray<ProviderOptionSelection>,
+  pickedId: string,
+  selection?: ModelSelection | null,
+  reportedSelection?: ModelSelection | null,
+): ReadonlyArray<ProviderOptionSelection> {
+  return options.filter(
+    ({ id }) =>
+      id === pickedId || getReportedOptionValue(id, selection, reportedSelection) === undefined,
+  );
 }
 
 export function getTraitSelectChange(
@@ -120,7 +151,12 @@ export function buildTraitsTriggerDisplay(
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
   const labels: Array<string> = [];
-  for (const descriptor of input.descriptors) {
+  const shownDescriptors = withReportedToggles(
+    input.descriptors,
+    input.modelSelection,
+    input.reportedModelSelection,
+  );
+  for (const descriptor of shownDescriptors) {
     if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
       speedIcon = descriptor.currentValue === true ? "fast" : null;
       speedLabel = speedIcon ? "Fast" : resolve(msg({ context: "model speed tier" })`Normal`);
@@ -134,7 +170,11 @@ export function buildTraitsTriggerDisplay(
       continue;
     }
     if (descriptor.id === "serviceTier" && descriptor.type === "select") {
-      const currentValue = getProviderOptionCurrentValue(descriptor);
+      const currentValue = getProviderOptionCurrentValue(
+        descriptor,
+        input.modelSelection,
+        input.reportedModelSelection,
+      );
       const choice = descriptor.options.find(({ id }) => id === currentValue);
       const speed = serviceTierSpeed(choice);
       if (speed || (currentValue === "default" && descriptor.options.some(serviceTierSpeed))) {

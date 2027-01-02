@@ -1,5 +1,6 @@
 import {
   buildTraitsTriggerDisplay,
+  withReportedToggles,
   getDescriptorStringValue,
   isReasoningControl,
   selectableProviderOptionChoices,
@@ -112,8 +113,14 @@ export function describeComposerEffort(
   );
   // The same reasoning control the column lists, wherever the agent put it among its options.
   const reasoning =
-    columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
-      ?.descriptor ?? null;
+    columnControls(
+      visibility.selectDescriptors,
+      withReportedToggles(
+        visibility.booleanDescriptors,
+        modelSelection,
+        traits.reportedModelSelection,
+      ),
+    ).effort?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
   const glyph =
     reasoning?.type === "select"

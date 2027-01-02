@@ -22,6 +22,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -202,6 +203,11 @@ function makeAcpRegistryRuntime(
 const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
+
+const withoutThreadValue = ({
+  currentValue: _threadValue,
+  ...sharedOption
+}: ProviderOptionDescriptor): ProviderOptionDescriptor => sharedOption;
 
 export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(function* (
   options: AcpRegistryAdapterOptions,
@@ -385,28 +391,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                   ),
               }
             : {}),
-          // A new Copilot session starts at its own effort, not the one the composer shows.
-          ...(isCopilot
-            ? {
-                unsetOptionDefaults: runtimeCoordinator
-                  .getLiveConfiguration(options.instanceId)
-                  .pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => [],
-                        onSome: ({ configOptions }) =>
-                          configOptions.flatMap((descriptor) =>
-                            descriptor.type === "select" &&
-                            descriptor.role === "reasoning" &&
-                            descriptor.currentValue !== undefined
-                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                              : [],
-                          ),
-                      }),
-                    ),
-                  ),
-              }
-            : {}),
           onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
             const normalized = normalizeAcpRegistryLiveConfiguration(
               configOptions,
@@ -419,6 +403,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             return runtimeCoordinator
               .publishLiveConfiguration(options.instanceId, {
                 ...normalized,
+                configOptions: normalized.configOptions.map(withoutThreadValue),
                 ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
                 supportsAudioInput: updateOptions?.supportsAudioInput === true,
               })
