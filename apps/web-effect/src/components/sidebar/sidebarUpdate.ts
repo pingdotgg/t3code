@@ -1673,6 +1673,10 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
           confirm !== null && before.confirm === null ? { ...confirm, popout } : confirm,
         customSnooze: (snooze) =>
           snooze !== null && before.customSnooze === null ? { ...snooze, popout } : snooze,
+        guestShare: (share) =>
+          share !== null && before.guestShare === null ? { ...share, popout } : share,
+        groupDialog: (dialog) =>
+          dialog != null && before.groupDialog == null ? { ...dialog, popout } : dialog,
       }),
     );
   });

@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Router from "effect/ui/Router";
@@ -27,7 +28,7 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
-import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { type PlayHost, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 
 const THREAD = "thread-1";
@@ -357,10 +358,73 @@ it.effect(
     }).pipe(Effect.provide(withParent())),
 );
 
-function withParent() {
+it.effect(
+  "the parent's menu in a popped-out thread opens its guest share and group dialogs in that window, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const popped = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(THREAD) };
+      play.root.send(AppMessage.RequestedThreadPopout({ thread: popped, open: true }));
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Opened({ name: "t3-thread-popout:1" }),
+      );
+      const openParentMenu = play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Emitted({
+          event: ThreadViewEvents.RequestedThreadMenu({
+            threadId: ThreadId.make("parent-1"),
+            x: 40,
+            y: 40,
+          }),
+        }),
+      );
+      const dialogArgs = Effect.map(TestHost.TestHost, (test) => {
+        const entry = test.host.mounts().find((item) => item.mount.name === "SidebarPopoutDialog");
+        return entry?.mount.args as PopoutDialogArgs | undefined;
+      });
+      const parent = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("parent-1") };
+
+      yield* openParentMenu;
+      yield* play.mounted(
+        SidebarPopoutMenu,
+        PopoutMenuResult.Picked({ menuItemId: "share-guest" }),
+      );
+      // Not over the main window.
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+      const share = yield* dialogArgs;
+      assert.deepStrictEqual(share?.popout, popped);
+      assert.deepStrictEqual(share?.guestShare?.thread, parent);
+      yield* play.mounted(SidebarPopoutDialog, SidebarMessage.CancelledDialog());
+      assert.isUndefined(yield* dialogArgs);
+
+      yield* openParentMenu;
+      yield* play.mounted(SidebarPopoutMenu, PopoutMenuResult.Picked({ menuItemId: "group" }));
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+      const group = yield* dialogArgs;
+      assert.deepStrictEqual(group?.popout, popped);
+      assert.deepStrictEqual(group?.group?.dialog.threads, [parent]);
+      // Its window closing closes it.
+      yield* play.mounted(SidebarPopoutDialog, SidebarMessage.CancelledDialog());
+      assert.isUndefined(yield* dialogArgs);
+    }).pipe(
+      Effect.provide(
+        withParent({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            guestSharingEnabled: true,
+            threadGroupsEnabled: true,
+          },
+        }),
+      ),
+    ),
+);
+
+function withParent(serverConfig?: PlayHost["serverConfig"]) {
   return threadApp({
     url: `/local/${THREAD}`,
     primary: {
+      ...(serverConfig === undefined ? {} : { serverConfig }),
       shell: {
         threads: [
           thread({ id: "parent-1", projectId: "proj-1", title: "Release notes" }),

@@ -258,6 +258,39 @@ export const SidebarConfirm = Schema.Struct({
   popout: Schema.optional(ScopedThreadRef),
 });
 
+/**
+ * apps/web's ThreadGroupDialog: adding threads to a group (`add`), or renaming or ungrouping a
+ * group's members. `name` is the field as typed.
+ */
+export const SidebarGroupDialog = Schema.Struct({
+  kind: Schema.Literals(["add", "rename", "dissolve"]),
+  threads: Schema.Array(ScopedThreadRef),
+  group: Schema.NullOr(ThreadGroup),
+  name: Schema.String,
+  /** Edit group's icon, which a rename keeps; none without one. */
+  icon: Schema.optional(ProjectIconOverride),
+  /** Edit group's icon draft makes no valid icon yet, which holds back Save. */
+  iconInvalid: Schema.optional(Schema.Boolean),
+  /** Changes are saving; the dialog closes once every thread moved. */
+  saving: Schema.optional(Schema.Boolean),
+  /** Asked from a menu in this popped-out thread's window, which draws the dialog. */
+  popout: Schema.optional(ScopedThreadRef),
+});
+
+/** apps/web's guest share dialog for one thread. */
+export const SidebarGuestShare = Schema.Struct({
+  thread: ScopedThreadRef,
+  /** The link this dialog made, which Stop sharing ends. */
+  shareId: Schema.NullOr(GuestShareId),
+  url: Schema.NullOr(Schema.String),
+  expiresAt: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  /** False until the owner presses Create link: opening the dialog makes nothing. */
+  creating: Schema.Boolean,
+  /** Asked from a menu in this popped-out thread's window, which draws the dialog. */
+  popout: Schema.optional(ScopedThreadRef),
+});
+
 export const SidebarModel = Schema.Struct({
   /** What the shown thread's chat publishes of apps/web's threadShortcutContext. */
   shortcutContext: Schema.Record(Schema.String, Schema.Boolean),
@@ -331,26 +364,7 @@ export const SidebarModel = Schema.Struct({
       groupId: Schema.optional(Schema.String),
     }),
   ),
-  /**
-   * apps/web's ThreadGroupDialog: adding threads to a group (`add`), or renaming or ungrouping a
-   * group's members. `name` is the field as typed.
-   */
-  groupDialog: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        kind: Schema.Literals(["add", "rename", "dissolve"]),
-        threads: Schema.Array(ScopedThreadRef),
-        group: Schema.NullOr(ThreadGroup),
-        name: Schema.String,
-        /** Edit group's icon, which a rename keeps; none without one. */
-        icon: Schema.optional(ProjectIconOverride),
-        /** Edit group's icon draft makes no valid icon yet, which holds back Save. */
-        iconInvalid: Schema.optional(Schema.Boolean),
-        /** Changes are saving; the dialog closes once every thread moved. */
-        saving: Schema.optional(Schema.Boolean),
-      }),
-    ),
-  ),
+  groupDialog: Schema.optional(Schema.NullOr(SidebarGroupDialog)),
   undo: Schema.NullOr(
     Schema.Struct({
       token: Schema.Number,
@@ -465,18 +479,7 @@ export const SidebarModel = Schema.Struct({
   threadMoveOver: Schema.optional(Schema.NullOr(Schema.String)),
   /** The project folder (`projectKey`) being dragged to a new place in the manual order. */
   projectDrag: Schema.optional(Schema.NullOr(Schema.String)),
-  guestShare: Schema.NullOr(
-    Schema.Struct({
-      thread: ScopedThreadRef,
-      /** The link this dialog made, which Stop sharing ends. */
-      shareId: Schema.NullOr(GuestShareId),
-      url: Schema.NullOr(Schema.String),
-      expiresAt: Schema.NullOr(Schema.String),
-      error: Schema.NullOr(Schema.String),
-      /** False until the owner presses Create link: opening the dialog makes nothing. */
-      creating: Schema.Boolean,
-    }),
-  ),
+  guestShare: Schema.NullOr(SidebarGuestShare),
   /** Project icon files the server found, by `projectKey`; null when a project has none. */
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   olderSettled: Schema.Struct({

@@ -1060,10 +1060,16 @@ function popoutDialog(
   locale: string,
   dialog: Omit<PopoutDialogArgs, "popout" | "locale">,
 ) {
+  const kind =
+    dialog.confirm !== undefined
+      ? "confirm"
+      : dialog.guestShare !== undefined
+        ? "guest-share"
+        : dialog.group !== undefined
+          ? "group"
+          : "snooze";
   return h.div
-    .key(
-      `popout-dialog:${dialog.confirm === undefined ? "snooze" : "confirm"}:${threadKey(popout)}`,
-    )
+    .key(`popout-dialog:${kind}:${threadKey(popout)}`)
     .attr("hidden", "")
     .onMount(
       SidebarPopoutDialog({ popout, locale, ...dialog }).pipe(
@@ -1376,7 +1382,15 @@ export const SidebarNoDeps = SidebarDef.make({
       $.model.undo?.token === token ? $.evolve({ undo: null }) : $.model,
     ConfirmedDialog: ($) => $.combine(confirmDialog),
     CancelledDialog: ($) =>
-      $.evolve({ confirm: null, customSnooze: null, renaming: null, guestShare: null }),
+      $.evolve({
+        confirm: null,
+        customSnooze: null,
+        renaming: null,
+        guestShare: null,
+        // A closed pop-out window takes its group dialog with it, unless it is saving.
+        groupDialog: (dialog) =>
+          dialog?.popout !== undefined && dialog.saving !== true ? null : dialog,
+      }),
     PickedCustomSnooze: ($, { snoozedUntil }) => $.combine(snoozeCustomUntil(snoozedUntil)),
     PressedSnoozeOptions: ($) =>
       $.evolve({ customSnooze: null }).emit(SidebarEvents.RequestedSnoozeSettings()),
@@ -3095,7 +3109,12 @@ export const SidebarNoDeps = SidebarDef.make({
               !sameThreadRef(h.props.selectedThread, snoozeThread.ref) &&
                 wokeAtUnseen(snoozeThread, derived.now) !== null,
             ),
-          model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
+          model.guestShare !== null &&
+            (model.guestShare.popout === undefined
+              ? GuestShareDialog(h, m, model.guestShare)
+              : popoutDialog(h, model.guestShare.popout, h.reads.i18n.locale, {
+                  guestShare: model.guestShare,
+                })),
           model.confirm !== null &&
             (model.confirm.popout === undefined
               ? ConfirmDialog(h, m, model.confirm)
@@ -3103,15 +3122,17 @@ export const SidebarNoDeps = SidebarDef.make({
                   confirm: model.confirm,
                 })),
           model.groupDialog != null &&
-            ThreadGroupDialog(
-              h,
-              m,
-              model.groupDialog,
-              listedGroups(ctx),
-              ((id) => ctx.props.threads.filter((thread) => thread.group?.id === id).length)(
-                model.groupDialog.group?.id,
-              ),
-            ),
+            ((dialog) => {
+              const groups = listedGroups(ctx);
+              const memberCount = ctx.props.threads.filter(
+                (thread) => thread.group?.id === dialog.group?.id,
+              ).length;
+              return dialog.popout === undefined
+                ? ThreadGroupDialog(h, m, dialog, groups, memberCount)
+                : popoutDialog(h, dialog.popout, h.reads.i18n.locale, {
+                    group: { dialog, groups, memberCount },
+                  });
+            })(model.groupDialog),
           model.customSnooze?.popout !== undefined &&
             popoutDialog(h, model.customSnooze.popout, h.reads.i18n.locale, {
               customSnoozeOpenedAt: appClockMs(h.reads.now),
