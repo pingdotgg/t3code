@@ -296,9 +296,10 @@ it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Cod
   ),
 );
 
-const serverNamesWith = (
+const readWith = <A>(
   settings: (home: string) => Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0],
   files: Record<string, string>,
+  read: (agentServers: AgentMcpServers.AgentMcpServers["Service"]) => Effect.Effect<A>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -308,8 +309,8 @@ const serverNamesWith = (
       yield* fs.makeDirectory(path.dirname(path.join(home, file)), { recursive: true });
       yield* fs.writeFileString(path.join(home, file), text);
     }
-    const { servers } = yield* AgentMcpServers.AgentMcpServers.pipe(
-      Effect.flatMap((agentServers) => agentServers.list),
+    return yield* AgentMcpServers.AgentMcpServers.pipe(
+      Effect.flatMap(read),
       Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provideService(HostProcess.Environment, {}),
       Effect.provide(
@@ -318,8 +319,39 @@ const serverNamesWith = (
         ),
       ),
     );
-    return servers.map(({ name }) => name);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+const serverNamesWith = (settings: Parameters<typeof readWith>[0], files: Record<string, string>) =>
+  readWith(settings, files, ({ list }) =>
+    Effect.map(list, ({ servers }) => servers.map(({ name }) => name)),
+  );
+
+it.effect("names an fx instance's servers from its own FX_HOME", () =>
+  Effect.gen(function* () {
+    const fx = ProviderDriverKind.make("fx");
+    const names = yield* readWith(
+      (home) => ({
+        providerInstances: {
+          [ProviderInstanceId.make("fx")]: { driver: fx, enabled: true },
+          [ProviderInstanceId.make("fx_work")]: {
+            driver: fx,
+            enabled: true,
+            environment: [{ name: "FX_HOME", value: `${home}/work`, sensitive: false }],
+          },
+        },
+      }),
+      {
+        ".fx/mcp.json": JSON.stringify({ mcpServers: { slack: { command: "echo" } } }),
+        "work/mcp.json": JSON.stringify({ mcpServers: { notes: { command: "echo" } } }),
+      },
+      ({ namesByInstance }) => namesByInstance(undefined),
+    );
+    assert.deepStrictEqual(
+      Object.fromEntries([...names].map(([id, servers]) => [id, [...servers]])),
+      { fx: ["slack"], fx_work: ["notes"] },
+    );
+  }),
+);
 
 it.effect("reads an instance turned off machine-wide but enabled for a project", () =>
   Effect.gen(function* () {

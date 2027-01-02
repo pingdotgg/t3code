@@ -258,7 +258,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex" | "cursor" | "githubCopilot" | "kiro",
+  driver: "claudeAgent" | "codex" | "cursor" | "fx" | "githubCopilot" | "kiro",
 ) =>
   Object.entries(providerInstances).flatMap(([id, instance]) =>
     instance.driver === driver && resolveProviderInstanceEnabled(instance)
@@ -332,6 +332,15 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       })),
     ),
   ]);
+  const fxFiles = new Map([
+    [path.join(dir("FX_HOME", ".fx"), "mcp.json"), []],
+    ...instancesByPath(
+      enabledInstances(providerInstances, "fx").map(({ instanceId, instance }) => ({
+        path: path.join(variable(instance, "FX_HOME") || path.join(home, ".fx"), "mcp.json"),
+        instanceId,
+      })),
+    ),
+  ]);
   const instanceIdsOf = (driver: "cursor" | "kiro") =>
     enabledInstances(providerInstances, driver).map(({ instanceId }) => instanceId);
   return [
@@ -379,14 +388,13 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       instanceIds: [],
       parse: parseMcpServersJson,
     },
-    {
+    ...[...fxFiles].map(([file, instanceIds]) => ({
       agent: "fx",
       driver: ProviderDriverKind.make("fx"),
-      path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
-      // An instance's own FX_HOME is not followed here.
-      instanceIds: [],
+      path: file,
+      instanceIds,
       parse: parseMcpServersJson,
-    },
+    })),
   ] satisfies ReadonlyArray<ConfigFile>;
 });
 

@@ -3734,19 +3734,20 @@ const make = Effect.gen(function* () {
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
-      // Only a captain picks an instance by its servers, and the config files can be large. A linked
-      // caller does not say whether it is one.
-      const agentServerNames =
-        scope.capabilities.has("captain") || scope.client?.linked === true
-          ? yield* agentMcpServers.namesByInstance(cwd)
-          : undefined;
-      const agentTools = resolveAgentTools(settings, parent?.thread.projectId ?? null);
+      // Only a captain picks an instance by its servers, and the config files can be large.
+      const mcpServers = scope.capabilities.has("captain")
+        ? {
+            tools: resolveAgentTools(settings, parent?.thread.projectId ?? null),
+            own: yield* agentMcpServers.namesByInstance(cwd),
+          }
+        : undefined;
       const mcpServersOf = (instanceId: ServerProvider["instanceId"]) => {
-        if (agentServerNames === undefined) return [];
-        const own = [...(agentServerNames.get(instanceId) ?? [])].filter(
-          (name) => !agentTools.disabledAgentMcpServers?.includes(name),
+        if (mcpServers === undefined) return [];
+        const { tools } = mcpServers;
+        const own = [...(mcpServers.own.get(instanceId) ?? [])].filter(
+          (name) => !tools.disabledAgentMcpServers?.includes(name),
         );
-        return [...new Set([...agentTools.servers.map(({ name }) => name), ...own])].toSorted();
+        return [...new Set([...tools.servers.map(({ name }) => name), ...own])].toSorted();
       };
       return {
         parentThreadId: parent?.thread.id ?? null,
@@ -3783,7 +3784,7 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
-          const mcpServers = mcpServersOf(provider.instanceId);
+          const serverNames = mcpServersOf(provider.instanceId);
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3821,7 +3822,7 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            ...(mcpServers.length === 0 ? {} : { mcpServers }),
+            ...(serverNames.length === 0 ? {} : { mcpServers: serverNames }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],

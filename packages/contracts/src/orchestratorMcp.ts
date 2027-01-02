@@ -910,7 +910,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
-  /** For a captain or a linked caller: servers a child there gets. Omitted when T3 knows of none. */
+  /** Only for a captain here: servers a child there gets. Omitted when T3 knows of none. */
   mcpServers: Schema.optional(Schema.Array(Schema.String)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
