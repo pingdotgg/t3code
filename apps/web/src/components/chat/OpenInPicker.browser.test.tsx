@@ -5,6 +5,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render as renderUi } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
@@ -60,8 +61,8 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    usePreferredEditor: (available: readonly EditorId[]) => {
-      const [preferred, setPreferred] = actual.usePreferredEditor(available);
+    usePreferredEditor: (...args: Parameters<typeof actual.usePreferredEditor>) => {
+      const [preferred, setPreferred] = actual.usePreferredEditor(...args);
       const recordPreferred: typeof setPreferred = (editor) => {
         state.setPreferred(editor);
         setPreferred(editor);
@@ -73,7 +74,6 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
 vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   ...(await importOriginal()),
   useRemoteOpenState: () => state.remote,
-  useRemoteCapableEditors: () => editors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
   openRemoteEditorUrl: state.openUrl,
 }));
@@ -328,4 +328,29 @@ describe("thread pop-out windows", () => {
       input: { cwd: "/work/main-project", editor: "vscode", position: {} },
     });
   });
+});
+
+it("offers remote browser editors without changing the default or forgetting a selection", async () => {
+  await using fixture = await setup();
+  state.remote = { mode: "remote-links", host: { kind: "mdns", host: "test.local" } };
+  await fixture.renderPicker();
+  await fixture.click(fixture.primaryButton());
+  expect(state.openUrl).toHaveBeenLastCalledWith(
+    "vscode://vscode-remote/ssh-remote+test.local/work/project?windowId=_blank",
+  );
+  await fixture.click(fixture.byLabel("Choose editor"));
+  await expect.element(page.getByRole("menuitem", { name: /^Grok Build/ })).toBeVisible();
+  await page.getByRole("menuitem", { name: "JetBrains", exact: true }).click();
+  await expect.element(page.getByRole("menuitem", { name: "WebStorm", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "File Manager", exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByRole("menuitem", { name: "Zed", exact: true }).click();
+  await fixture.click(fixture.primaryButton());
+  expect(state.openUrl).toHaveBeenLastCalledWith("zed://ssh/test.local/work/project");
+  await fixture.renderPicker();
+  state.openUrl.mockClear();
+  await fixture.pressOpenFavorite();
+  expect(state.openUrl).toHaveBeenCalledExactlyOnceWith("zed://ssh/test.local/work/project");
+  expect(state.run).not.toHaveBeenCalled();
 });

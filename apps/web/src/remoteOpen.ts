@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  EDITORS,
   REMOTE_CAPABLE_EDITOR_IDS,
   type EditorId,
   type RemoteOpenTarget,
@@ -171,6 +172,9 @@ export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<
 
 // Probed once per page: installed editors rarely change, and the probe spawns processes.
 const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
+  if (window.desktopBridge === undefined) {
+    return remoteFallbackEditors(navigator).length === 0 ? [] : REMOTE_CAPABLE_EDITOR_IDS;
+  }
   const probe = window.desktopBridge?.probeRemoteEditors;
   probe?.().then(
     (ids) => {
@@ -181,6 +185,15 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
   );
   return remoteFallbackEditors(navigator);
 }).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
+
+const JETBRAINS_EDITOR_IDS: ReadonlyArray<EditorId> = EDITORS.flatMap((editor) =>
+  "jetbrainsProductCode" in editor ? [editor.id] : [],
+);
+
+/** Editors to nest in a JetBrains submenu: only the full browser list needs one, detected lists stay flat. */
+export function jetBrainsSubmenuEditors(editors: ReadonlyArray<EditorId>): ReadonlyArray<EditorId> {
+  return editors === REMOTE_CAPABLE_EDITOR_IDS ? JETBRAINS_EDITOR_IDS : [];
+}
 
 export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
   return useAtomValue(remoteCapableEditorsAtom);

@@ -62,6 +62,7 @@ export function useOpenFavoriteEditorShortcut({
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
+    remote.mode !== "local-exec" && window.desktopBridge === undefined ? "vscode" : null,
   );
   // Each chat opens its own checkout, so it hears the chord in the window that shows it only.
   const view = useOwnerWindow();
