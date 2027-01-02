@@ -1483,7 +1483,10 @@ const make = Effect.gen(function* () {
               }),
             ),
         }),
-        Effect.catchDefect((defect) => Effect.fail(executionFailure(String(defect)))),
+        Effect.tapDefect((cause) => Effect.logError("A browser operation died.", cause)),
+        Effect.catchDefect(() =>
+          Effect.fail(executionFailure(`${request.operation} failed unexpectedly.`)),
+        ),
         Effect.match({
           onSuccess: ({ result, url }): Response => ({
             type: "response",

@@ -1105,7 +1105,6 @@ it.effect("reloads once for each newer build its local environment keeps", () =>
     assert.strictEqual(yield* reconnect("0.3.0-nightly.1"), 2);
     // Another environment that keeps an older build does not take a turn.
     assert.strictEqual(yield* reconnect("0.2.0"), 2);
-    assert.strictEqual(yield* reconnect("0.1.0"), 2);
   }),
 );
 

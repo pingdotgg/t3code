@@ -9,6 +9,7 @@ import {
   type BrowserEntry,
   connectedEnvironmentIds,
   type PairingEnvironment,
+  revocableConnections,
   safariReconnectDeadline,
 } from "@t3tools/client-runtime/preview/external-browsers";
 import { settingAvailability } from "@t3tools/client-runtime/setting-switch";
@@ -98,9 +99,7 @@ function BrowserRow({
   const labelOf = (id: EnvironmentId) =>
     environments.find(({ environmentId }) => environmentId === id)?.label ?? "";
   const [first, ...more] = connectedEnvironmentIds(browser).map(labelOf);
-  const revocable = browser.connections.filter(({ environmentId }) =>
-    environments.some((entry) => entry.environmentId === environmentId && entry.canRevoke),
-  );
+  const revocable = revocableConnections(browser, environments);
   const status =
     first === undefined
       ? safariReconnectDeadline(browser.connections.map(({ host }) => host)) > nowMs
