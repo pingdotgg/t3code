@@ -486,9 +486,10 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
-  it.effect("shows the comments of an issue whose reactions are refused", () =>
+  it.effect("shows the comments of an issue whose reactions fail, but reports a rate limit", () =>
     Effect.gen(function* () {
       const reactionReads: string[] = [];
+      let reason: ForgejoCli.ForgejoCliError["reason"] = "invalid-response";
       const api = yield* tracker((input) => {
         const [route = ""] = input.path.split("?");
         if (route === "repos/acme/web/issues/42/comments") {
@@ -500,8 +501,8 @@ describe("ForgejoIssueTracker", () => {
             return new ForgejoCli.ForgejoCliError({
               command: "gt",
               cwd: "/w",
-              reason: "rate-limit",
-              detail: "Forgejo API rate limit exceeded.",
+              reason,
+              detail: "No answer.",
             });
           }
           return { stdout: encode([{ content: "eyes", user: { login: "theo" } }]) };
@@ -513,9 +514,13 @@ describe("ForgejoIssueTracker", () => {
       expect(ids(issue.comments)).toEqual(range(1, 50));
       expect(issue.reactions).toHaveLength(1);
       expect(issue.comments[0]?.reactions).toHaveLength(1);
-      // Unknown, not none. A server that limits requests is not asked 45 more times.
+      // Unknown, not none. A server that does not answer is not asked 45 more times.
       expect(issue.comments[49]?.reactions).toBeUndefined();
       expect(reactionReads.length).toBeLessThan(10);
+
+      reactionReads.length = 0;
+      reason = "rate-limit";
+      expect((yield* Effect.flip(api.getIssue(TARGET))).reason).toBe("rate-limited");
     }),
   );
 
