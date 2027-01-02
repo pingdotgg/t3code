@@ -143,6 +143,7 @@
   "8e4409d2062d8f3d": "Kunde inte hämta en parkopplingskod där",
   "123b603bb41f3798": "Kunde inte länka",
   "778771cda9fabf61": "en dator",
+  "5add3d0a0c4f98fc": "Du ändrade vart länken går, så parkopplingskoden rensades. Klistra in den igen.",
   "3286abe604774ebb": "Väntar på svar i den ursprungliga tråden",
   "c2214771bde36125": "Länkade en dator",
   "2cf067643b7be5e5": ["Länkade ", ["target"]],

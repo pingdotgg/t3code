@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
+  LINK_CODE_CLEARED,
   linkDestination,
   linkPairing,
   type LinkPairingInput,
@@ -75,6 +76,7 @@ export function LinkEnvironmentScreen() {
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const pairingCode = useRef({ key: "", code: "" });
   const [codedFor, setCodedFor] = useState<string | null>(null);
+  const [codeCleared, setCodeCleared] = useState(false);
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -93,7 +95,10 @@ export function LinkEnvironmentScreen() {
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // The code field remounts empty for another target, so a code typed for an earlier one is dropped.
-  if (codedFor !== null && codedFor !== target.key) setCodedFor(null);
+  if (codedFor !== null && codedFor !== target.key) {
+    setCodedFor(null);
+    setCodeCleared(true);
+  }
   const hasCode = codedFor === target.key;
   const pairingInput = {
     machine: machine ?? undefined,
@@ -284,11 +289,13 @@ export function LinkEnvironmentScreen() {
           <GroupedSection
             key="code"
             footer={
-              machine === null
-                ? m(msg("Create a pairing link there: Settings → Sharing & access."))
-                : m(
-                    msg`Create a pairing link on ${{ label: machine.label }}: Settings → Sharing & access.`,
-                  )
+              codeCleared
+                ? m(LINK_CODE_CLEARED)
+                : machine === null
+                  ? m(msg("Create a pairing link there: Settings → Sharing & access."))
+                  : m(
+                      msg`Create a pairing link on ${{ label: machine.label }}: Settings → Sharing & access.`,
+                    )
             }
           >
             <FieldRow
@@ -302,6 +309,7 @@ export function LinkEnvironmentScreen() {
               onChange={(code) => {
                 pairingCode.current = { key: target.key, code };
                 setCodedFor(code.trim() === "" ? null : target.key);
+                setCodeCleared(false);
                 // Machines found meanwhile must not take the form away from this one.
                 update({ choice: selected });
               }}

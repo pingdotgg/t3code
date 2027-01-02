@@ -2,7 +2,9 @@ import * as Function from "effect/Function";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
+  LINK_CODE_CLEARED,
   type LinkableMachine,
+  linkCodeCleared,
   linkRequestAnswerInput,
   linkRequestDefaultAccess,
   linkRequestDisplay,
@@ -241,6 +243,7 @@ function LinkRequestDialog(props: {
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const codeCleared = linkCodeCleared(pasted, targetKey);
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
     machine,
@@ -465,6 +468,11 @@ function LinkRequestDialog(props: {
                           nativeInput
                           spellCheck={false}
                         />
+                        {codeCleared ? (
+                          <span role="status" className="block text-xs text-warning-foreground">
+                            {messages(LINK_CODE_CLEARED)}
+                          </span>
+                        ) : null}
                         {pairing.kind === "manual" && pairing.denied ? (
                           <span className="block text-xs text-muted-foreground">
                             <T>

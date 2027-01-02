@@ -3063,6 +3063,7 @@
   "8e4409d2062d8f3d": "Nie udało się uzyskać tam kodu parowania",
   "123b603bb41f3798": "Nie udało się połączyć",
   "778771cda9fabf61": "maszyna",
+  "5add3d0a0c4f98fc": "Zmieniono cel tego powiązania, więc kod parowania został wyczyszczony. Wklej go ponownie.",
   "3286abe604774ebb": "Oczekiwanie na odpowiedź w oryginalnym wątku",
   "c2214771bde36125": "Połączono maszynę",
   "2cf067643b7be5e5": ["Połączono: ", ["target"]],
