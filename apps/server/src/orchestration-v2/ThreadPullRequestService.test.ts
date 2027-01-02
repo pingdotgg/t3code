@@ -2,10 +2,12 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   EventId,
   MessageId,
   NodeId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -19,7 +21,9 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -40,11 +44,31 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
+import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
+import {
+  checkpointCapturedEvent as makeCheckpointCapturedEvent,
+  checkpointScopeCreatedEvent,
+  checkpointStoreTestLayer,
+  makeCheckpoint,
+  makeCheckpointScope,
+  makeRootTurnNode,
+  workspaceFoldersTestLayer,
+} from "../../testkit/CheckpointFixtures.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  nodeUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   backgroundPolicyTestLayer,
@@ -1019,6 +1043,295 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               : [],
           );
         }).pipe(Effect.provide(dependencies));
+      }),
+  );
+
+  it.effect(
+    "follows a project folder branch switch when recovering a legacy waiting run renamed during capture",
+    () =>
+      Effect.gen(function* () {
+        const startedAt = DateTime.subtract(NOW, { hours: 1 });
+        yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
+        const thread = makeThread("legacy-waiting-branch-thread", {
+          branch: "feature/a",
+          worktreePath: null,
+          createdAt: startedAt,
+          updatedAt: startedAt,
+        });
+        const project = defaultProject({ id: thread.projectId });
+        const runId = RunId.make("run:legacy-waiting-branch");
+        const scopeId = CheckpointScopeId.make("scope:legacy-waiting-branch");
+        const rootNodeId = NodeId.make("node:legacy-waiting-branch");
+        const providerThreadId = ProviderThreadId.make("provider-thread:legacy-waiting-branch");
+        const baselineCheckpoint = makeCheckpoint(thread.id, scopeId, 0, startedAt, {
+          id: CheckpointId.make("checkpoint:legacy-waiting-branch:0"),
+          nodeId: rootNodeId,
+          ref: CheckpointRef.make("checkpoint-ref:legacy-waiting-branch:0"),
+        });
+        const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          runEvent(
+            "event:legacy-waiting-branch:run",
+            "run.updated",
+            makeRun(thread.id, runId, startedAt, {
+              providerThreadId,
+              rootNodeId,
+              status: "waiting",
+              completedAt: null,
+            }),
+            startedAt,
+          ),
+          nodeUpdatedEvent(
+            "event:legacy-waiting-branch:node",
+            makeRootTurnNode(thread.id, runId, rootNodeId, scopeId, providerThreadId, startedAt, {
+              status: "waiting",
+            }),
+            startedAt,
+          ),
+          providerThreadUpdatedEvent(
+            "event:legacy-waiting-branch:provider-thread",
+            makeProviderThread(thread.id, providerThreadId, startedAt, {
+              ownerNodeId: rootNodeId,
+              lastRunOrdinal: 1,
+            }),
+          ),
+          checkpointScopeCreatedEvent(
+            "event:legacy-waiting-branch:scope",
+            makeCheckpointScope(thread.id, scopeId, startedAt, {
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId,
+            }),
+            startedAt,
+          ),
+          makeCheckpointCapturedEvent(
+            "event:legacy-waiting-branch:baseline",
+            baselineCheckpoint,
+            startedAt,
+          ),
+        ];
+
+        const databaseLayer = SqlitePersistence.layerMemory;
+        const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+          { name: "thread-pull-request-legacy-capture" },
+          ProviderAdapterRegistry.layerFromAdapters([]),
+        ).pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(databaseLayer));
+        const projectStoreLayer = ProjectStore.layer.pipe(Layer.provide(databaseLayer));
+        const activation = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const snapshots = yield* Queue.unbounded<void>();
+        const lookups = yield* Queue.unbounded<string>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+
+        yield* Effect.gen(function* () {
+          const projectStore = yield* ProjectStore.ProjectStoreV2;
+          yield* projectStore.apply({
+            sequence: 0,
+            eventId: EventId.make(`seed:project:${project.id}`),
+            aggregateKind: "project",
+            aggregateId: project.id,
+            occurredAt: project.createdAt,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId: project.id,
+              title: project.title,
+              workspaceRoot: project.workspaceRoot,
+              defaultModelSelection: project.defaultModelSelection,
+              scripts: project.scripts,
+              createdAt: project.createdAt,
+              updatedAt: project.updatedAt,
+            },
+          });
+          const realEventSink = yield* EventSink.EventSinkV2;
+          yield* realEventSink.write({
+            events: [
+              {
+                id: EventId.make(`seed:thread:${thread.id}`),
+                type: "thread.created",
+                threadId: thread.id,
+                occurredAt: thread.createdAt,
+                payload: thread,
+              },
+              ...seedEvents,
+            ],
+          });
+
+          const realOrchestrator = yield* Orchestrator.OrchestratorV2;
+          const prOrchestrator = Orchestrator.OrchestratorV2.of({
+            ...realOrchestrator,
+            streamDomainEvents: Stream.fromQueue(domainEvents),
+            getPullRequestSnapshot: (snapshotOptions) =>
+              realOrchestrator
+                .getPullRequestSnapshot(snapshotOptions)
+                .pipe(Effect.tap(() => Queue.offer(snapshots, undefined))),
+            dispatch: (command) => {
+              commands.push(command as OrchestrationV2ServerCommand);
+              return realOrchestrator.dispatch(command);
+            },
+          });
+
+          const service = yield* ThreadPullRequestService.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.succeed(Orchestrator.OrchestratorV2, prOrchestrator),
+                gitManagerTestLayer({
+                  readNonDefaultBranch: () => Effect.succeed("feature/b"),
+                  branchPullRequest: ({ branch }) =>
+                    Queue.offer(lookups, branch).pipe(
+                      Effect.as(
+                        branch === "feature/b"
+                          ? {
+                              number: 8,
+                              title: "B",
+                              url: "https://github.com/acme/project/pull/8",
+                              baseRef: "main",
+                              headRef: branch,
+                              state: "open" as const,
+                              repositoryKey: "github.com/acme/project",
+                              updatedAt: null,
+                            }
+                          : null,
+                      ),
+                    ),
+                }),
+                pullRequestServiceTestLayer(),
+                repositoryIdentityResolverTestLayer(() => Effect.succeed(acmeIdentity)),
+                backgroundPolicyTestLayer(),
+                Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+                Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+                FileSystem.layerNoop({}),
+                Path.layer,
+              ),
+            ),
+          );
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.take(snapshots);
+          yield* service.drain;
+          yield* Queue.takeAll(lookups);
+          expect(commands).toEqual([]);
+
+          yield* TestClock.adjust("1 second");
+          const capturedAt = yield* DateTime.now;
+          const captured = makeCheckpoint(thread.id, scopeId, 1, capturedAt, {
+            id: CheckpointId.make("checkpoint:legacy-waiting-branch:1"),
+            runId,
+            nodeId: rootNodeId,
+            parentCheckpointId: baselineCheckpoint.id,
+            appRunOrdinal: 1,
+            ref: CheckpointRef.make("checkpoint-ref:legacy-waiting-branch:1"),
+          });
+          let renamedAt: DateTime.Utc | undefined;
+          const captureCommands: Array<OrchestrationV2DomainEvent> = [];
+          const decoratedCheckpointLayer = Layer.effect(
+            CheckpointService.CheckpointServiceV2,
+            Effect.map(CheckpointService.CheckpointServiceV2, (base) =>
+              CheckpointService.CheckpointServiceV2.of({
+                ...base,
+                materializeBaselineCheckpoint: () =>
+                  Effect.die("baseline materialization must be skipped when ordinal 0 is ready"),
+                capture: () =>
+                  Effect.gen(function* () {
+                    yield* TestClock.adjust("1 second");
+                    renamedAt = yield* DateTime.now;
+                    yield* realOrchestrator.dispatch({
+                      type: "thread.metadata.update",
+                      commandId: CommandId.make("command:legacy-waiting-branch:rename"),
+                      threadId: thread.id,
+                      title: "Renamed during capture",
+                    });
+                    return captured;
+                  }).pipe(Effect.orDie),
+              }),
+            ),
+          ).pipe(
+            Layer.provide(
+              Layer.fresh(CheckpointService.layer).pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    IdAllocator.layer,
+                    Layer.merge(NodeServices.layer, workspaceFoldersTestLayer()),
+                    checkpointStoreTestLayer(),
+                  ),
+                ),
+                Layer.provide(NodeCrypto.layer),
+              ),
+            ),
+          );
+
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((capture) =>
+            capture.execute({ threadId: thread.id, runId, scopeId }),
+          ).pipe(
+            Effect.provide(
+              Layer.fresh(CheckpointCaptureService.layer).pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    decoratedCheckpointLayer,
+                    Layer.succeed(EventSink.EventSinkV2, {
+                      ...realEventSink,
+                      commitCommand: (input) =>
+                        realEventSink.commitCommand(input).pipe(
+                          Effect.tap(() =>
+                            Effect.sync(() => {
+                              captureCommands.push(...input.events);
+                            }),
+                          ),
+                        ),
+                    }),
+                    IdAllocator.layer,
+                    Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionStore),
+                    ThreadCommandExecutor.layer,
+                  ),
+                ),
+                Layer.provide(baseRuntime),
+              ),
+            ),
+          );
+
+          expect(renamedAt).toBeDefined();
+          const afterCapture = yield* projectionStore.getThreadProjection(thread.id);
+          expect(afterCapture.thread.title).toBe("Renamed during capture");
+          expect(DateTime.formatIso(afterCapture.thread.updatedAt)).toBe(
+            DateTime.formatIso(renamedAt!),
+          );
+          const capturedRunEvent = captureCommands.find((event) => event.type === "run.updated");
+          expect(capturedRunEvent?.type).toBe("run.updated");
+          if (capturedRunEvent?.type !== "run.updated") return;
+          expect(DateTime.formatIso(capturedRunEvent.occurredAt)).toBe(
+            DateTime.formatIso(capturedAt),
+          );
+          expect(capturedRunEvent.cleanup).toBe(true);
+          expect(capturedRunEvent.payload.completedAt).toBeDefined();
+          expect(DateTime.formatIso(capturedRunEvent.payload.completedAt!)).toBe(
+            DateTime.formatIso(capturedAt),
+          );
+
+          for (const event of captureCommands) yield* Queue.offer(domainEvents, event);
+          expect(yield* Queue.take(lookups)).toBe("feature/b");
+          yield* service.drain;
+          expect(commands).toMatchObject([
+            {
+              type: "thread.metadata.update",
+              threadId: thread.id,
+              branch: "feature/b",
+              expectedBranch: "feature/a",
+              expectedWorktreePath: null,
+            },
+            { type: "thread.pull-request.sync", branchPullRequest: { number: 8 } },
+          ]);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              baseRuntime,
+              projectStoreLayer,
+              Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+            ),
+          ),
+        );
       }),
   );
 
