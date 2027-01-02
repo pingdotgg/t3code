@@ -1,6 +1,6 @@
 import {
   normalizeProviderAccentColor,
-  providerAccentForegroundColor,
+  providerAccentTagColors,
   providerInstanceInitials,
   providerInstanceTabMetrics,
   resolveProviderInstanceDisplayName,
@@ -164,9 +164,7 @@ export function subagentMark<Msg>(
     .class("relative isolate inline-flex shrink-0 items-center justify-center overflow-visible")
     .attr(
       "style",
-      accent === undefined
-        ? ""
-        : `--provider-accent:${accent};--provider-accent-foreground:${providerAccentForegroundColor(accent)}`,
+      accent === undefined ? "" : `--provider-accent:${accent};${accentTagStyle(accent)}`,
     )
     .children(
       icon,
@@ -186,6 +184,13 @@ export function subagentMark<Msg>(
 
 const rem = (px: number) => `${px / 16}rem`;
 
+/** apps/web ProviderInstanceIcon: a quiet tint of the account color, one per theme. */
+function accentTagStyle(accentColor: string): string {
+  const light = providerAccentTagColors(accentColor, "light");
+  const dark = providerAccentTagColors(accentColor, "dark");
+  return `--tag-fill-light:${light.fill};--tag-letters-light:${light.letters};--tag-fill-dark:${dark.fill};--tag-letters-dark:${dark.letters}`;
+}
+
 /** apps/web ProviderInstanceIcon's account tab at its compact size: initials readable at 9px. */
 function initialsTab<Msg>(
   h: Html.H<Msg>,
@@ -199,7 +204,9 @@ function initialsTab<Msg>(
     .class(
       "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
       options.corner ? "absolute" : "relative self-end",
-      accented ? "bg-(--provider-accent) text-(--provider-accent-foreground)" : "text-foreground",
+      accented
+        ? "bg-(--tag-fill-light) text-(--tag-letters-light) dark:bg-(--tag-fill-dark) dark:text-(--tag-letters-dark)"
+        : "text-foreground",
     )
     .attr(
       "style",
