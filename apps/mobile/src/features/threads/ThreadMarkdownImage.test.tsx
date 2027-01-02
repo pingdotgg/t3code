@@ -316,6 +316,8 @@ it("does not parse an obsolete SVG response after its last reader unmounts", asy
 
 it("still renders an SVG whose stylesheet the CSS middleware cannot apply", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // The view loads this CSS parser on demand, which takes a busy machine longer than waitFor waits.
+  await import("react-native-svg/css");
   const css = '@namespace svg "http://www.w3.org/2000/svg"; svg|rect { stroke: red }';
   const xml = `<svg width="100" height="50"><style>${css}</style><rect width="100"/></svg>`;
   vi.mocked(parse).mockImplementation((_source, middleware) => {
