@@ -1369,6 +1369,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
   interface ReaderClaim {
     /** Sent behind another read, so it may have to move to a free reader. */
     readonly follows: boolean;
+    /** Canceling a batch partway could leave a transaction it began open on the reader. */
+    batch?: boolean;
     move?: () => void;
   }
   const readers =
@@ -1420,7 +1422,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
         if (load.unanswered === 0 || load.claims.size < 2) continue;
         // Replies that arrived during this turn are handled by now, so the first read is a slow one.
         if (load.progressedAt < start && end - load.progressedAt >= PIPELINE_LAG_MS) {
-          for (const claim of [...load.claims].slice(1)) claim.move?.();
+          for (const claim of [...load.claims].slice(1)) {
+            if (!claim.batch) claim.move?.();
+          }
         } else {
           probeLag();
         }
@@ -1572,8 +1576,24 @@ const make = Effect.fn("makeWithDatabase")(function* (
           release = next;
         });
       return Effect.flatMap(route("shared", claimed, restore, moved), (target) => {
-        const used = Effect.asSome(borrowTarget(target, use, start));
         const { claim } = target;
+        const used = Effect.asSome(
+          borrowTarget(
+            target,
+            (connection) => {
+              const { executeBatch } = connection;
+              if (!claim?.follows || executeBatch === undefined) return use(connection);
+              return use({
+                ...connection,
+                executeBatch: (statements) => {
+                  claim.batch = true;
+                  return executeBatch(statements);
+                },
+              });
+            },
+            start,
+          ),
+        );
         return restore(
           claim?.follows
             ? Effect.raceFirst(
@@ -1586,7 +1606,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
-    // Only standalone reads move, and repeating one is harmless.
+    // Only single standalone reads move, and repeating one is harmless.
     return Effect.flatMap(
       borrow,
       Option.match({
