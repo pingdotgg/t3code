@@ -249,6 +249,50 @@ describe("Bitbucket Data Center driver", () => {
     ),
   );
 
+  it.effect("counts the comments in its discussions, not only the verdicts", () => {
+    const comment = (id: number, fields: Record<string, unknown> = {}) => ({
+      id,
+      version: 0,
+      text: `comment ${id}`,
+      author: user("grace"),
+      createdDate: id,
+      updatedDate: id,
+      ...fields,
+    });
+    const activity = (id: number, fields: Record<string, unknown>) => ({
+      id,
+      action: "COMMENTED",
+      createdDate: id,
+      user: user("grace"),
+      ...fields,
+    });
+    return withDriver(
+      ({ path }) => ({
+        body: {
+          values: path.includes("/activities")
+            ? [
+                activity(4, { action: "APPROVED" }),
+                activity(3, {
+                  comment: comment(13, {
+                    anchor: { path: "a.ts", line: 1, lineType: "ADDED", fileType: "TO" },
+                  }),
+                }),
+                activity(1, { comment: comment(11, { comments: [comment(12)] }) }),
+              ]
+            : [],
+          isLastPage: true,
+        },
+      }),
+      Effect.fnUntraced(function* ({ pullRequests }) {
+        const read = yield* pullRequests!.getChangeRequestActivity({ ...REPOSITORY, number: 7 });
+        expect(read.overviewThreads?.[0]?.comments).toHaveLength(2);
+        expect(read.reviewThreads[0]?.comments).toHaveLength(1);
+        expect(read.comments).toHaveLength(1);
+        expect(read.commentCount).toBe(4);
+      }),
+    );
+  });
+
   it.effect("tells a refused token, a missing permission and merge vetoes apart", () =>
     Effect.gen(function* () {
       const comment = (reply: Reply) =>

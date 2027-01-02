@@ -1,4 +1,5 @@
 import {
+  pullRequestConversationThreads,
   resolvePullRequestAuthorFilter,
   type PullRequestAction,
   type PullRequestCapabilities,
@@ -1004,7 +1005,11 @@ export const make = Effect.gen(function* () {
       });
       return {
         ...conversation,
-        commentCount: conversation.comments.length,
+        // `comments` holds only the verdicts; what people wrote is in the threads.
+        commentCount: pullRequestConversationThreads(conversation).reduce(
+          (count, thread) => count + thread.comments.length,
+          conversation.comments.length,
+        ),
         commentsTruncated: activities.truncated,
         reviewThreadsTruncated: activities.truncated,
         // Bitbucket lists the newest first.
