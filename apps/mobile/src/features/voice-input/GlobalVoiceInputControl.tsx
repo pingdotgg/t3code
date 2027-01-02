@@ -8,6 +8,7 @@ import { FullWindowOverlay } from "react-native-screens";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Toast } from "../../components/ui/Toast";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
@@ -22,8 +23,10 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const voice = useGlobalVoiceInput();
   const resolveMessage = useMessages();
   const visible =
-    resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
-    !voice.ownerFocused;
+    voice.state.canRetryExport ||
+    voice.state.waitingForExport ||
+    (resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
+      !voice.ownerFocused);
   const pill = visible ? <EdgeDictationPill /> : null;
   return (
     <>
@@ -59,6 +62,36 @@ function EdgeDictationPill() {
     Platform.OS === "android"
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
+
+  if (voice.state.canRetryExport && voice.state.error) {
+    return (
+      <View className="absolute inset-x-4" style={{ top: insets.top + 8 }}>
+        <Toast
+          tone="danger"
+          message={voice.state.error}
+          action={{ label: gt`Retry`, onPress: () => void voice.session.retry() }}
+          onDismiss={voice.cancel}
+        />
+      </View>
+    );
+  }
+
+  if (voice.state.waitingForExport) {
+    return (
+      <View className="absolute inset-x-4" style={{ top: insets.top + 8 }}>
+        <Toast
+          busy
+          message={gt`Finishing previous audio export…`}
+          action={{
+            label: gt`Cancel`,
+            onPress: () => {
+              if (voice.session.getSnapshot().state.waitingForExport) voice.cancel();
+            },
+          }}
+        />
+      </View>
+    );
+  }
 
   if (isError && voice.state.errorCode === "no-speech") {
     return (

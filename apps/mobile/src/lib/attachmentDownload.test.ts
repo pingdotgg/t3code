@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   deleted: vi.fn(),
   download: vi.fn(),
   copy: vi.fn(),
+  bytes: vi.fn<() => Promise<Uint8Array>>(),
+  write: vi.fn<(uri: string, bytes: Uint8Array) => Promise<void>>(),
   share: vi.fn(),
   shareFromSource: vi.fn(),
   available: vi.fn(),
@@ -54,6 +56,12 @@ vi.mock("expo-file-system", () => {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
+    bytes = mocks.bytes;
+
+    write(bytes: Uint8Array): Promise<void> {
+      return mocks.write(this.uri, bytes);
+    }
+
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
@@ -77,6 +85,7 @@ import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
   shareLocalAttachment,
+  shareVoiceRecording,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 
@@ -94,6 +103,8 @@ beforeEach(() => {
   mocks.deleted.mockReset();
   mocks.download.mockReset();
   mocks.copy.mockReset();
+  mocks.bytes.mockReset();
+  mocks.write.mockReset();
   mocks.share.mockReset();
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
@@ -194,6 +205,60 @@ describe("attachment preview files", () => {
     );
     expect(mocks.share).toHaveBeenCalledWith(mocks.copy.mock.calls[0]![1], expect.any(Object));
     expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+});
+
+describe("rejected voice recordings", () => {
+  it.each(["pcm", "m4a"])("reports an unavailable share sheet for %s exports", async (ext) => {
+    mocks.available.mockResolvedValue(false);
+    mocks.bytes.mockResolvedValue(new Uint8Array([0, 1]));
+    await expect(
+      shareVoiceRecording(`file:///cache/original.${ext}`, new AbortController().signal),
+    ).rejects.toThrow();
+    expect(mocks.share).not.toHaveBeenCalled();
+    expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
+  it("keeps a separate M4A for receivers that open it after the chooser returns", async () => {
+    const source = "file:///cache/original.m4a";
+    await shareVoiceRecording(source, new AbortController().signal);
+    const copy = mocks.copy.mock.calls[0]![1];
+    expect(copy).toMatch(/\/recording-\d+\.m4a$/);
+    expect(mocks.copy).toHaveBeenCalledWith(source, copy);
+    expect(mocks.share).toHaveBeenCalledWith(
+      copy,
+      expect.objectContaining({ mimeType: "audio/mp4" }),
+    );
+    expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
+  it.each(["share", "cancel", "fail"])("shares only a complete WAV (%s)", async (action) => {
+    const controller = new AbortController();
+    const samples = new Uint8Array([0, 128, 255, 127]);
+    mocks.bytes.mockResolvedValue(samples);
+    mocks.write.mockImplementation(async () => {
+      if (action === "cancel") controller.abort();
+      if (action === "fail") throw new Error("Disk full");
+    });
+    const sharing = shareVoiceRecording("file:///cache/live.pcm", controller.signal);
+    if (action === "fail") await expect(sharing).rejects.toThrow("Disk full");
+    else await sharing;
+
+    if (action !== "share") {
+      expect(mocks.share).not.toHaveBeenCalled();
+      expect(mocks.deleted).toHaveBeenCalledOnce();
+      return;
+    }
+    const [uri, wav] = mocks.write.mock.calls[0]!;
+    expect(uri).toMatch(/\/recording-\d+\.wav$/);
+    expect(new TextDecoder().decode(wav.slice(0, 4))).toBe("RIFF");
+    expect(new TextDecoder().decode(wav.slice(8, 12))).toBe("WAVE");
+    expect(wav.slice(44)).toEqual(samples);
+    expect(mocks.share).toHaveBeenCalledWith(
+      uri,
+      expect.objectContaining({ mimeType: "audio/wav" }),
+    );
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 });

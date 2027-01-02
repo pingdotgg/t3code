@@ -14,6 +14,7 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -39,6 +40,7 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
+import { shareFile } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
@@ -228,7 +230,11 @@ class GlobalVoiceSession {
     const rawAudio = target.recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
-    if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
+    if (
+      voiceInputBlocksSubmission(controller.currentState) ||
+      controller.currentState.canRetryExport
+    )
+      return Promise.resolve();
     this.target = target;
     this.setPendingSend(null);
     this.publish({ ...this.snapshot, rawAudio });
@@ -283,6 +289,7 @@ class GlobalVoiceSession {
   }
 
   retry(): Promise<void> {
+    if (this.controller?.currentState.canRetryExport) return this.controller.start();
     // A fresh recording needs the composer's current model and attachment limits.
     if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
       return Promise.resolve();
@@ -304,7 +311,12 @@ class GlobalVoiceSession {
     };
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
-      if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+      if (
+        !enabled &&
+        rawAudio &&
+        !state.canRetryExport &&
+        (state.phase === "preparing" || state.phase === "error")
+      ) {
         this.controller?.cancel();
       }
     });
@@ -326,6 +338,21 @@ class GlobalVoiceSession {
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
+      exportRejectedRecording: async (path, signal) => {
+        if (signal.aborted) return;
+        try {
+          const bytes = new Uint8Array(await getNativeVoice().readRecording(path));
+          if (signal.aborted) return;
+          const pcm = path.endsWith(".pcm");
+          const shared = await shareFile(
+            pcm ? encodeSpeechWav({ s16le: bytes }) : bytes,
+            `recording-${Date.now()}.${pcm ? "wav" : "m4a"}`,
+            signal,
+          );
+          if (shared || Platform.OS !== "android") return;
+        } catch {}
+        if (!signal.aborted) return translatableMessage(msg("Could not share file"));
+      },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
@@ -547,7 +574,7 @@ export function useGlobalVoiceInput() {
     state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
     disconnectedDestination,
-    canRetry: !snapshot.rawAudio && isAvailable,
+    canRetry: snapshot.state.canRetryExport || (!snapshot.rawAudio && isAvailable),
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

@@ -2228,7 +2228,13 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
-            onRetry={dictation.canRetry ? dictation.start : undefined}
+            onRetry={
+              dictation.state.canRetryExport
+                ? () => void globalVoiceSession.retry()
+                : dictation.canRetry
+                  ? dictation.start
+                  : undefined
+            }
             onDismiss={dictation.cancel}
           />
         )

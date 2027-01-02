@@ -1,3 +1,5 @@
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react-native";
 import {
   VoiceInputController,
   retriesKeptDictation,
@@ -130,6 +132,14 @@ export class VoiceInputSession {
       ...dependencies,
       retryFailedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
+      exportRejectedRecording: async (uri, signal) => {
+        try {
+          const { shareVoiceRecording } = await import("../../lib/attachmentDownload");
+          if (!signal.aborted) await shareVoiceRecording(uri, signal);
+        } catch {
+          if (!signal.aborted) return translatableMessage(msg("Could not share file"));
+        }
+      },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
@@ -239,6 +249,7 @@ export class VoiceInputSession {
   }
 
   retry(): Promise<void> {
+    if (this.controller.currentState.canRetryExport) return this.controller.start();
     // A fresh recording needs the composer's current model and attachment limits.
     if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
       return Promise.resolve();
@@ -267,7 +278,11 @@ export class VoiceInputSession {
       : requested;
     const rawAudio = Boolean(target.recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
-    if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
+    if (
+      voiceInputBlocksSubmission(this.controller.currentState) ||
+      this.controller.currentState.canRetryExport
+    )
+      return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;

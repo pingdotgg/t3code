@@ -87,10 +87,12 @@ describe("environment voice input", () => {
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
+    const exportFile = vi.fn<(uri: string, signal: AbortSignal) => Promise<void>>();
     const getTranscriber = vi.fn(() => null);
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
       getRecordingHandler: () => attach,
+      exportRejectedRecording: exportFile,
       recordingDurationMillis: () => 1234,
       getTranscriber,
       postProcess,
@@ -108,6 +110,13 @@ describe("environment voice input", () => {
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.phase).toBe("idle");
 
+    expect(exportFile).not.toHaveBeenCalled();
+    const exporting = deferred<void>();
+    const started = deferred<void>();
+    exportFile.mockImplementationOnce(() => {
+      started.resolve();
+      return exporting.promise;
+    });
     attach.mockRejectedValueOnce(
       new VoiceTranscriptionError({
         code: "transcription-failed",
@@ -115,12 +124,130 @@ describe("environment voice input", () => {
       }),
     );
     await harness.controller.start();
-    await harness.controller.stop();
+    const stopped = harness.controller.stop();
+    await started.promise;
+    expect(harness.deleted).toHaveLength(1);
+    exporting.reject(new Error("Share dismissed"));
+    await stopped;
+    expect(exportFile).toHaveBeenCalledExactlyOnceWith(
+      "file:///voice.m4a",
+      expect.any(AbortSignal),
+    );
+    expect(harness.deleted).toHaveLength(2);
     expect(harness.controller.currentState).toMatchObject({
       phase: "error",
       error: "Attachment limit reached.",
       errorAction: "retry",
     });
+  });
+
+  it("retains an unshared recording for export retry without reattaching or opening the mic", async () => {
+    const attach = vi.fn(async () => {
+      throw new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "Too large",
+      });
+    });
+    const exportFile = vi.fn().mockResolvedValue({ message: "Could not share file" });
+    const { controller, deleted, recorder, setDraft } = createHarness({
+      getRecordingHandler: () => attach,
+      exportRejectedRecording: exportFile,
+    });
+    await controller.start();
+    await controller.stop();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Could not share file",
+      canRetryExport: true,
+    });
+    setDraft(null);
+    await controller.start();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState.canRetryExport).toBe(true);
+    exportFile.mockResolvedValueOnce(undefined);
+    await controller.start();
+    expect(exportFile).toHaveBeenCalledTimes(3);
+    expect(exportFile).toHaveBeenLastCalledWith("file:///voice.m4a", expect.any(AbortSignal));
+    expect(attach).toHaveBeenCalledOnce();
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(controller.currentState.error).toBe("Too large");
+    expect(controller.currentState.canRetryExport).toBeUndefined();
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+
+    setDraft(draft());
+    await controller.start();
+    await controller.stop();
+    expect(controller.currentState.canRetryExport).toBe(true);
+    controller.cancel();
+    expect(controller.currentState.phase).toBe("idle");
+    expect(deleted).toHaveLength(2);
+  });
+
+  it("does not reopen a discarded export when a retry is cancelled during microphone release", async () => {
+    const release = deferred<void>();
+    const failed = deferred<void>();
+    const { controller, deleted, recorder } = createHarness({
+      releaseRecording: () => release.promise,
+      getRecordingHandler: () => async () => {
+        throw new Error("Attachment rejected");
+      },
+      exportRejectedRecording: async () => ({ message: "No share sheet" }),
+      onStateChange: (state) => {
+        if (state.canRetryExport) failed.resolve();
+      },
+    });
+    await controller.start();
+    const stopping = controller.stop();
+    await failed.promise;
+    const retrying = controller.start();
+    controller.cancel();
+    release.resolve();
+    await Promise.all([stopping, retrying]);
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    await controller.start();
+    expect(recorder.record).toHaveBeenCalledTimes(2);
+    await controller.stop();
+    controller.cancel();
+  });
+
+  it("aborts an export on cancel and signals why a restart is waiting", async () => {
+    const preparing = deferred<AbortSignal>();
+    const ready = deferred<void>();
+    const { controller, deleted } = createHarness({
+      getRecordingHandler: () => async () => {
+        throw new Error("Attachment rejected");
+      },
+      exportRejectedRecording: async (_, signal) => {
+        preparing.resolve(signal);
+        await ready.promise;
+      },
+    });
+    await controller.start();
+    const stopped = controller.stop();
+    const signal = await preparing.promise;
+    expect(signal.aborted).toBe(false);
+    controller.cancel();
+    expect(signal.aborted).toBe(true);
+    expect(controller.currentState.phase).toBe("idle");
+    const cancelled = controller.start();
+    expect(controller.currentState.waitingForExport).toBe(true);
+    controller.cancel();
+    const next = createHarness();
+    const restarting = next.controller.start();
+    expect(next.controller.currentState).toMatchObject({
+      phase: "preparing",
+      waitingForExport: true,
+    });
+    expect(next.recorder.record).not.toHaveBeenCalled();
+    expect(deleted).toEqual([]);
+    ready.resolve();
+    await Promise.all([stopped, cancelled, restarting]);
+    expect(controller.currentState.phase).toBe("idle");
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    expect(next.controller.currentState.waitingForExport).toBeUndefined();
+    expect(next.controller.currentState.phase).toBe("recording");
+    await next.controller.stop();
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {
@@ -142,6 +269,7 @@ describe("environment voice input", () => {
     const next = createHarness();
     const restarting = next.controller.start();
     expect(next.controller.currentState.phase).toBe("preparing");
+    expect(next.controller.currentState.waitingForExport).toBeUndefined();
     releasing.resolve();
     await stopped;
     expect(deleted).toEqual(["file:///voice.m4a"]);

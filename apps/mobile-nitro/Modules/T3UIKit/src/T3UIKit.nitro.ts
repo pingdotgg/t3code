@@ -181,7 +181,7 @@ export declare class T3UIKit extends HybridObject {
    * The system share sheet for base64 `data` as a file named `fileName`; resolves whether it was
    * shared. Base64, since an ArrayBuffer parameter here clashes with the renderer's Swift header.
    */
-  shareFile(base64: string, fileName: string): Promise<boolean>;
+  shareFile(base64: string, fileName: string, canShare?: () => boolean): Promise<boolean>;
 
   /**
    * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to

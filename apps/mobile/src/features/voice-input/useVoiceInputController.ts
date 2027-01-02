@@ -158,7 +158,8 @@ export function useVoiceInputController(input: {
     session,
   ]);
   const owns = global.ownerKey === input.ownerKey;
-  const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
+  const globalNote =
+    global.state.canRetryExport || (!global.ownerFocused && global.state.errorCode === "no-speech");
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
@@ -166,7 +167,9 @@ export function useVoiceInputController(input: {
   const recordsRawAudio = !!input.recordingHandler && !retriesKeptDictation(global, input.ownerKey);
   const isAvailable =
     isBusy ||
-    ((global.isAvailable || disconnectedDestination !== null || recordsRawAudio) && !global.isBusy);
+    ((global.isAvailable || disconnectedDestination !== null || recordsRawAudio) &&
+      !global.isBusy &&
+      !global.state.canRetryExport);
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);

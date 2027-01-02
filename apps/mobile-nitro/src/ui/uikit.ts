@@ -373,8 +373,18 @@ export function shareUrl(url: string): void {
 }
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
-export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
-  return shareBase64File(Base64.encode(bytes), fileName);
+export function shareFile(
+  bytes: Uint8Array,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  native ??= new T3UIKit();
+  return native.shareFile(
+    Base64.encode(bytes),
+    fileName,
+    signal ? () => !signal.aborted : undefined,
+  );
 }
 
 /** {@link shareFile} for bytes that already arrive as base64, such as a page's data URL. */

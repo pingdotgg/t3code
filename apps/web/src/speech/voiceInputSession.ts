@@ -31,6 +31,7 @@ import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { downloadMediaBlob } from "../components/media/mediaContent";
 import { toastManager } from "../components/ui/toast";
 import { readPreparedConnection } from "../state/session";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
@@ -278,10 +279,7 @@ export class VoiceInputSession {
             const response = await fetch(uri, { signal: options.signal });
             const samples = new Float32Array(await response.arrayBuffer());
             options.signal.throwIfAborted();
-            // An editor that remounted during the read has replaced the target.
-            const attach = this.target?.attachRecording;
-            if (!attach) throw translatableError(msg("This draft is no longer available."));
-            await attach(encodeSpeechWav(samples), addition);
+            await this.attachRecording(encodeSpeechWav(samples), addition, options.signal);
           } finally {
             endAttachmentAddition(addition);
           }
@@ -357,6 +355,34 @@ export class VoiceInputSession {
         }
       },
     });
+  }
+
+  private async attachRecording(
+    wav: Uint8Array<ArrayBuffer>,
+    addition: AttachmentAddition,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      const attach = this.target?.attachRecording;
+      if (!attach) throw translatableError(msg("This draft is no longer available."));
+      await attach(wav, addition);
+    } catch (error) {
+      const m = await getMessages();
+      if (!signal.aborted) {
+        const file = new File([wav], `recording-${Date.now()}.wav`, { type: "audio/wav" });
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not finish voice recording.")),
+          description: file.name,
+          timeout: 0,
+          actionProps: {
+            children: m(msg("Download")),
+            onClick: () => downloadMediaBlob(file, file.name),
+          },
+        });
+      }
+      throw error;
+    }
   }
 
   get state(): VoiceInputState {

@@ -11,7 +11,9 @@ import {
 const audio = vi.hoisted(() => ({
   setMode: vi.fn(async (_mode: unknown) => {}),
   setActive: vi.fn(async (_active: boolean) => {}),
+  share: vi.fn(async () => {}),
 }));
+vi.mock("../../lib/attachmentDownload", () => ({ shareVoiceRecording: audio.share }));
 vi.mock("expo-audio", () => ({
   AudioModule: {},
   setAudioModeAsync: audio.setMode,
@@ -313,7 +315,6 @@ describe("global voice input", () => {
       await session.retry();
       expect(recorder.record).toHaveBeenCalledOnce();
       if (rawAudio) {
-        // A failed raw recording is never kept: the next start records again.
         await session.start(target);
         expect(recorder.record).toHaveBeenCalledTimes(2);
       } else {
@@ -399,6 +400,7 @@ describe("global voice input", () => {
     "sends only the draft that received the recording (%s)",
     async (outcome) => {
       const { session, recorder } = createSession();
+      if (outcome === "failed") audio.share.mockRejectedValueOnce(new Error("No share sheet"));
       const send = vi.fn();
       const saving = Promise.withResolvers<void>();
       const saved = Promise.withResolvers<void>();
@@ -424,8 +426,14 @@ describe("global voice input", () => {
       saved.resolve();
       await settled;
       expect(recorder.stop).toHaveBeenCalledOnce();
-      expect(send).toHaveBeenCalledTimes(outcome === "attached" ? 1 : 0);
       expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+      if (outcome === "failed") {
+        expect(session.getSnapshot().state.canRetryExport).toBe(true);
+        await session.retry();
+        expect(session.getSnapshot().state.canRetryExport).toBeUndefined();
+        expect(recorder.record).toHaveBeenCalledOnce();
+      }
+      expect(send).toHaveBeenCalledTimes(outcome === "attached" ? 1 : 0);
     },
   );
 
