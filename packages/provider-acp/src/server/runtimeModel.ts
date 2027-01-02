@@ -47,6 +47,7 @@ export interface AcpToolCallState {
 export interface AcpAgentTerminalState {
   readonly command?: string;
   readonly cwd?: string;
+  readonly omittedOutput?: "projected" | "lost" | undefined;
   readonly output: string;
   /** UTF-8 byte length of `output`, so appending a chunk never re-encodes the buffer. */
   readonly outputBytes: number;
@@ -152,8 +153,13 @@ function appendTerminalOutput(
 export function applyAcpAgentTerminalUpdate(
   previous: AcpAgentTerminalState | undefined,
   update: AcpAgentTerminalUpdate,
+  seed?: string,
 ): AcpAgentTerminalState {
-  const current = previous ?? { output: "", outputBytes: 0 };
+  let current = previous ?? { output: "", outputBytes: 0 };
+  if (seed !== undefined && current.omittedOutput === "projected") {
+    const tail = appendTerminalOutput(seed, Buffer.byteLength(seed), current.output);
+    current = { ...current, ...tail, omittedOutput: undefined };
+  }
   if (update.sessionUpdate === "terminal_output_chunk") {
     const decoded = decodeTerminalOutputChunk(current.pendingOutputBytes, update.data);
     if (decoded === undefined) return current;
@@ -188,6 +194,7 @@ export function applyAcpAgentTerminalUpdate(
       const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = next;
       next = {
         ...withoutPendingOutputBytes,
+        omittedOutput: undefined,
         ...appendTerminalOutput("", 0, decoded.text),
         ...(decoded.pendingOutputBytes === undefined
           ? {}
@@ -211,6 +218,44 @@ export function applyAcpAgentTerminalUpdate(
     };
   }
   return next;
+}
+
+// Keep full tails for eight exits (at most 10 MiB). Late updates don't change exit order.
+export function makeAcpTerminalHistory() {
+  const recent = new Map<string, string>();
+  const history = new Map<string, string>();
+  const limit = 256;
+  let trimAt = limit;
+
+  return {
+    recent: () => recent.keys(),
+    reopen(key: string) {
+      recent.delete(key);
+      history.delete(key);
+    },
+    exit(key: string, id: string, forgetIfUnused: (key: string, id: string) => boolean) {
+      if (history.has(key)) return key;
+      recent.set(key, id);
+      if (recent.size <= 8) return;
+      const [oldest, terminalId] = recent.entries().next().value!;
+      recent.delete(oldest);
+      history.set(oldest, terminalId);
+      if (history.size > trimAt) {
+        for (const [candidate, nativeId] of history) {
+          if (history.size <= limit) break;
+          if (forgetIfUnused(candidate, nativeId)) history.delete(candidate);
+        }
+        // Avoid rescanning a long turn's pinned tools on every exit.
+        trimAt = history.size > limit ? history.size + limit : limit;
+      }
+      return oldest;
+    },
+  };
+}
+
+export function releaseAcpTerminalOutput(state: AcpAgentTerminalState): AcpAgentTerminalState {
+  const omittedOutput = state.omittedOutput ? "lost" : "projected";
+  return { ...state, output: "", outputBytes: 0, omittedOutput };
 }
 
 export type AcpPlanUpdate =

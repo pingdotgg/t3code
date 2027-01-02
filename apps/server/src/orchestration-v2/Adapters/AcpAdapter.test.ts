@@ -3456,6 +3456,91 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps projected output when late updates reach evicted ACP terminals", () =>
+    Effect.gen(function* () {
+      let firstTurn = true;
+      const refs = (...ids: string[]) =>
+        ids.map((terminalId) => ({ type: "terminal" as const, terminalId }));
+      const tool = (id: string, name: string, ...ids: string[]) =>
+        u.tc(id, `Run ${name}`, "execute", "in_progress", {
+          rawInput: { command: `run ${name}` },
+          content: refs(...ids),
+        });
+      const finish = (id: string, text: string, command?: string) =>
+        u.term(id, {
+          ...(command === undefined ? {} : { command }),
+          output: { data: Buffer.from(text).toString("base64") },
+          exitStatus: { exitCode: 0 },
+        });
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("evictedTerm.onPrompt")(function* (_p, _o, ctrl) {
+            if (!firstTurn) {
+              yield* emit(ctrl, u.termChunk("prior", "only the suffix"));
+              return END_TURN;
+            }
+            firstTurn = false;
+            yield* emit(
+              ctrl,
+              finish("prior", "original", "prior command"),
+              tool("shared", "both", "a", "b"),
+              tool("first", "c and d", "c", "d"),
+              tool("second", "c", "c"),
+              tool("third", "e", "e"),
+              tool("swap", "f and g", "f", "g"),
+              finish("b", "bee"),
+              finish("a", "done"),
+              finish("c", "done"),
+              finish("d", "bee"),
+              finish("e", "done"),
+              finish("f", "done"),
+              finish("g", "bee"),
+              finish("solo", "done", "echo done"),
+              ...Array.from({ length: 8 }, (_, i) => finish(`other-${i}`, "x", `other ${i}`)),
+              u.tcu("shared", { content: refs("a", "b") }),
+              // The shown text moves to `content` once `rawOutput` is cleared.
+              u.tcu("third", {
+                rawOutput: null,
+                content: [
+                  ...refs("e"),
+                  { type: "content", content: { type: "text", text: "done" } },
+                ],
+              }),
+              u.termChunk("a", "!"),
+              u.termChunk("c", "!"),
+              u.termChunk("e", "!"),
+              u.tcc("swap", "."),
+              // The appended text still belongs to g, so it cannot seed f.
+              u.tcu("swap", { content: refs("f") }),
+              u.termChunk("f", "!"),
+              u.term("a", { output: { data: "b2s-" } }),
+              u.termChunk("a", "?"),
+              u.term("solo", { cwd: "/tmp" }),
+              u.termChunk("solo", "!"),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const last = (command: string) => {
+        const item = acp
+          .items()
+          .findLast((i) => i.type === "command_execution" && i.input === command);
+        assert.ok(item?.type === "command_execution");
+        return item;
+      };
+      assert.equal(last("run c").output, "done!");
+      assert.equal(last("run e").output, "done!");
+      assert.equal(last("run f and g").output, "bee.");
+      assert.equal(last("run both").output, "done!?");
+      assert.equal(last("echo done").output, "done!");
+      assert.equal(last("echo done").status, "completed");
+      yield* acp.thread.turn("next");
+      assert.equal(last("prior command").output, "original");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps all the text of an agent message sent in one long chunk", () =>
     Effect.gen(function* () {
       const answer = `${"Line of a long answer.\n".repeat(3_000)}THE END`;

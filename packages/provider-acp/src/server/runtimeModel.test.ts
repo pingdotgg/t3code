@@ -6,6 +6,8 @@ import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
+  makeAcpTerminalHistory,
+  releaseAcpTerminalOutput,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionModeState,
@@ -961,6 +963,62 @@ describe("AcpRuntimeModel", () => {
       outputBytes: 23,
       exitStatus: { exitCode: 0 },
     });
+  });
+
+  it("keeps eight recent exits in order and prunes older unreferenced terminals", () => {
+    const history = makeAcpTerminalHistory();
+    const forgotten: string[] = [];
+    const exit = (id: string) =>
+      history.exit(id, id, (key) => {
+        if (key === "pinned") return false;
+        forgotten.push(key);
+        return true;
+      });
+
+    exit("pinned");
+    for (let i = 0; i < 300; i++) exit(String(i));
+    expect(forgotten).toHaveLength(37);
+    expect(forgotten[0]).toBe("0");
+    expect(forgotten).not.toContain("pinned");
+    expect(exit("pinned")).toBe("pinned");
+    expect(exit("292")).toBeUndefined();
+    expect(exit("300")).toBe("292");
+    expect(exit("291")).toBe("291");
+    expect([...history.recent()]).toEqual(["293", "294", "295", "296", "297", "298", "299", "300"]);
+    history.reopen("pinned");
+    expect(exit("pinned")).toBe("293");
+  });
+
+  it("keeps a gap in evicted terminal output until a valid replacement", () => {
+    const snapshot = {
+      sessionUpdate: "terminal_update",
+      terminalId: "build",
+      command: "pnpm test",
+      exitStatus: { exitCode: 0 },
+      output: { data: Buffer.from("done").toString("base64") },
+    } as const;
+    const chunk = {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "build",
+      data: Buffer.from("!").toString("base64"),
+    } as const;
+    const released = releaseAcpTerminalOutput(applyAcpAgentTerminalUpdate(undefined, snapshot));
+    expect(released).toEqual({
+      command: "pnpm test",
+      exitStatus: { exitCode: 0 },
+      omittedOutput: "projected",
+      output: "",
+      outputBytes: 0,
+    });
+    const suffix = applyAcpAgentTerminalUpdate(released, chunk);
+    const recovered = applyAcpAgentTerminalUpdate(released, chunk, "done");
+    expect(recovered.output).toBe("done!");
+    expect(recovered.omittedOutput).toBeUndefined();
+    const lost = releaseAcpTerminalOutput(suffix);
+    expect(applyAcpAgentTerminalUpdate(lost, chunk, "done").omittedOutput).toBe("lost");
+    const malformed = { ...snapshot, output: { data: "b2s-" } };
+    expect(applyAcpAgentTerminalUpdate(lost, malformed).omittedOutput).toBe("lost");
+    expect(applyAcpAgentTerminalUpdate(lost, snapshot).omittedOutput).toBeUndefined();
   });
 
   it("ignores terminal output frames outside the Base64 alphabet", () => {
