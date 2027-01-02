@@ -350,6 +350,20 @@ function withRefreshRevision(
     : `${workspaceMutationId}:refresh:${refreshRevision}`;
 }
 
+/**
+ * The PDF viewer and media players keep the first URL they get for a revision, so a new revision
+ * waits for its own URL while `assetUrl` is still the previous one.
+ */
+function useOpenedRevision(
+  latestRevision: string | null,
+  { assetUrl, isCurrent }: ReturnType<typeof useOpenAssetUrlState>,
+): string | null {
+  const [opened, setOpened] = useState(latestRevision);
+  if (assetUrl._tag === "Success" && !isCurrent) return opened;
+  if (opened !== latestRevision) setOpened(latestRevision);
+  return latestRevision;
+}
+
 export function WorkspaceBrowserPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
@@ -374,11 +388,8 @@ export function WorkspaceBrowserPreview(props: {
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const { assetUrl, reconnects, isCurrent } = useOpenAssetUrlState(
-    props.environmentId,
-    resource,
-    assetRevision,
-  );
+  const openAssetUrl = useOpenAssetUrlState(props.environmentId, resource, assetRevision);
+  const { assetUrl, reconnects } = openAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
@@ -387,9 +398,7 @@ export function WorkspaceBrowserPreview(props: {
     fileRevision ?? props.workspaceMutationId,
     props.refreshRevision ?? 0,
   );
-  // A PDF opens only the first URL for its revision. Don't start a refresh with the old URL.
-  const [pdfRevision, setPdfRevision] = useState(latestRevision);
-  if (pdf && isCurrent && pdfRevision !== latestRevision) setPdfRevision(latestRevision);
+  const pdfRevision = useOpenedRevision(latestRevision, openAssetUrl);
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
@@ -532,19 +541,20 @@ function WorkspaceVideoPreview(props: {
     absolutePath: props.absolutePath,
   });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
-  const { assetUrl } = useOpenAssetUrlState(
+  const openAssetUrl = useOpenAssetUrlState(
     props.environmentId,
     resource,
     withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
+  const { assetUrl } = openAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged file stay loaded; older ones
   // only offer the workspace mutation, which changes after every command. The revision also
   // goes in the URL, since two mints in the same millisecond sign identical URLs.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = withRefreshRevision(
-    fileRevision ?? props.workspaceMutationId,
-    props.refreshRevision,
+  const revision = useOpenedRevision(
+    withRefreshRevision(fileRevision ?? props.workspaceMutationId, props.refreshRevision),
+    openAssetUrl,
   );
   const revisionSuffix =
     revision === null
@@ -593,17 +603,18 @@ function WorkspaceAudioPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
-  const { assetUrl } = useOpenAssetUrlState(
+  const openAssetUrl = useOpenAssetUrlState(
     props.environmentId,
     resource,
     withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
+  const { assetUrl } = openAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = withRefreshRevision(
-    fileRevision ?? props.workspaceMutationId,
-    props.refreshRevision,
+  const revision = useOpenedRevision(
+    withRefreshRevision(fileRevision ?? props.workspaceMutationId, props.refreshRevision),
+    openAssetUrl,
   );
   const revisionSuffix =
     revision === null
