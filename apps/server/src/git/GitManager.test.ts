@@ -2866,6 +2866,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect.each([
+    { moment: "during checkout", reportedBranch: undefined },
+    { moment: "before staging", reportedBranch: "feature/add-feature-work" },
+  ])(
+    "commits nothing when the checkout returns to main $moment of a new-branch commit",
+    ({ moment, reportedBranch }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        const startSha = (yield* runGit(cwd, ["rev-parse", "main"])).stdout.trim();
+        if (moment === "during checkout") {
+          yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+          NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(cwd, ".git/hooks/post-checkout"),
+            "#!/bin/sh\ngit -c core.hooksPath=/dev/null switch --quiet main\n",
+            { mode: 0o755 },
+          );
+        }
+        NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
+        const { manager } = yield* makeManager();
+        const events: GitActionProgressEvent[] = [];
+
+        const error = yield* runStackedAction(
+          manager,
+          {
+            cwd,
+            action: "commit",
+            featureBranch: true,
+            expectedBranch: "main",
+            commitMessage: "Add feature work",
+          },
+          {
+            progressReporter: {
+              publish: (event) =>
+                Effect.sync(() => {
+                  events.push(event);
+                  if (
+                    moment === "before staging" &&
+                    event.kind === "phase_started" &&
+                    event.phase === "commit"
+                  ) {
+                    NodeChildProcess.execFileSync("git", ["switch", "--quiet", "main"], { cwd });
+                  }
+                }),
+            },
+          },
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain(
+          `feature/add-feature-work is no longer checked out at ${cwd}. Nothing was committed.`,
+        );
+        expect((yield* runGit(cwd, ["rev-parse", "main"])).stdout.trim()).toBe(startSha);
+        expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout).toBe("");
+        const failure = events.find((event) => event.kind === "action_failed");
+        expect(failure).toBeDefined();
+        expect(failure?.createdBranch).toBe(reportedBranch);
+      }),
+  );
+
   it.effect(
     "pushes and creates PR from a no-upstream branch when local commits are ahead of base",
     () =>

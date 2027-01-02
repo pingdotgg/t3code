@@ -2049,7 +2049,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const attemptSettle = (
     threadRef: ScopedThreadRef,
-    opts: { coSettlingKeys?: ReadonlySet<string> } = {},
+    opts: { coSettlingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
@@ -2080,6 +2080,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread: readThreadShell(threadRef),
         })
       ) {
+        if (navigateAfterSettle) opts.onAdvance?.();
         navigateAfterSettle?.();
       } else {
         stayOnRouteThread(threadKey);
@@ -3139,7 +3140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const performSnooze = async (
     threadRef: ScopedThreadRef,
     preset: Pick<SnoozePreset, "snoozedUntil">,
-    opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+    opts: { coSnoozingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
   ) => {
     const threadKey = scopedThreadKey(threadRef);
     if (isLatestPendingTriage(threadRef, "snooze")) {
@@ -3163,6 +3164,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         thread: readThreadShell(threadRef),
       })
     ) {
+      if (navigateAfterSnooze) opts.onAdvance?.();
       navigateAfterSnooze?.();
     } else {
       stayOnRouteThread(threadKey);
@@ -3173,7 +3175,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (
       threadRef: ScopedThreadRef,
       preset: Pick<SnoozePreset, "snoozedUntil">,
-      opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+      opts: { coSnoozingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
     ) => {
       void (async () => {
         const outcome = await performSnooze(threadRef, preset, opts);
