@@ -15523,7 +15523,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
       const projection = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "nodes", "attempts", "providerTurns"])
+        .getThreadRecords(
+          command.threadId,
+          ["runs", "nodes", "attempts", "providerTurns", "turnItems"],
+          { turnItemTypes: ["user_input_request"], turnItemStatuses: ["waiting"] },
+        )
         .pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -15544,8 +15548,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Cannot ask the user without an active captain turn.",
         });
       }
+      const prefix = "runtime-request:captain:";
+      for (const item of projection.turnItems) {
+        if (item.type !== "user_input_request" || !item.requestId.startsWith(prefix)) continue;
+        const [question] = item.questions;
+        if (
+          item.providerThreadId === run.providerThreadId &&
+          question?.question === command.question &&
+          question.options.length === command.choices.length &&
+          question.options.every(({ label }, index) => label === command.choices[index])
+        ) {
+          return;
+        }
+      }
       const now = yield* DateTime.now;
-      const requestId = RuntimeRequestId.make(`runtime-request:captain:${command.commandId}`);
+      const requestId = RuntimeRequestId.make(`${prefix}${command.commandId}`);
       const nodeId = NodeId.make(`node:captain-question:${command.commandId}`);
       const providerTurnId = providerTurnForRun(projection, run)?.id ?? null;
       const scope = {
@@ -22976,6 +22993,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
+          // A repeated question keeps its original card, even across captain turns.
+          command.type === "captain_question.record" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
