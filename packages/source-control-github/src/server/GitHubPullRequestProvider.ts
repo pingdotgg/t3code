@@ -515,6 +515,7 @@ export const make = Effect.gen(function* () {
           query: input.query,
           cursor: input.cursor,
           filters: input.filters,
+          sort: input.sort,
           searchCovers: Cache.get(searchCoverage, coverageOf(input, input.repository)),
         })
         .pipe(
@@ -548,6 +549,7 @@ export const make = Effect.gen(function* () {
           query: input.query,
           cursor: input.cursor,
           filters: input.filters,
+          sort: input.sort,
           brief: input.brief,
         })
         .pipe(

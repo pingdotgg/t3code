@@ -479,7 +479,10 @@ export const make = Effect.gen(function* () {
         const offset = input.cursor?.delivered ?? 0;
         const items: ReturnType<typeof forgejoChangeRequest>[] = [];
         const state = input.state === "merged" ? "closed" : input.state;
-        const params = new URLSearchParams({ state, sort: "recentupdate" });
+        const params = new URLSearchParams({
+          state,
+          ...(input.sort === "created" ? {} : { sort: "recentupdate" }),
+        });
         const filters = input.filters;
         // Several `labels` match a pull request holding any of them but list it once per label it
         // holds, which would throw the row offset off, so one required label is all Forgejo is

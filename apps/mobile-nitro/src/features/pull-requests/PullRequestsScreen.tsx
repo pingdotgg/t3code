@@ -82,6 +82,7 @@ type Rows = {
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
     readonly selected: boolean;
+    readonly showCreatedAt: boolean;
   };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
@@ -114,6 +115,7 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
       <PullRequestListRow
         entry={entry}
         selected={props.selected}
+        showCreatedAt={props.showCreatedAt}
         onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
       />
     </ContextMenu>
@@ -124,6 +126,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   filters: () => true,
   pullRequest: (left, right) =>
     left.data.selected === right.data.selected &&
+    left.data.showCreatedAt === right.data.showCreatedAt &&
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry),
   notice: (left, right) => left.data.message === right.data.message,
   message: (left, right) =>
@@ -168,7 +171,11 @@ function MoreRow(props: Rows["more"]) {
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
   pullRequest: ({ item }) => (
-    <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
+    <PullRequestRow
+      entry={item.data.entry}
+      selected={item.data.selected}
+      showCreatedAt={item.data.showCreatedAt}
+    />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -393,6 +400,7 @@ export function PullRequestsScreen() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
+  const showCreatedAt = controls.sort === "created";
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
     const next: Array<ListItem<Rows>> = [
@@ -415,6 +423,7 @@ export function PullRequestsScreen() {
               entry,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
+              showCreatedAt,
             },
           }))),
       // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
@@ -454,6 +463,7 @@ export function PullRequestsScreen() {
     rows,
     readFailed,
     selectedPrKey,
+    showCreatedAt,
   ]);
 
   const { loadMore, onRefresh, refreshing } = list;

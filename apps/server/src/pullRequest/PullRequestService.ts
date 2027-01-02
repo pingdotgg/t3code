@@ -49,6 +49,7 @@ import {
   type PullRequestListInput,
   type PullRequestListProjectError,
   type PullRequestListResult,
+  type PullRequestListSort,
   type PullRequestListStatsInput,
   type PullRequestFilterOptions,
   type PullRequestFilterOptionsInput,
@@ -510,6 +511,13 @@ function azureLegacyHost(canonicalRepo: PullRequestRefreshRepository): string | 
   return organization === undefined ? null : `${organization.toLowerCase()}.visualstudio.com`;
 }
 
+function listSortDate(
+  item: Pick<ProviderChangeRequest, "createdAt" | "updatedAt">,
+  sort: PullRequestListSort,
+): string {
+  return sort === "created" ? item.createdAt : item.updatedAt;
+}
+
 // Preserve exclusions across slices sharing a timestamp to avoid redelivery.
 function nextListCursor(
   previous: ListCursor | undefined,
@@ -519,16 +527,26 @@ function nextListCursor(
   cursorAdvance = delivered.length,
   resumeAfter?: string,
   thinned = false,
+  sort: PullRequestListSort = "updated",
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
     if (resumeAfter === undefined && !thinned) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
-    return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
+    return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter, sort);
   }
   // Use all fetched rows: a slice containing only duplicates must still advance to older rows.
-  const oldest = fetched.reduce((left, right) => (right.updatedAt < left.updatedAt ? right : left));
-  return listCursorAt(previous, oldest.updatedAt, fetched, cursorAdvance, resumeAfter);
+  const oldest = fetched.reduce((left, right) =>
+    listSortDate(right, sort) < listSortDate(left, sort) ? right : left,
+  );
+  return listCursorAt(
+    previous,
+    listSortDate(oldest, sort),
+    fetched,
+    cursorAdvance,
+    resumeAfter,
+    sort,
+  );
 }
 
 function listCursorAt(
@@ -537,10 +555,11 @@ function listCursorAt(
   fetched: ReadonlyArray<ProviderChangeRequest>,
   deliveredCount: number,
   resumeAfter?: string,
+  sort: PullRequestListSort = "updated",
 ): string {
   const seenAt = new Set([
     ...(previous?.updatedBefore === boundary ? previous.seenAt : []),
-    ...fetched.filter((item) => item.updatedAt === boundary).map((item) => item.number),
+    ...fetched.filter((item) => listSortDate(item, sort) === boundary).map((item) => item.number),
   ]);
   const cursor = `${boundary}|${(previous?.delivered ?? 0) + deliveredCount}|${[...seenAt].join(",")}`;
   return resumeAfter === undefined ? cursor : `${cursor}|${resumeAfter}`;
@@ -1874,6 +1893,7 @@ const make = Effect.gen(function* () {
       );
     }
     const limit = input.limit ?? DEFAULT_REPOSITORY_LIST_LIMIT;
+    const sort: PullRequestListSort = input.sort ?? "updated";
     const cursorOf = (project: SupportedProject): ListCursor | undefined =>
       continuation?.get(project.cursorKey);
 
@@ -1895,6 +1915,7 @@ const make = Effect.gen(function* () {
             limit,
             query: input.query,
             filters: input.filters,
+            sort,
             brief: input.brief,
             ...(cursor === undefined
               ? {}
@@ -1919,7 +1940,7 @@ const make = Effect.gen(function* () {
                   ? page.items
                   : page.items.filter(
                       (item) =>
-                        item.updatedAt !== cursor.updatedBefore ||
+                        listSortDate(item, sort) !== cursor.updatedBefore ||
                         !cursor.seenAt.includes(item.number),
                     );
               return {
@@ -1939,6 +1960,7 @@ const make = Effect.gen(function* () {
                         page.cursorAdvance,
                         page.resumeAfter,
                         page.thinned,
+                        sort,
                       )
                     : null,
               };
@@ -2019,6 +2041,7 @@ const make = Effect.gen(function* () {
         limit,
         query: input.query,
         filters: input.filters,
+        sort,
         brief: input.brief,
         ...(cursor === undefined
           ? {}
@@ -2048,11 +2071,10 @@ const make = Effect.gen(function* () {
           const unresolved = new Set(
             (page.unresolved ?? []).map((repository) => repository.trim().toLowerCase()),
           );
-          const boundary = page.items.reduce<string | null>(
-            (oldest, item) =>
-              oldest === null || item.updatedAt < oldest ? item.updatedAt : oldest,
-            null,
-          );
+          const boundary = page.items.reduce<string | null>((oldest, item) => {
+            const date = listSortDate(item, sort);
+            return oldest === null || date < oldest ? date : oldest;
+          }, null);
           return Effect.forEach(
             chunk,
             (project): Effect.Effect<RepositoryBatch> => {
@@ -2066,7 +2088,7 @@ const make = Effect.gen(function* () {
                   ? fetched
                   : fetched.filter(
                       (item) =>
-                        item.updatedAt !== cursorHere.updatedBefore ||
+                        listSortDate(item, sort) !== cursorHere.updatedBefore ||
                         !cursorHere.seenAt.includes(item.number),
                     );
               return Effect.succeed({
@@ -2078,7 +2100,7 @@ const make = Effect.gen(function* () {
                 truncated: page.truncated,
                 nextCursor:
                   page.truncated && boundary !== null
-                    ? listCursorAt(cursorHere, boundary, fetched, items.length)
+                    ? listCursorAt(cursorHere, boundary, fetched, items.length, undefined, sort)
                     : null,
               });
             },
@@ -2239,7 +2261,7 @@ const make = Effect.gen(function* () {
       {
         limit: input.cutToLimit === true ? limit : undefined,
         idOf: (entry) => String(entry.number),
-        compare: (left, right) => right.updatedAt.localeCompare(left.updatedAt),
+        compare: (left, right) => listSortDate(right, sort).localeCompare(listSortDate(left, sort)),
       },
     );
     const entries = merged.rows;
@@ -3998,6 +4020,7 @@ const make = Effect.gen(function* () {
         query,
         cutToLimit,
         brief,
+        sort,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -4011,6 +4034,7 @@ const make = Effect.gen(function* () {
         string | null,
         boolean,
         boolean,
+        PullRequestListSort | null,
         ReadonlyArray<[string, string]> | null,
       ];
       return listUncached({
@@ -4024,6 +4048,7 @@ const make = Effect.gen(function* () {
         ...(query === null ? {} : { query }),
         cutToLimit,
         brief,
+        ...(sort === null ? {} : { sort }),
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
       } as Parameters<typeof listUncached>[0]);
     },
@@ -4062,6 +4087,7 @@ const make = Effect.gen(function* () {
       input.query?.normalize("NFC") ?? null,
       input.cutToLimit === true,
       input.brief === true,
+      input.sort ?? null,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),

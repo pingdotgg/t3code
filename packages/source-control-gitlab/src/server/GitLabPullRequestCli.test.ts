@@ -462,6 +462,53 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("orders merge requests by creation date in REST and GraphQL when sort is created", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("[]"))).mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              data: {
+                metadata: { enterprise: true },
+                project: {
+                  mergeRequests: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [],
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      yield* cli.listMergeRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+        sort: "created",
+      });
+      yield* cli.listMergeRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+        sort: "created",
+        graphql: true,
+      });
+
+      const restPath = argsOfCall(0)[1] ?? "";
+      expect(restPath).toContain("order_by=created_at&sort=desc");
+      expect(graphqlRequestOf(1).query).toContain("sort: CREATED_DESC");
+    }),
+  );
+
   it.effect("reads a page of merge requests larger than the VCS default output limit", () =>
     Effect.gen(function* () {
       const vcsDefaultMaxOutputBytes = 1_000_000;

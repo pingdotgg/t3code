@@ -48,6 +48,7 @@ import {
   type PullRequestFileViewed,
   type PullRequestInvolvement,
   type PullRequestListFilters,
+  type PullRequestListSort,
   type PullRequestListState,
   type PullRequestMergeCapabilities,
   type PullRequestOmittedFileStat,
@@ -687,6 +688,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      readonly sort?: PullRequestListSort | undefined;
       /** Whether search covers the repository, asked only when search finds nothing in it. */
       readonly searchCovers?: Effect.Effect<boolean, GitHubPullRequestApiError> | undefined;
     }) => Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError>;
@@ -702,6 +704,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderAcrossListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      readonly sort?: PullRequestListSort | undefined;
       /** Rows without mergeability, labels and review requests, which GitHub is slow to answer. */
       readonly brief?: boolean | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestApiError>;
@@ -1235,11 +1238,13 @@ function searchQuery(input: {
   readonly query?: string | undefined;
   readonly cursor?: Pick<ProviderListCursor, "updatedBefore"> | undefined;
   readonly filters?: PullRequestListFilters | undefined;
+  readonly sort?: PullRequestListSort | undefined;
 }): string | null {
   if (input.repositories.length === 0) return null;
   const repositories = input.repositories.map((repository) => repository.trim());
   if (!repositories.every((repository) => SEARCH_REPOSITORY.test(repository))) return null;
   const query = input.query?.trim() ?? "";
+  const sort = input.sort ?? "updated";
   return [
     "is:pr",
     ...(input.state === "open" ? ["is:open"] : []),
@@ -1248,9 +1253,9 @@ function searchQuery(input: {
     ...(input.involvement === "authored" ? [`author:${input.viewer}`] : []),
     ...(input.involvement === "reviewing" ? [`review-requested:${input.viewer}`] : []),
     ...(query.length === 0 ? [] : [searchPhrase(query)]),
-    ...(input.cursor === undefined ? [] : [`updated:<=${input.cursor.updatedBefore}`]),
+    ...(input.cursor === undefined ? [] : [`${sort}:<=${input.cursor.updatedBefore}`]),
     ...filterQualifiers(input.filters, input.viewer),
-    "sort:updated-desc",
+    `sort:${sort}-desc`,
     ...repositories.map((repository) => `repo:${repository}`),
   ].join(" ");
 }
@@ -2795,8 +2800,10 @@ export const make = Effect.gen(function* () {
       // Search cannot exclude numbers, so the rows already delivered at the boundary come back
       // first; read past them so they do not use up the limit.
       const seenAt = new Set(input.cursor?.seenAt ?? []);
+      const sortDate = (item: Pick<GitHubPullRequestListItem, "createdAt" | "updatedAt">) =>
+        input.sort === "created" ? item.createdAt : item.updatedAt;
       const isSeen = (item: GitHubPullRequestListItem) =>
-        item.updatedAt === input.cursor?.updatedBefore && seenAt.has(item.number);
+        sortDate(item) === input.cursor?.updatedBefore && seenAt.has(item.number);
       const matches = (items: ReadonlyArray<GitHubPullRequestListItem>) =>
         items.filter((item) => matchesUnsortedListing(item, input));
       // Stack badges come from their own batched read below, for the rows that stay. The listing
@@ -2982,7 +2989,8 @@ export const make = Effect.gen(function* () {
       );
       const items = rawItems.filter(
         (item) =>
-          item.updatedAt !== input.cursor?.updatedBefore ||
+          (input.sort === "created" ? item.createdAt : item.updatedAt) !==
+            input.cursor?.updatedBefore ||
           !seenAt.has(`${item.repository.trim().toLowerCase()}#${item.number}`),
       );
       return {

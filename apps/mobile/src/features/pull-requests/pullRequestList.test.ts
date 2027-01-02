@@ -109,6 +109,17 @@ describe("mobile PR list pagination", () => {
     expect(updated.nextCursors).toEqual({ repo: "second" });
     expect(pullRequestListHead(updated, updated.head)).toBe(updated);
   });
+  it("sends sort=created only when sorted by creation date", () => {
+    expect(pullRequestListInput({ ...DEFAULT_PR_LIST_CONTROLS, sort: "created" }, "").sort).toBe(
+      "created",
+    );
+    expect(
+      pullRequestListInput({ ...DEFAULT_PR_LIST_CONTROLS, sort: "updated" }, "").sort,
+    ).toBeUndefined();
+    expect(
+      pullRequestListInput({ ...DEFAULT_PR_LIST_CONTROLS, sort: "oldest" }, "").sort,
+    ).toBeUndefined();
+  });
 });
 
 describe("all-environment PR list", () => {

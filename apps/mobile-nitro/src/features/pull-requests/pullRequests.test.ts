@@ -105,6 +105,21 @@ describe("pullRequestListInput", () => {
       excludedLabels: ["wip", "stale"],
     });
   });
+
+  it("sends sort=created only when sorted by creation date", () => {
+    expect(
+      pullRequestListInput({ state: "open", involvement: "all", filters: {}, sort: "created" }, "")
+        .sort,
+    ).toBe("created");
+    expect(
+      pullRequestListInput({ state: "open", involvement: "all", filters: {}, sort: "updated" }, "")
+        .sort,
+    ).toBeUndefined();
+    expect(
+      pullRequestListInput({ state: "open", involvement: "all", filters: {}, sort: "oldest" }, "")
+        .sort,
+    ).toBeUndefined();
+  });
 });
 
 describe("pull request list pagination and stats cache", () => {

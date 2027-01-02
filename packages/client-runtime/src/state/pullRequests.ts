@@ -647,7 +647,11 @@ export function patchPullRequestListEntries<Entry extends PullRequestListEntry>(
       : entries;
   }
   return changed
-    ? patched.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    ? patched.sort((a, b) =>
+        input.sort === "created"
+          ? Date.parse(b.createdAt) - Date.parse(a.createdAt)
+          : Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+      )
     : entries;
 }
 

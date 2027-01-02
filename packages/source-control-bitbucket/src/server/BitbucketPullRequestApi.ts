@@ -13,6 +13,7 @@ import type {
   PullRequestAction,
   PullRequestComment,
   PullRequestCommit,
+  PullRequestListSort,
   PullRequestListState,
   PullRequestMergeMethod,
   PullRequestMergeability,
@@ -175,6 +176,7 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly limit: number;
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
+      readonly sort?: PullRequestListSort | undefined;
       /** Narrows to pull requests the signed-in account wrote or is a reviewer on. */
       readonly viewerAs?: "author" | "reviewer" | undefined;
       readonly draft?: boolean | undefined;
@@ -373,11 +375,11 @@ function filterLiteral(value: string): string {
 }
 
 // Bitbucket keeps microseconds; include the cursor's whole millisecond before excluding seen IDs.
-function updatedBeforeFilter(updatedBefore: string): string {
-  return Option.match(DateTime.make(updatedBefore), {
-    onNone: () => `updated_on <= ${updatedBefore}`,
+function dateBeforeFilter(field: "updated_on" | "created_on", before: string): string {
+  return Option.match(DateTime.make(before), {
+    onNone: () => `${field} <= ${before}`,
     onSome: (instant) =>
-      `updated_on < ${DateTime.formatIso(DateTime.add(instant, { milliseconds: 1 }))}`,
+      `${field} < ${DateTime.formatIso(DateTime.add(instant, { milliseconds: 1 }))}`,
   });
 }
 
@@ -806,6 +808,7 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const viewerAs = input.viewerAs;
           const search = input.query?.trim() ?? "";
+          const sortField = input.sort === "created" ? "created_on" : "updated_on";
           // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
           const predicates = [
             // In `q`, because Bitbucket ignores the `state` parameter once `q` is set.
@@ -815,12 +818,12 @@ export const make = Effect.gen(function* () {
             ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
             ...(input.cursor === undefined
               ? []
-              : [updatedBeforeFilter(input.cursor.updatedBefore)]),
+              : [dateBeforeFilter(sortField, input.cursor.updatedBefore)]),
             ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
           ];
           return yield* listPage({
             // Listings omit reviewers needed by `viewerReviewRequested`.
-            url: `${path}/pullrequests?pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(
+            url: `${path}/pullrequests?pagelen=${MAX_PAGE_SIZE}&sort=-${sortField}&fields=%2Bvalues.reviewers&q=${encodeURIComponent(
               predicates.join(" AND "),
             )}`,
             limit: input.limit,

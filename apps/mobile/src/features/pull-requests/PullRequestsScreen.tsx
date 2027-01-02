@@ -291,6 +291,7 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
+  const showCreatedAt = controls.sort === "created";
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
       item={item}
@@ -300,6 +301,7 @@ export function PullRequestsScreen(
       busy={busyKey === pullRequestKey(item)}
       selected={selectedKey === pullRequestKey(item)}
       sidebar={sidebar}
+      showCreatedAt={showCreatedAt}
     />
   );
   const list = (
@@ -307,7 +309,7 @@ export function PullRequestsScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={`${selectedKey}:${busyKey}`}
+        extraData={`${selectedKey}:${busyKey}:${showCreatedAt}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
         estimatedItemSize={88}

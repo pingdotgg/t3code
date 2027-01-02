@@ -25,6 +25,7 @@ import {
   type PullRequestLabel,
   type PullRequestLabelCandidateList,
   type PullRequestListFilters,
+  type PullRequestListSort,
   type PullRequestListState,
   type PullRequestMergeMethod,
   type PullRequestMergeQueueEntry,
@@ -416,6 +417,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      readonly sort?: PullRequestListSort | undefined;
       /**
        * Read a first page through GraphQL, which narrows more filters; see `supportsGraphqlList`.
        * A cursor keeps the API that handed it out.
@@ -918,6 +920,7 @@ function graphqlListQuery(input: {
   readonly viewer: string;
   readonly query?: string | undefined;
   readonly filters?: PullRequestListFilters | undefined;
+  readonly sort?: PullRequestListSort | undefined;
   readonly first: number;
   readonly after: string | undefined;
 }): { readonly query: string; readonly variables: Record<string, unknown> } {
@@ -955,7 +958,7 @@ function graphqlListQuery(input: {
     ...(excluded.length === 0 ? [] : ["$notLabels: [String!]"]),
   ];
   const usages = [
-    "sort: UPDATED_DESC",
+    input.sort === "created" ? "sort: CREATED_DESC" : "sort: UPDATED_DESC",
     "first: $first",
     "after: $after",
     ...args.map(([name]) => `${name}: $${name}`),
@@ -1146,6 +1149,7 @@ export const make = Effect.gen(function* () {
     readonly query?: string | undefined;
     readonly cursor?: ProviderListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
+    readonly sort?: PullRequestListSort | undefined;
     readonly page: number;
     readonly collected: ReadonlyArray<GitLabMergeRequestListItem>;
     readonly cursorAdvance: number;
@@ -1165,7 +1169,7 @@ export const make = Effect.gen(function* () {
         ...involvementParams(input),
         ...searchParams(input.query),
         ...filterParams(input),
-        ["order_by", "updated_at"],
+        ["order_by", input.sort === "created" ? "created_at" : "updated_at"],
         ["sort", "desc"],
         ["with_labels_details", "true"],
         ["per_page", String(perPage)],
@@ -2008,6 +2012,7 @@ export const make = Effect.gen(function* () {
     readonly limit: number;
     readonly query?: string | undefined;
     readonly filters?: PullRequestListFilters | undefined;
+    readonly sort?: PullRequestListSort | undefined;
     readonly after: string | undefined;
     readonly collected: ReadonlyArray<GitLabMergeRequestListItem>;
     readonly states: ReadonlyMap<number, GitLabMergeRequestListState>;

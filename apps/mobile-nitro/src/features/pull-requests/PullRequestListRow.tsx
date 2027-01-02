@@ -72,6 +72,7 @@ const DiffStats = memo(function DiffStats(props: {
 export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly entry: EnvironmentPullRequestListEntry;
   readonly selected?: boolean;
+  readonly showCreatedAt?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -116,7 +117,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
           ) : null}
         </>
       }
-      updatedAt={entry.updatedAt}
+      updatedAt={props.showCreatedAt ? entry.createdAt : entry.updatedAt}
       title={entry.title}
       labels={entry.labels}
       reserveFooter

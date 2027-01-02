@@ -1945,6 +1945,82 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("orders and paginates by creation date when sort is created", () =>
+    Effect.gen(function* () {
+      const repository = { nameWithOwner: "acme/web" };
+      const boundary = "2026-07-01T00:00:00Z";
+      const pageNodes = [
+        ...rows(1, 10, () => ({
+          createdAt: boundary,
+          updatedAt: "2026-07-05T00:00:00Z",
+          repository,
+        })),
+        ...rows(1, 9, () => ({
+          createdAt: boundary,
+          updatedAt: "2026-07-05T00:00:00Z",
+          repository,
+        })),
+      ];
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                search: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: pageNodes,
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const single = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+        sort: "created",
+        cursor: { updatedBefore: boundary, delivered: 1, seenAt: [10] },
+      });
+      const across = yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+        sort: "created",
+        cursor: {
+          updatedBefore: boundary,
+          delivered: 1,
+          seenAt: [{ repository: "acme/web", number: 10 }],
+        },
+      });
+
+      expect(searchOfCall(0)).toBe(
+        `is:pr is:open created:<=${boundary} sort:created-desc repo:acme/web`,
+      );
+      expect(searchQueryOfCall(1)).toBe(
+        `is:pr is:open created:<=${boundary} sort:created-desc repo:acme/web`,
+      );
+      assert.deepStrictEqual(
+        single.items.map((item) => item.number),
+        [9],
+      );
+      assert.deepStrictEqual(
+        across.items.map((item) => item.number),
+        [9],
+      );
+    }),
+  );
+
   it.effect("skips the rows already delivered at a tied boundary before applying the limit", () =>
     Effect.gen(function* () {
       // Twenty pull requests share the boundary instant, then a hundred are older. GitHub's search

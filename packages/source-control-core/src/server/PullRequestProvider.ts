@@ -20,6 +20,7 @@ import type {
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
+  PullRequestListSort,
   PullRequestListState,
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
@@ -181,7 +182,7 @@ export interface ProviderChangeRequestPage {
 }
 
 export interface ProviderListCursor {
-  /** Inclusive boundary: equal-time rows can span pages and must not be skipped. */
+  /** Inclusive boundary of the active sort date (`createdAt` when `sort === "created"`, `updatedAt` otherwise). */
   readonly updatedBefore: string;
   readonly delivered: number;
   /**
@@ -464,6 +465,8 @@ export interface PullRequestProviderApi {
       readonly cursor?: ProviderListCursor | undefined;
       /** The caller applies any filters the host ignores. */
       readonly filters?: PullRequestListFilters | undefined;
+      /** Absent means `updated`. */
+      readonly sort?: PullRequestListSort | undefined;
       /** The caller shows no mergeability, labels or review requests, so the host may omit them. */
       readonly brief?: boolean | undefined;
     },
@@ -484,6 +487,8 @@ export interface PullRequestProviderApi {
     readonly query?: string | undefined;
     readonly cursor?: ProviderAcrossListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
+    /** Absent means `updated`. */
+    readonly sort?: PullRequestListSort | undefined;
     readonly brief?: boolean | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
