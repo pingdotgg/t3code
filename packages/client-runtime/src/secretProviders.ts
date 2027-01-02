@@ -353,7 +353,7 @@ export const secretProviderLock = (environment: ProvidersEnvironment): string | 
     ? providerSettingLock(environment, "secretProviders")
     : msg("Update T3 Code there first.");
 
-export const sameSecretProviderDraft = (left: SecretProviderDraft, right: SecretProviderDraft) =>
+const sameSecretProviderDraft = (left: SecretProviderDraft, right: SecretProviderDraft) =>
   left.name.trim() === right.name.trim() && left.account.trim() === right.account.trim();
 
 type FormChoice = EnvironmentFormChoice<ProvidersEnvironment, SecretProviderDraft>;
