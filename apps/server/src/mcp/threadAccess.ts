@@ -57,6 +57,26 @@ export const readableDelegatedTaskId = (threadId: ThreadId) => {
   return rest.includes(":") && !rest.includes("%") ? encodedDelegatedTaskId(threadId) : null;
 };
 
+/**
+ * The stored form of a delegated-task thread id an agent passed in another form: without the
+ * `thread:` prefix, with its task id decoded (raw colons), or URL-encoded as a whole. Stored
+ * delegated-task ids always carry the prefix and an encoded task id, so these forms name exactly
+ * one thread. Any other id, and a partly encoded task id, comes back unchanged.
+ */
+export const canonicalThreadId = (threadId: string): string => {
+  let id = threadId;
+  if (!id.includes(":") && /^(?:thread%3A)?delegated-task%3A/i.test(id)) {
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      return threadId;
+    }
+  }
+  if (id.startsWith("delegated-task:")) id = `thread:${id}`;
+  if (!id.startsWith(delegatedTaskPrefix)) return threadId;
+  return readableDelegatedTaskId(ThreadId.make(id)) ?? id;
+};
+
 const suggestedThreadId = (threadId: ThreadId) => {
   if (launchHash.test(threadId)) return ThreadId.make(`mcp:launch:${threadId}`);
   if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);

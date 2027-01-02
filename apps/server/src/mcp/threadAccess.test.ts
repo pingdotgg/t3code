@@ -16,7 +16,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
+import { assertTargetWithinLimits, canonicalThreadId, readThread } from "./threadAccess.ts";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
 const claudeCode: McpInvocationContext.McpClientCaller = {
@@ -151,3 +151,26 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.message).not.toContain("t3_environment_links");
   }),
 );
+
+it("names a delegated-task thread by its stored id in every form agents pass", () => {
+  const stored = "thread:delegated-task:command%3Amcp%3Aexample%3Adelegate-task%3Achild-0";
+  const decoded = decodeURIComponent(stored);
+  for (const form of [
+    stored,
+    decoded,
+    decoded.slice("thread:".length),
+    stored.slice("thread:".length),
+    encodeURIComponent(stored),
+    encodeURIComponent(decoded),
+  ]) {
+    expect(canonicalThreadId(form), form).toBe(stored);
+  }
+  for (const other of [
+    bareId,
+    "mcp:5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04",
+    "thread:delegated-task:command:mcp%3Apartly",
+    "thread:delegated-task:%E0%A4%A",
+  ]) {
+    expect(canonicalThreadId(other), other).toBe(other);
+  }
+});

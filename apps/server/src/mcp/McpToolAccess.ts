@@ -40,6 +40,7 @@ import {
   assertLiveCaller,
   assertTargetWithinLimits,
   type Caller,
+  canonicalThreadId,
   loadCaller,
   readCaller,
   unavailable,
@@ -538,10 +539,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
+  // A delegated-task `threadId` in another form becomes its stored form before any access check.
   for (const [name, handle] of Object.entries(handlers)) {
     handlers[name] = (params: unknown) =>
       (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
+        withCanonicalThreadId(params),
       ).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
@@ -561,6 +563,14 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   }
   return handlers as Toolkit.HandlersFrom<Tools>;
 });
+
+const withCanonicalThreadId = (params: unknown): unknown => {
+  if (!Predicate.hasProperty(params, "threadId") || typeof params.threadId !== "string") {
+    return params;
+  }
+  const threadId = canonicalThreadId(params.threadId);
+  return threadId === params.threadId ? params : { ...params, threadId };
+};
 
 export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(
   toolkit: Toolkit.Toolkit<Tools>,
