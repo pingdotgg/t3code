@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   dismissContextMenu,
@@ -90,7 +90,7 @@ async function resizeWindow(width: number, height: number) {
   await resized;
 }
 
-it("stays on screen and usable when the window shrinks under an open submenu", async () => {
+it("stays on screen when the window shrinks and returns when it grows back", async () => {
   const { innerWidth, innerHeight } = window;
   await using _viewport = {
     [Symbol.asyncDispose]: () => resizeWindow(innerWidth, innerHeight),
@@ -99,6 +99,8 @@ it("stays on screen and usable when the window shrinks under an open submenu", a
   using _fixture = setup();
   const result = showContextMenuFallback(items, { x: 1100, y: 700 });
   const menu = document.querySelector("[data-context-menu='true']")!;
+  await vi.waitFor(() => expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(800));
+  const opened = menu.getBoundingClientRect().toJSON();
   press("End");
   press("ArrowRight");
   expect(label()).toBe("Path");
@@ -111,6 +113,9 @@ it("stays on screen and usable when the window shrinks under an open submenu", a
   expect(rect.bottom).toBeLessThanOrEqual(400);
   expect(document.querySelector("[data-level='1']")).toBeNull();
   expect(label()).toBe("Copy");
+
+  await resizeWindow(1280, 800);
+  expect(menu.getBoundingClientRect().toJSON()).toEqual(opened);
   press("Home");
   press("Enter");
   await expect(result).resolves.toBe("rename");

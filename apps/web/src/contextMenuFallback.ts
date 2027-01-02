@@ -449,7 +449,9 @@ export function showContextMenuFallback<T extends string>(
     const onWindowBlur = () => cleanup(null, false);
     const onWindowResize = () => {
       const root = menuStack[0]!;
-      const rootMoves = !fitsWindow(root, view);
+      // Alone, the menu also returns toward where it opened as the window grows. An open submenu
+      // holds it still, so the chosen item is not lost.
+      const rootMoves = menuStack.length === 1 || !fitsWindow(root, view);
       const detachedLevel = menuStack.findIndex((menu, level) => {
         if (level === 0) return false;
         // A shorter window can clip the row a submenu hangs from.
