@@ -61,7 +61,7 @@ On desktop use **Servers** or **Forwarded ports** in the command palette to forw
 
 ### Browser host setup
 
-The first streamed tab downloads about 120 MB of Chromium. On minimal Linux or Ubuntu 23.10+, run `sudo t3 browser setup` once to install libraries, fonts and the sandbox profile. Run T3 Code itself as a regular user.
+The first streamed tab downloads about 210 MB of Chrome. On minimal Linux or Ubuntu 23.10+, run `sudo t3 browser setup` to install libraries, fonts and the sandbox profile. Run it again if a tab reports a blocked sandbox or missing libraries, which can happen after an update. Run T3 Code itself as a regular user.
 
 ## Link another environment
 
