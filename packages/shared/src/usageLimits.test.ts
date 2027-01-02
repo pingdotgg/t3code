@@ -1332,6 +1332,42 @@ describe("/usage-limits", () => {
     expect(mixed[2]).toBe(unrelated);
     expect(mixed[3]).toBe(disabled);
   });
+
+  it("ignores unrelated HTTP quota source errors in provider reports while keeping hub errors", () => {
+    const downHttp = {
+      id: UsageLimitSourceId.make("http-quota"),
+      kind: "http" as const,
+      label: "My quota server",
+      checkedAt: limits.checkedAt,
+      accounts: [],
+      error: "Could not read the HTTP quota source.",
+    };
+    const downHub = {
+      id: UsageLimitSourceId.make("down-hub"),
+      kind: "cliproxy" as const,
+      label: "Accounts",
+      checkedAt: limits.checkedAt,
+      accounts: [],
+      error: "token expired",
+    };
+    const partialHub = {
+      ...sources[0]!,
+      id: UsageLimitSourceId.make("partial-hub"),
+      label: "Partial hub",
+      error: "rate limited",
+    };
+    expect(
+      collectProviderUsageLimits(selected.instanceId, [selected], [downHttp], now)?.notices,
+    ).toEqual([]);
+    expect(
+      collectProviderUsageLimits(
+        selected.instanceId,
+        [selected],
+        [downHttp, downHub, partialHub],
+        now,
+      )?.notices,
+    ).toEqual(["Accounts: token expired", "Partial hub: rate limited"]);
+  });
 });
 
 describe("sameUsageLimitCommandCoverage", () => {
