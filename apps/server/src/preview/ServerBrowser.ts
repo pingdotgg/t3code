@@ -97,6 +97,7 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { publicProxy } from "../htmlRender/publicProxy.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -714,7 +715,17 @@ const make = Effect.gen(function* () {
   let viewerResizeOrder = 0;
 
   const contextsProvider = yield* ServerBrowserContextsProvider;
+  const hostEnvironment = yield* HostProcess.Environment;
+  const egressRelay = yield* publicProxy.pipe(
+    Scope.provide(yield* Effect.scope),
+    Effect.when(
+      Effect.sync(() => PreviewBrowserHost.previewEgressProxy(hostEnvironment) !== undefined),
+    ),
+    Effect.map(Option.getOrUndefined),
+    Effect.cached,
+  );
   const contexts = contextsProvider.create({
+    egressRelay: () => runPromise(egressRelay),
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
     executable: () => runPromise(previewBrowser.executable),

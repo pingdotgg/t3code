@@ -67,8 +67,25 @@ const wasmTrapArgs = async (chromium: Launcher) => {
   return disabled ? { disabled, args: [`${disabled},WebAssemblyTrapHandler`] } : undefined;
 };
 
+/**
+ * Sends public traffic through the relay without losing Chrome's local network protection. Private
+ * addresses connect directly, so Chrome still checks them; the relay refuses names that resolve to
+ * one. Chrome labels a page by the endpoint that delivered it, so without the override every
+ * relayed page would count as loopback and could read the local network.
+ */
+const egressRelayArgs = (port: number, noProxy: string | undefined) => [
+  `--proxy-server=socks5://127.0.0.1:${port}`,
+  // Dropping Chrome's own exceptions leaves link-local cloud metadata to the relay, which refuses it.
+  `--proxy-bypass-list=<-loopback>,localhost,*.localhost,127.0.0.0/8,[::1],0.0.0.0,10.0.0.0/8,100.64.0.0/10,172.16.0.0/12,192.168.0.0/16,fc00::/7,${noProxy ?? ""}`,
+  `--ip-address-space-overrides=127.0.0.1:${port}=public`,
+  "--disable-quic",
+  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+];
+
 interface Options {
   readonly profilesDir: string;
+  /** The relay that carries public traffic to the operator's proxy, when one is configured. */
+  readonly egressRelay?: () => Promise<{ readonly port: number } | undefined>;
   readonly executable: () => Promise<string>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
@@ -264,9 +281,14 @@ export class ServerBrowserContexts {
     return this.options.fs ?? NodeFSP;
   }
 
-  private async launchOptions() {
-    const executable = await this.options.executable();
+  private async launchOptions(relayedCache?: string) {
     const env = this.options.env ?? process.env;
+    const egressRelay = await this.options.egressRelay?.();
+    if (egressRelay && relayedCache) {
+      // Cached pages keep the port of the relay that delivered them, which changes on restart.
+      await this.fs().rm(relayedCache, { recursive: true, force: true });
+    }
+    const executable = await this.options.executable();
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
     const wasm =
@@ -275,6 +297,8 @@ export class ServerBrowserContexts {
       executable,
       env,
       args: [
+        ...(egressRelay ? egressRelayArgs(egressRelay.port, env.NO_PROXY || env.no_proxy) : []),
+        ...(egressRelay && relayedCache ? [`--disk-cache-dir=${relayedCache}`] : []),
         "--disable-gpu",
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
@@ -391,7 +415,9 @@ export class ServerBrowserContexts {
     }
     const directory = this.profileDirectory(profileId);
     await this.fs().mkdir(directory, { recursive: true });
-    const { executable, ...options } = await this.launchOptions();
+    const { executable, ...options } = await this.launchOptions(
+      NodePath.join(directory, "relayed-cache"),
+    );
     const chromium = this.chromium();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
