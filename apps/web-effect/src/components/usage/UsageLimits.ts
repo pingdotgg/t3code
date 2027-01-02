@@ -10,7 +10,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  limitPageWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -30,7 +30,16 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ExternalLink, Gauge, Info, Ticket, TrendingDown, TrendingUp, TriangleAlert } from "lucide";
+import {
+  Ellipsis,
+  ExternalLink,
+  Gauge,
+  Info,
+  Ticket,
+  TrendingDown,
+  TrendingUp,
+  TriangleAlert,
+} from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
 import {
@@ -40,6 +49,7 @@ import {
   Dialog,
   LinkButton,
   LucideIcon,
+  Menu,
   Popover,
   Tooltip,
 } from "../../ui/index.ts";
@@ -81,6 +91,10 @@ export interface LimitsContext {
   readonly creditStatus: { readonly account: string; readonly text: string } | null;
   /** Accounts whose email the reader revealed; apps/web blurs it until clicked. */
   readonly revealedEmails: ReadonlyArray<string>;
+  /** apps/web's "Other models" switch. */
+  readonly showOtherModels: boolean;
+  /** The provider whose menu is open. */
+  readonly limitsMenu: string | null;
 }
 
 /** The selected environments' providers as apps/web's limit helpers read them, hidden drivers left out. */
@@ -620,6 +634,43 @@ const ExternalUsageInfo = (h: H, context: LimitsContext, link: ExternalUsageLink
   });
 };
 
+/** apps/web PoolSection's menu, with the switch that lists a pool's untouched other models. */
+const OtherModelsMenu = (h: H, context: LimitsContext, driver: string, label: string) => {
+  const { m } = context;
+  return Menu.Root(h, {
+    key: `limits-menu:${driver}`,
+    props: {
+      open: context.limitsMenu === driver,
+      items: [
+        { value: "other-models", label: m(msg("Other models")), checked: context.showOtherModels },
+      ],
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => UsageMessage.RequestedOpenLimitsMenu({ driver }),
+      onClose: () => UsageMessage.RequestedCloseLimitsMenu(),
+      onPick: (value) => (value === "other-models" ? UsageMessage.ToggledOtherModels() : undefined),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          variant: "ghost-muted",
+          size: "icon-xs",
+          element: menu.trigger({ element: h.button }),
+        })
+          .class("-my-0.5 ms-auto")
+          .attr("aria-label", m(msg`More actions for ${{ label }}`))
+          .children(LucideIcon(h, Ellipsis, { size: 14 })),
+        Menu.Popup(h, menu).children(
+          Menu.CheckboxItem(h, menu, { value: "other-models", closeOnClick: false })
+            .attr("aria-label", m(msg("Other models")))
+            .children(h.span.class("col-start-2").children(m(msg("Other models")))),
+        ),
+      ),
+  });
+};
+
 /** apps/web's UsageLimitsPooled: each provider's windows pooled across its accounts. */
 export const UsageLimits = (
   h: H,
@@ -642,6 +693,7 @@ export const UsageLimits = (
       : null,
     pools.map((pool) => {
       const label = providerLabel(pool.driver);
+      const { windows, hasOtherModels } = limitPageWindows(pool, context.showOtherModels);
       return h.section
         .key(pool.driver)
         .class("flex flex-col gap-3")
@@ -658,8 +710,9 @@ export const UsageLimits = (
             links
               .filter((link) => link.driver === pool.driver)
               .map((link) => ExternalUsageInfo(h, context, link)),
+            hasOtherModels ? OtherModelsMenu(h, context, pool.driver, label) : null,
           ),
-          displayLimitWindows(pool).map((window) => PoolWindowCard(h, context, pool, window)),
+          windows.map((window) => PoolWindowCard(h, context, pool, window)),
         );
     }),
     quotaSources.map((source) =>
