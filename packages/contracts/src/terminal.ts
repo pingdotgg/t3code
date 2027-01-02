@@ -312,7 +312,7 @@ export const TerminalWriteInput = Schema.Struct({
   // `data` holds one byte per UTF-16 code unit; older servers write it as UTF-8 text.
   binary: Schema.optionalKey(Schema.Boolean),
   // A renderer's answer to a terminal query (DA, DSR, DECRQM). Every attached renderer
-  // answers, so the server passes on one viewer's replies; older servers ignore it.
+  // answers, so the server passes on one viewer's reply of each kind; older servers ignore it.
   reply: Schema.optionalKey(Schema.Boolean),
   // Reject the write if the process that owns the paste has gone.
   expectedPid: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -335,6 +335,11 @@ export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
     start = end;
   }
   return chunks;
+}
+
+/** Splits batched replies before each new escape sequence, never before an `ESC \` terminator. */
+export function splitTerminalReplies(data: string): ReadonlyArray<string> {
+  return data.split(/(?=\x1b(?!\\))/);
 }
 
 export function terminalWritePhase(index: number, count: number) {

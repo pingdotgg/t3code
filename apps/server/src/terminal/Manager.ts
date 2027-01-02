@@ -29,6 +29,7 @@ import {
   TerminalResizeError,
   TerminalSessionLookupError,
   TerminalWriteError,
+  splitTerminalReplies,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalClearInput,
@@ -2916,36 +2917,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return size[1] === "48" ? "reportsResize" : "answersSizeQueries";
   };
 
-  // Android batches Ghostty responses into one write; split only before a new escape sequence
-  // (never before ESC \), matching chunkTerminalReplies, and elect each reply by its own kind.
+  // Android batches replies into one write, so each reply in it is elected by its own kind. The first
+  // attached viewer to send a kind keeps answering it until it detaches or falls behind.
   const filterQueryReplies = (sessionKey: string, viewerId: string | undefined, data: string) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) {
-      return { data: "", answeredQueries: false };
-    }
     let accepted = "";
     let answeredQueries = false;
-    for (const reply of data.split(/(?=\x1b(?!\\))/)) {
-      if (!reply) continue;
+    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) {
+      return { data: accepted, answeredQueries };
+    }
+    const attached = [...(viewers?.values() ?? [])];
+    for (const reply of splitTerminalReplies(data)) {
       const owner = replyOwnerKey(reply);
-      if (viewer?.[owner]) {
-        accepted += reply;
-        if (owner === "answersQueries") answeredQueries = true;
-        continue;
+      if (!viewer?.[owner]) {
+        if (attached.some((other) => other[owner] && other.behindStreams === 0)) continue;
+        for (const other of attached) other[owner] = false;
+        if (viewer) viewer[owner] = true;
       }
-      let claimed = false;
-      for (const other of viewers?.values() ?? []) {
-        if (other[owner] && other.behindStreams === 0) {
-          claimed = true;
-          break;
-        }
-      }
-      if (claimed) continue;
-      for (const other of viewers?.values() ?? []) other[owner] = false;
-      if (viewer) viewer[owner] = true;
       accepted += reply;
-      if (owner === "answersQueries") answeredQueries = true;
+      answeredQueries ||= owner === "answersQueries";
     }
     return { data: accepted, answeredQueries };
   };
@@ -4996,19 +4987,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    const filtered = input.reply ? filterQueryReplies(sessionKey, viewerId, input.data) : undefined;
-    const data = filtered ? filtered.data : input.data;
-    if (filtered && !data) return;
-    // Older mobile clients send unmarked replies, so unmarked writes retire delivered queries.
-    // Marked writes only retire them when an answersQueries-lane reply is accepted (CSI t size
-    // reports are never recorded in omittedQueries).
-    const shouldRetireOmittedQueries = filtered ? filtered.answeredQueries : true;
+    // Older mobile clients send replies as unmarked writes, so any unmarked write may be an answer.
+    const { data, answeredQueries } = input.reply
+      ? filterQueryReplies(sessionKey, viewerId, input.data)
+      : { data: input.data, answeredQueries: true };
+    if (input.reply && !data) return;
+    // A viewer that missed the queries this one was handed must not answer them again.
     const delivered =
       viewerId === undefined
         ? undefined
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
     if (
-      shouldRetireOmittedQueries &&
+      answeredQueries &&
       delivered !== undefined &&
       session.omittedQueries.length > 0 &&
       (delivered.generation === null || delivered.generation === session.sessionGeneration)

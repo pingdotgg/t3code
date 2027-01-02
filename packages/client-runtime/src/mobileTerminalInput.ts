@@ -1,6 +1,7 @@
 import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import {
   chunkTerminalWrite,
+  splitTerminalReplies,
   TERMINAL_WRITE_MAX_LENGTH,
   terminalWritePhase,
   type TerminalWriteInput,
@@ -85,13 +86,12 @@ type WriteChunk = (
   reply?: boolean,
 ) => Promise<boolean>;
 
-// Android batches Ghostty replies. Split only before a new escape sequence, never
-// inside a reply or before its ESC \ terminator, since other viewers can type between writes.
+// Android batches Ghostty replies. Never split inside one, since other viewers can type between writes.
 function chunkTerminalReplies(data: string): ReadonlyArray<string> {
   if (data.length <= TERMINAL_WRITE_MAX_LENGTH) return data ? [data] : [];
   const chunks: string[] = [];
   let chunk = "";
-  for (const reply of data.split(/(?=\x1b(?!\\))/)) {
+  for (const reply of splitTerminalReplies(data)) {
     if (reply.length > TERMINAL_WRITE_MAX_LENGTH) continue;
     if (chunk.length + reply.length > TERMINAL_WRITE_MAX_LENGTH) {
       chunks.push(chunk);

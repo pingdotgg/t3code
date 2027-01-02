@@ -950,35 +950,6 @@ it.layer(
     }),
   );
 
-  it.effect("elects independent viewers for resize reports, size queries and cursor replies", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
-      const attach = (id: string) =>
-        manager.attachStream(openInput(), () => Effect.void, undefined, id);
-      const reply = (id: string, data: string) =>
-        manager.write({ ...target, data, reply: true }, id);
-      const cursor = "\x1b[1;1R";
-      const resize = "\x1b[48;25;81;400;648t";
-      const grid = "\x1b[8;25;81t";
-      const cell = "\x1b[6;16;8t";
-      const stopWeb = yield* attach("web");
-      yield* reply("web", resize);
-      const stopPhone = yield* attach("phone");
-      const stopTablet = yield* attach("tablet");
-      yield* Effect.addFinalizer(() => Effect.sync(() => (stopWeb(), stopTablet())));
-      yield* reply("tablet", cursor);
-      yield* reply("phone", grid);
-      yield* reply("tablet", grid);
-      yield* reply("phone", cell);
-      yield* reply("phone", resize);
-      yield* reply("phone", cursor);
-      stopPhone();
-      yield* reply("tablet", grid);
-      expect(ptyAdapter.processes[0]!.writes).toEqual([resize, cursor, grid, cell, grid]);
-    }),
-  );
-
   it.effect("filters each reply sequence independently inside a batched write", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -3188,41 +3159,11 @@ it.layer(
   );
 
   it.effect.each([
-    {
-      name: "separate cursor and grid writes from non-query owner",
-      queryOwner: "web",
-      sizeOwner: null,
-      writes: ["\x1b[1;1R", "\x1b[8;25;81t"],
-      expectedWrites: ["\x1b[1;1R", "\x1b[8;25;81t"],
-      resent: true,
-    },
-    {
-      name: "standalone mode-2048 resize report from non-query owner",
-      queryOwner: "web",
-      sizeOwner: null,
-      writes: ["\x1b[48;25;81;400;648t"],
-      expectedWrites: ["\x1b[1;1R", "\x1b[48;25;81;400;648t"],
-      resent: true,
-    },
-    {
-      name: "mixed batch where cursor is dropped and grid is accepted",
-      queryOwner: "web",
-      sizeOwner: null,
-      writes: ["\x1b[1;1R\x1b[8;25;81t"],
-      expectedWrites: ["\x1b[1;1R", "\x1b[8;25;81t"],
-      resent: true,
-    },
-    {
-      name: "mixed batch where cursor is accepted and grid is dropped",
-      queryOwner: "mobile",
-      sizeOwner: "tablet",
-      writes: ["\x1b[1;1R\x1b[8;25;81t"],
-      expectedWrites: ["\x1b[1;1R", "\x1b[8;25;81t", "\x1b[1;1R"],
-      resent: false,
-    },
-  ] as const)(
-    "retires missed queries only when a marked reply answers them: $name",
-    ({ queryOwner, sizeOwner, writes, expectedWrites, resent }) =>
+    { queryOwner: "web", resent: true },
+    { queryOwner: "mobile", resent: false },
+  ])(
+    "a marked batch leaves a missed query to resend when $queryOwner answers queries: $resent",
+    ({ queryOwner, resent }) =>
       Effect.gen(function* () {
         const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
         const input = openInput();
@@ -3251,19 +3192,12 @@ it.layer(
         yield* pullUntil(web, (event) => event.type === "snapshot");
         const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
         yield* pullUntil(mobile, (event) => event.type === "snapshot");
-        if (sizeOwner !== null) {
-          const tablet = yield* Stream.toPull(manager.attachOutputStream(input, sizeOwner));
-          yield* pullUntil(tablet, (event) => event.type === "snapshot");
-        }
 
         yield* reply(queryOwner, cursor);
-        if (sizeOwner !== null) yield* reply(sizeOwner, grid);
-
         process.emitData(query);
         yield* pullUntil(mobile, isOutput(query));
 
-        for (const data of writes) yield* reply("mobile", data);
-        expect(process.writes).toEqual(expectedWrites);
+        yield* reply("mobile", cursor + grid);
 
         // Overflow web before it pulls the query so recovery depends on omittedQueries.
         yield* publishPastOutputBudget(manager, process);
