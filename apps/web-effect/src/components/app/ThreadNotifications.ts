@@ -103,6 +103,7 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   HidThreadByTag: { thread: ScopedThreadRef },
   AppliedNotificationMode: { mode: NotificationMode },
   RestoredNativeNotifications: {},
+  ChangedEnvironments: { environments: Schema.Array(EnvironmentId) },
 });
 
 /** What a thread showed at the last push: what a new one is compared against. */
@@ -237,6 +238,24 @@ export class ReconcileNativeNotifications extends Command.Service<ReconcileNativ
               ),
             )
             .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+/** apps/web's pruneRemovedEnvironments: notifications of environments no longer listed close. */
+class PruneRemovedEnvironments extends Command.Service<PruneRemovedEnvironments>()(
+  "t3/PruneRemovedEnvironments",
+  {
+    args: { active: Schema.Array(EnvironmentId), removed: Schema.Array(EnvironmentId) },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ active, removed }) =>
+          notifications.pruneEnvironments(active, removed).pipe(Effect.as(Component.noop)),
     ),
   );
 }
@@ -400,6 +419,8 @@ const ThreadNotificationsDef = Html.component({
     audioUnlocked: Schema.Boolean,
     /** The notification mode last applied; any change closes the system notifications. */
     appliedMode: Schema.NullOr(NotificationMode),
+    /** The environments heard about last, so one no longer listed was removed. */
+    watched: Schema.Array(EnvironmentId),
     /** Each listed thread at the last push, by `threadKey`. */
     seen: Schema.Record(Schema.String, SeenThread),
     /** Threads with an open toast, closed when the filter leaves their project. */
@@ -516,7 +537,8 @@ const closeThreadToasts = (thread: ScopedThreadRef) =>
   });
 
 export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
-  init: ($) => $.set({ audioUnlocked: false, appliedMode: null, seen: {}, toasted: [] }),
+  init: ($) =>
+    $.set({ audioUnlocked: false, appliedMode: null, watched: [], seen: {}, toasted: [] }),
   update: {
     ReceivedShells: ($) => {
       const { environments, filter, threads } = listedThreads($.queries.shells);
@@ -674,6 +696,14 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
       const step = $.evolve({ appliedMode: mode });
       return close ? step.run(CloseAllNotifications.make({})) : step;
     },
+    // A removed environment's notifications close, as apps/web; its toasts close below.
+    ChangedEnvironments: ($, { environments }) =>
+      $.evolve({ watched: environments }).run(
+        PruneRemovedEnvironments.make({
+          active: environments,
+          removed: $.model.watched.filter((id) => !environments.includes(id)),
+        }),
+      ),
     // Ones shown before a restart close while notifications are off, else follow their threads.
     RestoredNativeNotifications: ($) => {
       if (!hasDesktopNotifications($.props.notificationMode)) {
@@ -684,6 +714,14 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
     },
   },
   subscriptions: ({ props, model }) => [
+    Subscription.make(
+      `environments:${props.environments.map(({ environmentId }) => environmentId).join(",")}`,
+      Stream.make(
+        ThreadNotificationsMessage.ChangedEnvironments({
+          environments: props.environments.map(({ environmentId }) => environmentId),
+        }),
+      ),
+    ),
     // A toast whose project or environment the sidebar filter leaves closes, as apps/web.
     ...model.toasted
       .filter(
@@ -693,6 +731,18 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
       .map(({ thread }) =>
         Subscription.make(
           `left-scope:${threadKey(thread)}`,
+          Stream.make(ThreadNotificationsMessage.LeftProjectScope({ thread })),
+        ),
+      ),
+    // So does one whose environment was removed.
+    ...model.toasted
+      .filter(
+        ({ thread }) =>
+          !props.environments.some(({ environmentId }) => environmentId === thread.environmentId),
+      )
+      .map(({ thread }) =>
+        Subscription.make(
+          `removed-environment:${threadKey(thread)}`,
           Stream.make(ThreadNotificationsMessage.LeftProjectScope({ thread })),
         ),
       ),
@@ -790,6 +840,7 @@ export const ThreadNotifications = ThreadNotificationsNoDeps.pipe(
       ClearPending.layer,
       CloseAllNotifications.layer,
       ReconcileNativeNotifications.layer,
+      PruneRemovedEnvironments.layer,
       UnlockAudio.layer,
       PlaySound.layer,
       CloseThreadNotification.layer,

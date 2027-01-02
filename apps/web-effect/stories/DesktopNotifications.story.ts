@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { threadNotificationTag } from "../src/components/app/systemNotifications.ts";
 import { AppRoute } from "../src/routes.ts";
+import * as Environments from "../src/services/Environments.ts";
 import { SettingsCoreApi } from "../src/services/SettingsCoreApi.ts";
 import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
 import { thread } from "../testkit/FakeServer.ts";
@@ -171,4 +172,61 @@ it.effect(
       // Until this, the desktop would open the thread again if the page crashed.
       assert.deepStrictEqual(activatedDesktop.closed, ["native-thread-1"]);
     }).pipe(Effect.provide(desktopApp(activatedDesktop))),
+);
+
+const BUILD_BOX = EnvironmentId.make("build-box");
+const removedDesktop = windowsDesktop("notifications");
+it.effect("on Windows, removing a machine closes its threads' notifications, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("On the build box")).toExist();
+    const onBuildBox = {
+      ...kept("thread-b", "20:00"),
+      id: "native-build-box",
+      tag: threadNotificationTag(BUILD_BOX, "thread-b"),
+      environmentId: BUILD_BOX,
+    };
+    // A machine this page has not discovered yet keeps its notification.
+    const undiscovered = EnvironmentId.make("not-yet-discovered");
+    const elsewhere = {
+      ...kept("thread-x", "20:00"),
+      id: "native-elsewhere",
+      tag: threadNotificationTag(undiscovered, "thread-x"),
+      environmentId: undiscovered,
+    };
+    yield* removedDesktop.restore([onBuildBox, elsewhere]);
+    assert.deepStrictEqual(removedDesktop.closed, []);
+
+    yield* (yield* Environments.Environments).remove(BUILD_BOX);
+    yield* play.expect(Locator.text("On the build box")).toBeAbsent();
+    yield* TestHost.settle;
+    assert.deepStrictEqual(removedDesktop.closed, ["native-build-box"]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/",
+          desktop: removedDesktop.bridge,
+          primary: { shell: { threads } },
+          saved: [
+            {
+              environmentId: BUILD_BOX,
+              label: "Build box",
+              shell: {
+                threads: [
+                  thread({
+                    id: "thread-b",
+                    projectId: "proj-b",
+                    title: "On the build box",
+                    lastVisitedAt: at("20:00"),
+                  }),
+                ],
+              },
+            },
+          ],
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );

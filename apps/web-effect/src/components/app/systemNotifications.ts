@@ -209,6 +209,27 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
   }
 
   /**
+   * apps/web's pruneRemovedEnvironments: a notification for a thread on none of the `active`
+   * environments closes. A Windows desktop one restored after a restart may precede its
+   * environment's discovery, so it closes only once that environment was seen and then `removed`.
+   */
+  function pruneEnvironments(
+    active: ReadonlyArray<EnvironmentId>,
+    removed: ReadonlyArray<EnvironmentId>,
+  ) {
+    const count = badged.size;
+    for (const [tag, notification] of pending) {
+      const environmentId = notification.thread?.environmentId;
+      if (environmentId === undefined || active.includes(environmentId)) continue;
+      if (notification.nativeId !== undefined && !removed.includes(environmentId)) continue;
+      notification.close();
+      pending.delete(tag);
+      badged.delete(tag);
+    }
+    if (count !== badged.size) setNotificationBadge(badged.size);
+  }
+
+  /**
    * Shows a browser notification while the page is in the background and permission is granted;
    * `onClick` runs when the user clicks it. Returns false when nothing was shown. A new one for
    * the same `tag` replaces the last.
@@ -264,6 +285,7 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
       title: shown.title,
       body: shown.body,
       tag: shown.tag,
+      thread: { environmentId: shown.environmentId, threadId: shown.threadId },
       sticky: shown.completion,
       onClick: () => activate(target),
       onClose: () => {},
@@ -299,6 +321,7 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     readonly title: string;
     readonly body: string;
     readonly tag: string;
+    readonly thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
     readonly sticky: boolean;
     readonly onClick: () => void;
     readonly onClose: () => void;
@@ -315,18 +338,22 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
         silent: true,
         requireInteraction: input.sticky && windows,
       });
-      track(input.tag, notification);
+      const shown: PendingNotification = {
+        close: () => notification.close(),
+        thread: input.thread,
+      };
+      track(input.tag, shown);
       setNotificationBadge(badged.size);
       notification.addEventListener("click", () => {
         notification.close();
-        forgetNotification(input.tag, notification);
+        forgetNotification(input.tag, shown);
         window.focus();
         // Renderer focus cannot raise an Electron window; the desktop spends the click's activation.
         void bridge?.revealWindow().catch(() => undefined);
         input.onClick();
       });
       notification.addEventListener("close", () => {
-        forgetNotification(input.tag, notification);
+        forgetNotification(input.tag, shown);
         input.onClose();
       });
       return true;
@@ -439,6 +466,10 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
       environments: ReadonlyArray<EnvironmentId>,
       threads: ReadonlyMap<string, number>,
     ) => Effect.sync(() => reconcileNative(environments, threads)),
+    pruneEnvironments: (
+      active: ReadonlyArray<EnvironmentId>,
+      removed: ReadonlyArray<EnvironmentId>,
+    ) => Effect.sync(() => pruneEnvironments(active, removed)),
     clearOnFocus: Effect.sync(clearOnFocus),
     closeThread: (tag: string, reason: Parameters<typeof closeThreadNotification>[1]) =>
       Effect.sync(() => closeThreadNotification(tag, reason)),
