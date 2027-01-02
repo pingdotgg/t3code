@@ -1439,8 +1439,7 @@ const make = Effect.gen(function* () {
           if (
             Option.isNone(successor) ||
             successor.value.subject !== original.value.subject ||
-            (successor.value.tunnelKey !== null &&
-              successor.value.tunnelKey !== original.value.tunnelKey) ||
+            successor.value.tunnelKey !== original.value.tunnelKey ||
             !original.value.scopes.every((scope) => successor.value.scopes.includes(scope))
           ) {
             return;

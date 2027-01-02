@@ -155,6 +155,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       closesAtMinute: 60,
     },
     {
+      name: "a renewal without the tunnel key its session had",
+      original: { tunnelKey: "device" },
+      renewal: {},
+      closesAtMinute: 60,
+    },
+    {
       name: "a renewal with fewer scopes",
       renewal: { scopes: ["orchestration:read"] as const },
       closesAtMinute: 60,
@@ -174,7 +180,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
   ] as const)("closes a DPoP socket at minute $closesAtMinute after $name", (testCase) =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
-      const client = yield* sessions.issue(relaySessionInput);
+      const client = yield* sessions.issue({
+        ...relaySessionInput,
+        ...("original" in testCase ? testCase.original : {}),
+      });
       const invalidated = yield* Deferred.make<void>();
       // Media tickets carry no proof key, so their routes wait without one.
       const watched =
