@@ -42,6 +42,8 @@ import {
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
+  pinned: msg({ context: "thread list section" })`Pinned threads`,
+  active: msg({ context: "thread list section" })`Threads`,
   working: msg({ context: "thread list section" })`Working`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
   settled: msg({ context: "thread list section" })`Settled`,
@@ -50,6 +52,10 @@ const SHELF_LABELS = {
 // apps/mobile's sidebar pane: an 8 pt list gutter plus 0.75 rem (10.5 pt) of row padding.
 const SIDEBAR_EDGE_INSET = 18.5;
 export const SHELF_MIN_HEIGHT = 32;
+
+const SHELF_CAP_CORNERS: ("topLeft" | "topRight")[] = ["topLeft", "topRight"];
+const SHELF_CAP_RADIUS = 16;
+const SHELF_CAP_FADE_LOCATIONS = [0, 0.22, 1];
 
 /** apps/mobile's ThreadListShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
@@ -62,7 +68,15 @@ export function ShelfHeader(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const surfaceColor = flattenThemeColor(sidebarPane ? theme.drawer : theme.screen, theme.screen);
+  const foregroundColor = sidebarPane ? theme.drawerForeground : theme.foreground;
+  const dark = theme.appearance === "dark";
+  const fillColor = themeColorWithAlpha(foregroundColor, dark ? 0.045 : 0.035);
+  const strokeColor = themeColorWithAlpha(foregroundColor, dark ? 0.12 : 0.1);
+  const clearColor = themeColorWithAlpha(foregroundColor, 0);
+  const edgeInset = sidebarPane ? SIDEBAR_EDGE_INSET : 20;
   return (
     <Pressable
       onPress={props.onToggle}
@@ -70,11 +84,60 @@ export function ShelfHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: SHELF_MIN_HEIGHT,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        minHeight: SHELF_MIN_HEIGHT + 8,
+        marginTop: 8,
+        paddingTop: 4,
+        paddingLeft: edgeInset,
+        paddingRight: edgeInset,
       }}
     >
+      {/* Fading top+side arch outline: outer gradient draws the 1pt stroke; inner mask+fill paint the interior. */}
+      <View
+        isUserInteractionEnabled={false}
+        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, overflow: "hidden" }}
+        style={{
+          cornerRadius: SHELF_CAP_RADIUS,
+          maskedCorners: SHELF_CAP_CORNERS,
+          background: {
+            type: "linear-gradient",
+            colors: [strokeColor, strokeColor, clearColor],
+            locations: SHELF_CAP_FADE_LOCATIONS,
+            start: { x: 0.5, y: 0 },
+            end: { x: 0.5, y: 1 },
+          },
+        }}
+      >
+        <View
+          isUserInteractionEnabled={false}
+          layout={{
+            position: "absolute",
+            top: 1,
+            left: 1,
+            right: 1,
+            bottom: 0,
+            overflow: "hidden",
+          }}
+          style={{
+            cornerRadius: SHELF_CAP_RADIUS - 1,
+            maskedCorners: SHELF_CAP_CORNERS,
+            background: surfaceColor,
+          }}
+        >
+          <View
+            isUserInteractionEnabled={false}
+            layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            style={{
+              background: {
+                type: "linear-gradient",
+                colors: [fillColor, fillColor, clearColor],
+                locations: SHELF_CAP_FADE_LOCATIONS,
+                start: { x: 0.5, y: 0 },
+                end: { x: 0.5, y: 1 },
+              },
+            }}
+          />
+        </View>
+      </View>
       <Text
         fontSize={13}
         fontWeight="medium"

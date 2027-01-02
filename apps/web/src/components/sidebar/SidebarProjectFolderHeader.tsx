@@ -4,7 +4,7 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState } from "react";
+import { type CSSProperties, memo, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -93,7 +93,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className="group/project-folder sidebar-section-cap mt-2 list-none first:mt-0"
+      style={
+        {
+          "--sidebar-section-cap-extend": collapsed ? "0px" : "-1.5rem",
+        } as CSSProperties
+      }
     >
       <button
         type="button"
@@ -198,7 +203,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         />
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+      <span className="absolute top-1 right-8 bottom-0 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger
           render={
             <Button

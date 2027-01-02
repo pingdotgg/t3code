@@ -227,6 +227,9 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  /** Pinned and Active start expanded, so only a collapse is saved. */
+  readonly threadListPinnedShelfExpanded?: boolean;
+  readonly threadListActiveShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
@@ -357,6 +360,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
+    threadListPinnedShelfExpanded?: boolean;
+    threadListActiveShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
@@ -599,6 +604,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  }
+  if (typeof parsed.threadListPinnedShelfExpanded === "boolean") {
+    preferences.threadListPinnedShelfExpanded = parsed.threadListPinnedShelfExpanded;
+  }
+  if (typeof parsed.threadListActiveShelfExpanded === "boolean") {
+    preferences.threadListActiveShelfExpanded = parsed.threadListActiveShelfExpanded;
   }
   const uniqueKeys = (keys: readonly unknown[]) => [
     ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),

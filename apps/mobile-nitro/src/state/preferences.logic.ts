@@ -304,6 +304,8 @@ const Preferences = Schema.Struct({
   threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
+  threadListPinnedShelfExpanded: Schema.Boolean,
+  threadListActiveShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
   threadListToggledGroups: Schema.Array(Schema.String),
@@ -385,6 +387,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
+  threadListPinnedShelfExpanded: true,
+  threadListActiveShelfExpanded: true,
   threadListCollapsedProjectFolders: [],
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
@@ -612,6 +616,14 @@ export function decodePreferences(raw: string | undefined): Preferences {
     threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
+    ),
+    threadListPinnedShelfExpanded: boolOr(
+      record.threadListPinnedShelfExpanded,
+      DEFAULT_PREFERENCES.threadListPinnedShelfExpanded,
+    ),
+    threadListActiveShelfExpanded: boolOr(
+      record.threadListActiveShelfExpanded,
+      DEFAULT_PREFERENCES.threadListActiveShelfExpanded,
     ),
     threadListCollapsedProjectFolders: decodeUniqueKeys(
       record.threadListCollapsedProjectFolders,

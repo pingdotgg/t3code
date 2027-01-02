@@ -215,7 +215,7 @@ import {
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = "pinned" | "active" | "working" | "snoozed" | "settled";
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -275,6 +275,8 @@ type Rows = {
 const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
+  pinned: "threadListPinnedShelfExpanded",
+  active: "threadListActiveShelfExpanded",
   working: "threadListWorkingShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
@@ -985,6 +987,8 @@ function ChatsContent() {
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
+    threadListPinnedShelfExpanded: pinnedShelfExpanded,
+    threadListActiveShelfExpanded: activeShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
     threadListToggledGroups,
@@ -1043,6 +1047,8 @@ function ChatsContent() {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded,
+        pinnedShelfExpanded,
+        activeShelfExpanded,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -1068,6 +1074,8 @@ function ChatsContent() {
       layoutTime,
       workingShelfEnabled,
       workingShelfExpanded,
+      pinnedShelfExpanded,
+      activeShelfExpanded,
       projectFolders,
       inbox,
       snoozedShelfExpanded,
@@ -1103,6 +1111,13 @@ function ChatsContent() {
         queuedThreadKeys,
         pendingTasks,
         projectFolders: layout.projectFolders,
+        showPinnedSectionHeaders: true,
+        pinnedCount: layout.pinnedCount,
+        pinnedShelfExpanded,
+        pinnedShelfHeaderIndex: layout.pinnedShelfHeaderIndex,
+        activeCount: layout.activeCount,
+        activeShelfExpanded,
+        activeShelfHeaderIndex: layout.activeShelfHeaderIndex,
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -1121,6 +1136,8 @@ function ChatsContent() {
       layout,
       queuedThreadKeys,
       pendingTasks,
+      pinnedShelfExpanded,
+      activeShelfExpanded,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1635,11 +1652,15 @@ function ChatsContent() {
         });
       } else {
         const kind: ShelfKind =
-          entry.type === "list-working-shelf"
-            ? "working"
-            : entry.type === "list-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+          entry.type === "list-pinned-shelf"
+            ? "pinned"
+            : entry.type === "list-active-shelf"
+              ? "active"
+              : entry.type === "list-working-shelf"
+                ? "working"
+                : entry.type === "list-snoozed-shelf"
+                  ? "snoozed"
+                  : "settled";
         listRows.push({
           type: "shelf",
           key: entry.key,
@@ -1673,7 +1694,10 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      // The free space separates the main list from the status shelves, not Pinned or Active from it.
+      const firstShelf = next.findIndex(
+        (row) => row.type === "shelf" && row.data.kind !== "pinned" && row.data.kind !== "active",
+      );
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
