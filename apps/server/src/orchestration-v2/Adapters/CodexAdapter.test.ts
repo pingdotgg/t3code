@@ -1398,6 +1398,73 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "gives repeated non-URL MCP approvals from the same server distinct timeline positions",
+    () =>
+      Effect.gen(function* () {
+        const replies: unknown[] = [];
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "mcp-approval-repeated-position",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const ask = (message: string) =>
+                  controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    serverName: "browser",
+                    mode: "form",
+                    message,
+                    requestedSchema: {
+                      type: "object",
+                      properties: { approval: { type: "string", enum: ["once", "always"] } },
+                      required: ["approval"],
+                    },
+                  });
+                replies.push(yield* ask("Allow ChatGPT to use Google Chrome?"));
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "cmd-between-approvals",
+                  command: "echo between",
+                  status: "completed",
+                });
+                replies.push(yield* ask("Allow ChatGPT to use Google Chrome again?"));
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Check Chrome twice.", {
+          runtimePolicy: { runtimeMode: "auto-accept-edits" },
+        });
+        const first = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: first.id, decision: "accept" });
+        const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+        yield* turn.respond({ requestId: second.id, decision: "accept" });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(replies, [
+          { action: "accept", content: { approval: "once" } },
+          { action: "accept", content: { approval: "once" } },
+        ]);
+        const items = harness.turnItems();
+        const firstItem = items.findLast(
+          (item) => item.type === "approval_request" && item.requestId === first.id,
+        );
+        const betweenItem = items.findLast(
+          (item) => item.nativeItemRef?.nativeId === "cmd-between-approvals",
+        );
+        const secondItem = items.findLast(
+          (item) => item.type === "approval_request" && item.requestId === second.id,
+        );
+        assert.isDefined(firstItem);
+        assert.isDefined(betweenItem);
+        assert.isDefined(secondItem);
+        assert.notEqual(firstItem.nativeItemRef?.nativeId, secondItem.nativeItemRef?.nativeId);
+        assert.isBelow(firstItem.ordinal, betweenItem.ordinal);
+        assert.isBelow(betweenItem.ordinal, secondItem.ordinal);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {

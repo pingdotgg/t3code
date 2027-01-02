@@ -8076,7 +8076,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const nativeRequestId =
               payload.mode === "url"
                 ? payload.elicitationId
-                : `mcp-elicitation:${payload.serverName}`;
+                : `mcp-elicitation:${payload.serverName}:${context.providerTurnId}:${nextElicitationOrdinal++}`;
             const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
