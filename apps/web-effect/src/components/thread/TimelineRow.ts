@@ -1,4 +1,5 @@
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import { withLiteralBareMarkers } from "@t3tools/client-runtime/user-message";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -1964,7 +1965,7 @@ function renderUserMessage(
                         .class(fileQuotes.quotes.length > 0 ? "flex min-w-0 flex-col gap-2.5" : "")
                         .children(
                           fileQuotes.text.trim().length > 0 &&
-                            markdown(h, fileQuotes.text, props, {
+                            markdown(h, withLiteralBareMarkers(fileQuotes.text), props, {
                               className: "text-message-foreground user-message-markdown",
                               findText: true,
                               userMessage: true,
