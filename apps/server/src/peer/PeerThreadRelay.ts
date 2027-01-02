@@ -29,6 +29,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { eventStreamClient, readEventStream } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -179,7 +180,8 @@ const make = Effect.gen(function* () {
     }
     const timeout = PeerLinks.probeTimeout(resolved.url);
     const query = new URLSearchParams({ thread: input.threadId, ...params });
-    const response = yield* HttpClient.withScope(httpClient)
+    const client = route === PEER_LINK_THREAD_STREAM_ROUTE ? yield* eventStreamClient : httpClient;
+    const response = yield* HttpClient.withScope(client)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
           HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
@@ -242,7 +244,7 @@ const make = Effect.gen(function* () {
         compactIds: "1",
       }).pipe(
         Effect.map(({ label, response }) =>
-          response.stream.pipe(
+          readEventStream(response).pipe(
             Stream.timeoutOrElse({
               duration: SILENT_STREAM_TIMEOUT,
               orElse: () => Stream.fail(unreachable(label)),

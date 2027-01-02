@@ -18,12 +18,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Sse from "effect/encoding/Sse";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { eventStreamResponse } from "./eventStreamResponse.ts";
+import { eventStreamResponse, eventStreamClient, readEventStream } from "./eventStreamResponse.ts";
 import * as ServerHttp from "./http.ts";
 
 class HttpCompressionTestError extends Schema.TaggedError<HttpCompressionTestError>()(
@@ -361,7 +363,7 @@ describe("HTTP compression with a starved libuv pool", () => {
               "GET",
               "/events",
               eventStreamResponse(
-                Stream.make("live"),
+                Stream.make("live").pipe(Stream.concat(Stream.never)),
                 Schema.encodeEffect(Schema.fromJsonString(Schema.String)),
               ),
             ),
@@ -388,10 +390,20 @@ describe("HTTP compression with a starved libuv pool", () => {
             Effect.timeoutOption("2 seconds"),
           );
           expect(Option.getOrUndefined(gzip)).toBe(200);
-          const streamed = yield* status(`http://127.0.0.1:${address.port}/events`, {
-            "accept-encoding": "gzip",
-          }).pipe(Effect.timeoutOption("2 seconds"));
-          expect(Option.getOrUndefined(streamed)).toBe(200);
+          const streamed = yield* HttpClient.withScope(yield* eventStreamClient)
+            .get(`http://127.0.0.1:${address.port}/events`)
+            .pipe(
+              Effect.flatMap((response) => {
+                expect(response.headers["content-encoding"]).toBe("gzip");
+                return readEventStream(response).pipe(
+                  Stream.decodeText,
+                  Stream.pipeThroughChannel(Sse.decode()),
+                  Stream.runHead,
+                );
+              }),
+              Effect.timeout("2 seconds"),
+            );
+          expect(Option.getOrUndefined(streamed)?.data).toBe('"live"');
         }),
       ),
   );

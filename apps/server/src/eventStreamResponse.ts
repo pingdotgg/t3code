@@ -1,10 +1,17 @@
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { Gzip, constants } from "minizlib";
+import { Gunzip, Gzip, constants } from "minizlib";
+
+import { loadUndici } from "./outboundHttp.ts";
 
 // Cloudflare closes idle streams after about 100 seconds.
 const HEARTBEAT_INTERVAL = Duration.seconds(20);
@@ -14,17 +21,26 @@ const GZIP_CHUNK_BYTES = 64 * 1024;
 
 // Async zlib shares the filesystem worker pool. Flush synchronously so events
 // and heartbeats still reach the reader when file reads stall.
-const gzipEvents = (events: Stream.Stream<Uint8Array>) =>
+const gzipStream = <E>(events: Stream.Stream<Uint8Array, E>, mode: "encode" | "decode") =>
   Stream.suspend(() => {
-    const gzip = new Gzip({ level: 3, flush: constants.Z_SYNC_FLUSH });
+    const gzip =
+      mode === "encode" ? new Gzip({ level: 3, flush: constants.Z_SYNC_FLUSH }) : new Gunzip({});
+    const write = (chunk: Uint8Array | null) =>
+      Effect.try({
+        try: () => (chunk === null ? gzip.end() : gzip.write(chunk)),
+        catch: (cause) => new Cause.UnknownError(cause, `Failed to ${mode} gzip event stream`),
+      });
     return events.pipe(
       Stream.concat(Stream.succeed(null)),
       Stream.mapEffect(
         Effect.fnUntraced(function* (bytes) {
-          if (bytes === null) return gzip.end().read();
-          for (let offset = 0; offset < bytes.length; offset += GZIP_CHUNK_BYTES) {
-            if (offset > 0) yield* Effect.yieldNow;
-            gzip.write(bytes.subarray(offset, offset + GZIP_CHUNK_BYTES));
+          if (bytes === null) {
+            yield* write(null);
+          } else {
+            for (let offset = 0; offset < bytes.length; offset += GZIP_CHUNK_BYTES) {
+              if (offset > 0) yield* Effect.yieldNow;
+              yield* write(bytes.subarray(offset, offset + GZIP_CHUNK_BYTES));
+            }
           }
           return gzip.read();
         }),
@@ -58,7 +74,7 @@ export const eventStreamResponse = Effect.fn("Http.eventStreamResponse")(functio
   );
   const heartbeat = Stream.tick(HEARTBEAT_INTERVAL).pipe(Stream.map(() => ": ping\n\n"));
   const body = data.pipe(Stream.merge(heartbeat, { haltStrategy: "left" }), Stream.encodeText);
-  return HttpServerResponse.stream(gzip ? gzipEvents(body) : body, {
+  return HttpServerResponse.stream(gzip ? gzipStream(body, "encode") : body, {
     contentType: "text/event-stream",
     headers: {
       "cache-control": "no-store, no-transform",
@@ -68,3 +84,20 @@ export const eventStreamResponse = Effect.fn("Http.eventStreamResponse")(functio
     },
   });
 });
+
+// Fetch would send gzip decoding back to the filesystem worker pool. Request
+// the raw stream through the same global dispatcher and decode it here.
+export const eventStreamClient = Effect.gen(function* () {
+  const client = yield* NodeHttpClient.makeUndici.pipe(
+    Effect.provideService(NodeHttpClient.Dispatcher, loadUndici().getGlobalDispatcher()),
+  );
+  return client.pipe(
+    HttpClient.mapRequest(HttpClientRequest.setHeader("accept-encoding", "gzip")),
+    HttpClient.followRedirects(20),
+  );
+});
+
+export const readEventStream = (response: HttpClientResponse.HttpClientResponse) =>
+  response.headers["content-encoding"]?.toLowerCase() === "gzip"
+    ? gzipStream(response.stream, "decode")
+    : response.stream;
