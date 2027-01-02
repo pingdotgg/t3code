@@ -943,17 +943,18 @@ function ModelPickerContent() {
         // Read now, not at render: a second tap can come before the first one shows.
         const shown = shownModelFavorites(favoriteWrites.read(), environmentId, settings);
         const row = { provider: option.selection.instanceId, model: option.selection.model };
+        const favorite = !shown.some(
+          (entry) =>
+            entry.provider === row.provider &&
+            resolveModelFavoriteSlug(providers, entry) === row.model,
+        );
         const patch = favoriteModelPatch(
           settings,
           providers,
           resolveModelPreferences(settings).favorites,
           row.provider,
           row.model,
-          !shown.some(
-            (favorite) =>
-              favorite.provider === row.provider &&
-              resolveModelFavoriteSlug(providers, favorite) === row.model,
-          ),
+          favorite,
         );
         void favoriteWrites.save({
           environmentId,
@@ -963,7 +964,7 @@ function ModelPickerContent() {
           sessions: environmentCatalog.sessionGenerationAtom(environmentId),
           send: (patch) => saveEnvironmentSettings(environmentId, patch),
           onSaved: () =>
-            mirrorNitroModelFavorites(appAtomRegistry, environmentId, patch.setModelFavorites),
+            mirrorNitroModelFavorites(appAtomRegistry, environmentId, [{ ...row, favorite }]),
         });
       },
       setOption: (id, value) => {

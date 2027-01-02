@@ -500,7 +500,7 @@ function ThreadSettingsSessionProvider(
         mirrorMobileModelFavorites(
           registry,
           environmentId,
-          patch.setModelFavorites,
+          [{ ...row, favorite }],
           AsyncResult.isSuccess(preferences) ? legacyFavorites : null,
         ),
     });
