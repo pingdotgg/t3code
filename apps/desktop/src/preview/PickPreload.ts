@@ -410,63 +410,42 @@ function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
 const isTopLayer = (element: Element): boolean =>
   element.matches(":popover-open, :modal, :fullscreen");
 
-// Boxes that contain fixed descendants, and so absolute ones too, whatever their own position.
-const containsFixed = (style: CSSStyleDeclaration): boolean =>
-  [
-    style.transform,
-    style.translate,
-    style.rotate,
-    style.scale,
-    style.perspective,
-    style.filter,
-    style.backdropFilter,
-  ].some((value) => value && value !== "none") ||
-  /layout|paint|strict|content/.test(style.contain) ||
-  style.contentVisibility === "auto" ||
-  style.transformStyle === "preserve-3d" ||
-  /transform|translate|rotate|scale|perspective|filter|contain/.test(style.willChange);
-
 function visibleElementRect(element: Element): PreviewAnnotationRect {
   const rect = element.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
-  if (!isTopLayer(element)) {
-    let { position } = getComputedStyle(element);
+  if (getComputedStyle(element).position !== "fixed" && !isTopLayer(element)) {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
       // A display:contents ancestor has no box, so it clips nothing, though its overflow still reads.
-      if (style.display === "contents") continue;
-      // An out-of-flow box is clipped only from its containing block up.
-      const contains =
-        (position !== "fixed" && position !== "absolute") ||
-        (position === "absolute" && style.position !== "static") ||
-        containsFixed(style);
-      if (contains) {
-        position = style.position;
-        // Overflow does not apply to inline boxes, which report no client size. An inline <svg> has one.
-        const isInlineBox =
-          style.display === "inline" && ancestor.clientWidth === 0 && ancestor.clientHeight === 0;
-        if (!isInlineBox) {
-          const bounds = ancestor.getBoundingClientRect();
-          const clipLeft = bounds.left + ancestor.clientLeft;
-          const clipTop = bounds.top + ancestor.clientTop;
-          if (style.overflowX !== "visible") {
-            left = Math.max(left, clipLeft);
-            right = Math.min(right, clipLeft + ancestor.clientWidth);
-          }
-          if (style.overflowY !== "visible") {
-            top = Math.max(top, clipTop);
-            bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
-          }
+      if (style.display !== "contents") {
+        const bounds = ancestor.getBoundingClientRect();
+        const clipLeft = bounds.left + ancestor.clientLeft;
+        const clipTop = bounds.top + ancestor.clientTop;
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, clipLeft + ancestor.clientWidth);
+        }
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
         }
       }
       if (isTopLayer(ancestor)) break;
     }
   }
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+function isHitAtPoint(element: Element, x: number, y: number): boolean {
+  // Hit-testing never reports these, so whether they are visible here is unknown.
+  if (getComputedStyle(element).pointerEvents === "none") return true;
+  const root = element.getRootNode();
+  const scope = root instanceof ShadowRoot ? root : document;
+  return scope.elementsFromPoint(x, y).includes(element);
 }
 
 function createLabel(): HTMLDivElement {
@@ -1635,21 +1614,20 @@ function startAnnotation(
   const rootResizeObserver = new ResizeObserver(repaint);
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
-    for (const target of Array.from(selected.values()).toReversed()) {
-      const rect = visibleElementRect(target.element);
-      if (
-        rect.width > 0 &&
-        rect.height > 0 &&
-        x >= rect.x &&
-        x <= rect.x + rect.width &&
-        y >= rect.y &&
-        y <= rect.y + rect.height
-      ) {
-        removeSelected(target);
-        updateStatus();
-        return true;
-      }
-    }
+    const targets = Array.from(selected.values())
+      .toReversed()
+      .filter(({ element }) => {
+        const rect = element.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    const removeTarget = (target: SelectedElement): boolean => {
+      removeSelected(target);
+      updateStatus();
+      return true;
+    };
+    // A selection scrolled out of view keeps its bounds, so what is visible here goes first.
+    const visibleTarget = targets.find(({ element }) => isHitAtPoint(element, x, y));
+    if (visibleTarget) return removeTarget(visibleTarget);
     const regionIndex = regions.findIndex(
       (region) =>
         x >= region.rect.x &&
@@ -1676,7 +1654,7 @@ function startAnnotation(
       updateStatus();
       return true;
     }
-    return false;
+    return targets[0] ? removeTarget(targets[0]) : false;
   };
 
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {

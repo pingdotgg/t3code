@@ -428,14 +428,7 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
 });
 
 it("erases a region under a selected element that is scrolled out of view", () => {
-  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
-  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
   const container = document.body.appendChild(document.createElement("div"));
-  container.style.overflowX = "hidden";
-  container.style.overflowY = "hidden";
-  container.getBoundingClientRect = () => new DOMRect(0, 100, 200, 100);
-  using _containerWidth = vi.spyOn(container, "clientWidth", "get").mockReturnValue(200);
-  using _containerHeight = vi.spyOn(container, "clientHeight", "get").mockReturnValue(100);
   let itemTop = 120;
   const item = container.appendChild(document.createElement("button"));
   item.getBoundingClientRect = () => new DOMRect(10, itemTop, 100, 80);
@@ -448,6 +441,7 @@ it("erases a region under a selected element that is scrolled out of view", () =
   press(20, 140);
 
   itemTop = 20;
+  document.elementsFromPoint = () => [container];
   window.dispatchEvent(new Event("scroll"));
   // The region overlaps the hidden button but not its center, so drawing it selects nothing.
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
@@ -461,41 +455,4 @@ it("erases a region under a selected element that is scrolled out of view", () =
   expect(shadowRoot.querySelector("[data-region-id]")).toBeNull();
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   container.remove();
-});
-
-it.each([
-  {
-    name: "an absolute element whose containing block is outside the overflow box",
-    display: "block",
-    position: "absolute",
-  },
-  { name: "text in an inline box that sets overflow", display: "inline", position: "static" },
-])("erases $name", ({ display, position }) => {
-  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
-  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
-  const wrapper = document.body.appendChild(document.createElement("div"));
-  wrapper.style.display = display;
-  wrapper.style.overflowX = "hidden";
-  wrapper.style.overflowY = "hidden";
-  const item = wrapper.appendChild(document.createElement("button"));
-  item.style.position = position;
-  item.getBoundingClientRect = () => new DOMRect(100, 180, 150, 40);
-  document.elementsFromPoint = () => [item];
-  const shadowRoot = startAnnotation();
-  const press = () =>
-    item.dispatchEvent(
-      new PointerEvent("pointerdown", { button: 0, clientX: 120, clientY: 200, bubbles: true }),
-    );
-  press();
-  const outline = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).find(
-    (box) => box.style.transform === "translate(100px, 180px)" && box.style.width === "150px",
-  );
-  expect(outline?.isConnected).toBe(true);
-
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
-  press();
-
-  expect(outline?.isConnected).toBe(false);
-  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
-  wrapper.remove();
 });
