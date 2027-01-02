@@ -4,24 +4,18 @@ import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/set
 import { useState } from "react";
 
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { useUnifiedSettingsWriter } from "./useSettingsWriter";
 
 /** One of the placement settings on every selected environment that can change it. */
 export function usePlacementSettings(key: "placementProfiles" | "placementRules") {
   const scoped = useScopedSettingsTargets();
-  const writeSettings = useSettingsWriter();
+  const writeSettings = useUnifiedSettingsWriter();
   const [saving, setSaving] = useState(false);
   const { targets, disabled, note } = scoped.availability([key]);
   /** Plans from the newest settings of the environments, and saves the same patch to each. */
   const save = async (plan: (current: readonly ServerSettings[]) => ServerSettingsPatch) => {
     setSaving(true);
-    const saved = await writeSettings(targets, (current) => {
-      const patch = plan(current.map(({ environment }) => environment.serverConfig.settings));
-      return current.map(({ environment }) => ({
-        environmentId: environment.environmentId,
-        patch,
-      }));
-    });
+    const saved = await writeSettings(targets, plan);
     setSaving(false);
     return saved;
   };

@@ -3,9 +3,10 @@ import { environmentWriteFailure } from "@t3tools/client-runtime/environment-mat
 import {
   createSettingsSaveQueue,
   saveScopedWrites,
+  saveUnifiedSettings,
 } from "@t3tools/client-runtime/settings-save-queue";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
@@ -28,27 +29,31 @@ function useSaveWrites() {
     label: "environment settings update",
     reportFailure: true,
   });
-  return (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
-    saveScopedWrites(targets, plan, queueSettingsSave, (environmentId, patch) =>
-      updateSettings({ environmentId, input: { patch } }),
-    );
+  const persist = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
+    updateSettings({ environmentId, input: { patch } });
+  return {
+    scoped: (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
+      saveScopedWrites(targets, plan, queueSettingsSave, persist),
+    unified: (
+      targets: readonly ScopedMobileSettingsTarget[],
+      plan: (settings: readonly ServerSettings[]) => ServerSettingsPatch,
+    ) => saveUnifiedSettings(targets, plan, queueSettingsSave, persist),
+  };
 }
 
 /** For a form: resolves what to show when a write did not land, or null once all did. */
 export function useSettingsSave() {
   const m = useMessages();
-  const saveWrites = useSaveWrites();
+  const { scoped } = useSaveWrites();
   return async (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
-    environmentWriteFailure(await saveWrites(targets, plan), m)?.message ?? null;
+    environmentWriteFailure(await scoped(targets, plan), m)?.message ?? null;
 }
 
-/** Saves to each environment and resolves to whether all of them took it. */
-export function useSettingsWriter() {
+function useReportFailures() {
   const gt = useGT();
   const m = useMessages();
-  const saveWrites = useSaveWrites();
-  return async (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) => {
-    const { failed } = await saveWrites(targets, plan);
+  return async (saving: ReturnType<typeof saveScopedWrites>) => {
+    const { failed } = await saving;
     // An interrupted write has neither; the lost connection already shows.
     const failures = failed.filter(({ error, refused }) => refused || error !== undefined);
     if (failures.length > 0) {
@@ -64,4 +69,19 @@ export function useSettingsWriter() {
     }
     return failed.length === 0;
   };
+}
+
+/** Saves to each environment and resolves to whether all of them took it. */
+export function useSettingsWriter() {
+  const { scoped } = useSaveWrites();
+  const report = useReportFailures();
+  return (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
+    report(scoped(targets, plan));
+}
+
+/** Saves one patch, made from the settings of all the environments, to each of them. */
+export function useUnifiedSettingsWriter() {
+  const { unified } = useSaveWrites();
+  const report = useReportFailures();
+  return (...args: Parameters<typeof unified>) => report(unified(...args));
 }

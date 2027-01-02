@@ -1,7 +1,12 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PlacementProfiles } from "@t3tools/contracts/placement";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
+import { createSettingsSaveQueue, saveUnifiedSettings } from "../settingsSaveQueue.ts";
 import {
   addPlacementEntry,
   addPlacementProfile,
@@ -146,5 +151,38 @@ describe("profiles and rules of several environments", () => {
       ["codex", 20],
       ["grok", 30],
     ]);
+  });
+
+  it("keeps every quick edit on all environments while their copies lag behind", async () => {
+    const ids = [EnvironmentId.make("a"), EnvironmentId.make("b")];
+    const shown = { ...DEFAULT_SERVER_SETTINGS, placementProfiles: coding };
+    const servers = new Map(ids.map((id) => [id, shown]));
+    // The copies never hear of a save here, as before a server's push arrives.
+    const queue = createSettingsSaveQueue(() => shown);
+    const targets = ids.map((environmentId) => ({
+      environment: { environmentId, label: environmentId, serverConfig: { settings: shown } },
+    }));
+    const save = (update: (profiles: PlacementProfiles) => PlacementProfiles) =>
+      saveUnifiedSettings(
+        targets,
+        (settings) => ({ placementProfiles: update(unifiedPlacementProfiles(settings)) }),
+        queue,
+        async (environmentId, patch) => {
+          const saved = applyServerSettingsPatch(servers.get(environmentId)!, patch);
+          servers.set(environmentId, saved);
+          return AsyncResult.success(saved);
+        },
+      );
+    const edited = { ...claude("c"), options: [{ id: "effort", value: "high" }] };
+    await Promise.all([
+      save((profiles) => putPlacementEntry(profiles, "coding", a, claude("c"))),
+      save((profiles) => putPlacementEntry(profiles, "coding", claude("c"), edited)),
+    ]);
+    await save((profiles) => removePlacementEntry(profiles, "coding", 1));
+    for (const id of ids) {
+      expect(servers.get(id)!.placementProfiles.coding!.entries).toEqual([
+        { selection: edited, enabled: true },
+      ]);
+    }
   });
 });

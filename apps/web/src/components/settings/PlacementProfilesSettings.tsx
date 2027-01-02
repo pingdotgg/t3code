@@ -79,9 +79,26 @@ function PlacementProfilesSettings() {
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["placementProfiles"]);
   const providersByEnvironment = useEnvironmentProviders();
-  const providers =
+  const environmentProviders =
     (target ? providersByEnvironment.get(target.environmentId) : undefined) ??
     EMPTY_SERVER_PROVIDERS;
+  const placementProviders = targets.flatMap(({ environmentId }) =>
+    (providersByEnvironment.get(environmentId) ?? EMPTY_SERVER_PROVIDERS).filter(
+      ({ instanceId }) => instanceId === PLACEMENT_INSTANCE_ID,
+    ),
+  );
+  // Offers the profiles of every selected environment, as the list shows them.
+  const providers = [
+    ...environmentProviders.filter(({ instanceId }) => instanceId !== PLACEMENT_INSTANCE_ID),
+    ...placementProviders.slice(0, 1).map((provider) => ({
+      ...provider,
+      models: [
+        ...new Map(
+          placementProviders.flatMap(({ models }) => models).map((model) => [model.slug, model]),
+        ).values(),
+      ],
+    })),
+  ];
   const allEntries = providerInstanceEntriesFor(providers, settings, null);
   // The placement instance offers the profiles themselves; only adding to a list picks one.
   const entries = allEntries.filter((entry) => entry.instanceId !== PLACEMENT_INSTANCE_ID);

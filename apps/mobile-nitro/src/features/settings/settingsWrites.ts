@@ -2,10 +2,11 @@ import { environmentWriteFailure } from "@t3tools/client-runtime/environment-mat
 import {
   createSettingsSaveQueue,
   saveScopedWrites,
+  saveUnifiedSettings,
 } from "@t3tools/client-runtime/settings-save-queue";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 
 import { m } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -17,6 +18,25 @@ export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
   appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
 );
 
+const persist = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
+  runAtomCommand(
+    appAtomRegistry,
+    serverEnvironment.updateSettings,
+    { environmentId, input: { patch } },
+    { reportFailure: false },
+  );
+
+/** Saves one patch, made from the settings of all the targets, to each; resolves like `saveSettingsWrites`. */
+export async function saveUnifiedSettingsWrites(
+  targets: ReadonlyArray<ScopedMobileSettingsTarget>,
+  plan: (settings: ReadonlyArray<ServerSettings>) => ServerSettingsPatch,
+) {
+  return environmentWriteFailure(
+    await saveUnifiedSettings(targets, plan, queueSettingsSave, persist),
+    m,
+  );
+}
+
 /** Resolves what to show when a write did not land, or null once all did. */
 export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarget>(
   targets: ReadonlyArray<Target>,
@@ -25,14 +45,7 @@ export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarg
     readonly patch: ServerSettingsPatch;
   }>,
 ) {
-  const outcome = await saveScopedWrites(targets, plan, queueSettingsSave, (environmentId, patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      { reportFailure: false },
-    ),
-  );
+  const outcome = await saveScopedWrites(targets, plan, queueSettingsSave, persist);
   const failure = environmentWriteFailure(outcome, m);
   // A write to one of several selected environments, such as revoking an approval, names it.
   const [only] = [...outcome.saved, ...outcome.failed.map(({ environment }) => environment)];

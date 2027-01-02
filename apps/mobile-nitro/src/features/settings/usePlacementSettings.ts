@@ -4,7 +4,7 @@ import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/set
 import { useState } from "react";
 
 import { showAlert } from "../../ui/uikit.ts";
-import { saveSettingsWrites } from "./settingsWrites.ts";
+import { saveUnifiedSettingsWrites } from "./settingsWrites.ts";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 
 /** One of the placement settings on every selected environment that can change it. */
@@ -15,13 +15,7 @@ export function usePlacementSettings(key: "placementProfiles" | "placementRules"
   /** Plans from the newest settings of the environments, and saves the same patch to each. */
   const save = async (plan: (current: ReadonlyArray<ServerSettings>) => ServerSettingsPatch) => {
     setSaving(true);
-    const failure = await saveSettingsWrites(targets, (current) => {
-      const patch = plan(current.map(({ environment }) => environment.serverConfig.settings));
-      return current.map(({ environment }) => ({
-        environmentId: environment.environmentId,
-        patch,
-      }));
-    });
+    const failure = await saveUnifiedSettingsWrites(targets, plan);
     setSaving(false);
     if (failure !== null) void showAlert(failure.title, failure.message);
     return failure === null;

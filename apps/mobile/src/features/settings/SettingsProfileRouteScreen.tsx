@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { StackActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
   addPlacementProfileEntry,
   describePlacementEntry,
@@ -34,7 +34,6 @@ import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { pushSettingsPage } from "./settings-navigation";
 import { usePlacementSettings } from "./usePlacementSettings";
 
 /** One profile: its name and the accounts and profiles it tries, for every selected environment. */
@@ -153,9 +152,10 @@ export function SettingsProfileRouteScreen({
                   switch (nativeEvent.event) {
                     case "open":
                       if (nested)
-                        pushSettingsPage(navigation, "SettingsProfile", {
-                          profileId: entry.profile,
-                        });
+                        // `navigate` would replace this page, and Back would skip it.
+                        navigation.dispatch(
+                          StackActions.push("SettingsProfile", { profileId: entry.profile }),
+                        );
                       return;
                     case "model":
                       if (!nested)
@@ -239,7 +239,7 @@ export function SettingsProfileRouteScreen({
                 onConfirm: () =>
                   void saveProfiles((current) => removePlacementProfile(current, profileId)).then(
                     (saved) => {
-                      if (saved) navigation.goBack();
+                      if (saved && navigation.isFocused()) navigation.goBack();
                     },
                   ),
               })
