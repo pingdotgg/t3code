@@ -16,6 +16,8 @@ export interface FontDetails {
   readonly characters: readonly string[];
   readonly hasLetters: boolean;
   readonly hasLatin: boolean;
+  /** Empty unless every letter is blank and the font draws icons, as in Material Icons. */
+  readonly iconSample: string;
   readonly supported: (character: string) => boolean;
 }
 
@@ -34,6 +36,20 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
       .map((code) => String.fromCodePoint(code))
       // Private-use characters stay: icon fonts are made of them.
       .filter((character) => !/[\p{Cc}\p{Cf}\p{Cs}\p{Cn}\p{Z}]/u.test(character));
+    const blank = (character: string) =>
+      (font.glyphForCodePoint(character.codePointAt(0)!)?.path.bbox.width ?? 0) <= 0;
+    const hasLetters = characters.some((character) => /\p{L}/u.test(character));
+    const drawnIcons: string[] = [];
+    if (
+      hasLetters &&
+      characters.every((character) => !/\p{L}/u.test(character) || blank(character))
+    ) {
+      // Stops at 40 because measuring every icon can take seconds.
+      for (const character of characters) {
+        if (drawnIcons.length === 40) break;
+        if (/\p{Co}/u.test(character) && !blank(character)) drawnIcons.push(character);
+      }
+    }
     const advance = (letter: string) => font.glyphForCodePoint(letter.charCodeAt(0)).advanceWidth;
     return {
       family: font.familyName,
@@ -45,11 +61,15 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
         axis && axis.max > axis.min ? [{ tag, ...axis }] : [],
       ),
       characters,
-      hasLetters: characters.some((character) => /\p{L}/u.test(character)),
+      hasLetters,
       // Subsets for other scripts often keep a stray Latin letter, so ask for half of one case.
-      hasLatin: [/[a-z]/, /[A-Z]/].some(
-        (letters) => characters.filter((character) => letters.test(character)).length >= 13,
-      ),
+      hasLatin:
+        // Color fonts can have no outlines at all, so blank letters alone do not count.
+        drawnIcons.length === 0 &&
+        [/[a-z]/, /[A-Z]/].some(
+          (letters) => characters.filter((character) => letters.test(character)).length >= 13,
+        ),
+      iconSample: drawnIcons.join(""),
       // Browsers also draw an accented letter from its base letter and accent.
       supported: (character) =>
         /[\s\p{DI}]/u.test(character) ||
@@ -64,6 +84,7 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
 /** The reader's own pangram if the font can write it, then English, then the font's own letters. */
 export function fontSample(pangram: string, details: FontDetails | null): string {
   if (!details) return pangram;
+  if (details.iconSample) return details.iconSample;
   const fits = (text: string) =>
     [...text].every((character) => !/\p{L}/u.test(character) || details.supported(character));
   if (fits(pangram)) return pangram;
