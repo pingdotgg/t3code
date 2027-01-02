@@ -1562,10 +1562,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // A background composer listens on its own form, so it never hears the main composer's keys.
     const target: EventTarget | null = backgroundThread ? composerFormRef.current : view;
     if (target === null) return;
-    const armPasteAsText = (event: KeyboardEvent | null) => {
-      // Electron's menu action can precede paste; browsers deliver keydown first.
-      armPasteAsTextShortcut(pasteAsTextShortcutRef, event);
-    };
     const onKeyDown = (event: Event) => {
       // A thread pop-out's keys are `KeyboardEvent`s of its own window.
       const formWindow = composerFormRef.current?.ownerDocument.defaultView ?? window;
@@ -1576,7 +1572,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerFormRef.current?.contains(event.target) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
       ) {
-        armPasteAsText(event);
+        armPasteAsTextShortcut(pasteAsTextShortcutRef, event);
       }
     };
     const onBlur = () => {
@@ -1594,7 +1590,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (activeElement instanceof Node && composerFormRef.current?.contains(activeElement)) ||
         (!blocksPasteToFocus && !backgroundThread && !isPreviewFocused(view.document))
       ) {
-        armPasteAsText(null);
+        armPasteAsTextShortcut(pasteAsTextShortcutRef, null);
       }
     };
     target.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);

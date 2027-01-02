@@ -10,25 +10,15 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 
-const PASTE_AS_TEXT_ARM_MS = 1_000;
-
-export interface PasteAsTextArm {
-  until: number;
-  event: KeyboardEvent | null;
-}
+export type PasteAsTextArm = { until: number; event: KeyboardEvent | null };
 
 export function armPasteAsTextShortcut(
   arm: { current: PasteAsTextArm | null },
   event: KeyboardEvent | null,
 ): void {
-  const next: PasteAsTextArm = { until: Date.now() + PASTE_AS_TEXT_ARM_MS, event };
-  arm.current = next;
-  if (event === null) return;
-  // Keep the event until consumption or expiry so late listeners (across native-input
-  // microtask checkpoints) still update defaultPrevented before the check runs.
-  setTimeout(() => {
-    if (arm.current === next) arm.current = null;
-  }, PASTE_AS_TEXT_ARM_MS);
+  const next = (arm.current = { until: Date.now() + 1_000, event });
+  // Retain the event until consumed or expired so late listeners update defaultPrevented first.
+  if (event) setTimeout(() => arm.current === next && (arm.current = null), 1_000);
 }
 
 export function consumePasteAsTextShortcut(arm: { current: PasteAsTextArm | null }): boolean {
