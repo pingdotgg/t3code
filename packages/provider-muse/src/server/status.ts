@@ -30,6 +30,7 @@ import {
 
 const MUSE_PRESENTATION = {
   displayName: "Muse Code",
+  supportsConversationRollback: false,
   showInteractionModeToggle: false,
   reportsContextWindow: true,
   // Muse has no accept-edits mode.
