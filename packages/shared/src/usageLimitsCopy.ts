@@ -128,6 +128,10 @@ export function resetCreditChoices(
   }
   const count = credits.availableCount;
   const expires = expiresIn(credits.nextExpiresAt);
+  const nextInput =
+    "instanceId" in input && credits.nextCreditId
+      ? { ...input, creditId: credits.nextCreditId }
+      : input;
   return [
     {
       key: "next",
@@ -164,7 +168,7 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
-      input,
+      input: nextInput,
     },
   ];
 }

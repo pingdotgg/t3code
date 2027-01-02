@@ -32,6 +32,7 @@ export interface CodexRateLimitSnapshot {
 export interface CodexResetCreditsSummary {
   readonly availableCount: number;
   readonly credits?: ReadonlyArray<{
+    readonly id: string;
     readonly status: string;
     readonly expiresAt?: number | null;
   }> | null;
@@ -102,15 +103,15 @@ function codexResetCreditsToContract(
   summary: CodexResetCreditsSummary | null | undefined,
 ): ServerProviderResetCredits | undefined {
   if (!summary) return undefined;
-  const expiries = (summary.credits ?? [])
-    .filter((credit) => credit.status === "available")
-    .map((credit) => credit.expiresAt)
-    .filter((value): value is number => typeof value === "number");
-  const nextExpiresAt =
-    expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
+  let next: { readonly id: string; readonly expiresAt: number } | undefined;
+  for (const { id, status, expiresAt } of summary.credits ?? []) {
+    if (status !== "available" || typeof expiresAt !== "number") continue;
+    if (!next || expiresAt < next.expiresAt) next = { id, expiresAt };
+  }
+  const nextExpiresAt = isoFromEpochSeconds(next?.expiresAt);
   return {
     availableCount: Math.max(0, summary.availableCount),
-    ...(nextExpiresAt ? { nextExpiresAt } : {}),
+    ...(next && nextExpiresAt ? { nextExpiresAt, nextCreditId: next.id } : {}),
   };
 }
 

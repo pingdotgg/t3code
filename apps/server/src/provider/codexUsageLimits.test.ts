@@ -106,6 +106,28 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
+
+  it("names the available reset credit that expires first", () => {
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {},
+        resetCredits: {
+          availableCount: 3,
+          credits: [
+            { id: "redeemed", status: "redeemed", expiresAt: 1_784_300_000 },
+            { id: "later", status: "available", expiresAt: 1_784_500_000 },
+            { id: "never", status: "available", expiresAt: null },
+            { id: "soonest", status: "available", expiresAt: 1_784_400_000 },
+          ],
+        },
+      }).resetCredits,
+    ).toEqual({
+      availableCount: 3,
+      nextExpiresAt: "2026-07-18T18:40:00.000Z",
+      nextCreditId: "soonest",
+    });
+  });
 });
 
 describe("codexRateLimitsToUpdate", () => {
