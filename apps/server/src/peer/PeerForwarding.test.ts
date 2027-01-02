@@ -36,6 +36,7 @@ import * as Schema from "effect/Schema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { makeUserSteer, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -67,6 +68,8 @@ const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
+const endlessRun = RunId.make("run:box-endless");
+const steeredThread = ThreadId.make("thread:laptop-steered");
 
 /** What B's thread service was asked to do. */
 interface Seen {
@@ -281,10 +284,14 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           })),
         waitForThread: (input) =>
           Ref.update(seen, (current) => ({ ...current, waits: [...current.waits, input] })).pipe(
+            // A run that never ends, named by the tests that need one.
+            Effect.andThen(
+              input.runId === endlessRun && input.timeoutMs > 1 ? Effect.never : Effect.void,
+            ),
             Effect.as({
               threadId: input.threadId,
-              run: makeRun(input.threadId, "completed"),
-              timedOut: false,
+              run: makeRun(input.threadId, input.runId === endlessRun ? "running" : "completed"),
+              timedOut: input.runId === endlessRun,
             }),
           ),
       });
@@ -511,6 +518,7 @@ const seedLaptopThreads = Layer.effectDiscard(
     const shells = [
       liveThreadShell(ThreadId.make("thread:laptop-full"), { runtimeMode: "full-access" }),
       liveThreadShell(ThreadId.make("thread:laptop-other"), { runtimeMode: "full-access" }),
+      liveThreadShell(steeredThread, { runtimeMode: "full-access" }),
       liveThreadShell(ThreadId.make("thread:laptop-plan"), {
         runtimeMode: "full-access",
         interactionMode: "plan",
@@ -542,6 +550,14 @@ const seedLaptopThreads = Layer.effectDiscard(
             occurredAt: DateTime.makeUnsafe(0),
             payload: { ...makeRun(shell.id, "running"), id: runId },
           },
+          ...(shell.id === steeredThread
+            ? [
+                turnItemUpdatedEvent(
+                  "laptop-steer",
+                  makeUserSteer(shell.id, runId, DateTime.makeUnsafe(0)),
+                ),
+              ]
+            : []),
         ];
       }),
     });
@@ -868,6 +884,16 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       });
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
 
+      // The box cannot see that the user steered the caller here, so the wait there is cut short.
+      const steered = yield* a.call("thread:laptop-steered", "t3_thread_wait", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        runId: endlessRun,
+        timeoutMs: 45_000,
+      });
+      expect(steered.structuredContent).toMatchObject({ status: "running", timedOut: true });
+      expect((yield* Ref.get(seen)).waits.at(-1)?.timeoutMs).toBe(1);
+
       const send = (caller: string, clientRequestId: string) =>
         a.call(caller, "t3_thread_send", {
           environmentId: box.environmentId,
@@ -905,7 +931,20 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           ...args,
         });
 
-      const first = yield* launch("thread:laptop-plan");
+      // Only this server's own services may name a parent or a workflow run there.
+      const first = yield* launch("thread:laptop-plan", {
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-plan",
+          title: "Laptop thread",
+        },
+        workflowRun: {
+          environmentId: laptop.environmentId,
+          runId: "run",
+          workflow: "fix",
+          step: "write",
+        },
+      });
       expect(first.isError).toBe(false);
       expect(first.structuredContent).toMatchObject({
         projectId: boxProject,
@@ -916,6 +955,8 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.delegatedFrom).toBeUndefined();
+      expect(launched?.workflowRun).toBeUndefined();
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
       expect(first.structuredContent).not.toHaveProperty("next");

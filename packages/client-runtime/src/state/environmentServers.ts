@@ -16,6 +16,7 @@ import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -30,14 +31,20 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { hasStoredServerConfigDigest } from "../platform/serverConfigDigest.ts";
 import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
-import { runCachePersistence } from "./cachePersistence.ts";
+import { runCachePersistence, SAVE_AFTER_LAUNCH } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
-import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
+import {
+  environmentRegistration,
+  followStreamInEnvironment,
+  removedEnvironmentIds,
+} from "./environmentStreams.ts";
 import { persistQuery } from "./queryPersistence.ts";
 import {
   applyServerConfigProjection,
@@ -155,7 +162,9 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const cache = yield* Persistence.EnvironmentCacheStore;
+    const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
     const environmentId = supervisor.target.environmentId;
+    const isEnvironmentRegistered = yield* environmentRegistration(environmentId);
     const cachedConfig = yield* cache.loadServerConfig(environmentId).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not load cached server configuration.").pipe(
@@ -182,6 +191,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const persist = Effect.fn("EnvironmentServerConfigState.persist")(function* (
       config: ServerConfig,
     ) {
+      // The flush of a removed environment would bring its cleared config back.
+      if (!(yield* isEnvironmentRegistered)) return true;
       // A cached stall would read as a fresh freeze on the next launch, and
       // serverTime changes every connect, which would rewrite the cache each time.
       // Pressure is live-only.
@@ -193,7 +204,11 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         serverTime: _serverTime,
         ...cacheable
       } = config;
-      if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
+      if (
+        lastPersisted !== undefined &&
+        hasStoredServerConfigDigest(lastPersisted) &&
+        sameCacheValue(lastPersisted, cacheable)
+      ) {
         return true;
       }
       // Hosts re-stamp every provider's `checkedAt` each status check, every few seconds across
@@ -247,7 +262,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ),
     );
 
-    yield* runCachePersistence(persistence, persistPending).pipe(Effect.forkScoped);
+    yield* runCachePersistence(persistence, persistPending, "10 seconds", {
+      after: SAVE_AFTER_LAUNCH,
+      orOnce: ConnectionWakeups.awaitAppClosed(Option.getOrUndefined(wakeups)?.appState),
+    }).pipe(Effect.forkScoped);
 
     type Update = (
       current: Option.Option<ServerConfigProjection>,
@@ -651,7 +669,10 @@ export class EnvironmentServers extends Context.Service<
   {
     /** The options the config subscription was opened with, matching the session's. */
     readonly subscription: ServerConfigSubscriptionOptions;
-    /** The config projection, from the cache and then live; none until either loads. */
+    /**
+     * The config projection, from the cache and then live. The first value comes once the cache is
+     * read: none if nothing was saved.
+     */
     readonly projection: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<Option.Option<ServerConfigProjection>>;
@@ -695,6 +716,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       ReadonlyArray<FetchedWorkspaceSnapshot>
     >;
     readonly skillMentions: SubscriptionRef.SubscriptionRef<ReadonlyArray<RetainedSkillMentions>>;
+    /** Reads the saved names once. Only an open thread shows them, so the config does not wait. */
+    readonly restoreSkillMentions: Effect.Effect<void>;
     holders: number;
   }
   const activeFetched = new Map<EnvironmentId, FetchedLists>();
@@ -703,17 +726,38 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     lookup: (environmentId: EnvironmentId) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
+          const registration = registrationTokens.get(environmentId);
+          const skillMentions = yield* SubscriptionRef.make<ReadonlyArray<RetainedSkillMentions>>(
+            [],
+          );
+          const scope = yield* Effect.scope;
+          const restored = yield* Deferred.make<void>();
+          let restoring = false;
+          // In the scope of the lists, so a reader that leaves does not end the one read, and the
+          // next reader does not start another.
+          const startRestore = Effect.suspend(() => {
+            if (restoring) return Effect.void;
+            restoring = true;
+            return skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY).pipe(
+              Effect.flatMap((saved) =>
+                Option.isSome(saved) && registrationTokens.get(environmentId) === registration
+                  ? // Names that are there came from a scan, which is newer than any saved one.
+                    SubscriptionRef.update(skillMentions, (held) =>
+                      held.length > 0 ? held : saved.value,
+                    )
+                  : Effect.void,
+              ),
+              Effect.ensuring(Deferred.succeed(restored, undefined)),
+              Effect.forkIn(scope, { startImmediately: true }),
+            );
+          }).pipe(Effect.uninterruptible);
           const lists: FetchedLists = {
             machineCatalogs: yield* SubscriptionRef.make<ReadonlyArray<FetchedMachineCatalog>>([]),
             workspaceSnapshots: yield* SubscriptionRef.make<
               ReadonlyArray<FetchedWorkspaceSnapshot>
             >([]),
-            skillMentions: yield* SubscriptionRef.make(
-              Option.getOrElse(
-                yield* skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY),
-                (): ReadonlyArray<RetainedSkillMentions> => [],
-              ),
-            ),
+            skillMentions,
+            restoreSkillMentions: Effect.andThen(startRestore, Deferred.await(restored)),
             holders: 0,
           };
           activeFetched.set(environmentId, lists);
@@ -765,6 +809,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
       const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+      const cacheRead = yield* Deferred.make<void>();
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
@@ -775,7 +820,11 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         ),
         { onRemoved: Stream.make(Option.none<ServerConfigProjection>()) },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(projection, next)),
+        Stream.runForEach((next) =>
+          SubscriptionRef.set(projection, next).pipe(
+            Effect.andThen(Deferred.succeed(cacheRead, undefined)),
+          ),
+        ),
         Effect.forkScoped,
       );
       const config = yield* SubscriptionRef.make<ServerConfig | null>(null);
@@ -788,11 +837,13 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         Stream.map(([current, initial, snapshots]) =>
           resolve(Option.getOrNull(current), Option.getOrNull(initial), snapshots),
         ),
-        Stream.changes,
+        // The resolver returns the same object when nothing changed. A deep comparison of whole
+        // configs costs more than the updates it would drop.
+        Stream.changesWith((a, b) => a === b),
         Stream.runForEach((next) => SubscriptionRef.set(config, next)),
         Effect.forkScoped,
       );
-      return { projection, config };
+      return { projection, cacheRead, config };
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
@@ -822,14 +873,15 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     environmentId: EnvironmentId,
     reply: ProviderRefreshReply,
   ) {
-    const entries = yield* SubscriptionRef.get(registry.entries);
-    if (!entries.has(environmentId)) return;
-    if (
-      reply.registrationToken !== undefined &&
-      reply.registrationToken !== (registrationTokens.get(environmentId) ?? 0)
-    ) {
-      return;
-    }
+    const token = registrationTokens.get(environmentId) ?? 0;
+    const isStillRegistered = SubscriptionRef.get(registry.entries).pipe(
+      Effect.map(
+        (entries) =>
+          entries.has(environmentId) && token === (registrationTokens.get(environmentId) ?? 0),
+      ),
+    );
+    if (!(yield* isStillRegistered)) return;
+    if (reply.registrationToken !== undefined && reply.registrationToken !== token) return;
     const lists = yield* RcMap.get(fetched, environmentId);
     const refreshed = reply.providers.find((provider) => provider.instanceId === reply.instanceId);
     if (refreshed?.catalogDigest !== undefined) {
@@ -855,6 +907,9 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     const scanned = refreshed?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === reply.cwd);
     // A pending snapshot is rescanned, and its skills can still be incomplete.
     if (scanned === undefined || isProviderWorkspaceSnapshotPending(scanned)) return;
+    yield* lists.restoreSkillMentions;
+    // A removal during that read has cleared what this would write back.
+    if (!(yield* isStillRegistered)) return;
     const changed = yield* SubscriptionRef.modify(lists.skillMentions, (held) => {
       const next = recordSkillMentions(held, reply.instanceId, scanned);
       return [next === held ? undefined : next, next];
@@ -868,8 +923,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     subscription,
     projection: (environmentId) =>
       Stream.unwrap(
-        Effect.map(RcMap.get(configs, environmentId), (entry) =>
-          SubscriptionRef.changes(entry.projection),
+        Effect.flatMap(RcMap.get(configs, environmentId), (entry) =>
+          Effect.as(Deferred.await(entry.cacheRead), SubscriptionRef.changes(entry.projection)),
         ),
       ),
     config: (environmentId) =>
@@ -888,8 +943,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       ),
     skillMentions: (environmentId) =>
       Stream.unwrap(
-        Effect.map(acquireFetched(environmentId), (lists) =>
-          SubscriptionRef.changes(lists.skillMentions),
+        Effect.flatMap(acquireFetched(environmentId), (lists) =>
+          Effect.as(lists.restoreSkillMentions, SubscriptionRef.changes(lists.skillMentions)),
         ),
       ),
     registrationToken,

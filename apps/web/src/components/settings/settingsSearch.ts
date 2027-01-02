@@ -4,6 +4,7 @@ import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/uti
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
+import { PHONE_ALERT_HOLD_TITLE } from "@t3tools/client-runtime/phone-alert-hold";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
@@ -80,6 +81,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
+  readonly phoneAlertHoldOnly?: boolean;
   /** Listed only while the hidden Labs section shows. */
   readonly hiddenOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
@@ -100,6 +102,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
+  readonly hasPhoneAlertHoldEnvironment?: boolean;
   readonly hiddenSettingsVisible?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
@@ -585,6 +588,16 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "captains",
+    title: msg("T3 Captains"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    hiddenOnly: true,
+    searchTerms: [
+      msg("beta captain coordinator orchestrator manager agents delegate threads message user"),
+    ],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/general",
@@ -923,6 +936,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
   },
   {
+    id: "phone-alert-hold",
+    title: PHONE_ALERT_HOLD_TITLE,
+    to: "/settings/general",
+    phoneAlertHoldOnly: true,
+    searchTerms: [msg("mobile push notification delay quiet mute read active desk away")],
+  },
+  {
     id: "host-request-notifications",
     title: msg("T3 Connect join requests"),
     to: "/settings/general",
@@ -1134,7 +1154,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "add-project-starts-in",
-    title: msg("Add project starts in"),
+    title: msg("Projects folder"),
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [msg("base directory folder browser path home")],
@@ -1843,6 +1863,7 @@ const SETTINGS_SUBSECTIONS = {
     rows: [
       "thread-notifications",
       "notifications-only-when-needed",
+      "phone-alert-hold",
       "in-app-notifications",
       "host-request-notifications",
     ],
@@ -2041,7 +2062,10 @@ const SETTINGS_SUBSECTIONS = {
       "delete-old-tool-calls",
     ],
   },
-  "hidden-settings": { title: hiddenSettingsTitle, rows: ["fold-background-updates"] },
+  "hidden-settings": {
+    title: hiddenSettingsTitle,
+    rows: ["captains", "fold-background-updates"],
+  },
   about: {
     title: msg("App"),
     rows: ["app-version", "update-track", "cli-command", "mobile-app", "welcome-page"],
@@ -2232,6 +2256,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
+      (!item.phoneAlertHoldOnly || availability.hasPhoneAlertHoldEnvironment === true) &&
       (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
