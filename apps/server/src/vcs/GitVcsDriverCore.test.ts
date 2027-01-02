@@ -8561,6 +8561,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* TestClock.adjust("1 minute");
         yield* driver.statusDetailsRemote(cwd);
         assert.isAtLeast(yield* packCount, 51);
+        // A fetch that fails can leave packs too.
+        yield* git(cwd, ["remote", "set-url", "origin", `${remote}-gone`]);
         yield* TestClock.adjust("1 hour");
         yield* driver.statusDetailsRemote(cwd);
         assert.equal(yield* Queue.take(repackExits), 0);

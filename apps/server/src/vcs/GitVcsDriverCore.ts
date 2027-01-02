@@ -3326,6 +3326,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ),
                 ),
           ),
+          // Here, not after the join below: a failed fetch leaves packs too, and a slow one
+          // outlives its waiters.
+          Effect.ensuring(scheduleFetchedObjectsRepack(gitCommonDir)),
           Effect.onExit(() =>
             Effect.sync(() => {
               if (statusFetches.get(key)?.state === state) statusFetches.delete(key);
@@ -3345,9 +3348,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* Effect.logDebug(
         "Background Git fetch is still running; using the last fetched references.",
       );
-      return;
     }
-    yield* scheduleFetchedObjectsRepack(gitCommonDir);
   });
 
   const resolveGitCommonDirOutput = Effect.fn("resolveGitCommonDirOutput")(function* (
