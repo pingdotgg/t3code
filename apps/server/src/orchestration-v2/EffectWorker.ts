@@ -92,7 +92,13 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
+    options?: {
+      readonly willRetry: boolean;
+      readonly launchSlot?: LaunchSlot;
+      readonly setRewindProgress?: (
+        progress: EffectOutbox.RewindProgress,
+      ) => Effect.Effect<void, EffectOutbox.EffectOutboxError>;
+    },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -603,7 +609,26 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           }
-          case "provider-thread.rollback":
+          case "provider-thread.rollback": {
+            const { interrupted } = effect.request;
+            const recordFailure = (message: string) =>
+              threads
+                .dispatch({
+                  type: "checkpoint.rollback.fail",
+                  commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
+                  threadId: effect.threadId,
+                  requestId: effect.commandId,
+                  message,
+                })
+                .pipe(
+                  Effect.asVoid,
+                  Effect.catchCause((recordCause) =>
+                    Effect.logWarning("Failed to record rollback failure", {
+                      effectId: effect.id,
+                      cause: recordCause,
+                    }),
+                  ),
+                );
             return checkpointRollback
               .execute({
                 threadId: effect.threadId,
@@ -615,30 +640,21 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
+                progress: effect.request.progress,
+                interrupted,
+                ...(options?.setRewindProgress && { setProgress: options.setRewindProgress }),
               })
               .pipe(
                 Effect.tapCause((cause) =>
-                  willRetry || Cause.hasInterruptsOnly(cause)
+                  // Recording a failure would release messages the restart paused.
+                  willRetry || interrupted || Cause.hasInterruptsOnly(cause)
                     ? Effect.void
-                    : threads
-                        .dispatch({
-                          type: "checkpoint.rollback.fail",
-                          commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
-                          threadId: effect.threadId,
-                          requestId: effect.commandId,
-                          message: Option.match(Cause.findErrorOption(cause), {
-                            onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
-                            onSome: CheckpointRollbackService.rollbackFailureClientMessage,
-                          }),
-                        })
-                        .pipe(
-                          Effect.catchCause((recordCause) =>
-                            Effect.logWarning("Failed to record rollback failure", {
-                              effectId: effect.id,
-                              cause: recordCause,
-                            }),
-                          ),
-                        ),
+                    : recordFailure(
+                        Option.match(Cause.findErrorOption(cause), {
+                          onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
+                          onSome: CheckpointRollbackService.rollbackFailureClientMessage,
+                        }),
+                      ),
                 ),
                 Effect.mapError(
                   (cause) =>
@@ -648,7 +664,11 @@ export const layerExecutor: Layer.Layer<
                       cause,
                     }),
                 ),
+                Effect.flatMap((message) =>
+                  typeof message === "string" ? recordFailure(message) : Effect.void,
+                ),
               );
+          }
           case "checkpoint.capture":
             return runFinalization
               .finalize({
@@ -1046,6 +1066,8 @@ export const layerWithOptions = (
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
               ...(slot && { launchSlot: slot }),
+              setRewindProgress: (progress) =>
+                outbox.setRewindProgress({ effectId: effect.id, workerId, progress }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
