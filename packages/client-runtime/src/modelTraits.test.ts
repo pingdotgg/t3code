@@ -60,6 +60,30 @@ describe("buildTraitsTriggerDisplay", () => {
     expect(display).toMatchObject({ label: "Rápido", speedIcon: "fast" });
   });
 
+  it("shows the speed tier the session reports", () => {
+    const thread = { instanceId: ProviderInstanceId.make("acp"), model: "m", options: [] };
+    expect(
+      buildTraitsTriggerDisplay({
+        descriptors: [
+          {
+            id: "serviceTier",
+            label: "Speed",
+            type: "select",
+            options: [
+              { id: "default", label: "Standard" },
+              { id: "fast", label: "Fast" },
+            ],
+            currentValue: "default",
+          },
+        ],
+        primarySelectDescriptorId: null,
+        ultrathinkPromptControlled: false,
+        modelSelection: thread,
+        reportedModelSelection: { ...thread, options: [{ id: "serviceTier", value: "fast" }] },
+      }),
+    ).toMatchObject({ label: "Fast", speedIcon: "fast" });
+  });
+
   it("shows an on/off option the session reports, unless the user set it", () => {
     const thread = { instanceId: ProviderInstanceId.make("acp"), model: "m" };
     const label = (picked?: boolean) =>

@@ -170,7 +170,11 @@ export function buildTraitsTriggerDisplay(
       continue;
     }
     if (descriptor.id === "serviceTier" && descriptor.type === "select") {
-      const currentValue = getProviderOptionCurrentValue(descriptor);
+      const currentValue = getProviderOptionCurrentValue(
+        descriptor,
+        input.modelSelection,
+        input.reportedModelSelection,
+      );
       const choice = descriptor.options.find(({ id }) => id === currentValue);
       const speed = serviceTierSpeed(choice);
       if (speed || (currentValue === "default" && descriptor.options.some(serviceTierSpeed))) {
