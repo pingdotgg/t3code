@@ -62,4 +62,56 @@ it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
       assert.deepEqual(uuids(shrunk.lines), ["d"], "a shrunk file reads from 0");
     }),
   );
+
+  it.effect("keeps a result line longer than one read and skips one past the line limit", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+      const transcriptDir = NodePath.join(configDir, "projects", "test");
+      yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+      const file = NodePath.join(transcriptDir, "agent-a1.jsonl");
+      const result = (uuid: string, length: number) =>
+        line({ type: "user", uuid, message: { role: "user", content: "A".repeat(length) } });
+
+      let cursor = initialWorkflowAgentTranscriptCursor;
+      // Drains the file the way ClaudeAdapter does.
+      const drain = Effect.fnUntraced(function* () {
+        const seen: Array<string> = [];
+        for (let drained = false; !drained;) {
+          const read = yield* readWorkflowAgentTranscript({
+            transcriptDir,
+            agentId: "a1",
+            cursor,
+            configDir,
+          });
+          seen.push(...uuids(read.lines));
+          const advanced = read.cursor.offset !== cursor.offset;
+          cursor = read.cursor;
+          drained = !read.truncated || !advanced;
+        }
+        return seen;
+      });
+
+      const before = assistant("before", "x");
+      const large = result("large", 1200 * 1024);
+      const written = 1100 * 1024;
+      NodeFS.writeFileSync(file, before + large.slice(0, written));
+      assert.deepEqual(yield* drain(), ["before"]);
+      assert.equal(
+        cursor.offset,
+        Buffer.byteLength(before),
+        "a half-written long line is deferred",
+      );
+
+      NodeFS.appendFileSync(
+        file,
+        large.slice(written) +
+          assistant("answer", "x") +
+          result("over-limit", 17 * 1024 * 1024) +
+          assistant("after", "x"),
+      );
+      assert.deepEqual(yield* drain(), ["large", "answer", "after"]);
+      assert.equal(cursor.offset, NodeFS.statSync(file).size);
+    }),
+  );
 });

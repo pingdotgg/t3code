@@ -23,6 +23,8 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
   readonly path: string;
   readonly extension: string;
   readonly byteCap: number;
+  /** With `fromOffset`, reads past `byteCap` to finish a line of up to this many bytes; longer lines are skipped. */
+  readonly maxLineBytes?: number;
   readonly tail?: boolean;
   readonly configDir?: string;
   /** Reads complete lines from a byte offset; resets to zero after shrinkage or inode changes. */
@@ -92,16 +94,28 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
             input.fromOffset.offset <= stat.size
               ? input.fromOffset.offset
               : 0;
-          const buffer = Buffer.alloc(Math.min(stat.size - start, input.byteCap));
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-          const read = buffer.subarray(0, bytesRead);
-          // Defer partial lines; skip single over-cap lines so the cursor can advance.
-          const lineEnd = read.lastIndexOf(0x0a) + 1;
-          const consumed = lineEnd === 0 && bytesRead === input.byteCap ? bytesRead : lineEnd;
+          const available = stat.size - start;
+          const maxLineBytes = input.maxLineBytes ?? input.byteCap;
+          const readLimit = Math.min(available, maxLineBytes);
+          const chunks: Array<Buffer> = [];
+          let bytesRead = 0;
+          let lineEnd = 0;
+          while (lineEnd === 0 && bytesRead < readLimit) {
+            const buffer = Buffer.alloc(Math.min(readLimit - bytesRead, input.byteCap));
+            const chunk = await handle.read(buffer, 0, buffer.length, start + bytesRead);
+            if (chunk.bytesRead === 0) break;
+            const bytes = buffer.subarray(0, chunk.bytesRead);
+            const newline = bytes.lastIndexOf(0x0a);
+            if (newline !== -1) lineEnd = bytesRead + newline + 1;
+            chunks.push(bytes);
+            bytesRead += chunk.bytesRead;
+          }
+          // Defer partial lines; skip single over-limit lines so the cursor can advance.
+          const consumed = lineEnd === 0 && bytesRead === maxLineBytes ? bytesRead : lineEnd;
           return {
-            contents: read.subarray(0, lineEnd).toString("utf8"),
-            // Only the cap signals truncation; a half-written last line does not.
-            truncated: stat.size - start > input.byteCap,
+            contents: lineEnd === 0 ? "" : Buffer.concat(chunks).toString("utf8", 0, lineEnd),
+            // Only unread bytes signal truncation; a half-written last line does not.
+            truncated: available > bytesRead,
             startOffset: start,
             endOffset: start + consumed,
             identity,
