@@ -71,7 +71,7 @@ index 7bf1c879a1b8c2c2f9aa624df4f8b9b4320eb926..6813c26940171acb1d6cdc2598224edc
      nitroUIRegisterAppNatives();
    });
 diff --git a/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt b/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt
-index a7b16bd8b6aa9c7217cf0bab3f74abb12a127a80..1e1023f1d86e67c8eae7713a5670bb3dd3f4b8b7 100644
+index a7b16bd8b6aa9c7217cf0bab3f74abb12a127a80..04f5d354f019ee11c34e9c6013f708ab58228513 100644
 --- a/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt
 +++ b/android/src/main/java/com/margelo/nitroui/runtime/NitroActivity.kt
 @@ -19,6 +19,10 @@ import com.margelo.nitro.renderer.HybridApplication
@@ -85,10 +85,11 @@ index a7b16bd8b6aa9c7217cf0bab3f74abb12a127a80..1e1023f1d86e67c8eae7713a5670bb3d
    private val reloadOnStart = LifecycleEventObserver { _, event ->
      if (event == Lifecycle.Event.ON_START) reload()
    }
-@@ -46,7 +50,10 @@ open class NitroActivity : AppCompatActivity() {
+@@ -46,7 +50,11 @@ open class NitroActivity : AppCompatActivity() {
      container.id = View.generateViewId()
      setContentView(container)
      container.doOnLayout {
++      if (isFinishing) return@doOnLayout
 +      // Reopening right after Back lays this out before Android destroys the Activity that Back finished.
 +      attached?.takeIf { it !== this && it.isFinishing }?.release()
        AndroidHost.attach(this, ::reload)
@@ -96,13 +97,14 @@ index a7b16bd8b6aa9c7217cf0bab3f74abb12a127a80..1e1023f1d86e67c8eae7713a5670bb3d
        val window = session.window
        if (window == null) start()
        else {
-@@ -87,10 +94,16 @@ open class NitroActivity : AppCompatActivity() {
+@@ -87,10 +95,17 @@ open class NitroActivity : AppCompatActivity() {
      start()
    }
  
 +  private fun release() {
-+    session.close()
++    session.runtime?.setActive(false)
 +    AndroidHost.detach(this, preserve = false)
++    session.close()
 +  }
 +
    override fun onDestroy() {
