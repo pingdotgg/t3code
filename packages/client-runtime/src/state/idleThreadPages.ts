@@ -37,7 +37,11 @@ export function threadsThatWentIdle(
 } {
   const next = new Map(seen);
   const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
-  const idle: ListedThread[] = [];
+  const idle: Array<{
+    readonly key: string;
+    readonly thread: ListedThread;
+    readonly seen: SeenThread;
+  }> = [];
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
     // A guest request leaves the run going, so its finish must still save the page.
@@ -45,24 +49,38 @@ export function threadsThatWentIdle(
     const runId = thread.latestRun?.runId ?? null;
     const finished = (thread.latestRun?.completedAt ?? null) !== null;
     const previous = seen.get(key);
-    next.set(key, { environmentId: thread.environmentId, working, runId, finished });
-    if (working) continue;
+    const current = { environmentId: thread.environmentId, working, runId, finished };
+    if (working) {
+      next.set(key, current);
+      continue;
+    }
     // A run can start, or resume from a pause, and finish between two updates.
     const unchanged =
       previous === undefined
         ? !finished || !listed.has(thread.environmentId)
         : !previous.working && previous.runId === runId && previous.finished === finished;
-    if (unchanged) continue;
-    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
-    idle.push(thread);
+    if (unchanged) {
+      next.set(key, current);
+      continue;
+    }
+    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) {
+      next.set(key, current);
+      continue;
+    }
+    // Keep the previous state until the capped save takes it, so the next update retries it.
+    idle.push({ key, thread, seen: current });
   }
   const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
+  const saving = idle
+    .sort((left, right) => finishedAt(right.thread).localeCompare(finishedAt(left.thread)))
+    .slice(0, MAX_IDLE_PAGES_PER_UPDATE);
+  for (const entry of saving) next.set(entry.key, entry.seen);
   return {
     seen: next,
-    idle: idle
-      .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
-      .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
-      .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
+    idle: saving.map(({ thread }) => ({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    })),
   };
 }
 
