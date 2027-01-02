@@ -3750,6 +3750,10 @@ export const DiffViewNoDeps = Html.component({
           .style({ width: !open ? "0px" : model.maximized ? "100%" : `${shownWidth}px` })
           .children(
             h.span.key("return-focus").attr("hidden", "").onMount(ReturnPanelFocus({ open })),
+            h.span
+              .key("terminal-focus")
+              .attr("hidden", "")
+              .onMount(KeepPanelTerminalFocus({ modal })),
             model.maximized
               ? null
               : ResizeHandle(h, {
@@ -3873,6 +3877,48 @@ export const TrackFullscreen = Mount.makeStream(
  * back on the control it entered the panel from, when that is still in view. Otherwise focus
  * recovery finds the panel toggle, as apps/web falls back to.
  */
+const PANEL_TERMINAL_INPUT = '[data-terminal-owner="right-panel"] textarea';
+
+/**
+ * apps/web ChatRightPanel: narrowing the window turns the inline panel into a modal sheet, and
+ * `showModal()` focuses its first control, Close Terminal. Focus that it takes from the panel's
+ * terminal goes back there.
+ */
+export const KeepPanelTerminalFocus = Mount.make(
+  "KeepPanelTerminalFocus",
+  { args: { modal: Schema.Boolean } },
+  (marker: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      if (typeof document === "undefined" || !("closest" in marker)) return Component.noop;
+      const node = marker.closest<HTMLElement>("[data-layout-panel]");
+      if (node === null) return Component.noop;
+      let modal = initial.modal;
+      // showModal() moves focus before the render that made the panel modal reaches this mount.
+      const onFocusIn = (event: FocusEvent) => {
+        const from = event.relatedTarget;
+        if (
+          !modal &&
+          node.matches(":modal") &&
+          isHTMLElementOfAnyWindow(from) &&
+          node.contains(from) &&
+          from.matches(PANEL_TERMINAL_INPUT)
+        ) {
+          from.focus({ preventScroll: true });
+        }
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => node.addEventListener("focusin", onFocusIn)),
+        () => Effect.sync(() => node.removeEventListener("focusin", onFocusIn)),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          modal = next.modal;
+        }),
+      );
+      return Component.noop;
+    }),
+);
+
 export const ReturnPanelFocus = Mount.make(
   "ReturnPanelFocus",
   { args: { open: Schema.Boolean } },

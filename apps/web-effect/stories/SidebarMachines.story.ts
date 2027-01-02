@@ -412,3 +412,49 @@ it.effect("the palette's New thread in names the machine the thread opens on, as
     yield* play.expect(HtmlLocator.role("option", { name: "T3" })).toHaveText(/Build box · /);
   }).pipe(Effect.provide(signedOutHereApp)),
 );
+
+/** The repository on this machine only, and a build box that could clone it. */
+const cloneTargetApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/",
+    primary: {
+      shell: {
+        projects: [
+          project({
+            id: "proj-local",
+            title: "T3",
+            hasCustomTitle: true,
+            workspaceRoot: "/workspace/t3code",
+            repositoryIdentity: t3code,
+          }),
+        ],
+        threads: [thread({ id: "local-thread", projectId: "proj-local", title: "Local thread" })],
+      },
+    },
+    saved: [
+      {
+        environmentId: buildBox,
+        label: "Build box",
+        serverConfig: { providers: [codex] },
+        shell: { projects: [] },
+      },
+    ],
+  }),
+  TestGlobalEvents.layer,
+);
+
+it.effect(
+  "Mod+Shift+H opens Run on when the project is on one machine and another can clone it, as apps/web (#71034)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+      yield* play.expect(row("Local thread")).toExist();
+      yield* play.press("o", { ...mod, shift: true });
+      yield* play.expect(HtmlLocator.role("button", { name: "Run on" })).toExist();
+      yield* play.press("h", { ...mod, shift: true });
+      yield* play
+        .expect(HtmlLocator.role("menuitem", { name: "Add to another machine" }))
+        .toExist();
+    }).pipe(Effect.provide(cloneTargetApp)),
+);

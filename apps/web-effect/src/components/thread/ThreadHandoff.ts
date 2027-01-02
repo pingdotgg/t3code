@@ -1,5 +1,6 @@
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffOptionUnanswered,
   handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
@@ -170,6 +171,18 @@ export class AcceptHandoffRequest extends Command.Service<AcceptHandoffRequest>(
         ),
     ),
   );
+}
+
+/** Asks each machine again whether it can take the thread, as apps/web's `targets.refresh()`. */
+export class RefreshHandoffOptions extends Command.Service<RefreshHandoffOptions>()(
+  "thread/RefreshHandoffOptions",
+  {
+    args: { environmentId: EnvironmentId, threadId: ThreadId },
+    success: Component.Noop,
+    invalidates: (thread) => [GetThreadHandoffOptions.entry(thread)],
+  },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
 }
 
 /**
@@ -1010,7 +1023,20 @@ export const HandoffRequestCardNoDeps = Html.component({
     error: null,
   }),
   update: {
-    RequestedMachineSelect: ($, { open }) => $.evolve({ machineSelectOpen: open }),
+    RequestedMachineSelect: ($, { open }) => {
+      const opened = $.evolve({ machineSelectOpen: open });
+      // A machine that only missed its probe may answer now: opening the picker asks again.
+      return open &&
+        !AsyncResult.isWaiting($.queries.options) &&
+        optionsOf($.queries.options).some(handoffOptionUnanswered)
+        ? opened.run(
+            RefreshHandoffOptions.make({
+              environmentId: $.props.environmentId,
+              threadId: $.props.threadId,
+            }),
+          )
+        : opened;
+    },
     PickedMachine: ($, { value }) =>
       $.evolve({ picked: EnvironmentId.make(value), machineSelectOpen: false }),
     RequestedProjectSelect: ($, { open }) => $.evolve({ projectSelectOpen: open }),
@@ -1242,5 +1268,6 @@ export const HandoffRequestCard = HandoffRequestCardNoDeps.pipe(
     AcceptHandoffRequest.layer,
     LinkAndAcceptHandoffRequest.layer,
     DeclineHandoffRequest.layer,
+    RefreshHandoffOptions.layer,
   ]),
 );

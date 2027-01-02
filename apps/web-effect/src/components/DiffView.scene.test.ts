@@ -5,7 +5,13 @@ import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import * as Locator from "effect/ui/testing/Locator";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
-import { DiffViewNoDeps, filesRevisionOf, ReturnPanelFocus, TrackFullscreen } from "./DiffView.ts";
+import {
+  DiffViewNoDeps,
+  filesRevisionOf,
+  KeepPanelTerminalFocus,
+  ReturnPanelFocus,
+  TrackFullscreen,
+} from "./DiffView.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { emptyStore } from "./app/appState.ts";
 import { TrackPanelRoom } from "./panel/panelWidth.ts";
@@ -43,6 +49,7 @@ describe("DiffView sheet", () => {
         .expectMount(TrackPanelRoom({}))
         .expectMount(TrackFullscreen({}))
         .expectMount(ReturnPanelFocus({ open: true }))
+        .expectMount(KeepPanelTerminalFocus({ modal: false }))
         .mediaQuery("(max-width: 980px)", true)
         .expect(Locator.attr("data-sheet"))
         .toExist()
@@ -79,6 +86,7 @@ describe("DiffView Subagents tab", () => {
           .expectMount(TrackPanelRoom({}))
           .expectMount(TrackFullscreen({}))
           .expectMount(ReturnPanelFocus({ open: true }))
+          .expectMount(KeepPanelTerminalFocus({ modal: false }))
           // The tab's icon carries the dot, beside its button.
           .expect(Locator.className("bg-info"))
           .toHaveCount(1)

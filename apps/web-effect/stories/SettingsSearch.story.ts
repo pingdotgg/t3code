@@ -2,6 +2,7 @@ import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -354,4 +355,24 @@ it.effect(
       yield* play.expect(advanced).toHaveAttribute("aria-expanded", "true");
       yield* play.expect(row).toExist();
     }).pipe(Effect.provide(settingsApp("/settings/general"))),
+);
+
+it.effect(
+  "tabbing out of the narrow settings search closes it, and other focus moves keep its text, as apps/web (#71099)",
+  () =>
+    Effect.gen(function* () {
+      yield* TestMediaQueries.set("(width < 48rem)", true);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      const outside = HtmlLocator.role("button", { name: "Advanced" });
+      yield* play.focus(search);
+      yield* play.type(search, "send");
+      // Focus that moves without Tab, such as to a toast, keeps the typed search.
+      yield* play.focus(outside);
+      yield* play.expect(search).toHaveValue("send");
+      yield* play.focus(search);
+      yield* play.press("Tab");
+      yield* play.focus(outside);
+      yield* play.expect(search).toHaveValue("");
+    }).pipe(Effect.provide(Layer.merge(settingsApp("/settings/chat"), TestMediaQueries.layer))),
 );

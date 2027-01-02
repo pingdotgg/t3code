@@ -909,8 +909,10 @@ const NavMessage = UiSchema.TaggedEnum({
   PressedClearSearch: {},
   PressedCompactSearch: {},
   FocusedSearch: {},
-  /** Focus left the nav for somewhere outside it. */
-  LeftNav: {},
+  /** Focus left the nav for somewhere outside it, or moved within it. */
+  LeftNav: { within: Schema.Boolean },
+  /** A keydown while searching: whether it was a Tab that moves focus. */
+  PressedKeyWhileSearching: { tab: Schema.Boolean },
   PressedEscapeInNav: {},
   ChangedNarrow: { narrow: Schema.Boolean },
   HoveredSearchResult: { index: Schema.Number },
@@ -974,6 +976,8 @@ const NavDef = Html.component({
     compactSearchOpen: Schema.Boolean,
     /** Below md, where the nav is an icon rail. */
     narrow: Schema.Boolean,
+    /** The latest key while searching was a Tab, so the next focus move came from it. */
+    tabPressed: Schema.Boolean,
   }),
   message: NavMessage,
   events: NavEvents,
@@ -1007,7 +1011,13 @@ const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
  * nav, not the page.
  */
 const SettingsNav = NavDef.make({
-  init: () => ({ search: "", searchResultIndex: 0, compactSearchOpen: false, narrow: false }),
+  init: () => ({
+    search: "",
+    searchResultIndex: 0,
+    compactSearchOpen: false,
+    narrow: false,
+    tabPressed: false,
+  }),
   update: {
     UpdatedSearch: ($, { value }) =>
       isHiddenSettingsPhrase(value)
@@ -1036,10 +1046,23 @@ const SettingsNav = NavDef.make({
       }).run(...focusSearch),
     PressedCompactSearch: ($) => $.evolve({ compactSearchOpen: true }).run(...focusSearch),
     FocusedSearch: ($) => ($.model.compactSearchOpen ? $ : $.evolve({ compactSearchOpen: true })),
-    LeftNav: ($) =>
-      $.model.compactSearchOpen && $.model.search.trim() === ""
-        ? $.evolve({ compactSearchOpen: false })
-        : $,
+    PressedKeyWhileSearching: ($, { tab }) => $.evolve({ tabPressed: tab }),
+    LeftNav: ($, { within }) => {
+      const movedByTab = $.model.tabPressed;
+      const step = movedByTab ? $.evolve({ tabPressed: false }) : $;
+      if (within) return step;
+      // Tabbing out drops a search so it does not cover the focused control. Focus that moves
+      // any other way, such as to a toast or the command palette, keeps the typed text.
+      if ($.model.search.trim() === "") {
+        return $.model.compactSearchOpen ? step.evolve({ compactSearchOpen: false }) : step;
+      }
+      if (!movedByTab) return step;
+      // The narrow rail has no room for the results, so apps/web clears them as it closes.
+      return step.evolve({
+        compactSearchOpen: false,
+        ...($.model.narrow ? { search: "", searchResultIndex: 0 } : {}),
+      });
+    },
     PressedEscapeInNav: ($) =>
       $.model.search.trim() !== ""
         ? $.evolve({ search: "", searchResultIndex: 0 }).run(...focusSearch)
@@ -1065,10 +1088,22 @@ const SettingsNav = NavDef.make({
     PressedMcpIssue: ($, { environmentId }) =>
       $.evolve({ compactSearchOpen: false }).emit(NavEvents.OpenedMcpIssue({ environmentId })),
   },
-  subscriptions: () => [
+  subscriptions: ({ model }) => [
     HtmlSubscription.onMediaQuery("(width < 48rem)", (narrow) =>
       NavMessage.ChangedNarrow({ narrow }),
     ),
+    // The search field's own keydown handler takes its keys, so Tab is read on the document.
+    model.search.trim() !== "" &&
+      HtmlSubscription.onDocument(
+        "keydown",
+        ({ key, ctrl, composing }) => {
+          const tab = key === "Tab" && !ctrl && !composing;
+          return tab === model.tabPressed
+            ? undefined
+            : NavMessage.PressedKeyWhileSearching({ tab });
+        },
+        { capture: true },
+      ),
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
@@ -1094,7 +1129,9 @@ const SettingsNav = NavDef.make({
               : undefined,
           { preventDefault: true },
         )
-        .on("focusout", ({ within }) => (within ? undefined : NavMessage.LeftNav()))
+        .on("focusout", ({ within }) =>
+          within && !model.tabPressed ? undefined : NavMessage.LeftNav({ within }),
+        )
         .class(
           "flex w-60 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground max-md:w-14",
           compactOpen
@@ -1240,7 +1277,7 @@ const SettingsNav = NavDef.make({
                         .key(`mcp-issue:${issue.environmentId}`)
                         .attr("aria-label", several ? `${message} (${issue.label})` : message)
                         .class(
-                          "flex min-h-10 w-full items-center gap-[var(--sidebar-control-gap)] rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-left hover:bg-sidebar-row-hover",
+                          "flex min-h-8 w-full items-center gap-[var(--sidebar-control-gap)] rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-left hover:bg-sidebar-row-hover",
                         )
                         .children(
                           h.span

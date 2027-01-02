@@ -8,6 +8,7 @@ import {
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
+  sidebarRowDropIndex,
   sidebarRowItemForms,
   storedSidebarRowLayout,
   type SidebarRowItemForm,
@@ -200,14 +201,13 @@ function dropTargetAt(
   const lane = drag.lines.find(({ rect }) => point.y >= rect.top - 4 && point.y <= rect.bottom + 4);
   if (!lane) return null;
   if (lane.line === "hidden" && tokenId === "title") return null;
-  const index = drag.items.filter(
-    (item) =>
-      item.line === lane.line &&
-      item.key !== drag.key &&
-      (item.rect.bottom < point.y ||
-        (item.rect.top <= point.y && item.rect.left + item.rect.width / 2 < point.x)),
-  ).length;
-  return { line: lane.line, index };
+  const chips = drag.items
+    .filter((item) => item.line === lane.line)
+    .map(({ key, rect }) => ({
+      key,
+      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.bottom - rect.top },
+    }));
+  return { line: lane.line, index: sidebarRowDropIndex(chips, drag.key, point) };
 }
 
 // Mulberry32: one seed gives one mix, so a render keeps the threads it drew.

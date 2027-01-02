@@ -327,6 +327,8 @@ export const SidebarModel = Schema.Struct({
       threads: Schema.Array(ScopedThreadRef),
       /** Asked from a menu in this popped-out thread's window, which draws the dialog. */
       popout: Schema.optional(ScopedThreadRef),
+      /** A group heading's snooze: it skips members that left the group or were snoozed meanwhile. */
+      groupId: Schema.optional(Schema.String),
     }),
   ),
   /**

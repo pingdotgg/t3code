@@ -3,6 +3,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Component from "effect/ui/Component";
 import * as Schema from "effect/Schema";
 import * as Locator from "effect/ui/testing/Locator";
 import * as Story from "effect/ui/testing/Story";
@@ -18,6 +19,7 @@ import {
   HandoffRequestCardMessage,
   LinkAndAcceptHandoffRequest,
   HandoffRequestCardNoDeps,
+  RefreshHandoffOptions,
   ThreadHandoffDialogEvents,
   ThreadHandoffDialogMessage,
   ThreadHandoffDialogNoDeps,
@@ -203,6 +205,30 @@ describe("HandoffRequestCard", () => {
           .loaded("sourceShell", emptyShell)
           .expect(Locator.attr("data-handoff-move", ""))
           .toHaveText(/It moves with its conversation.*MoveNot now$/s);
+      }),
+  );
+
+  it.effect(
+    "opening the machine picker asks again, so a machine that answers now can take the move, as apps/web (#71278)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(HandoffRequestCardNoDeps, cardProps);
+        s.loaded("options", [option(laptop, "Laptop", "Not answering right now.")])
+          .loaded("links", [])
+          .loaded("sourceShell", emptyShell)
+          .send(HandoffRequestCardMessage.RequestedMachineSelect({ open: true }))
+          .expectExact(RefreshHandoffOptions.make({ environmentId: here, threadId }))
+          .resolve(RefreshHandoffOptions, Component.noop)
+          .loaded("options", [option(laptop, "Laptop")])
+          .send(HandoffRequestCardMessage.PressedMove())
+          .expectExact(
+            AcceptHandoffRequest.make({
+              thread: { environmentId: here, threadId },
+              environmentId: laptop,
+              turnItemId: itemId,
+            }),
+          )
+          .resolve(AcceptHandoffRequest, HandoffRequestCardMessage.SucceededAnswer());
       }),
   );
 

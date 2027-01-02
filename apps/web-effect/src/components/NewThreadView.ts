@@ -3490,8 +3490,19 @@ export const NewThreadViewNoDeps = Html.component({
           return $.model.previousWorktree === null || !workspaces
             ? $.model
             : $.evolve({ envMode: "previous", picker: "none" });
-        case "composer.host":
-          return environments.length > 1 ? $.evolve({ picker: "environment" }) : $.model;
+        case "composer.host": {
+          // As the Run on button: a project on one machine still opens it when another can clone it.
+          const canPick =
+            $.model.composerHasSavedKeys !== true &&
+            (environments.length > 1 ||
+              addProjectTargetsOf(
+                $.props,
+                project,
+                environments,
+                Option.getOrElse(AsyncResult.value($.queries.cloneAccess), () => []),
+              ).length > 0);
+          return canPick ? $.evolve({ picker: "environment" }) : $.model;
+        }
         case "composer.cycleHost": {
           if (environments.length < 2) return $.model;
           const index = environments.findIndex(
@@ -3935,6 +3946,7 @@ export const NewThreadViewNoDeps = Html.component({
       return Tooltip.Trigger(h, {
         key: `environments:${row.key}`,
         label: description,
+        clickThrough: true,
         render: (trigger) =>
           trigger(h.button.attr("type", "button"))
             .attr("tabindex", "-1")

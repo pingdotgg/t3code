@@ -63,6 +63,7 @@ import {
   includesThread,
   inferProjectTitleFromPath,
   inProjectScope,
+  hasActiveSnooze,
   isSnoozedNow,
   isUnreadThread,
   moveId,
@@ -1401,7 +1402,7 @@ const groupMenuAction = (heading: GroupHeading, menuItemId: string) =>
           );
     }
     if (menuItemId === "snooze:custom") {
-      return $.evolve({ menu: null, customSnooze: { threads: refs } });
+      return $.evolve({ menu: null, customSnooze: { threads: refs, groupId: heading.group.id } });
     }
     if (menuItemId.startsWith("snooze:")) {
       const until = pickPreset(ctx, menuItemId.slice("snooze:".length));
@@ -2039,7 +2040,20 @@ export const snoozeCustomUntil = (snoozedUntil: string) =>
   SidebarDef.update(($) => {
     const custom = $.model.customSnooze;
     if (custom === null) return $.model;
-    return $.combine(snoozeThreadsUntil(custom.threads, snoozedUntil), ($) =>
+    const ctx = ctxFor($);
+    // apps/web's threadGroupSnoozeTargets: a member can move to Snoozed on another device while
+    // the dialog is open, and keeps its own wake time.
+    const threads =
+      custom.groupId === undefined
+        ? custom.threads
+        : threadsOf(ctx, custom.threads)
+            .filter(
+              (thread) =>
+                thread.group?.id === custom.groupId && !hasActiveSnooze(thread, ctx.derived.now),
+            )
+            .map((thread) => thread.ref);
+    if (threads.length === 0) return $.evolve({ customSnooze: null });
+    return $.combine(snoozeThreadsUntil(threads, snoozedUntil), ($) =>
       $.evolve({ customSnooze: null }),
     );
   });

@@ -451,3 +451,54 @@ it.effect(
       assert.strictEqual(router.location().url, "/local/thread-2");
     }).pipe(Effect.provide(sidebarApp)),
 );
+
+it.effect(
+  "a group's custom snooze leaves a member snoozed elsewhere meanwhile at its own wake time, as apps/web (#71051)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "Group actions for Infra" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: /^Snooze/ }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Custom…" }));
+      yield* play.expect(HtmlLocator.role("dialog", { name: "Custom snooze" })).toExist();
+      // Another device snoozes one member while the dialog is open.
+      const wakeAt = "2099-01-01T00:00:00.000Z";
+      server.shell.setRow({
+        ...server.shell.thread("thread-3")!,
+        snoozedAt: DateTime.makeUnsafe("2026-01-01T04:00:00.000Z"),
+        snoozedUntil: DateTime.makeUnsafe(wakeAt),
+      });
+      yield* play.click(HtmlLocator.role("button", { name: "Duration" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Snooze" }));
+      yield* play.expect(row("Port the sidebar")).toBeAbsent();
+      assert.deepStrictEqual(
+        server.commands.log.flatMap((command) =>
+          command.type === "thread.snooze" ? [command.threadId] : [],
+        ),
+        ["thread-2"],
+      );
+      assert.strictEqual(
+        DateTime.formatIso(server.shell.thread("thread-3")!.snoozedUntil!),
+        wakeAt,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: true } },
+              shell: {
+                threads: threeThreads.map((entry) =>
+                  entry.id === "thread-1" ? entry : { ...entry, group: infra },
+                ),
+              },
+            },
+          }),
+          ImageLightbox.layer,
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
