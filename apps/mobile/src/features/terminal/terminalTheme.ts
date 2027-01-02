@@ -106,10 +106,11 @@ export function getMobileTerminalTheme(
   const palette = getMobileThemeColors(paletteId, scheme, customThemes);
   const colors = getMobileThemeVariables(paletteId, scheme, customThemes);
   // The native terminals only read opaque hex, and an added theme can have translucent colors.
-  const background = flattenThemeColor(
-    themeColorToNativeColor(palette.terminalBackground),
+  const canvas = flattenThemeColor(
     themeColorToNativeColor(palette.canvas),
+    scheme === "light" ? "#ffffff" : "#000000",
   );
+  const background = flattenThemeColor(themeColorToNativeColor(palette.terminalBackground), canvas);
   return {
     ...base,
     background,
