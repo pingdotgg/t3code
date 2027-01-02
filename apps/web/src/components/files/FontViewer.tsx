@@ -25,6 +25,7 @@ import { anchoredToastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { textDirection } from "~/textDirection";
 
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
@@ -325,7 +326,7 @@ function FontSpecimen(props: LoadedFont & { readonly name: string }) {
                 <div key={size} className="mt-7">
                   <div className="mb-1.5 font-mono text-xs text-muted-foreground">{size} px</div>
                   <p
-                    dir="auto"
+                    dir={textDirection(sample)}
                     className="leading-snug whitespace-pre-wrap wrap-anywhere"
                     style={{ ...fontStyle, fontSize: size }}
                   >
