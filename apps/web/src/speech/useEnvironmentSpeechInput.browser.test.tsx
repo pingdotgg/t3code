@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   primaryEnvironmentId: "primary-env",
   statusRequests: [] as string[],
   statusUnavailable: false,
+  statusGate: null as Promise<void> | null,
   statusTier: "accelerated" as "cpu" | "accelerated",
   modelState: "ready" as "ready" | "missing-model",
   statusModelId: "test-model",
@@ -173,8 +174,9 @@ vi.mock("../lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn(
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       mocks.statusRequests.push(prepared.environmentId);
+      if (mocks.statusGate) await mocks.statusGate;
       if (mocks.statusUnavailable) throw new Error("Temporarily offline");
       return {
         supported: true,
@@ -295,6 +297,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.prepared.clear();
   mocks.statusRequests = [];
   mocks.statusUnavailable = false;
+  mocks.statusGate = null;
   mocks.modelState = "ready";
   mocks.statusTier = "accelerated";
   mocks.statusModelId = "test-model";
@@ -307,7 +310,6 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
   mocks.sentOn = [];
-  mocks.refreshPresentations = new Set();
   mocks.onStatus = undefined;
   mocks.cleanupCalls = [];
   mocks.cleanedOn = [];
@@ -320,6 +322,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
+  // The disconnected label outlives each test's screen, and keeps its presentation cached.
+  [...mocks.refreshPresentations].forEach((refresh) => refresh());
 }
 
 function setDestination(environmentId: string | null) {
@@ -449,6 +453,7 @@ it.each([
     setup({ destination: "env-a" });
     vi.mocked(toastManager.add).mockClear();
     breakDestination();
+    [...mocks.refreshPresentations].forEach((refresh) => refresh());
     // A thread on the disconnected machine disables its composer, and the press must still explain.
     await using _screen = await render(<Probe disabled={notices.length > 0} />);
     await act(() => mocks.voice.start());
@@ -502,6 +507,18 @@ it("keeps recording across a reconnect and sends the take on the new connection"
   expect(mocks.cleanedOn).toHaveLength(1);
   expect(mocks.cleanedOn[0]).toBe(mocks.prepared.get(THREAD_ENV));
   expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Cleaned dictated", expect.anything());
+});
+
+it("shows the mic while a reconnected environment's speech status loads", async () => {
+  setup({ destination: "env-a" });
+  const answer = Promise.withResolvers<void>();
+  mocks.statusGate = answer.promise;
+  await using _screen = await render(<Probe />);
+  expect(mocks.voice.status).toBeNull();
+  expect(mocks.voice.available).toBe(true);
+  await act(() => answer.resolve());
+  await vi.waitFor(() => expect(mocks.voice.status).not.toBeNull());
+  expect(mocks.voice.available).toBe(true);
 });
 
 it("keeps the recording until Retry can send it, whatever state the server returns in", async () => {

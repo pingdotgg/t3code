@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   cancelEnvironmentSpeechModelDownload,
+  createDisconnectedVoiceLabelAtom,
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
@@ -11,7 +12,6 @@ import {
   speechModelDownloadErrorDetail,
   type VoiceDraftSnapshot,
   VoiceTranscriptionError,
-  voiceDestinationDisconnected,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type {
@@ -71,6 +71,10 @@ import {
 export const APPLE_SPEECH_LABEL = "Apple Speech";
 
 const NULL_PRESENTATION_ATOM = Atom.make<BaseEnvironmentPresentation | null>(null);
+
+const disconnectedLabelAtom = createDisconnectedVoiceLabelAtom(
+  environmentPresentations.presentationAtom,
+);
 
 const INITIAL_SETUP = {
   open: false,
@@ -184,9 +188,7 @@ export function useVoiceTranscriptionDestination() {
     environmentPresentationAtom,
     (presentation) => presentation?.entry.target.label ?? null,
   );
-  const disconnected = useAtomValue(environmentPresentationAtom, (presentation) =>
-    voiceDestinationDisconnected(presentation?.connection.phase),
-  );
+  const disconnectedLabel = useAtomValue(disconnectedLabelAtom(environmentId));
   const clientHost = useIsClientHostEnvironment(environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryIsClientHost = useIsClientHostEnvironment(primaryEnvironmentId);
@@ -228,7 +230,7 @@ export function useVoiceTranscriptionDestination() {
         : environmentLabel,
     prepared: supported && canDictate ? connection : null,
     // Names the chosen environment while it is out of reach.
-    ...(disconnected && environmentLabel !== null ? { disconnectedLabel: environmentLabel } : {}),
+    ...(disconnectedLabel !== null ? { disconnectedLabel } : {}),
   };
 }
 
@@ -778,9 +780,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
       : onDevice ||
         destination.disconnectedLabel !== undefined ||
-        (prepared !== null &&
-          (cloudProvider !== undefined ||
-            (status?.prepared === prepared && status.value?.supported !== false)));
+        // Not held back for the status: the mic would blink out on every reconnect.
+        (prepared !== null && currentStatus?.supported !== false);
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:

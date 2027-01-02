@@ -1,7 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
 
-import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 
 /** Where this device's microphone audio may go: the consent grant every web client stores. */
 export const VOICE_AUDIO_GRANT_STORAGE_KEY = "t3code:voice-audio-grant:v1";
@@ -32,11 +35,24 @@ export const AudioChoice = Schema.Union([
 export type AudioChoice = typeof AudioChoice.Type;
 
 /**
- * True once the chosen environment is known to be out of reach: the mic stays and a press says so.
- * The first connection attempt does not count, or every launch would call it disconnected.
+ * Names the chosen environment once it is known to be out of reach: the mic stays and a press says so.
+ * The first connection attempt does not count, or every launch would call it disconnected. Retries
+ * during a server update also report "connecting", so that phase keeps the previous answer.
  */
-export const voiceDestinationDisconnected = (phase: EnvironmentConnectionPhase | undefined) =>
-  phase !== undefined && phase !== "connected" && phase !== "connecting";
+export const createDisconnectedVoiceLabelAtom = (
+  presentationAtom: (
+    id: EnvironmentId,
+  ) => Atom.Atom<Pick<EnvironmentPresentation, "connection" | "entry"> | null>,
+) =>
+  Atom.family((id: EnvironmentId | null) =>
+    Atom.make((get): string | null => {
+      const presentation = id === null ? null : get(presentationAtom(id));
+      if (!presentation || presentation.connection.phase === "connected") return null;
+      return presentation.connection.phase === "connecting"
+        ? Option.getOrNull(get.self<string | null>())
+        : presentation.entry.target.label;
+    }).pipe(Atom.keepAlive),
+  );
 
 export const pendingAudioGrant = (choice: AudioChoice): AudioGrant | null =>
   choice && choice !== "off" && "pending" in choice ? choice.pending : null;
