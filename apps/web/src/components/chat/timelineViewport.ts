@@ -197,10 +197,9 @@ export function attachTimelineViewport(
     top: scrollNode.scrollTop,
     height: scrollNode.scrollHeight,
   });
-  // A live collection: a timeline without frames is not searched on every upward scroll.
-  const iframes = scrollNode.getElementsByTagName("iframe");
   const frameHasInput = () =>
-    Array.from(iframes).some((frame) => frame === doc.activeElement || frame.matches(":hover"));
+    scrollNode.querySelector("iframe:hover") !== null ||
+    (doc.activeElement?.localName === "iframe" && scrollNode.contains(doc.activeElement));
   const handleScroll = (event: Event) => {
     if (
       scrolledUp({
