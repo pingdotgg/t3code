@@ -131,15 +131,15 @@ describe("MCP server form", () => {
       return AsyncResult.success(undefined);
     };
     await saveServerDraft(mode, moved, {
-      signOut: async ({ server }) => {
-        steps.push(`sign out ${server}`);
+      signOut: async ({ server, removingFrom }) => {
+        steps.push(`sign out ${server} from ${removingFrom}`);
         return AsyncResult.success(undefined);
       },
       save,
       hasServer: () => true,
       canSetStartup: true,
     });
-    expect(steps).toEqual(["sign out tracker", "save"]);
+    expect(steps).toEqual(["sign out tracker from null", "save"]);
 
     steps.length = 0;
     const { result } = await saveServerDraft(mode, moved, {
