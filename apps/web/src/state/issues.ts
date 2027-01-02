@@ -6,11 +6,12 @@ import {
   type IssueCandidatesTarget,
   type IssueListTarget,
   type MergedIssueList,
+  type SidebarIssueSummary,
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -40,17 +41,20 @@ export function useLinkedIssueDetail(
   );
 }
 
-const emptySidebarIssueState = Atom.make<IssueState | null>(null);
+const emptySidebarIssueSummary = Atom.make<SidebarIssueSummary>({
+  state: null,
+  openIndices: null,
+});
 
-export function useSidebarLinkedIssueState(
+export function useSidebarLinkedIssueSummary(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
   const trackers = useLinkedIssueSummaryTrackers(environmentId, Boolean(links?.length));
   const aggregate =
     links?.length && trackers
-      ? issueEnvironment.sidebarState(environmentId, links, trackers)
-      : emptySidebarIssueState;
+      ? issueEnvironment.sidebarSummary(environmentId, links, trackers)
+      : emptySidebarIssueSummary;
   return useAtomValue(aggregate);
 }
 

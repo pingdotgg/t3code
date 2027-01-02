@@ -81,6 +81,7 @@ import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
+import { useSidebarLinkedIssueSummary } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import {
   captainRequestThreadsAtom,
@@ -104,6 +105,7 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { visibleLinkedIssues } from "@t3tools/client-runtime/state/issues";
 import { parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -1153,6 +1155,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // A preview row draws from its thread alone: its sample checkouts and links don't exist.
   const leaseLiveStatus = leased && !props.preview;
+  const issueSummary = useSidebarLinkedIssueSummary(
+    thread.environmentId,
+    leaseLiveStatus ? thread.issues : undefined,
+  );
+  const visibleIssues = visibleLinkedIssues(thread.issues ?? [], issueSummary.openIndices);
   const { revealRef } = props;
   const rowRef = (row: HTMLElement | null) => {
     const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
@@ -1621,9 +1628,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         side="right"
       />
     ) : null;
-  // The line folds on rows with no issues, so the badge must stay null outside the component.
+  // The line folds on rows with no visible issues, so the badge must stay null outside the
+  // component when every linked issue is closed.
   const issueBadge =
-    (thread.issues?.length ?? 0) > 0 ? (
+    visibleIssues.length > 0 ? (
       <ThreadLinkedIssueBadgeControl
         render={
           <InlineButton

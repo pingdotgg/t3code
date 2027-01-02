@@ -2,18 +2,45 @@ import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
+  linkedIssueSummaryTrackers,
   type IssueCandidatesTarget,
   type IssueListTarget,
+  type SidebarIssueSummary,
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentPresentations } from "./presentation";
 import { appAtomRegistry } from "./atom-registry";
 import { formatEnvironmentQueryError } from "./query";
 
 export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
+
+const emptySidebarIssueSummary = Atom.make<SidebarIssueSummary>({
+  state: null,
+  openIndices: null,
+});
+
+export function useSidebarLinkedIssueSummary(
+  environmentId: EnvironmentId,
+  links: ReadonlyArray<ThreadIssueLink> | undefined,
+) {
+  const trackers = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    const capabilities = links?.length
+      ? configs.get(environmentId)?.environment.capabilities
+      : undefined;
+    return capabilities?.issues === true ? linkedIssueSummaryTrackers(capabilities) : null;
+  });
+  const aggregate =
+    links?.length && trackers
+      ? issueEnvironment.sidebarSummary(environmentId, links, trackers)
+      : emptySidebarIssueSummary;
+  return useAtomValue(aggregate);
+}
 
 const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);
 

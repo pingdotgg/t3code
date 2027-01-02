@@ -8,6 +8,7 @@ import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
+import { visibleLinkedIssues } from "@t3tools/client-runtime/state/issues";
 import {
   LINKED_PULL_REQUEST_SORTS,
   type LinkedPullRequestSort,
@@ -45,6 +46,7 @@ import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequest
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useSidebarLinkedIssueSummary } from "~/state/issues";
 import {
   linkedThreadPullRequestReference,
   sharedPullRequestSummaryAtom,
@@ -555,7 +557,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const gt = useGT();
   const resolve = useMessages();
   const thread = useQuietThreadShell(threadRef);
-  const issues = thread?.issues ?? [];
+  const issueSummary = useSidebarLinkedIssueSummary(threadRef.environmentId, thread?.issues);
+  const issues = visibleLinkedIssues(thread?.issues ?? [], issueSummary.openIndices);
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];

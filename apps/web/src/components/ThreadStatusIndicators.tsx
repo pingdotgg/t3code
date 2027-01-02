@@ -94,10 +94,11 @@ import {
   PullRequestGlyph,
   type PullRequestGlyphIcon,
 } from "./pullRequest/pullRequestIcons";
+import { visibleLinkedIssues } from "@t3tools/client-runtime/state/issues";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
-import { useSidebarLinkedIssueState } from "../state/issues";
+import { useSidebarLinkedIssueSummary } from "../state/issues";
 
 export interface PrStatusIndicator {
   label: string;
@@ -780,9 +781,11 @@ export function ThreadLinkedIssueBadgeControl({
   side?: ThreadLinkBadgeSide | undefined;
 }) {
   const gt = useGT();
-  const firstIssue = issues[0];
-  const issueCount = issues.length;
-  const issueState = useSidebarLinkedIssueState(environmentId, liveStatus ? issues : undefined);
+  const summary = useSidebarLinkedIssueSummary(environmentId, liveStatus ? issues : undefined);
+  const visibleIssues = visibleLinkedIssues(issues, summary.openIndices);
+  const firstIssue = visibleIssues[0];
+  const issueCount = visibleIssues.length;
+  const issueState = summary.state;
   const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
   const issueLabel =
     issueCount === 1 && firstIssue
@@ -821,7 +824,7 @@ export function ThreadLinkedIssueBadgeControl({
       side={side}
     >
       <ThreadDetailsIssueRows
-        links={issues.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)}
+        links={visibleIssues.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)}
         threadRef={threadRef}
         compact={false}
         mountScope="sidebar-tooltip"
