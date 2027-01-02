@@ -2032,7 +2032,12 @@ export const make = Effect.gen(function* () {
           includeStale: (filePath, stats) => {
             const previous = fileCache.get(filePath);
             if (previous?.provider === provider) {
-              return stats.size !== previous.size || hasActivitySince(previous, windowStartMs);
+              const fileId = savedFileId(previous);
+              return (
+                stats.size !== previous.size ||
+                (fileId !== undefined && !isSameInode(fileId, stats.ino)) ||
+                hasActivitySince(previous, windowStartMs)
+              );
             }
             const pruned = prunedFiles.get(filePath);
             if (pruned?.size === stats.size && pruned.cutoffMs <= windowStartMs) return false;
