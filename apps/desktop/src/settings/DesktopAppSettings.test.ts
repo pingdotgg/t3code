@@ -1,11 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -180,6 +184,55 @@ describe("DesktopSettings", () => {
         yield* Effect.exit(
           settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, false),
         );
+
+        const persisted = yield* decodeDesktopSettingsPatch(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.equal(persisted.serverExposureMode, "network-accessible");
+      }),
+    ),
+  );
+
+  it.effect("saves on Windows after another program releases the settings file", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* writeSettingsPatch({ serverExposureMode: "local-only" });
+        const firstAttempt = yield* Deferred.make<void>();
+        let locked = true;
+        const settings = yield* DesktopAppSettings.make.pipe(
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              rename: (from, to) =>
+                Effect.suspend(() => {
+                  if (!locked) return fileSystem.rename(from, to);
+                  locked = false;
+                  return Deferred.succeed(firstAttempt, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "PermissionDenied",
+                          module: "FileSystem",
+                          method: "rename",
+                          pathOrDescriptor: to,
+                          cause: Object.assign(new Error("locked"), { code: "EPERM" }),
+                        }),
+                      ),
+                    ),
+                  );
+                }),
+            }),
+          ),
+        );
+        const save = yield* settings
+          .setServerExposureMode("network-accessible")
+          .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.forkChild);
+        yield* Deferred.await(firstAttempt);
+        yield* TestClock.adjust("100 millis");
+        yield* Fiber.join(save);
 
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),

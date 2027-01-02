@@ -113,7 +113,7 @@ describe("ElectronProtocol", () => {
         setCustomFrontend: () =>
           Effect.fail(
             new DesktopAppSettings.DesktopSettingsWriteError({
-              operation: "replace-settings-file",
+              operation: "write-file",
               path: directory,
               cause: new Error("read-only"),
             }),
