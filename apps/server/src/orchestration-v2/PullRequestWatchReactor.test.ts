@@ -2368,4 +2368,70 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.notInclude(messages[0]?.text, "Already there.");
     }),
   );
+
+  // regression: #71908 the new watch starts at its whole second, so it saw the told remark as new
+  it.effect("tells a remark once when its watch is turned off and on in the same second", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const millis = (yield* DateTime.now).epochMilliseconds % 1_000;
+      yield* TestClock.adjust(`${1_200 - millis} millis`);
+      const { threadId, key, watch } = yield* createWatchedThread("same-second-rewatch");
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed(
+                  watchedPullRequestDetail({ projectId, number: key.number, at: watch.startedAt }),
+                ),
+              activity: () =>
+                Effect.succeed({
+                  comments: [
+                    {
+                      id: "told",
+                      body: "One more thing.",
+                      createdAt: `${watch.startedAt.slice(0, 19)}Z`,
+                      kind: "issue-comment" as const,
+                      author: { login: "reviewer", name: null, avatarUrl: null },
+                      url: null,
+                      path: null,
+                      reviewState: null,
+                    },
+                  ],
+                  commentCount: 1,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      const setWatching = (watching: boolean, name: string) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-${name}`),
+          threadId,
+          ...key,
+          watching,
+        });
+      const notices = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
+        records.messages.map((message) => message.notification?.summary),
+      );
+
+      yield* reactor.sweep;
+      assert.deepEqual(yield* notices, ["#7: new comments"]);
+      yield* TestClock.adjust("100 millis");
+      yield* setWatching(false, "off");
+      yield* TestClock.adjust("100 millis");
+      yield* setWatching(true, "on");
+      yield* reactor.sweep;
+      const told = yield* notices;
+      yield* setWatching(false, "stop");
+      assert.deepEqual(told, ["#7: new comments"]);
+    }),
+  );
 });
