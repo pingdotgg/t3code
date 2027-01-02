@@ -1008,7 +1008,11 @@ function UsageOverview({
                   const value = model[amount];
                   const hasBar = value > 0 && breakdownPeak > 0;
                   const unpriced = project ? !model.priced : isModelCostUnknown(model);
-                  const share = project ? value / (merged[amount] || 1) : modelShare(model, metric);
+                  const share = project
+                    ? metric === "tokens"
+                      ? model.tokenShare
+                      : model.costShare
+                    : modelShare(model, metric);
                   const rowFigures = figureClass(
                     project ? loadingPartial : loadingProviders.has(model.provider),
                   );

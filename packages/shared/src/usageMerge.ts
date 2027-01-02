@@ -56,6 +56,8 @@ export interface DailyTotals {
 }
 
 export interface ProjectTotals {
+  readonly costShare: number;
+  readonly tokenShare: number;
   id: string;
   title: string;
   costUsd: number;
@@ -631,7 +633,7 @@ export function mergeUsage(
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
     }
   >();
-  const projects = new Map<string, ProjectTotals>();
+  const projects = new Map<string, Omit<ProjectTotals, "costShare" | "tokenShare">>();
   const hourlyAccumulator = new Map<
     string,
     {
@@ -837,7 +839,11 @@ export function mergeUsage(
     sessions,
     providers,
     models,
-    projects: [...projects.values()],
+    projects: [...projects.values()].map((row) => ({
+      ...row,
+      costShare: costUsd === 0 ? 0 : row.costUsd / costUsd,
+      tokenShare: totalTokens === 0 ? 0 : row.totalTokens / totalTokens,
+    })),
     daily,
     hourly,
     costQuality: {
