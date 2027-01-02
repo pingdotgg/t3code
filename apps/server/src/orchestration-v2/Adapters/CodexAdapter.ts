@@ -7999,6 +7999,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
+            const described = describeMcpElicitation(payload);
+            // T3 saves project approvals locally and sends a one-time answer to Codex.
+            const canApprove =
+              acceptance.action === "accept" ||
+              described.options.some(
+                ({ decision }) =>
+                  decision === "acceptForSession" ||
+                  (decision === "acceptAlways" && !CODEX_T3_MCP_SERVERS.has(payload.serverName)),
+              );
+            // An approval cannot fill this form, so the person answers it, in Full access too.
+            const form =
+              canApprove || payload.mode === "url"
+                ? undefined
+                : parseElicitationForm(payload.requestedSchema, payload.message);
+            if (!canApprove && !form?.questions.length) {
+              yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
+                serverName: payload.serverName,
+                mode: payload.mode,
+              });
+              return {
+                action: "cancel",
+              } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
             const context =
               payload.turnId === undefined || payload.turnId === null
                 ? yield* awaitRegisteredTurn(findActiveTurnByNativeThreadId(payload.threadId))
@@ -8011,6 +8034,39 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return {
                 action: "cancel",
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
+
+            if (form !== undefined) {
+              // Reserve the id before building the card can yield to another form.
+              const nativeRequestId = `mcp-elicitation:${payload.serverName}:${context.providerTurnId}:${nextElicitationOrdinal++}`;
+              const artifacts = yield* buildUserInputRequestArtifacts({
+                context,
+                nativeItemId: nativeRequestId,
+                nativeRequestId,
+                questions: [],
+              });
+              const answers = yield* awaitUserInputAnswers({
+                ...artifacts,
+                turnItem: {
+                  ...artifacts.turnItem,
+                  // A field's own description replaces the form's message, which says what is asked.
+                  questions: form.questions.map((question, index) => ({
+                    ...question,
+                    question:
+                      index === 0 && question.question !== payload.message
+                        ? nonEmptyText(
+                            `${payload.message}\n\n${question.question}`,
+                            question.header,
+                          )
+                        : nonEmptyText(question.question, question.header),
+                  })),
+                },
+              });
+              if (typeof answers === "string") return { action: answers };
+              const content = form.content(answers);
+              return (
+                content === undefined ? { action: "cancel" } : { action: "accept", content }
+              ) satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
 
             // T3's own tools leave what they ask with the thread's MCP session while they wait.
@@ -8033,7 +8089,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.mode === "url"
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
-            const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
             const projectApproval: CodexMcpToolApproval | undefined =
@@ -8061,56 +8116,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               if (remembered) return acceptance;
             }
-            const options = described.options.flatMap<ProviderApprovalOption>((option) =>
-              option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
-                ? [option]
-                : projectApproval === undefined
-                  ? []
-                  : [{ ...option, label: "Always allow in this project", scope: "project" }],
-            );
-            if (!options.some(({ decision }) => decision !== "cancel" && decision !== "decline")) {
-              const form =
-                payload.mode === "url"
-                  ? undefined
-                  : parseElicitationForm(payload.requestedSchema, payload.message);
-              if (form?.questions.length) {
-                // Reserve the id before building the card can yield to another form.
-                const nativeRequestId = `mcp-elicitation:${payload.serverName}:${context.providerTurnId}:${nextElicitationOrdinal++}`;
-                const artifacts = yield* buildUserInputRequestArtifacts({
-                  context,
-                  nativeItemId: nativeRequestId,
-                  nativeRequestId,
-                  questions: [],
-                });
-                const answers = yield* awaitUserInputAnswers({
-                  ...artifacts,
-                  turnItem: {
-                    ...artifacts.turnItem,
-                    // A field's own description replaces the form's message, which says what is asked.
-                    questions: form.questions.map((question, index) => ({
-                      ...question,
-                      question:
-                        index === 0 && question.question !== payload.message
-                          ? nonEmptyText(
-                              `${payload.message}\n\n${question.question}`,
-                              question.header,
-                            )
-                          : nonEmptyText(question.question, question.header),
-                    })),
-                  },
-                });
-                if (typeof answers === "string") return { action: answers };
-                const content = form.content(answers);
-                return (
-                  content === undefined ? { action: "cancel" } : { action: "accept", content }
-                ) satisfies CodexSchema.McpServerElicitationRequestResponse;
-              }
-              yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
-                serverName: server,
-                mode: payload.mode,
-              });
-              return { action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse;
-            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -8121,7 +8126,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              options,
+              options: described.options.flatMap((option) =>
+                option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
+                  ? [option]
+                  : projectApproval === undefined
+                    ? []
+                    : [{ ...option, label: "Always allow in this project", scope: "project" }],
+              ),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8159,7 +8170,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (!options.some((option) => option.decision === resolved)) {
+            if (!artifacts.turnItem.options?.some((option) => option.decision === resolved)) {
               return { action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
             if (resolved === "acceptAlways" && projectApproval !== undefined) {
