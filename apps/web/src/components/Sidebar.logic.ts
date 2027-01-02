@@ -50,6 +50,7 @@ import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-r
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
+import { onDragEndInAnyWindow } from "../threadPopoutStore";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -118,7 +119,9 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
 }
 
 const fileDragClears = new Set<(active: false) => void>();
+let stopFileDragEnd: (() => void) | undefined;
 function clearFileDrags() {
+  stopFileDragEnd?.();
   const clears = [...fileDragClears];
   fileDragClears.clear();
   for (const clear of clears) clear(false);
@@ -126,18 +129,18 @@ function clearFileDrags() {
 
 /**
  * A file drag that ends outside every drop target (Escape, or a drop elsewhere)
- * sends no dragleave to the row it last entered, so the window's dragend clears it.
+ * sends no dragleave to the row it last entered, so dragend clears it.
  */
 export function setFileDragActive(setActive: (active: boolean) => void, active: boolean) {
   setActive(active);
   if (typeof window === "undefined") return;
   if (!active) {
     if (fileDragClears.delete(setActive) && fileDragClears.size === 0) {
-      window.removeEventListener("dragend", clearFileDrags);
+      stopFileDragEnd?.();
     }
     return;
   }
-  if (fileDragClears.size === 0) window.addEventListener("dragend", clearFileDrags, { once: true });
+  if (fileDragClears.size === 0) stopFileDragEnd = onDragEndInAnyWindow(clearFileDrags);
   fileDragClears.add(setActive);
 }
 
@@ -230,6 +233,7 @@ export type SidebarListItem =
       readonly group?: string;
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
+      readonly captain?: true;
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -268,8 +272,8 @@ type SidebarDropTarget = {
   readonly group: string | null;
   /**
    * The threads whose order keys bound the dropped rows. Set when the target section lists a
-   * group: a group takes the place of its first member, so the rows next to the drop are not
-   * always the bounds.
+   * group or a captain: a group takes the place of its first member, and captains list first
+   * whatever their keys, so the rows next to the drop are not always the bounds.
    */
   readonly bounds?: { readonly before: string | null; readonly after: string | null };
   /** The member that becomes first in the dragged thread's group once the thread moves. */
@@ -332,7 +336,8 @@ export function resolveSidebarDropTarget(
   const activeOrder: string[] = [];
   const pinnedRows: string[] = [];
   const activeRows: string[] = [];
-  let listsGroup = active.kind === "group" || active.group !== undefined;
+  const captainGroups = new Set<string>();
+  let needsBounds = active.kind === "group" || active.group !== undefined;
   let currentSection: SidebarSection = "pinned";
   for (const item of moved) {
     if (item.kind === "marker") {
@@ -346,9 +351,13 @@ export function resolveSidebarDropTarget(
       continue;
     }
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
-    if (item.kind === "thread")
+    if (item.kind === "thread") {
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
-    else if (currentSection === section) listsGroup = true;
+      if (item.captain && currentSection === "active") {
+        if (section === "active") needsBounds = true;
+        if (item.group !== undefined) captainGroups.add(item.group);
+      }
+    } else if (currentSection === section) needsBounds = true;
   }
   const before = moved[at - 1];
   const after = moved[at + block.length];
@@ -378,6 +387,12 @@ export function resolveSidebarDropTarget(
       ? below?.kind === "group" || (below?.kind === "thread" && !loose(below))
       : loose(before);
   if (section === "active" && crosses) return null;
+  const leads = (item: Exclude<SidebarListItem, { kind: "marker" }>) =>
+    item.group === undefined
+      ? item.kind === "thread" && item.captain === true
+      : captainGroups.has(item.group);
+  const dropLeads =
+    group === null ? active.kind === "thread" && active.captain === true : captainGroups.has(group);
   // The first member of a row's unit: the row itself, or the first member of its group.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
@@ -390,7 +405,8 @@ export function resolveSidebarDropTarget(
         : null;
     }
     // In Active, a unit is bounded only by units of its own kind.
-    if (section === "active" && loose(item) === (group !== null)) return lead(index + step, step);
+    if (section === "active" && (loose(item) === (group !== null) || leads(item) !== dropLeads))
+      return lead(index + step, step);
     if (loose(item)) return item.key;
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;
@@ -420,7 +436,7 @@ export function resolveSidebarDropTarget(
     activeOrder,
     rows: section === "pinned" ? pinnedRows : section === "active" ? activeRows : [],
     group,
-    ...(listsGroup && section !== "settled"
+    ...(needsBounds && section !== "settled"
       ? {
           bounds: {
             before:
@@ -1144,6 +1160,7 @@ export function resolveWindowTitleThreadStatus(
     case "approval":
       return resolve(THREAD_STATUS_TEXT.approval);
     case "input":
+    case "action":
       return resolve(THREAD_STATUS_TEXT.input);
     case "preparing":
     case "working":
@@ -1259,7 +1276,7 @@ export function reduceSidebarProjectScopeMenuState(
 }
 
 export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
+  thread: Pick<SidebarThreadSummary, "goal" | "latestRun" | "runtime">,
 ): string | null {
   return resolveThreadWorkingStartedAt(thread);
 }
