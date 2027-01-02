@@ -72,6 +72,16 @@ describe("fontSample", () => {
     expect([..."home"].every(details.supported)).toBe(true);
   });
 
+  it("leaves blank icons out of the sample", () => {
+    const blankIcons = Array.from({ length: 40 }, (_, index) =>
+      String.fromCodePoint(0xe000 + index),
+    ).join("");
+    const details = readFontDetails(
+      buildFont(letters + blankIcons + "\u{e028}", (c) => c === "\u{e028}"),
+    )!;
+    expect(fontSample(PANGRAM, details)).toBe("\u{e028}");
+  });
+
   it("keeps the pangram for a font that draws letters beside its icons", () => {
     const details = readFontDetails(buildFont(letters + icons, () => true))!;
     expect(fontSample(PANGRAM, details)).toBe(PANGRAM);

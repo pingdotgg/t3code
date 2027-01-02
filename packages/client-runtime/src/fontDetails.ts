@@ -39,10 +39,18 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
     const blank = (character: string) =>
       (font.glyphForCodePoint(character.codePointAt(0)!)?.path.bbox.width ?? 0) <= 0;
     const icons = characters.filter((character) => /\p{Co}/u.test(character));
+    const hasLetters = characters.some((character) => /\p{L}/u.test(character));
     // Color fonts can have no outlines at all, so the icons must have some.
     const spellsIcons =
+      hasLetters &&
       !icons.every(blank) &&
       characters.every((character) => !/\p{L}/u.test(character) || blank(character));
+    const drawnIcons: string[] = [];
+    // Stops at 40 because measuring every icon can take seconds.
+    for (const icon of spellsIcons ? icons : []) {
+      if (drawnIcons.length === 40) break;
+      if (!blank(icon)) drawnIcons.push(icon);
+    }
     const advance = (letter: string) => font.glyphForCodePoint(letter.charCodeAt(0)).advanceWidth;
     return {
       family: font.familyName,
@@ -54,14 +62,14 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
         axis && axis.max > axis.min ? [{ tag, ...axis }] : [],
       ),
       characters,
-      hasLetters: characters.some((character) => /\p{L}/u.test(character)),
+      hasLetters,
       // Subsets for other scripts often keep a stray Latin letter, so ask for half of one case.
       hasLatin:
         !spellsIcons &&
         [/[a-z]/, /[A-Z]/].some(
           (letters) => characters.filter((character) => letters.test(character)).length >= 13,
         ),
-      iconSample: spellsIcons ? icons.slice(0, 40).join("") : "",
+      iconSample: drawnIcons.join(""),
       // Browsers also draw an accented letter from its base letter and accent.
       supported: (character) =>
         /[\s\p{DI}]/u.test(character) ||
