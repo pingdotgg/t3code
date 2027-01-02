@@ -2005,8 +2005,8 @@ function wordsOptions(options: WordsHastOptions): RenderOptions {
   return {
     math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
-    // escaped brackets, so change request bodies keep them as text.
-    texDelimiters: math && !extensions.changeRequest,
+    // escaped brackets, so change request and issue bodies keep them as text.
+    texDelimiters: math && !extensions.changeRequest && !extensions.mediaPage,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,

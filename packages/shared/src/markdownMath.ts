@@ -87,6 +87,40 @@ export function markdownMathRanges(source: string, tree?: Root) {
   return ranges;
 }
 
+const TEX_DELIMITER_REFERENCES: Readonly<Record<string, string>> = {
+  "\\(": "&#40;",
+  "\\)": "&#41;",
+  "\\[": "&#91;",
+  "\\]": "&#93;",
+};
+
+/**
+ * Edits that keep `\(…\)` and `\[…\]` as the escaped brackets a forge reads them as, for a renderer
+ * that reads them as formulas. `$` formulas are left alone.
+ */
+export function literalTexDelimiterEdits(source: string) {
+  if (!source.includes("\\(") && !source.includes("\\[")) return [];
+  return markdownMathRanges(source).flatMap((range) =>
+    /^\\[([]/.test(range.source)
+      ? [...range.source.matchAll(/\\[^]/g)].flatMap((escape) => {
+          const value = TEX_DELIMITER_REFERENCES[escape[0]];
+          const start = range.start + escape.index;
+          return value === undefined ? [] : [{ start, end: start + 2, value }];
+        })
+      : [],
+  );
+}
+
+export function markdownWithLiteralTexDelimiters(source: string): string {
+  let result = "";
+  let cursor = 0;
+  for (const { start, end, value } of literalTexDelimiterEdits(source)) {
+    result += source.slice(cursor, start) + value;
+    cursor = end;
+  }
+  return result + source.slice(cursor);
+}
+
 export function mathKind(className: string | undefined): "inline" | "display" | null {
   if (!className?.includes("language-math")) return null;
   if (className.includes("math-display")) return "display";

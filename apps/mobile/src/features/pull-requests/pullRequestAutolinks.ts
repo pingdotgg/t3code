@@ -1,5 +1,6 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { literalTexDelimiterEdits } from "@t3tools/shared/markdownMath";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -32,8 +33,8 @@ const UNLINKED_TYPES = new Set([
 
 /**
  * Rewrites the references `autolinks` finds in the markdown's prose as markdown links, and GitHub's
- * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Text is searched
- * as written, escapes included. The result drops a leading BOM, which the native parser would read
+ * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Escaped brackets
+ * that it would read as a formula stay brackets. Text is searched as written, escapes included. The result drops a leading BOM, which the native parser would read
  * as text. `sourceOffset` maps an offset in the result back to `markdown`.
  */
 export function nativePullRequestMarkdown(
@@ -44,7 +45,9 @@ export function nativePullRequestMarkdown(
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
+  const mayRewriteText = mayLink || (githubEmoji && /:[^:\s]+:/u.test(source));
+  const delimiters = literalTexDelimiterEdits(source);
+  if (!mayRewriteText && delimiters.length === 0) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
@@ -95,7 +98,9 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-  visit(parser.parse(markdown), false);
+  if (mayRewriteText) visit(parser.parse(markdown), false);
+  edits.push(...delimiters);
+  edits.sort((left, right) => left.start - right.start);
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;

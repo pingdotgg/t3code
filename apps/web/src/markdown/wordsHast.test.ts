@@ -532,24 +532,36 @@ describe("wordsHast", () => {
     }
   });
 
-  it("keeps a change request's backslash-escaped brackets as text, as its forge does", () => {
-    const changeRequest = {
-      provider: "github",
-      url: "https://github.com/o/r/pull/1",
-      autolinks: null,
-    };
+  it.each([
+    {
+      page: "a change request",
+      extensions: {
+        changeRequest: {
+          provider: "github",
+          url: "https://github.com/o/r/pull/1",
+          autolinks: null,
+        },
+      },
+    },
+    {
+      page: "an issue",
+      extensions: {
+        mediaPage: { provider: "github", url: "https://github.com/o/r/issues/1" },
+      },
+    },
+  ])("keeps $page's backslash-escaped brackets as text, as its forge does", ({ extensions }) => {
     const html = wordsHtml("- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)", {
       math: true,
-      extensions: { changeRequest },
+      extensions,
     });
     expect(html).not.toContain("<svg ");
     expect(html).toContain("[Endpoint MFE] text, (foo bar)");
-    expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
+    expect(wordsHtml("$x^2$", { math: true, extensions })).toContain("<svg ");
   });
 
   it("resolves an issue's GitLab uploads on its project and still typesets its math", () => {
     const upload = `/uploads/${"0".repeat(32)}/shot.png`;
-    const html = wordsHtml(`![shot](${upload}) \\(x^2\\)`, {
+    const html = wordsHtml(`![shot](${upload}) $x^2$`, {
       math: true,
       extensions: {
         mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" },

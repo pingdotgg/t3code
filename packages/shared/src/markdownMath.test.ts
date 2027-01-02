@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { mayContainMath } from "./markdownDisplayMath.ts";
 import { mathKind } from "./markdownMath.ts";
-import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
+import {
+  markdownMathRanges,
+  markdownWithLiteralTexDelimiters,
+  parseMarkdownWithMath,
+} from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;
 
@@ -30,6 +34,14 @@ function text(markdown: string) {
 }
 
 describe("chat math parsing", () => {
+  it("keeps a forge's escaped brackets as text and leaves its $ formulas and code alone", () => {
+    const source = "\\[Endpoint MFE\\] and \\(foo \\[bar\\]\\), $x^2$, `\\[code\\]`";
+    const literal = markdownWithLiteralTexDelimiters(source);
+    expect(formulas(literal)).toEqual([["inline", "x^2"]]);
+    expect(text(literal)).toBe("[Endpoint MFE] and (foo [bar]), , ");
+    expect(literal).toContain("`\\[code\\]`");
+  });
+
   it("reads the four delimiters models emit", () => {
     expect(formulas("Inline $x^2$ and \\(y_1\\), display $$a+b$$ and \\[c\\].")).toEqual([
       ["inline", "x^2"],

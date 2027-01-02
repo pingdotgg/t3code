@@ -1,4 +1,5 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { markdownWithLiteralTexDelimiters } from "@t3tools/shared/markdownMath";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -82,11 +83,12 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
 function preparedForRenderer(
-  source: string,
+  authored: string,
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
+  const source = variant === "forge" ? markdownWithLiteralTexDelimiters(authored) : authored;
   // A user bubble shows its math as written.
   const text =
     Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;

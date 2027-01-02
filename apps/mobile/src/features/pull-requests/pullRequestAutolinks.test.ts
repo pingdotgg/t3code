@@ -1,6 +1,7 @@
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import { describe, expect, it } from "vite-plus/test";
 
+import { parseEnrichedMarkdown } from "../../lib/parseEnrichedMarkdown.test-support";
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 const github = changeRequestReferenceAutolinker({
@@ -26,6 +27,16 @@ describe("nativePullRequestMarkdown", () => {
     expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(
       'See <a href="https://example.com">#12</a> and <code>#13</code>, then [#14](https://github.com/team/repo/issues/14).',
     );
+  });
+
+  it("keeps escaped brackets as text with Render math on, and $ formulas as formulas", async () => {
+    const text = "- [ ] \\[Endpoint MFE\\] \\(see #1\\) $x^2$\n- [ ] next";
+    const native = nativePullRequestMarkdown(text, github, false);
+    const tree = JSON.stringify(await parseEnrichedMarkdown(native.markdown, { latexMath: true }));
+    expect(tree).toContain("[Endpoint MFE] (see ");
+    expect(tree.match(/LatexMath\w+/g)).toEqual(["LatexMathInline"]);
+    const marker = native.markdown.lastIndexOf("[ ]");
+    expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
   });
 
   it("expands GitHub emoji aliases in prose and link labels, mapping offsets back", () => {
