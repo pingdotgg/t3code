@@ -61,19 +61,27 @@ vi.mock("expo-file-system", () => ({
   FileMode: { ReadOnly: "r" },
 }));
 vi.mock("../MediaPreviewHeader", () => ({
-  MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
-    media.actions
-      .filter(({ id }) => id === "save" || id === "save-to-library")
-      .map(({ id, disabled, run, title }) => (
-        <button
-          key={id}
-          data-action={id === "save" ? "share" : id}
-          disabled={disabled}
-          onClick={run}
-        >
-          {title}
-        </button>
-      )),
+  MediaPreviewHeader: (props: {
+    media: ReturnType<typeof useMediaActions>;
+    closeAccessibilityLabel: string;
+    onClose: () => void;
+  }) => (
+    <>
+      <button aria-label={props.closeAccessibilityLabel} onClick={props.onClose} />
+      {props.media.actions
+        .filter(({ id }) => id === "save" || id === "save-to-library")
+        .map(({ id, disabled, run, title }) => (
+          <button
+            key={id}
+            data-action={id === "save" ? "share" : id}
+            disabled={disabled}
+            onClick={run}
+          >
+            {title}
+          </button>
+        ))}
+    </>
+  ),
 }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 vi.mock("../../state/session", () => ({
@@ -256,6 +264,17 @@ it("closes the preview when the selected image cannot be resolved", async () => 
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();
+});
+
+it("shows the inset header with a close button on Android images without media actions", async () => {
+  harness.refreshAssetUrl.mockResolvedValue("https://signed.test/a.png");
+  const selected = image("https://github.com/a.png");
+  await using preview = await openGallery(selected, [selected], false);
+
+  const close = preview.container.querySelector<HTMLButtonElement>('[aria-label="Close image"]');
+  expect(close).not.toBeNull();
+  await act(async () => close!.click());
+  expect(preview.onRequestClose).toHaveBeenCalledOnce();
 });
 
 it("loads a workspace PDF when retried after reconnecting through a new address", async () => {

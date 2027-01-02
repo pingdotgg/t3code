@@ -1,17 +1,15 @@
 import {
   describeWorktreeCleanup,
   parseWorktreeCleanupAge,
+  sharedWorktreeCleanupRule,
   WORKTREE_KEEP_WHEN,
   type WorktreeCleanupAgeRule,
   worktreeCleanupAgeLabel,
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
-import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
-import type {
-  BranchNamingMode,
-  ServerSettingsPatch,
-  WorktreeCleanupRules,
-} from "@t3tools/contracts/settings";
+import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
+import type { BranchNamingMode, WorktreeCleanupRules } from "@t3tools/contracts/settings";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type Msg, msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -22,15 +20,16 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
-import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import type { ScopedSettings } from "./useScopedSettingsTargets";
 import type { WorktreeTexts } from "./useWorktreeTexts";
 
 /** The folder new worktrees go in, as a row. */
 export function WorktreeLocationRow(props: {
   readonly field: ReturnType<WorktreeTexts["field"]>;
-  readonly disabled: boolean;
+  readonly page: ScopedSettings;
 }) {
   const gt = useGT();
+  const { disabled, note } = props.page.availability(["worktreesDirectory"]);
   return (
     <ListInputRow
       label={gt({ context: "folder new worktrees go in" })`Location`}
@@ -43,7 +42,8 @@ export function WorktreeLocationRow(props: {
           ? gt({ context: "values differ across targets" })`Mixed`
           : gt({ context: "worktrees go in the T3 home folder" })`Default`
       }
-      disabled={props.disabled}
+      disabled={disabled}
+      description={note}
     />
   );
 }
@@ -76,26 +76,25 @@ export function BranchNamesSection(props: {
   readonly children: ReactNode;
   readonly mode: BranchNamingMode | null;
   readonly texts: WorktreeTexts;
-  readonly managed: string | undefined;
-  /** Per setting, since a policy can lock one and leave the other to the user. */
-  readonly disabled: Readonly<Record<"prefix" | "instructions", boolean>>;
+  readonly page: ScopedSettings;
 }) {
   const gt = useGT();
   const { mode, texts } = props;
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
   const prefix = texts.field("branchNamePrefix");
+  const prefixState = props.page.availability(["branchNamePrefix"]);
   const instructions = texts.field("branchNameInstructions");
+  const instructionsState = props.page.availability(["branchNameInstructions"]);
   return (
     <SettingsSection
       separated
       title={gt`Branch names`}
       footer={
-        props.managed ??
-        (mode === "static"
+        mode === "static"
           ? gt`Use ${{ short: "t3" }} or ${{ slash: "t3/" }} for ${{ example: "t3/add-search" }}. Leave empty for no prefix.`
           : mode === "custom"
             ? gt`Append instructions to the naming prompt.`
-            : undefined)
+            : undefined
       }
     >
       {props.children}
@@ -107,7 +106,8 @@ export function BranchNamesSection(props: {
           value={prefix.text}
           onChangeText={prefix.setText}
           placeholder={prefix.mixed ? mixed : gt`No prefix`}
-          disabled={props.disabled.prefix}
+          disabled={prefixState.disabled}
+          description={prefixState.note}
         />
       ) : null}
       {mode === "custom" ? (
@@ -121,7 +121,8 @@ export function BranchNamesSection(props: {
               ? mixed
               : gt`Use ${{ prefix: "julius/" }} followed by the issue ID and a short description.`
           }
-          disabled={props.disabled.instructions}
+          disabled={instructionsState.disabled}
+          description={instructionsState.note}
         />
       ) : null}
     </SettingsSection>
@@ -137,20 +138,13 @@ const PROJECT_MODES = {
 const OTHER_AGE = "other";
 
 /** When worktrees are deleted by themselves: for the environments, or for the selected project. */
-export function WorktreeCleanupSection(props: {
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly projectSelected: boolean;
-  readonly disabled: boolean;
-  readonly managed: (...paths: string[]) => string | undefined;
-  readonly write: (patch: ServerSettingsPatch) => unknown;
-  /** Drops the project's own rules. */
-  readonly onInherit: () => void;
-}) {
+export function WorktreeCleanupSection(props: { readonly page: ScopedSettings }) {
   const gt = useGT();
   const m = useMessages();
-  const { projectSelected, managed, write } = props;
+  const { access, availability, projectSelected, targets, write } = props.page;
+  const cleanupAvailability = availability(["worktreeCleanup"]);
   const cleanup = describeWorktreeCleanup(
-    props.targets.map(({ environment, projectId, settings, sources }) => ({
+    cleanupAvailability.targets.map(({ environment, projectId, settings, sources }) => ({
       projectId,
       settings,
       sources,
@@ -166,7 +160,7 @@ export function WorktreeCleanupSection(props: {
       </SettingsSection>
     );
   }
-  const { rules, isMixed, projectMode } = cleanup;
+  const { projectMode } = cleanup;
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
   const save = (patch: Partial<WorktreeCleanupRules>) =>
     write(
@@ -174,33 +168,32 @@ export function WorktreeCleanupSection(props: {
         ? { worktreeCleanup: { mode: "custom", rules: patch } }
         : { storageCleanup: patch },
     );
-  const lockOf = (rule: keyof WorktreeCleanupRules) =>
-    projectSelected
-      ? managed("worktreeCleanup")
-      : managed("worktreeCleanup", `storageCleanup.${rule}`);
-  const disabledFor = (rule: keyof WorktreeCleanupRules) =>
-    props.disabled || lockOf(rule) !== undefined;
+  const pathOf = (rule: keyof WorktreeCleanupRules) =>
+    projectSelected ? "worktreeCleanup" : `storageCleanup.${rule}`;
+  const ruleState = (rule: keyof WorktreeCleanupRules) => availability([pathOf(rule)]);
   const toggle = (
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
   ) => (
     <ScopedSwitchRow
       label={label}
-      state={{
-        ...settingSwitch(
-          props.targets,
+      state={scopedSwitch(
+        settingSwitchTargets(
+          targets,
+          [pathOf(rule)],
           (settings) => resolveWorktreeCleanup(settings, null)[rule],
-          lockOf(rule),
+          access,
           m,
         ),
-        disabled: disabledFor(rule),
-      }}
+        m,
+      )}
       saving={false}
       onChange={(value) => save({ [rule]: value })}
     />
   );
   const age = (rule: WorktreeCleanupAgeRule, label: string) => {
-    const saved = isMixed(rule) ? undefined : rules[rule];
+    const state = ruleState(rule);
+    const saved = sharedWorktreeCleanupRule(state.targets, rule);
     const askForAge = (initialValue: string) =>
       void Dialog.prompt({
         title: gt`Days before deleting`,
@@ -216,7 +209,8 @@ export function WorktreeCleanupSection(props: {
       <SettingsSelectRow
         label={label}
         value={saved === undefined ? mixed : m(worktreeCleanupAgeLabel(saved))}
-        disabled={disabledFor(rule)}
+        disabled={state.disabled}
+        description={state.note}
         actions={[
           ...worktreeCleanupAges(rule, saved ?? null).map((days) => ({
             id: String(days),
@@ -234,34 +228,31 @@ export function WorktreeCleanupSection(props: {
   };
   const showsRules = !projectSelected || projectMode === "custom";
   const showsKeep = showsRules && cleanup.offersKeepWhen;
-  const lock =
-    managed("worktreeCleanup") ??
-    (projectSelected
-      ? undefined
-      : managed(...Object.keys(rules).map((rule) => `storageCleanup.${rule}`)));
+  const keep = ruleState("worktreeKeepWhen");
+  const keepWhen = sharedWorktreeCleanupRule(keep.targets, "worktreeKeepWhen");
   return (
     <SettingsSection
       separated
       title={title}
       footer={
-        lock ??
-        (showsKeep && !isMixed("worktreeKeepWhen")
-          ? m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].description)
-          : gt`Branches and thread history are kept.`)
+        showsKeep && keepWhen !== undefined
+          ? m(WORKTREE_KEEP_WHEN[keepWhen].description)
+          : gt`Branches and thread history are kept.`
       }
     >
       {projectSelected ? (
         <SettingsSelectRow
           label={gt`Cleanup rules`}
           value={projectMode === null ? mixed : m(PROJECT_MODES[projectMode])}
-          disabled={props.disabled || managed("worktreeCleanup") !== undefined}
+          disabled={cleanupAvailability.disabled}
+          description={cleanupAvailability.note}
           actions={(["inherit", "off", "custom"] as const).map((mode) => ({
             id: mode,
             title: m(PROJECT_MODES[mode]),
             state: mode === projectMode ? ("on" as const) : ("off" as const),
           }))}
           onSelect={(mode) => {
-            if (mode === "inherit") props.onInherit();
+            if (mode === "inherit") void write({ worktreeCleanup: null });
             else if (mode === "off") write({ worktreeCleanup: { mode: "off" } });
             else write({ worktreeCleanup: { mode: "custom", rules: {} } });
           }}
@@ -277,20 +268,14 @@ export function WorktreeCleanupSection(props: {
       {showsKeep ? (
         <SettingsSelectRow
           label={gt`Keep if it has`}
-          value={
-            isMixed("worktreeKeepWhen")
-              ? mixed
-              : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label)
-          }
-          disabled={disabledFor("worktreeKeepWhen")}
+          value={keepWhen === undefined ? mixed : m(WORKTREE_KEEP_WHEN[keepWhen].label)}
+          disabled={keep.disabled}
+          description={keep.note}
           actions={Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label, description }]) => ({
             id,
             title: m(label),
             subtitle: m(description),
-            state:
-              !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen
-                ? ("on" as const)
-                : ("off" as const),
+            state: id === keepWhen ? ("on" as const) : ("off" as const),
           }))}
           onSelect={(id) =>
             save({ worktreeKeepWhen: id as WorktreeCleanupRules["worktreeKeepWhen"] })

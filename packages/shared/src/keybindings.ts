@@ -208,6 +208,15 @@ function normalizeKeyToken(token: string): string {
   return KEY_TOKEN_ALIASES.get(token) ?? token;
 }
 
+/** Whether T3 Code can write this shortcut to a Niri or Hyprland config. */
+export function isCaptureConfigShortcut(shortcut: KeybindingShortcut): boolean {
+  return (
+    !shortcut.modKey &&
+    /^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$/.test(shortcut.key) &&
+    (shortcut.ctrlKey || shortcut.altKey || shortcut.metaKey)
+  );
+}
+
 export function parseKeybindingShortcut(value: string): KeybindingShortcut | null {
   const rawTokens = value
     .toLowerCase()
