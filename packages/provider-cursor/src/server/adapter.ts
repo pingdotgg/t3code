@@ -317,9 +317,19 @@ export function makeCursorAgentOptions(input: {
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
+      // Every workspace folder, inside `cwd` too: the SDK reads a folder's AGENTS.md and
+      // .cursor/rules only from workspace dirs. Cursor applies those of a folder inside `cwd`
+      // as nested rules, once the agent works in that folder, not from the first turn.
       ...(input.runtimePolicy.workspace === undefined
         ? {}
-        : { dirs: [...input.runtimePolicy.workspace.extraRoots] }),
+        : {
+            dirs: [
+              ...new Set([
+                ...input.runtimePolicy.workspace.folders.map((folder) => folder.path),
+                ...input.runtimePolicy.workspace.extraRoots,
+              ]),
+            ],
+          }),
       autoReview: policy.autoReview,
       // A captain loads only enterprise hooks. Other sources add MCP servers, hooks and skills.
       // The user's own rules come through the request context.
