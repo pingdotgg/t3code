@@ -3,6 +3,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
+  isMarkdownCodeBlock,
   markdownMathRanges,
   markdownReferenceDefinitions,
   wordsBlocks,
@@ -414,6 +415,25 @@ describe("wordsHast", () => {
     expect(preText("<pre>\r\n$ npm install\r\n</pre>")).toBe("$ npm install\n");
     expect(preText("<pre>\n\nafter a blank line\n</pre>")).toBe("\nafter a blank line\n");
     expect(preText("<pre>  kept indent\n</pre>")).toBe("  kept indent\n");
+  });
+
+  it("distinguishes fences from raw HTML when their source positions are removed", () => {
+    const markdownBlocks = (markdown: string) => {
+      const blocks: boolean[] = [];
+      const visit = (node: Root | Element) => {
+        for (const child of node.children) {
+          if (child.type !== "element") continue;
+          if (child.tagName === "pre") blocks.push(isMarkdownCodeBlock(child));
+          else visit(child);
+        }
+      };
+      visit(wordsHast(markdown, ASSISTANT));
+      return blocks;
+    };
+    expect(markdownBlocks("-      text\n\n      ```sh\n      echo hi\n      ```")).toEqual([true]);
+    expect(
+      markdownBlocks('```\nx\n```\n\n<pre data-sourcepos="0-9"><code>y\n</code></pre>'),
+    ).toEqual([true, false]);
   });
 
   it("shows raw HTML as its text when asked", () => {

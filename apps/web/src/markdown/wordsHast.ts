@@ -194,6 +194,7 @@ interface Tokenized {
   readonly root: Root;
   /** Elements with a `data-sourcepos`, which raw HTML can write too. */
   readonly positioned: Element[];
+  readonly codeBlocks: Element[];
   /** `<br />` elements followed by `\n`; raw `<br />\n` can match this shape until filtered. */
   readonly hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }>;
   /** How much of the HTML was read. */
@@ -205,6 +206,16 @@ const markdownHardBreaks = new WeakSet<Element>();
 /** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
 export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
   return node?.type === "element" && markdownHardBreaks.has(node);
+}
+
+declare module "hast" {
+  interface ElementData {
+    markdownCodeBlock?: true;
+  }
+}
+
+export function isMarkdownCodeBlock(node: ElementContent | undefined): boolean {
+  return node?.type === "element" && node.data?.markdownCodeBlock === true;
 }
 
 const escapedAlertQuotes = new WeakSet<Element>();
@@ -249,6 +260,7 @@ function tokenize(
 ): Tokenized {
   const root: Root = { type: "root", children: [] };
   const positioned: Element[] = [];
+  const codeBlocks: Element[] = [];
   const hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }> = [];
   const stack: Array<Root | Element> = [root];
   let svgDepth = 0;
@@ -404,6 +416,7 @@ function tokenize(
       properties: properties(endBreak ? undefined : match[3], inSvg),
       children: [],
     };
+    if (!inSvg && tagName === "pre") codeBlocks.push(element);
     const sourcepos = element.properties.dataSourcepos;
     if (typeof sourcepos === "string") {
       delete element.properties.dataSourcepos;
@@ -477,7 +490,7 @@ function tokenize(
     lastChild.value = lastChild.value.replace(/\n$/, "");
     if (lastChild.value.trim() === "") root.children.pop();
   }
-  return { root, positioned, hardBreaks, end };
+  return { root, positioned, codeBlocks, hardBreaks, end };
 }
 
 const positionKey = (node: Element) =>
@@ -551,7 +564,7 @@ function parseHtml(
   part: (html: string, respell?: (markdown: string) => string) => string,
 ): Root {
   const htmlOf = (respell?: (markdown: string) => string) => part(render(respell), respell);
-  const { root, positioned, hardBreaks } = tokenize(htmlOf(), offsetOf);
+  const { root, positioned, codeBlocks, hardBreaks } = tokenize(htmlOf(), offsetOf);
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
   if (hardBreaks.length > 0 && markdown.includes("[!")) {
     if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
@@ -574,6 +587,19 @@ function parseHtml(
         escapedAlertQuotes.add(quote);
     });
   }
+  // Raw HTML can copy a fence's range. Respell authored attributes in a probe so
+  // only Words-generated blocks have positions, even when verifyPositions drops both.
+  const probe =
+    copiesPositions && codeBlocks.length > 0
+      ? tokenize(
+          htmlOf((source) => source.replace(/-sourcepos/gi, "-sourcepox")),
+          offsetOf,
+        ).codeBlocks
+      : codeBlocks;
+  // Node data survives sanitization and the position stripping in recovered list items.
+  codeBlocks.forEach((block, index) => {
+    if (probe[index]?.position) block.data = { markdownCodeBlock: true };
+  });
   if (copiesPositions) {
     verifyPositions(positioned, tokenize(part(render(undefined, true)), offsetOf).positioned);
   }

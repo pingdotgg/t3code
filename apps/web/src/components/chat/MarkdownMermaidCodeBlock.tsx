@@ -11,6 +11,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function MarkdownMermaidCodeBlock({
   code,
+  rawHtml,
   language,
   fenceTitle,
   theme,
@@ -19,6 +20,7 @@ export function MarkdownMermaidCodeBlock({
   children,
 }: {
   code: string;
+  rawHtml: boolean;
   language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
@@ -37,6 +39,7 @@ export function MarkdownMermaidCodeBlock({
   return (
     <MarkdownCodeBlock
       code={code}
+      rawHtml={rawHtml}
       language={language}
       fenceTitle={fenceTitle}
       theme={theme}
