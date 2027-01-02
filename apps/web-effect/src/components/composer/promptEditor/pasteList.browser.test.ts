@@ -414,3 +414,37 @@ it.each([
     }
   },
 );
+
+it("a long paste mid-composition folds once the input method finishes the word, as apps/web (#69125)", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const events: Array<PromptEditorEvent> = [];
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor("see "), draftKey: "ime-long-paste", pasteAttachLimit: 10_000_000 },
+    (event) => void events.push(event),
+  );
+  try {
+    controller.focusAt(null);
+    const dom = host.querySelector<HTMLElement & { editor?: Editor }>("[contenteditable]");
+    const view = dom?.editor?.view;
+    if (!dom || !view) throw new Error("prompt editor without its Tiptap editor");
+    dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "retrying build job\n".repeat(2_000));
+    // Only on Android does ProseMirror hand a paste during a composition to the editor.
+    const paste = new ClipboardEvent("paste", { clipboardData, cancelable: true });
+    view.someProp("handlePaste", (handle) => handle(view, paste, Slice.empty));
+    const folded = () => events.filter((event) => event._tag === "PastedLongText");
+    assert.strictEqual(folded().length, 0);
+    dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    assert.deepStrictEqual(
+      folded().map((event) => event.selection),
+      [{ start: 4, end: 4 }],
+    );
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
