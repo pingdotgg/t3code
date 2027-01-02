@@ -7,6 +7,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
@@ -14,6 +15,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -337,6 +339,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
 
       const both = ThreadId.make("thread:both");
       const assistantOnly = ThreadId.make("thread:assistant");
+      const captain = ThreadId.make("thread:captain");
+      const captainCreated = thread(captain, project);
+      assert(captainCreated.type === "thread.created");
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         thread(both, project),
         message(both, "both-assistant", "assistant", "needle from the answer", { minute: 3 }),
@@ -352,6 +357,41 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         message(ThreadId.make("thread:archived"), "archived", "user", "needle archived"),
         thread(ThreadId.make("thread:deleted"), project, { deletedAt: at(1) }),
         message(ThreadId.make("thread:deleted"), "deleted", "user", "needle deleted"),
+        // A captain's user sees only what it sent, so its other text stays out.
+        {
+          ...captainCreated,
+          payload: {
+            ...captainCreated.payload,
+            captain: { promotedAt: DateTime.formatIso(at(0)) },
+          },
+        },
+        message(captain, "captain-hidden", "assistant", "needle nobody saw", { minute: 4 }),
+        {
+          id: EventId.make("item:captain-sent"),
+          type: "turn-item.updated",
+          threadId: captain,
+          occurredAt: at(3),
+          payload: {
+            id: TurnItemId.make("captain-sent"),
+            threadId: captain,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: at(3),
+            completedAt: at(3),
+            updatedAt: at(3),
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__message_user",
+            input: {},
+            output: { sentMessage: "needle for the user" },
+          },
+        },
         thread(ThreadId.make("thread:orphaned"), deletedProject),
         message(ThreadId.make("thread:orphaned"), "orphaned", "user", "needle orphaned"),
       ];
@@ -365,10 +405,32 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [
           [assistantOnly, "assistant", "needle in an answer", "assistant-only"],
           [both, "user", "newer needle question", "both-user-new"],
+          [captain, "assistant", "needle for the user", "captain-sent"],
         ],
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
+    }),
+  );
+
+  it.effect("finds an exact phrase at the widest formatting the matcher accepts", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-formatted-phrase");
+      const threadId = ThreadId.make("thread:search-formatted-phrase");
+      yield* createProject(project);
+      yield* projections.apply(thread(threadId, project));
+      const gap = "** ".padEnd(EXACT_PHRASE_GAP, "*");
+      yield* projections.apply(
+        message(threadId, "formatted-phrase", "assistant", `run${gap}the${gap}app`),
+      );
+
+      const result = yield* search.search({ query: '"run the app"' });
+      assert.deepEqual(
+        result.matches.map((match) => match.threadId),
+        [threadId],
+      );
     }),
   );
 

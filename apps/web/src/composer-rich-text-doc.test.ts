@@ -20,6 +20,7 @@ import {
   ComposerItalicExtension,
   ComposerStrikeExtension,
   ComposerTaskItemExtension,
+  endsWithDividerOrClosedCodeBlock,
   flatToMarkdown,
   flatToPm,
   markdownToFlat,
@@ -266,6 +267,8 @@ describe("composer rich text document model", () => {
     "para\n- [ ] task\n\npara",
     '@"docs/My File.md" and $my-skill please',
     "snake_case stays literal",
+    "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }",
+    "@@ -1,5 +1,5 @@\n import a;\n\n function f() {\n-  return a;\n+  return b;\n }",
     "**bold** then @README.md then *italic*",
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
@@ -400,6 +403,20 @@ describe("composer rich text document model", () => {
     });
   });
 
+  it("resumes Markdown list separation immediately after a unified diff hunk", () => {
+    const hunk = "@@ -1 +1 @@\n-  before\n+  after";
+    expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
+  });
+
+  it.each([
+    ["with room for it", "@@ -1,9 +1,9 @@\n fn\n\n- item\n- next", "bulletList"],
+    ["with no old lines", "@@ -0,0 +1,5 @@\n+foo\n\n- item\n- next", "bulletList"],
+    ["straddling the old range", "@@ -1,3 +1,5 @@\n fn\n\n- [ ] run\n- [ ] update", "taskList"],
+  ])("reads a list below a cut-off hunk %s", (_kind, value, type) => {
+    const { content } = buildDocJson(value, () => ({ label: "", description: null }));
+    expect(content.at(-1)).toMatchObject({ type, content: [{}, {}] });
+  });
+
   describe("a paragraph after a list", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
     it.each([
@@ -449,6 +466,16 @@ describe("composer rich text document model", () => {
   });
 
   it.each([
+    ["a divider", "text\n---", true],
+    ["a closed code block", "```ts\nx\n```", true],
+    ["a deleted line in a diff", "@@ -1 +1 @@\n---", false],
+    ["an indented fence, which is code", "```ts\nx\n  ```", false],
+    ["an opening fence", "text\n```", false],
+  ])("knows whether text appended after %s needs a new line", (_ending, value, expected) => {
+    expect(endsWithDividerOrClosedCodeBlock(value)).toBe(expected);
+  });
+
+  it.each([
     "# Heading",
     "#1234 is a pull request, not a heading",
     "text\n# Heading\ntext",
@@ -458,6 +485,9 @@ describe("composer rich text document model", () => {
   });
 
   it.each([
+    "```ts\n```\nafter",
+    "```ts\n\n```",
+    "```ts\n",
     "```ts\nconst a = 1;\n```",
     "before\n```ts\nconst a = 1;\n```\nafter",
     "```ts\n  indented\n    deeper\n```",
@@ -544,6 +574,25 @@ describe("serializeSelection", () => {
   ])("omits the marker of a parent item whose text is not selected: %j", (value, first, copied) => {
     expect(copy(value, first, "five")).toBe(copied);
   });
+
+  it.each([
+    ["> Alpha\n\nBravo", "\n\nBravo"],
+    ["- [x] Alpha\n- [ ] Bravo", "\n- [ ] Bravo"],
+    ["- Alpha\n  - Bravo", "\n  - Bravo"],
+  ])(
+    "copies no marker of a block whose text ends where the selection starts: %j",
+    (value, copied) => {
+      const doc = ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, (name) => ({ label: name, description: null })),
+      );
+      let from = -1;
+      doc.descendants((node, pos) => {
+        if (node.isText && node.text === "Alpha") from = pos + node.nodeSize;
+      });
+      expect(serializeSelection(doc, from, doc.content.size - 1)).toBe(copied);
+    },
+  );
 });
 
 describe("model mention chips", () => {
@@ -698,6 +747,31 @@ describe("inline code entry", () => {
       if (!handled) editor.view.dispatch(insert());
     }
   }
+
+  it("keeps a longer backtick run inside single-backtick code", () => {
+    expect(roundTrip("`a``b` tail").value).toBe("`a``b` tail");
+  });
+
+  const mention = {
+    type: "composer-mention",
+    attrs: { path: "README.md", source: "@README.md" },
+  };
+  it.each([
+    ["inside", [{ type: "text", text: "foo`bar" }], "``foo`bar``"],
+    ["at the edges", [{ type: "text", text: "`users`" }], "`` `users` ``"],
+    [
+      "after a chip",
+      [{ type: "text", text: "see " }, mention, { type: "text", text: " a`b" }],
+      "``see @README.md a`b``",
+    ],
+  ])("preserves literal backticks %s when toggling code", (_, content, expected) => {
+    const editor = editorFor();
+    editor.chain().insertContent(content).selectAll().toggleCode().run();
+    const { doc, selection } = editor.state;
+    expect(serializeEditorDoc(doc).value).toBe(expected);
+    expect(serializeSelection(doc, selection.from, selection.to)).toBe(expected);
+    expect(roundTrip(expected).value).toBe(expected);
+  });
 
   it.each(["prefix "])(
     "formats a filled pair after %j, leaves following text plain, and keeps the normal input rule",

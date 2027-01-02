@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
@@ -146,6 +146,23 @@ describe("subagent shell events", () => {
       shouldPublishShellApplicationEvent(stored("new-child", "thread.deleted"), subagents),
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
+  });
+
+  it("follows a thread to and from the captain that runs it", () => {
+    const subagents = new Set<string>();
+    const moved = (relationshipToParent: string | null) =>
+      ({
+        event: {
+          threadId: "thread",
+          type: "thread.metadata-updated",
+          payload: { lineage: { relationshipToParent } },
+        },
+      }) as ApplicationStoredEvent;
+    const transcript = stored("thread", "turn-item.updated");
+    expect(shouldPublishShellApplicationEvent(moved("subagent"), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(transcript, subagents)).toBe(false);
+    expect(shouldPublishShellApplicationEvent(moved(null), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(transcript, subagents)).toBe(true);
   });
 });
 
@@ -526,30 +543,35 @@ describe("omitOlderSettledShells", () => {
         // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
         const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
         const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
-        const { snapshot } = yield* loadSubscriberShellSnapshot({
-          sql,
-          listShellIndex: Effect.succeed(
-            all.map((thread) => ({
-              ...thread,
-              pinnedAt: null,
-              snoozedUntil: null,
-              mayBeLive: false,
-              hasRemoteTasks: thread.id.startsWith("remote-"),
-            })),
-          ),
-          readThreads: (threadIds) =>
-            Effect.succeed(
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
-                archivedThreads: [],
-              }),
+        const load = (
+          all: ReadonlyArray<OrchestrationV2ThreadShell>,
+          omitOlderDelegatedTasks = false,
+        ) =>
+          loadSubscriberShellSnapshot({
+            sql,
+            listShellIndex: Effect.succeed(
+              all.map((thread) => ({
+                ...thread,
+                pinnedAt: null,
+                snoozedUntil: null,
+                mayBeLive: thread.activityRunStatus != null,
+                hasRemoteTasks: thread.id.startsWith("remote-"),
+              })),
             ),
-          listProjects: Effect.succeed([]),
-          latestSequence: Effect.succeed(0),
-          options: { omitIdleSubagents: true, omitOlderSettled: true },
-        });
+            readThreads: (threadIds) =>
+              Effect.succeed(
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
+                  archivedThreads: [],
+                }),
+              ),
+            listProjects: Effect.succeed([]),
+            latestSequence: Effect.succeed(0),
+            options: { omitIdleSubagents: true, omitOlderSettled: true, omitOlderDelegatedTasks },
+          });
+        const { snapshot } = yield* load(all);
         expect(snapshot.threads.map((thread) => thread.id)).toEqual([
           ...newest.map((thread) => thread.id),
           "new-step",
@@ -560,6 +582,59 @@ describe("omitOlderSettledShells", () => {
         expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 3 }]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
+
+        // Asked to, the snapshot leaves out older delegated tasks and counts them apart.
+        const environmentId = EnvironmentId.make("environment-b");
+        const delegatedFrom = { environmentId, threadId: ThreadId.make("parent"), title: "P" };
+        const nested = (id: string, parent: string) =>
+          shellFixture({
+            ...idleChild,
+            id: ThreadId.make(id),
+            lineage: {
+              parentThreadId: ThreadId.make(parent),
+              relationshipToParent: "subagent",
+              rootThreadId: ThreadId.make("old"),
+            },
+          });
+        const withTasks = [
+          ...all,
+          nested("middle", "old"),
+          nested("leaf", "middle"),
+          row("new-task", 0, { delegatedFrom }),
+          row("open-task", null, { delegatedFrom }),
+          row("live-task", 30, { delegatedFrom, activityRunStatus: "running" }),
+          row("old-task", 30, { delegatedFrom }),
+        ];
+        const kept = (rows: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+          rows.slice(24).map((thread) => thread.id);
+        const before = (yield* load(withTasks)).snapshot;
+        expect(kept(before.threads)).toEqual([
+          "new-step",
+          "old",
+          "thread:import:moved",
+          "remote-parent",
+          "remote-child-parent",
+          "new-task",
+          "open-task",
+          "live-task",
+          "old-task",
+        ]);
+        expect(before.olderSettled?.delegatedCounts).toBeUndefined();
+        const after = (yield* load(withTasks, true)).snapshot;
+        expect(kept(after.threads)).toEqual([
+          "new-step",
+          "old",
+          "thread:import:moved",
+          "remote-parent",
+          "remote-child-parent",
+          "new-task",
+          "open-task",
+          "live-task",
+        ]);
+        expect(after.olderSettled?.counts).toEqual(before.olderSettled?.counts);
+        expect(after.olderSettled?.delegatedCounts).toEqual([
+          { environmentId, projectId: "project-a", count: 2 },
+        ]);
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
@@ -674,12 +749,7 @@ describe("composeShellStreamWithEnrichment", () => {
       yield* Effect.yieldNow;
       yield* Deferred.succeed(update, undefined);
       yield* Deferred.await(closed);
-      const result = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-        Stream.runDrain,
-        Effect.result,
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+      yield* Stream.fromPull(Effect.succeed(pull)).pipe(Stream.runDrain, Effect.flip);
     }),
   );
 

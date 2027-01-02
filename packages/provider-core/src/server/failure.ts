@@ -105,6 +105,11 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const CODEX_PERMISSION_PROFILE_REJECTION =
   /managed requirements do not allow `(:?[A-Za-z][\w-]{0,63})`/u;
 
+// ACP has no error code for an agent that refuses client MCP servers, only its wording:
+// "mcpServers declarations are not supported", "does not support per-session MCP servers".
+const ACP_MCP_SERVERS_REFUSAL =
+  /\bmcp ?servers(?: \w+){0,3} (?:is|are) not supported\b|\bnot support(?: [\w-]+){0,3} mcp ?servers\b/iu;
+
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
@@ -129,6 +134,8 @@ function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
   readonly code?: string;
+  readonly class?: OrchestrationV2ProviderFailureClass;
+  readonly resetAt?: string | undefined;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -158,11 +165,20 @@ function curatedCauseMessages(cause: unknown): {
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
+        case "CursorBackgroundWorkBlocksRestartError":
           return {
             known: stringField(cause, "message"),
             category: categoryMessage(),
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
+        case "ClaudeCodeLaunchQuotaError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            class: "usage_limit",
+            resetAt: stringField(cause, "resetAt"),
+          };
+        case "CursorCompactionKeptModelError":
         case "AcpModelSelectionError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
@@ -173,10 +189,12 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
         case "CursorSandboxUnavailableError":
+        case "CursorSignInRejectedError":
         case "CopilotSdkError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
+        case "CodexStoppedCompactionError":
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":
@@ -191,6 +209,14 @@ function curatedCauseMessages(cause: unknown): {
             CODEX_GOAL_VALIDATION_MESSAGE.test(rejection)
           ) {
             return { known: `Codex rejected the goal: ${rejection}.`, category: categoryMessage() };
+          }
+          // Only a compaction lets this request fail; elsewhere its failure is logged.
+          if ((cause as Record<string, unknown>).method === "thread/settings/update") {
+            return {
+              known:
+                "Codex could not switch this thread to the selected model, so nothing was compacted. Try again or choose another model.",
+              category: categoryMessage(),
+            };
           }
           const access =
             rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);
@@ -242,7 +268,7 @@ function curatedCauseMessages(cause: unknown): {
         case "AcpRequestError": {
           const request = cause as Record<string, unknown>;
           if (
-            request.code === -32603 &&
+            (request.code === -32602 || request.code === -32603) &&
             (request.method === "session/new" ||
               request.method === "session/load" ||
               request.method === "session/resume" ||
@@ -251,10 +277,21 @@ function curatedCauseMessages(cause: unknown): {
             // The server name and diagnostic can contain private configuration.
             // Recognize the failure without echoing either into the thread.
             const details = stringField(request.data, "details");
-            if (details && /^MCP .+ initialize failed:/u.test(details)) {
+            if (request.code === -32603 && details && /^MCP .+ initialize failed:/u.test(details)) {
               return {
                 known:
                   "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+                category: categoryMessage(),
+              };
+            }
+            if (
+              [stringField(cause, "errorMessage"), details].some(
+                (text) => text !== undefined && ACP_MCP_SERVERS_REFUSAL.test(text),
+              )
+            ) {
+              return {
+                known:
+                  "This agent does not accept the MCP servers T3 Code sends, so T3 Code cannot open a session with it. The agent has to add support for them.",
                 category: categoryMessage(),
               };
             }
@@ -314,7 +351,10 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
   return curatedCauseMessages(cause).known;
 }
 
-function stringField(value: unknown, key: "message" | "code" | "details"): string | undefined {
+function stringField(
+  value: unknown,
+  key: "message" | "errorMessage" | "code" | "details" | "resetAt",
+): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
     const candidate = (value as Record<string, unknown>)[key];
@@ -405,17 +445,18 @@ export function makeProviderFailure(input: {
   const rawCode = input.code ?? stringField(input.cause, "code") ?? curated.code ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
+  // Callers name the stage that failed; a curated class names why it did.
+  const failureClass = curated.class ?? input.class ?? "unknown";
+  const resetAt = input.resetAt ?? curated.resetAt;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
-    class: input.class ?? "unknown",
+    class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
-    input.resetAt != null &&
-    Number.isFinite(Date.parse(input.resetAt))
-      ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
+    ...(failureClass === "usage_limit" && resetAt != null && Number.isFinite(Date.parse(resetAt))
+      ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAt)) }
       : {}),
     ...(verificationUrl === undefined ? {} : { verificationUrl }),
   };
