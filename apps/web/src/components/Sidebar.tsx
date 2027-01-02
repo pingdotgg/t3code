@@ -51,6 +51,7 @@ import {
   resolveOlderSettledScopes,
   canLeadThreadList,
   searchThreadList,
+  threadGroupSnoozeTargets,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -63,8 +64,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
-  groupProjectIdsByEnvironment,
   leadFor,
+  makeThreadListSearchScope,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -1410,24 +1411,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const searchEnvironmentLabels =
-    environmentLabelById.size > 1
-      ? Object.fromEntries(
-          connectedEnvironmentIds.flatMap((environmentId) => {
-            const label = environmentLabelById.get(environmentId);
-            return label === undefined ? [] : [[environmentId, label]];
-          }),
-        )
-      : undefined;
-  const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
-      ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
-    ...(searchEnvironmentLabels === undefined
-      ? {}
-      : { environmentLabels: searchEnvironmentLabels }),
-  });
+  const threadSearch = useThreadSearch(
+    connectedEnvironmentIds,
+    threadSearchQuery,
+    makeThreadListSearchScope(
+      connectedEnvironmentIds,
+      environmentLabelById.size > 1 ? environmentLabelById : undefined,
+      scopedProjectGroups.length === 0
+        ? null
+        : scopedProjectGroups.flatMap((project) => project.memberProjectRefs),
+    ),
+  );
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const draftTerminalLabels = useDraftTerminalLabels();
 
@@ -2055,7 +2049,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const attemptSettle = (
     threadRef: ScopedThreadRef,
-    opts: { coSettlingKeys?: ReadonlySet<string> } = {},
+    opts: { coSettlingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
@@ -2086,6 +2080,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread: readThreadShell(threadRef),
         })
       ) {
+        if (navigateAfterSettle) opts.onAdvance?.();
         navigateAfterSettle?.();
       } else {
         stayOnRouteThread(threadKey);
@@ -3145,7 +3140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const performSnooze = async (
     threadRef: ScopedThreadRef,
     preset: Pick<SnoozePreset, "snoozedUntil">,
-    opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+    opts: { coSnoozingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
   ) => {
     const threadKey = scopedThreadKey(threadRef);
     if (isLatestPendingTriage(threadRef, "snooze")) {
@@ -3169,6 +3164,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         thread: readThreadShell(threadRef),
       })
     ) {
+      if (navigateAfterSnooze) opts.onAdvance?.();
       navigateAfterSnooze?.();
     } else {
       stayOnRouteThread(threadKey);
@@ -3179,7 +3175,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (
       threadRef: ScopedThreadRef,
       preset: Pick<SnoozePreset, "snoozedUntil">,
-      opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+      opts: { coSnoozingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
     ) => {
       void (async () => {
         const outcome = await performSnooze(threadRef, preset, opts);
@@ -4496,7 +4492,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ))
                             }
                             timestampFormat={timestampFormat}
-                            onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
+                            onSnooze={(choice) => {
+                              const members = outline.members.flatMap(({ environmentId, id }) => {
+                                const live = readThreadShell(scopeThreadRef(environmentId, id));
+                                return live?.group?.id === outline.group.id ? [live] : [];
+                              });
+                              const targets = threadGroupSnoozeTargets(
+                                members,
+                                new Date().toISOString(),
+                              );
+                              if (targets.length > 0) void snoozeThreads(targets, choice);
+                            }}
                             onWake={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               for (const member of outline.members)

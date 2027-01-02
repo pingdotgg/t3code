@@ -1430,15 +1430,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* initRepo(repoDir);
       const originalRemoteDir = yield* createBareRemote();
       yield* runGit(repoDir, ["remote", "add", "origin", originalRemoteDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/repointed-lookup"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/repointed-lookup"]);
+      const branch = "feature/Repointed.1+(lookup)";
+      yield* runGit(repoDir, ["checkout", "-b", branch]);
+      yield* runGit(repoDir, ["push", "-u", "origin", branch]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "origin",
         "git@github.com:old-owner/old-repository.git",
         originalRemoteDir,
       );
+      const gitCommands: string[] = [];
       const { manager, providerCalls } = yield* makeManager({
+        gitCommands,
         ...(defaultBranchRead && { defaultBranchRead }),
         providerScenario: {
           ...(prListGate && { prListGate }),
@@ -1449,7 +1452,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 title: "Old repository PR",
                 url: "https://github.com/old-owner/old-repository/pull/219",
                 baseRefName: "main",
-                headRefName: "feature/repointed-lookup",
+                headRefName: branch,
                 state: "merged",
                 updatedAt: "2026-04-06T15:00:00Z",
               },
@@ -1467,9 +1470,28 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         replacementRemoteDir,
       );
 
-      return { cwd: repoDir, branch: "feature/repointed-lookup", manager, providerCalls, repoint };
+      return { cwd: repoDir, branch, manager, providerCalls, repoint, gitCommands };
     });
   }
+
+  it.effect(
+    "a cold branch lookup reads origin with the branch and verifies it after the provider",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { cwd, branch, manager, repoint, gitCommands } = yield* makeRepointedLookup(() =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+        const lookup = yield* manager.branchPullRequest({ cwd, branch }).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        const beforeReply = gitCommands.filter((args) => args.startsWith("config "));
+        yield* repoint;
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(lookup)).toBeNull();
+        expect(beforeReply).toHaveLength(1);
+      }),
+  );
 
   it.effect("branch PR lookup does not reuse a cached PR after the remote is repointed", () =>
     Effect.gen(function* () {
@@ -2842,6 +2864,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
       expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout).toContain("README.md");
     }),
+  );
+
+  it.effect.each([
+    { moment: "during checkout", reportedBranch: undefined },
+    { moment: "before staging", reportedBranch: "feature/add-feature-work" },
+  ])(
+    "commits nothing when the checkout returns to main $moment of a new-branch commit",
+    ({ moment, reportedBranch }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        const startSha = (yield* runGit(cwd, ["rev-parse", "main"])).stdout.trim();
+        if (moment === "during checkout") {
+          yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+          NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(cwd, ".git/hooks/post-checkout"),
+            "#!/bin/sh\ngit -c core.hooksPath=/dev/null switch --quiet main\n",
+            { mode: 0o755 },
+          );
+        }
+        NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
+        const { manager } = yield* makeManager();
+        const events: GitActionProgressEvent[] = [];
+
+        const error = yield* runStackedAction(
+          manager,
+          {
+            cwd,
+            action: "commit",
+            featureBranch: true,
+            expectedBranch: "main",
+            commitMessage: "Add feature work",
+          },
+          {
+            progressReporter: {
+              publish: (event) =>
+                Effect.sync(() => {
+                  events.push(event);
+                  if (
+                    moment === "before staging" &&
+                    event.kind === "phase_started" &&
+                    event.phase === "commit"
+                  ) {
+                    NodeChildProcess.execFileSync("git", ["switch", "--quiet", "main"], { cwd });
+                  }
+                }),
+            },
+          },
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain(
+          `feature/add-feature-work is no longer checked out at ${cwd}. Nothing was committed.`,
+        );
+        expect((yield* runGit(cwd, ["rev-parse", "main"])).stdout.trim()).toBe(startSha);
+        expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout).toBe("");
+        const failure = events.find((event) => event.kind === "action_failed");
+        expect(failure).toBeDefined();
+        expect(failure?.createdBranch).toBe(reportedBranch);
+      }),
   );
 
   it.effect(

@@ -60,7 +60,7 @@ import {
   makeLatestPromptSampler,
   offerablePromptSuggestion,
   promptSuggestionSource,
-  PROMPT_SUGGESTION_INSTRUCTION,
+  promptSuggestionInstruction,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   isProviderNativeImageAttachment,
@@ -2885,6 +2885,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             // Clear overflow failures only when compaction will retry; ordinary compaction must retain exhausted retries.
             if (event["willRetry"] === true) turn.failure = null;
+            turn.lastMessageUsage = undefined;
+            turn.lastLiveUsedTokens = null;
             turn.latestCompactionAfterTokens =
               nonNegativeInteger(result, "estimatedTokensAfter") ?? null;
             const summary = recordString(result, "summary");
@@ -3671,7 +3673,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               ? {}
               : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
           });
-          yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
+          yield* copy.request({
+            type: "prompt",
+            message: promptSuggestionInstruction(source.appThread),
+          });
           const replyText = (yield* Deferred.await(reply)) ?? "";
           // Stripping ANSI alone would leave any decorated extension text in the suggestion.
           if (/\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))) return;

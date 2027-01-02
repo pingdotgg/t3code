@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { toastManager } from "../components/ui/toast";
 import {
+  keepThreadUndoShortcut,
   releaseThreadUndoShortcut,
   showThreadUndoNotice,
   threadUndoClaimsShortcut,
@@ -49,12 +50,22 @@ describe("thread undo notice", () => {
 
   it("claims mod+z from text fields until the user types, then again for a new notice", () => {
     const { options } = setup();
-    expect(threadUndoClaimsShortcut()).toBe(false);
+    expect(threadUndoClaimsShortcut(true)).toBe(false);
     showThreadUndoNotice(options);
-    expect(threadUndoClaimsShortcut()).toBe(true);
+    expect(threadUndoClaimsShortcut(true)).toBe(true);
     releaseThreadUndoShortcut();
-    expect(threadUndoClaimsShortcut()).toBe(false);
+    expect(threadUndoClaimsShortcut(true)).toBe(false);
     showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/next") });
-    expect(threadUndoClaimsShortcut()).toBe(true);
+    expect(threadUndoClaimsShortcut(true)).toBe(true);
+  });
+
+  it("keeps mod+z behind a sidebar sheet a command closed, but not for a later notice", () => {
+    const { options } = setup();
+    showThreadUndoNotice(options);
+    expect(threadUndoClaimsShortcut(false)).toBe(false);
+    keepThreadUndoShortcut();
+    expect(threadUndoClaimsShortcut(false)).toBe(true);
+    showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/later") });
+    expect(threadUndoClaimsShortcut(false)).toBe(false);
   });
 });

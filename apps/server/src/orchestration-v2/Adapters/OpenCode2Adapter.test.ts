@@ -7900,6 +7900,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("settles a script that reports while the turn that launched it is still held", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["script-result"]);
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const codemodeReport = (inboxID: string, jobID: string, label?: string) =>
+        ev(
+          "session.inbox.enqueued",
+          {
+            sessionID: SESSION,
+            inboxID,
+            item: {
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: `${jobID} done`,
+                metadata: { source: "codemode", jobID, state: "completed" },
+              },
+            },
+          },
+          label,
+        );
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          // OpenCode starts a turn on its own; that turn moves a script to the background.
+          codemodeReport("msg_earlier", "cm_earlier"),
+          execStart(),
+          delivered("msg_earlier"),
+          ...toolOk(
+            "call-script",
+            "execute",
+            { code: "work()" },
+            [{ type: "text", text: "Running" }],
+            { jobID: "cm_script" },
+          ),
+          execOk(),
+          modelSel(SESSION, "held"),
+          // The script finishes and OpenCode starts the next turn.
+          codemodeReport("msg_script", "cm_script", "script-result"),
+          execStart(),
+          delivered("msg_script"),
+          textEnded("msg_reply", "All done"),
+          execOk(),
+          modelSel(SESSION, "reported"),
+        ],
+        { replayGate: gate },
+      ).pipe(offerLayer((request) => Effect.sync(() => void offers.push(request))));
+      const seen = (model: string) =>
+        harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+        );
+      const admit = (index: number) =>
+        Effect.gen(function* () {
+          const turn = yield* startContinuation(thread, offers[index]!, `wake-${index}`);
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        });
+      yield* thread.turn("hi");
+      yield* seen("held");
+      gate.release("script-result");
+      yield* seen("reported");
+      yield* admit(0);
+      yield* admit(1);
+      assert.deepEqual(
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId) ?? [],
+        [],
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("replays only its own background reply into a continuation turn", () =>
     Effect.gen(function* () {
       const CHILD_B = "ses_f1485c529ffeBBBBBBBBBBBBBB";

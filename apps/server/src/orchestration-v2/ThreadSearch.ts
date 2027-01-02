@@ -1,3 +1,4 @@
+import * as ProgressBuffer from "./ProgressBuffer.ts";
 import { graphemeBounds } from "@t3tools/shared/graphemes";
 
 import { IsoDateTime, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -1041,8 +1042,8 @@ export const make = Effect.gen(function* () {
   });
 
   const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    sql.withTransaction(effect).pipe(
-      NodeSqliteClient.readOnly,
+    ProgressBuffer.flush(sql).pipe(
+      Effect.andThen(sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly)),
       Effect.mapError(
         (cause) =>
           new ThreadSearchError({
