@@ -59,6 +59,7 @@ import {
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  awaitsPullRequest,
   derivePendingBackgroundWork,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -1940,6 +1941,14 @@ const make = Effect.gen(function* () {
           resultRun: pending ? undefined : yield* reportingRun(resultRun),
           runs: records.runs,
         };
+      }
+      // As in that check: a watched pull request wakes the thread, and that turn has the result.
+      if (
+        resultRun.status === "completed" &&
+        isDelegatedAppThread(all.thread) &&
+        awaitsPullRequest(all.thread.pullRequests)
+      ) {
+        return { resultRun: undefined, runs: records.runs };
       }
       const pending = yield* Effect.findFirst(
         all.runs.filter(
