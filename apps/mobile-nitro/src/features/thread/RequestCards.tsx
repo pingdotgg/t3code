@@ -227,8 +227,13 @@ export function useQueuedRequestResponse(
   environmentId: EnvironmentId,
   requestId: RuntimeRequestId | undefined,
 ): PendingThreadRequestResponse | null {
-  const queued = useAtomValue(threadEnvironment.queuedRequestsAtom(environmentId));
-  return queued.find((entry) => entry.requestId === requestId) ?? null;
+  return useAtomValue(
+    threadEnvironment.queuedRequestsAtom,
+    (queued) =>
+      queued.find(
+        (entry) => entry.environmentId === environmentId && entry.requestId === requestId,
+      ) ?? null,
+  );
 }
 
 /** apps/mobile's QueuedRequestResponse: a waiting response, with the way to take it back. */

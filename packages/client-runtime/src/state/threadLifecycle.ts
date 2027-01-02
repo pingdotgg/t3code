@@ -131,15 +131,11 @@ export function createOptimisticThreadLifecycle<R, E>(
     streamAtom((queue) => queue.queued(environmentId), EMPTY_QUEUED),
   );
   /** Responses to questions and approvals kept on the device until the environment is reachable. */
-  const queuedRequestsAtom = Atom.family((environmentId: EnvironmentId) =>
-    streamAtom((queue) => queue.queuedRequests(environmentId), EMPTY_QUEUED_REQUESTS),
-  );
+  const queuedRequestsAtom = streamAtom((queue) => queue.queuedRequests, EMPTY_QUEUED_REQUESTS);
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: Filtered | undefined;
     return Atom.make((get) => {
-      // Nothing here shows them; mounted so they are sent without their thread being open.
-      get.mount(queuedRequestsAtom(environmentId));
       const snapshot = get(sourceSnapshotAtom(environmentId));
       if (snapshot === null) {
         previous = undefined;

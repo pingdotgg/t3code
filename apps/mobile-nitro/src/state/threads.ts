@@ -401,8 +401,8 @@ export function reconcileAnswerModel(
     const thread = snapshot.threads.find((entry) => entry.id === ref.threadId);
     if (
       thread?.pendingRuntimeRequest?.id === requestId ||
-      get(threadEnvironment.queuedRequestsAtom(ref.environmentId)).some(
-        (entry) => entry.requestId === requestId,
+      get(threadEnvironment.queuedRequestsAtom).some(
+        (entry) => entry.environmentId === ref.environmentId && entry.requestId === requestId,
       )
     )
       return "pending";

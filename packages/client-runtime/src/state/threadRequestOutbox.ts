@@ -7,17 +7,20 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import {
   type PendingThreadRequestResponse,
+  type PendingThreadRequestResponses,
   ThreadRequestOutboxStore,
 } from "../platform/threadRequestOutboxStore.ts";
-import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { EnvironmentShells } from "./environmentShells.ts";
-import { makeOutboxEntries, makeOutboxReplay } from "./outboxSync.ts";
 import { QUEUED_OFFLINE } from "./threadRequests.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -31,19 +34,17 @@ const isUnsent = (cause: Cause.Cause<unknown>) =>
       reason.error.outcomeUnknown !== true,
   );
 
-/** The failure says nothing about whether the server would accept the response. */
-const isTransient = (cause: Cause.Cause<unknown>) =>
-  isLostTransportCause(cause) ||
-  cause.reasons.some(
-    (reason) =>
-      Cause.isInterruptReason(reason) ||
-      (Cause.isFailReason(reason) && isUnavailable(reason.error)),
+const sameEntries = (a: PendingThreadRequestResponses, b: PendingThreadRequestResponses) =>
+  a.length === b.length &&
+  a.every(
+    (entry, index) =>
+      entry.commandId === b[index]!.commandId && entry.attempted === b[index]!.attempted,
   );
 
 /**
- * Answers, dismissals and approval decisions for an environment that is not connected: the
- * response is stored on the device and sent under the same command id, which the server answers
- * only once, when the environment's shell is synchronized again.
+ * Answers, dismissals and approval decisions given while their environment has no session: the
+ * response is stored on the device and sent once it has one. Each is handed to a session at most
+ * once. When its reply is lost the user decides again, since the server may have acted on it.
  */
 export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(function* <
   SendError,
@@ -61,32 +62,91 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
 }) {
   const store = yield* ThreadRequestOutboxStore;
   const random = yield* SecureRandom.SecureRandom;
-  const outbox = yield* makeOutboxEntries(store, (a, b) => a.attempted === b.attempted);
-  const sync = yield* makeOutboxReplay({
-    shells: input.shells,
-    outbox,
-    replay: Effect.fnUntraced(function* (environmentId, pending) {
-      const entries = yield* pending;
-      if (entries.length === 0) return;
-      yield* input.awaitSession(environmentId);
-      for (const entry of entries) {
-        yield* input.runInLane(
-          entry,
-          Effect.gen(function* () {
-            // False when cancel or another tab removed it while this waited for the lane.
-            if (!(yield* outbox.markAttempted(entry.commandId))) return;
-            const sent = yield* Effect.exit(input.send(entry));
-            // It stays attempted even when unsent here: another tab may be sending it too.
-            if (Exit.isFailure(sent) && isTransient(sent.cause)) return;
-            if (Exit.isFailure(sent)) {
-              yield* Effect.logWarning("The server rejected a queued response", sent.cause);
-            }
-            yield* outbox.forget(entry.commandId);
-          }),
-        );
-      }
-    }),
+  const entries = yield* SubscriptionRef.make<PendingThreadRequestResponses>([]);
+  // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
+  const order = yield* Semaphore.make(1);
+  const update = (
+    change: (stored: PendingThreadRequestResponses) => PendingThreadRequestResponses,
+  ) =>
+    store.update(change).pipe(
+      Effect.tap((stored) =>
+        SubscriptionRef.update(entries, (current) =>
+          sameEntries(current, stored) ? current : stored,
+        ),
+      ),
+      order.withPermit,
+    );
+  const forget = (commandId: CommandId) =>
+    update((stored) => stored.filter((entry) => entry.commandId !== commandId));
+  const setAttempted = (commandId: CommandId, attempted: boolean) =>
+    update((stored) =>
+      stored.map((entry) => (entry.commandId === commandId ? { ...entry, attempted } : entry)),
+    );
+  /** False when it was cancelled or another tab took it. */
+  const claim = Effect.fnUntraced(function* (commandId: CommandId) {
+    let claimed = false;
+    yield* update((stored) => {
+      claimed = stored.some((entry) => entry.commandId === commandId && !entry.attempted);
+      return claimed
+        ? stored.map((entry) =>
+            entry.commandId === commandId ? { ...entry, attempted: true } : entry,
+          )
+        : stored;
+    });
+    return claimed;
   });
+
+  /** Whether the entry is settled; otherwise it waits for the next live shell. */
+  const attempt = Effect.fnUntraced(function* (entry: PendingThreadRequestResponse) {
+    yield* input.awaitSession(entry.environmentId);
+    return yield* input.runInLane(
+      entry,
+      Effect.gen(function* () {
+        if (!(yield* claim(entry.commandId))) return true;
+        const sent = yield* input.send(entry).pipe(
+          Effect.onExit((exit) =>
+            Effect.ignore(
+              Exit.isFailure(exit) && isUnsent(exit.cause)
+                ? setAttempted(entry.commandId, false)
+                : forget(entry.commandId),
+            ),
+          ),
+          Effect.exit,
+        );
+        if (Exit.isSuccess(sent)) return true;
+        if (isUnsent(sent.cause)) return false;
+        yield* Effect.logWarning("A queued response was not confirmed", sent.cause);
+        return true;
+      }),
+    );
+  });
+  const deliver = (entry: PendingThreadRequestResponse) =>
+    input.shells.changes(entry.environmentId).pipe(
+      Stream.map((state) => state.status),
+      Stream.changesWith((a, b) => a === b),
+      Stream.filter((status) => status === "live"),
+      Stream.mapEffect(() => attempt(entry).pipe(Effect.orElseSucceed(() => false))),
+      Stream.takeUntil((settled) => settled),
+      Stream.runDrain,
+    );
+
+  // Shells are watched only for what is stored, which is almost always nothing.
+  const deliveries = yield* FiberMap.make<CommandId>();
+  yield* Stream.runForEach(SubscriptionRef.changes(entries), (current) =>
+    Effect.forEach(
+      current.filter((entry) => !entry.attempted),
+      (entry) => FiberMap.run(deliveries, entry.commandId, deliver(entry), { onlyIfMissing: true }),
+      { discard: true },
+    ),
+  ).pipe(Effect.forkScoped);
+  // The app closed while it sent these, so the server may have them.
+  const load = update((stored) =>
+    stored.some((entry) => entry.attempted) ? stored.filter((entry) => !entry.attempted) : stored,
+  );
+  yield* load.pipe(Effect.ignore, Effect.forkScoped);
+  yield* Stream.runForEach(store.changes, () => Effect.ignore(update((stored) => stored))).pipe(
+    Effect.forkScoped,
+  );
 
   const isFor =
     (thread: ScopedThreadRef, requestId: RuntimeRequestId) =>
@@ -96,8 +156,8 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
       entry.requestId === requestId;
 
   /**
-   * Sends the response, or stores it when its environment is not connected or drops the
-   * connection before replying. A null `action` is never stored: it fails like any command.
+   * Sends the response, or stores it when its environment has no session to send it on. A null
+   * `action` is never stored: it fails like any command.
    */
   const queueWhenOffline = Effect.fn("ThreadRequestOutbox.queueWhenOffline")(function* <A, E, R>(
     thread: ScopedThreadRef,
@@ -106,19 +166,19 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     send: (commandId: CommandId) => Effect.Effect<A, E, R>,
   ) {
     const isTarget = isFor(thread, requestId);
-    // The stored response stands until it is cancelled: the server may already have it.
-    if (action !== null && (yield* SubscriptionRef.get(outbox.entries)).some(isTarget)) {
+    // The stored response stands until it is cancelled.
+    if (action !== null && (yield* SubscriptionRef.get(entries)).some(isTarget)) {
       return QUEUED_OFFLINE;
     }
     const commandId = CommandId.make(yield* random.uuidV4());
     return yield* send(commandId).pipe(
       Effect.catchCauseIf(
-        (cause) => action !== null && isTransient(cause),
+        (cause) => action !== null && isUnsent(cause),
         (cause) =>
           Effect.gen(function* () {
             if (action === null) return yield* Effect.failCause(cause);
             const stored = yield* Effect.exit(
-              outbox.update((current) =>
+              update((current) =>
                 current.some(isTarget)
                   ? current
                   : [
@@ -129,13 +189,12 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
                         requestId,
                         commandId,
                         action,
-                        attempted: !isUnsent(cause),
+                        attempted: false,
                       },
                     ],
               ),
             );
             if (Exit.isFailure(stored)) return yield* Effect.failCause(cause);
-            yield* sync.wake(thread.environmentId, commandId);
             return QUEUED_OFFLINE;
           }),
       ),
@@ -149,12 +208,12 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   ) {
     const isTarget = isFor(thread, requestId);
     let removed = false;
-    yield* outbox.update((stored) => {
+    yield* update((stored) => {
       removed = stored.some((entry) => isTarget(entry) && !entry.attempted);
       return removed ? stored.filter((entry) => !isTarget(entry)) : stored;
     });
     return removed;
   });
 
-  return { queueWhenOffline, cancelQueued, queued: sync.queued };
+  return { queueWhenOffline, cancelQueued, queued: SubscriptionRef.changes(entries) };
 });

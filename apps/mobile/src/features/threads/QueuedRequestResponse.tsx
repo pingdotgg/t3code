@@ -14,8 +14,13 @@ export function useQueuedRequestResponse(
   environmentId: EnvironmentId,
   requestId: RuntimeRequestId,
 ): PendingThreadRequestResponse | null {
-  const queued = useAtomValue(threadEnvironment.queuedRequestsAtom(environmentId));
-  return queued.find((entry) => entry.requestId === requestId) ?? null;
+  return useAtomValue(
+    threadEnvironment.queuedRequestsAtom,
+    (queued) =>
+      queued.find(
+        (entry) => entry.environmentId === environmentId && entry.requestId === requestId,
+      ) ?? null,
+  );
 }
 
 /** Stands in for a request's buttons while its response waits, with the way to take it back. */

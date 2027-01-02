@@ -28,6 +28,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -251,7 +252,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
   registry.mount(pendingSyncAtom);
-  const queuedRequestsAtom = commands.queuedRequestsAtom(ENVIRONMENT_ID);
+  const queuedRequestsAtom = commands.queuedRequestsAtom;
   registry.mount(queuedRequestsAtom);
   const reconnect = (status: EnvironmentShellStatus = "live") =>
     SubscriptionRef.set(session, liveSession).pipe(
@@ -834,6 +835,9 @@ describe("settle and snooze while the environment is offline", () => {
 describe("responses while the environment is offline", () => {
   const requestId = RuntimeRequestId.make("req-1");
   const request = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID, requestId } };
+  const lostReply = new RpcClientError.RpcClientError({
+    reason: new RpcClientError.RpcClientDefect({ message: "Socket closed", cause: null }),
+  });
   const answer = {
     environmentId: ENVIRONMENT_ID,
     input: { threadId: THREAD_ID, requestId, answers: { q1: "Option A" } },
@@ -863,10 +867,28 @@ describe("responses while the environment is offline", () => {
       });
       yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items[0]?.attempted === true);
       expect(yield* h.commands.cancelQueuedRequest.run(h.registry, request)).toBe(false);
-      // Another device answered first. The response is not sent again.
-      yield* Deferred.fail(sent.reply, new Error("Runtime request already resolved"));
+      // The server may have acted on it, so a lost reply must not send it again.
+      yield* Deferred.fail(sent.reply, lostReply);
       yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length === 0);
+      yield* h.reconnect("cached");
+      yield* h.reconnect();
+      yield* Effect.yieldNow;
       expect(yield* Queue.size(h.requests)).toBe(0);
+    }),
+  );
+
+  it.effect("does not queue a decision whose reply was lost", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const sending = yield* Effect.forkChild(
+        h.commands.respondToApproval.run(h.registry, {
+          ...request,
+          input: { ...request.input, decision: "accept" },
+        }),
+      );
+      yield* Deferred.fail((yield* Queue.take(h.requests)).reply, lostReply);
+      expect((yield* Fiber.await(sending))._tag).toBe("Failure");
+      expect(h.registry.get(h.queuedRequestsAtom)).toEqual([]);
     }),
   );
 

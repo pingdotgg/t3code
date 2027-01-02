@@ -37,7 +37,7 @@ export const PendingThreadRequestResponse = Schema.Struct({
       decision: ProviderApprovalDecision,
     }),
   ]),
-  /** The server may have received it, so it can no longer be cancelled on the device. */
+  /** Handed to a session, so it can no longer be cancelled and is never sent again. */
   attempted: Schema.Boolean,
 });
 export type PendingThreadRequestResponse = typeof PendingThreadRequestResponse.Type;

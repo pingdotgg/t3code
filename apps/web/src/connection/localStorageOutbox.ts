@@ -39,11 +39,14 @@ export const localStorageOutbox = <E>(
 ): [modify: OutboxModify<E>, changes: Stream.Stream<void>] => [
   (next) =>
     Effect.tryPromise({
-      try: (signal) =>
-        withOutboxLock(key, signal, () => {
+      try: async (signal) => {
+        // Almost always the case. Reading nothing and storing nothing needs no lock.
+        if (window.localStorage.getItem(key) === null && next(null) === null) return;
+        await withOutboxLock(key, signal, () => {
           const value = next(window.localStorage.getItem(key));
           if (value !== null) window.localStorage.setItem(key, value);
-        }),
+        });
+      },
       catch: toError,
     }),
   Stream.callback<void>((queue) =>

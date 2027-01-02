@@ -151,8 +151,8 @@ export class ThreadCommandQueue extends Context.Service<
     /** The environment's changes kept on the device, then each change. */
     readonly queued: (environmentId: EnvironmentId) => Stream.Stream<PendingThreadTriages>;
     /**
-     * Sends a response to a runtime request, or keeps it on the device while the environment is
-     * unreachable. A null `action` is never kept.
+     * Sends a response to a runtime request, or keeps it on the device when the environment has no
+     * session. A null `action` is never kept.
      */
     readonly queueRequestWhenOffline: <A, E, R>(
       thread: ScopedThreadRef,
@@ -165,10 +165,8 @@ export class ThreadCommandQueue extends Context.Service<
       thread: ScopedThreadRef,
       requestId: RuntimeRequestId,
     ) => Effect.Effect<boolean, ThreadRequestOutboxStorageError>;
-    /** The environment's responses kept on the device, then each change. */
-    readonly queuedRequests: (
-      environmentId: EnvironmentId,
-    ) => Stream.Stream<PendingThreadRequestResponses>;
+    /** The responses kept on the device for any environment, then each change. */
+    readonly queuedRequests: Stream.Stream<PendingThreadRequestResponses>;
     /** The environment's updates its shell may not reflect yet, then each change. */
     readonly pending: (
       environmentId: EnvironmentId,
