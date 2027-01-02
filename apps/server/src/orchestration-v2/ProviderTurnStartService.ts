@@ -148,6 +148,7 @@ import {
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { restartStopRequested } from "./RestartContinuation.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -2232,16 +2233,70 @@ export const layer: Layer.Layer<
       // A cut turn the provider did not keep may itself have carried an earlier stopped request,
       // which is lost with it, so keep asking back to a turn the provider kept.
       const droppedCutTurns: Array<NonNullable<typeof cutTurn>> = [];
+      const requestKept = Effect.fnUntraced(function* (cut: NonNullable<typeof cutTurn>) {
+        if (session.nativeTurnKept === undefined) return true;
+        const stopped = yield* restartStopRequested(
+          projectionStore.getThreadRecords,
+          projection.thread,
+          cut.run,
+        ).pipe(Effect.orElseSucceed(() => true));
+        const sentRuns = stopped
+          ? []
+          : (yield* fullTurnRecords).runs.filter(
+              (sent) =>
+                sent.ordinal <= cut.run.ordinal &&
+                sent.providerThreadId === providerThread.id &&
+                (sent.status === "completed" || deliveredRunIds().has(sent.id)),
+            );
+        const messages = yield* projectionStore
+          .getMessagesById(
+            threadId,
+            sentRuns.map((sent) => sent.userMessageId),
+          )
+          .pipe(Effect.orElseSucceed(() => new Map<MessageId, typeof message>()));
+        const texts = sentRuns.map(({ userMessageId }) => {
+          const sent = messages.get(userMessageId);
+          return projectComposerContextForProvider({
+            text: sent?.text ?? "",
+            records: sent?.context?.records ?? [],
+          });
+        });
+        const lastCompleted = Math.max(
+          0,
+          sentRuns.findLastIndex((sent) => sent.status === "completed"),
+        );
+        const items = yield* projectionStore
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: sentRuns.slice(lastCompleted).map((sent) => sent.id),
+            turnItemTypes: ["assistant_message", "reasoning", "compaction"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => turnItems),
+            Effect.orElseSucceed(() => null),
+          );
+        // A compaction during the cut turn can leave its request only in a summary.
+        const unclear =
+          items?.some((item) => item.type === "compaction" && item.runId === cut.run.id) ?? true;
+        const replyText = (runId: RunId, type: "assistant_message" | "reasoning") =>
+          (items ?? [])
+            .flatMap((item) => (item.type === type && item.runId === runId ? [item.text] : []))
+            .join("");
+        // As when the turn ends: an unknown answer resends the request rather than losing it.
+        return yield* session
+          .nativeTurnKept({
+            providerThread,
+            nativeTurnId: cut.nativeTurnId,
+            olderRequestTexts: texts.slice(0, lastCompleted),
+            requestTexts: unclear ? [] : texts.slice(lastCompleted),
+            replyTexts: sentRuns
+              .slice(lastCompleted)
+              .map(({ id }) => [replyText(id, "assistant_message"), replyText(id, "reasoning")]),
+          })
+          .pipe(Effect.orElseSucceed(() => false));
+      });
       for (
         let candidate = cutTurn;
-        candidate !== undefined &&
-        session.nativeTurnKept !== undefined &&
-        !(yield* (
-          session
-            .nativeTurnKept({ providerThread, nativeTurnId: candidate.nativeTurnId })
-            // As when the turn ends: an unknown answer resends the request rather than losing it.
-            .pipe(Effect.orElseSucceed(() => false))
-        ));
+        candidate !== undefined && !(yield* requestKept(candidate));
         candidate = unsettledStoppedProviderTurn(
           { runs: projection.runs, providerTurns },
           candidate.run,

@@ -1009,6 +1009,12 @@ export interface ProviderAdapterSessionRuntime {
   readonly nativeTurnKept?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTurnId: string;
+    /** Requests before those in `requestTexts`. A history that ends at one of these was cut, so it proves no loss. */
+    readonly olderRequestTexts?: ReadonlyArray<string>;
+    /** What this provider thread was sent from its last completed run on, less what it dropped, ending with this turn's request; empty after a Stop. */
+    readonly requestTexts?: ReadonlyArray<string>;
+    /** The stored answer and reasoning for each of `requestTexts`. */
+    readonly replyTexts?: ReadonlyArray<readonly [answer: string, reasoning: string]>;
   }) => Effect.Effect<boolean, ProviderAdapterError>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
