@@ -2,6 +2,7 @@ import {
   isGitLabApprovalWithdrawal,
   type ActivityFilter,
 } from "@t3tools/client-runtime/pull-request-activity-filter";
+import { collapsedCommentMarkdown } from "@t3tools/client-runtime/pull-request-markdown";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
@@ -11,7 +12,6 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
 } from "@t3tools/contracts/pullRequest";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -275,15 +275,9 @@ function EventHeader(props: {
   );
 }
 
-const COLLAPSED_LENGTH = 1200;
-
 export function commentPreviewMarkdown(body: string): string {
   const long = body.length > 450 || hasMoreLines(body, 8);
-  if (!long) return body;
-  return body.slice(
-    0,
-    splitsSurrogatePair(body, COLLAPSED_LENGTH) ? COLLAPSED_LENGTH - 1 : COLLAPSED_LENGTH,
-  );
+  return long ? collapsedCommentMarkdown(body) : body;
 }
 
 export const TimelineCommentRow = memo(function TimelineCommentRow(props: {

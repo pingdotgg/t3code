@@ -1,3 +1,4 @@
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,24 @@ export function pullRequestMediaResource(
         ...(host ? { host } : {}),
       } satisfies AssetResource)
     : null;
+}
+
+const COLLAPSED_COMMENT_LENGTH = 1200;
+// HTML comments and link definitions, where deploy and coverage bots keep long encoded data.
+const HIDDEN_MARKDOWN = /<!--[^]*?(?:-->|$(?![^]))|^ {0,3}\[[^\]\n]+\]:[ \t]*\S[^\n]*$/gm;
+
+/** The start of a comment for its collapsed card, where text that draws nothing does not count. */
+export function collapsedCommentMarkdown(body: string): string {
+  let end = 0;
+  let left = COLLAPSED_COMMENT_LENGTH;
+  for (const hidden of body.matchAll(HIDDEN_MARKDOWN)) {
+    const shown = hidden.index - end;
+    if (shown >= left) break;
+    left -= shown;
+    end = hidden.index + hidden[0].length;
+  }
+  end += left;
+  return body.slice(0, splitsSurrogatePair(body, end) ? end - 1 : end);
 }
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */

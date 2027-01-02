@@ -8,6 +8,7 @@ import { unified } from "unified";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 
 import {
+  collapsedCommentMarkdown,
   makePullRequestMediaKindAtom,
   pullRequestMediaResource,
   splitPullRequestBody,
@@ -19,6 +20,26 @@ import {
   resolveRelativeArtifactLink,
 } from "./pullRequestReferences.ts";
 import { changeRequestMediaHost } from "./sourceControlClients.ts";
+
+describe("collapsedCommentMarkdown", () => {
+  const data = "a1B2".repeat(400);
+
+  it.each([
+    ["an encoded link definition", `[vc]: #${data}\n`],
+    ["an HTML comment", `<!-- state\n${data}\n-->\n`],
+  ])("shows the text after %s longer than the preview", (_name, hidden) => {
+    const text = "The deployment is **ready**.\n\n";
+    expect(collapsedCommentMarkdown(`${hidden}${text}${"more ".repeat(1000)}`)).toBe(
+      `${hidden}${text}${"more ".repeat(1000)}`.slice(0, hidden.trimEnd().length + 1200),
+    );
+  });
+
+  it("cuts other text at the same length, never inside an emoji", () => {
+    expect(collapsedCommentMarkdown("x".repeat(3000))).toBe("x".repeat(1200));
+    expect(collapsedCommentMarkdown(`${"x".repeat(1199)}😀`)).toBe("x".repeat(1199));
+    expect(collapsedCommentMarkdown(`${"x".repeat(1300)}<!-- ${data} -->`)).toBe("x".repeat(1200));
+  });
+});
 
 const definitionParser = unified().use(remarkParse).use(remarkGfm);
 
