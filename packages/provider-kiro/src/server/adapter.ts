@@ -396,6 +396,16 @@ function steeringNotePrefixLength(text: string): number {
  */
 function makeKiroSteeringNoteFilter() {
   const sessions = new Map<string, { held: string; inNote: boolean }>();
+  const flushHeld = (
+    notification: EffectAcpSchema.SessionNotification,
+    held: string,
+  ): EffectAcpSchema.SessionNotification => ({
+    ...notification,
+    update: {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: held },
+    },
+  });
   return (
     notification: EffectAcpSchema.SessionNotification,
   ): EffectAcpSchema.SessionNotification => {
@@ -403,8 +413,18 @@ function makeKiroSteeringNoteFilter() {
     if (update.sessionUpdate === "session_info_update") {
       const kind = Option.getOrUndefined(decodeKiroSteeringInfo(update._meta))?.kiro.kind;
       if (kind === "steering_injected") {
+        const previous = sessions.get(notification.sessionId);
         sessions.set(notification.sessionId, { held: "", inNote: false });
-      } else if (kind === "steering_cleared") sessions.delete(notification.sessionId);
+        if (previous !== undefined && previous.held.length > 0) {
+          return flushHeld(notification, previous.held);
+        }
+      } else if (kind === "steering_cleared" || kind === "turn_end") {
+        const state = sessions.get(notification.sessionId);
+        sessions.delete(notification.sessionId);
+        if (state !== undefined && state.held.length > 0) {
+          return flushHeld(notification, state.held);
+        }
+      }
       return notification;
     }
     const state = sessions.get(notification.sessionId);
