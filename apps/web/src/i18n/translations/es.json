@@ -4715,6 +4715,7 @@
   "ecda9fcf706022e0": "Añadir proyecto y mover",
   "f857fb59247dda45": "¿Mover este hilo a otra máquina?",
   "1ad453f8658db1fe": "Se mueve con su conversación y su código, incluidos los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
+  "86d878113bbf0c43": "Las tareas programadas se quedan aquí y dejan de ejecutarse. Vuelve a crearlas en la otra máquina.",
   "6b2743e5e1d65c18": "Solo quien pueda ejecutar agentes en esta máquina puede moverlo o rechazarlo.",
   "21d0ab2cb7685f9c": "Ahora no",
   "599ad83173ef7607": "Mover",

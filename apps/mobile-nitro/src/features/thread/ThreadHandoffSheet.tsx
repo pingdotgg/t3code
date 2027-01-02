@@ -105,7 +105,8 @@ export function ThreadHandoffSheet() {
           msg(
             "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
           ),
-        )}
+        )}{" "}
+        {m(msg("Scheduled tasks stay here and stop running. Recreate them on the other machine."))}
       </Text>
       {outboxWaiting ? (
         <Text fontSize={14} color={theme.danger}>

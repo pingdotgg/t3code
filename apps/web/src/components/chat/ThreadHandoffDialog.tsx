@@ -112,7 +112,8 @@ function ThreadHandoffDialog({
             <T>
               The thread moves with its conversation and its code, including commits you have not
               pushed and uncommitted changes. This copy becomes read-only.
-            </T>
+            </T>{" "}
+            <T>Scheduled tasks stay here and stop running. Recreate them on the other machine.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

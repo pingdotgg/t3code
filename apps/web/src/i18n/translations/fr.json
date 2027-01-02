@@ -4746,6 +4746,7 @@
   "ecda9fcf706022e0": "Ajouter le projet et déplacer",
   "f857fb59247dda45": "Déplacer ce fil vers une autre machine ?",
   "1ad453f8658db1fe": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
+  "86d878113bbf0c43": "Les tâches planifiées restent ici et cessent de s’exécuter. Recréez-les sur l’autre machine.",
   "6b2743e5e1d65c18": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
   "21d0ab2cb7685f9c": "Pas maintenant",
   "599ad83173ef7607": "Déplacer",
