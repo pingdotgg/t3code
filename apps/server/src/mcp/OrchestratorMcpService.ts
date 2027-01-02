@@ -107,7 +107,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -128,10 +128,12 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { originalTaskId } from "../orchestration-v2/captain.ts";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
@@ -192,6 +194,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  taskReplayConflict,
   withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
@@ -447,7 +450,7 @@ function listCapabilityModels(input: {
     ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    foldSearchText(`${model.slug} ${model.name} ${model.subProvider ?? ""}`);
+    foldSearchText([model.slug, model.name, model.subProvider, ...(model.aliases ?? [])].join(" "));
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -975,7 +978,8 @@ function directChildTaskIds(
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<NodeId> {
   const ids = new Set<NodeId>();
-  if (target.thread.forkedFrom?.type === "node") ids.add(target.thread.forkedFrom.nodeId);
+  const firstTaskId = originalTaskId(target.thread);
+  if (firstTaskId !== undefined) ids.add(firstTaskId);
   for (const run of target.runs) {
     if (returnedRunIds.has(run.id) && run.delegatedTaskId !== undefined) {
       ids.add(run.delegatedTaskId);
@@ -993,8 +997,7 @@ function directAppOwnedChildTasks(
     (task) =>
       task.origin === "app_owned" &&
       task.threadId === parent.thread.id &&
-      task.id ===
-        (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined) &&
+      task.id === originalTaskId(target.thread) &&
       task.childThreadId === target.thread.id,
   );
   const taskIds = new Set(
@@ -1957,11 +1960,13 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = replaceHiddenModel(
-      { settings, providers: yield* providerRegistry.getProviders },
-      project.id,
-      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-    );
+    const models = { settings, providers: yield* providerRegistry.getProviders };
+    const selection =
+      replaceHiddenModel(
+        models,
+        project.id,
+        resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+      ) ?? firstListedModel(models, project.id, null);
     if (selection === null)
       return yield* failure(
         "invalid_request",
@@ -2252,7 +2257,6 @@ const make = Effect.gen(function* () {
   const loadOrchestrationCapableInstanceIds = () =>
     providerAdapters.list().pipe(Effect.map((instanceIds) => new Set(instanceIds)));
 
-  /** Background agents miss foreground-only health probes; re-probe once before refusing. */
   const assertTargetEnabledForProject = (
     parent: Pick<OrchestrationV2ThreadProjection, "thread">,
     commandId: CommandId,
@@ -2266,46 +2270,82 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
-  const resolveTargetRechecking = (
-    input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
+  type TargetInput = Parameters<typeof resolveTarget>[0];
+
+  const driverCandidates = (
+    input: TargetInput,
+    adapters: ReadonlySet<ServerProvider["instanceId"]>,
   ) => {
-    const instanceId =
-      input.target?.providerInstanceId ??
-      (input.target?.driverKind === undefined
-        ? input.parent.thread.modelSelection.instanceId
-        : undefined);
-    const resolved = resolveTarget({
-      ...input,
-      providers: withWorkspaceModels(input.providers, input.cwd),
+    const candidates = input.providers.filter(
+      (provider) =>
+        provider.driver === input.target?.driverKind && adapters.has(provider.instanceId),
+    );
+    const inherited = candidates.find(
+      (provider) => provider.instanceId === input.parent.thread.modelSelection.instanceId,
+    );
+    return inherited === undefined
+      ? candidates
+      : [inherited, ...candidates.filter((provider) => provider !== inherited)];
+  };
+
+  const enabledForProject = (input: TargetInput, instanceId: ServerProvider["instanceId"]) =>
+    input.skipProjectEnablementFilter === true
+      ? Effect.succeed(true)
+      : threadManagement.isProviderInstanceEnabledForProject({
+          projectId: input.projectId ?? input.parent.thread.projectId,
+          instanceId,
+        });
+
+  /** Background agents miss foreground-only health probes; re-probe once before refusing. */
+  const resolveTargetRechecking = (input: TargetInput & { readonly cwd: string | undefined }) => {
+    const { cwd, target } = input;
+    const resolve = (providers: ReadonlyArray<ServerProvider>) =>
+      resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) });
+    const recheck = Effect.fn("OrchestratorMcpService.recheckTarget")(function* (
+      error: OrchestratorMcpFailure,
+    ) {
+      const probe = (instanceId: ServerProvider["instanceId"]) => {
+        if (cwd === undefined) return providerRegistry.refreshInstance(instanceId);
+        // A project can offer options, such as its own agents, that the machine's models lack.
+        if (error.code === "invalid_request") {
+          return scanWorkspace(instanceId, cwd, { modelLookup: "recheck" });
+        }
+        return providerRegistry
+          .refreshInstance(instanceId)
+          .pipe(Effect.andThen(scanWorkspace(instanceId, cwd)));
+      };
+      if (target?.providerInstanceId !== undefined || target?.driverKind === undefined) {
+        return yield* resolve(
+          yield* probe(target?.providerInstanceId ?? input.parent.thread.modelSelection.instanceId),
+        );
+      }
+      const candidates = driverCandidates(input, yield* loadOrchestrationCapableInstanceIds());
+      // Only a health failure can require probing more than the selected account.
+      let lastFailure = error;
+      for (const candidate of candidates) {
+        if (!candidate.enabled || candidate.status === "disabled") continue;
+        if (!(yield* enabledForProject(input, candidate.instanceId))) continue;
+        if (error.code !== "provider_unavailable") {
+          if (providerConstraints(candidate, true).length > 0) continue;
+          return yield* resolve(yield* probe(candidate.instanceId));
+        }
+        const providers = yield* probe(candidate.instanceId);
+        const result = yield* Effect.result(resolve(providers));
+        if (Result.isSuccess(result)) return result.success;
+        if (result.failure.code !== "provider_unavailable") return yield* result.failure;
+        lastFailure = result.failure;
+      }
+      return yield* lastFailure;
     });
-    if (instanceId === undefined) return resolved;
-    const cwd = input.cwd;
-    return resolved.pipe(
-      // The folder can offer options, such as its own agents, that the machine's models lack.
+    return resolve(input.providers).pipe(
       Effect.catchIf(
-        (error) => error.code === "invalid_request" && input.target?.options !== undefined,
         (error) =>
-          cwd === undefined
-            ? Effect.fail(error)
-            : scanWorkspace(instanceId, cwd, { modelLookup: "recheck" }).pipe(
-                Effect.flatMap((providers) =>
-                  resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) }),
-                ),
-              ),
+          error.code === "invalid_request" && target?.options !== undefined && cwd !== undefined,
+        recheck,
       ),
       Effect.catchIf(
         (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
-        () =>
-          (input.cwd === undefined
-            ? providerRegistry.refreshInstance(instanceId)
-            : providerRegistry
-                .refreshInstance(instanceId)
-                .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
-          ).pipe(
-            Effect.flatMap((providers) =>
-              resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
-            ),
-          ),
+        recheck,
       ),
     );
   };
@@ -2352,11 +2392,7 @@ const make = Effect.gen(function* () {
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
-      const candidates = input.providers.filter(
-        (provider) =>
-          provider.driver === requestedDriver &&
-          orchestrationCapableInstanceIds.has(provider.instanceId),
-      );
+      const candidates = driverCandidates(input, orchestrationCapableInstanceIds);
       if (candidates.length === 0) {
         return yield* failure(
           "provider_unavailable",
@@ -2366,21 +2402,8 @@ const make = Effect.gen(function* () {
       const healthyCandidates = candidates.filter(
         (candidate) => providerConstraints(candidate, true).length === 0,
       );
-      const inheritedCandidate = healthyCandidates.find(
-        (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
-      );
-      const orderedCandidates = [
-        ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
-        ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
-      ];
-      for (const candidate of orderedCandidates) {
-        const enabledForProject =
-          input.skipProjectEnablementFilter === true ||
-          (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.projectId ?? input.parent.thread.projectId,
-            instanceId: candidate.instanceId,
-          }));
-        if (enabledForProject) {
+      for (const candidate of healthyCandidates) {
+        if (yield* enabledForProject(input, candidate.instanceId)) {
           instanceId = candidate.instanceId;
           break;
         }
@@ -3058,6 +3081,15 @@ const make = Effect.gen(function* () {
     // Local-only repositories, or a remote with neither a usable HEAD nor a conventional branch.
     for (const branch of conventional) {
       if (yield* refExists(cwd, `refs/heads/${branch}`)) return branch;
+    }
+    // Saving a missing "main" would make each run follow whichever branch is checked out then.
+    if (remoteName === null) {
+      const listed = yield* gitDriver
+        .listLocalBranchNames(cwd)
+        .pipe(Effect.orElseSucceed(() => []));
+      // Git also lists a detached HEAD, as `(HEAD detached at …)`. Branch names hold no spaces.
+      const local = listed.filter((name) => !name.includes(" "));
+      if (local.length === 1) return local[0]!;
     }
     return "main";
   });
@@ -3995,6 +4027,8 @@ const make = Effect.gen(function* () {
               "Delegated task command did not produce a task projection.",
             );
           }
+          if (result.replayed && taskEvent.event.payload.prompt !== taskPrompt(input))
+            return yield* taskReplayConflict();
           const taskId = taskEvent.event.payload.id;
           const childThreadId = taskEvent.event.payload.childThreadId;
           const childRunEvent = result.storedEvents.find(
@@ -4170,6 +4204,7 @@ const make = Effect.gen(function* () {
               }),
               threadId: childThreadId,
               runId: run.id,
+              expectedParentThreadId: scope.thread.threadId,
             })
             .pipe(Effect.mapError(threadManagementFailure));
         }
@@ -4464,8 +4499,15 @@ const make = Effect.gen(function* () {
                     ),
                   );
               }
-              const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              const run = projection.runs.at(-1);
+              // Later messages can queue other runs, or restart this one as their own.
+              const projection = yield* loadThreadRecords(
+                threadId,
+                ["runs"],
+                initialMessage === undefined
+                  ? { runIds: [] }
+                  : { runForMessageId: initialMessage.messageId },
+              );
+              const run = projection.runs[0];
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",

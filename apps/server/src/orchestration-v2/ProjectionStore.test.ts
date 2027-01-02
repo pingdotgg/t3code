@@ -2973,6 +2973,20 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
+  for (const childThreadId of [childThreadIds.delivered!, childThreadIds["no-delivery"]!]) {
+    yield* store.apply(
+      threadCreatedEvent(
+        `event:${childThreadId}:created`,
+        makeThread(childThreadId, now, {
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "subagent",
+            rootThreadId: threadId,
+          },
+        }),
+      ),
+    );
+  }
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -3925,6 +3939,19 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // A client without the delegating environment lists its tasks on their own.
+    const withRemote = {
+      before,
+      projectIds: [ProjectId.make("project:b")],
+      delegatedFromEnvironmentIds: [EnvironmentId.make("remote")],
+    };
+    assert.deepEqual(
+      (yield* store.listOlderSettledThreads({ ...withRemote, limit: 5 })).threadIds,
+      [id("d"), id("remote")],
+    );
+    assert.deepEqual((yield* store.listOlderSettledThreads({ ...withRemote, limit: 0 })).counts, [
+      { projectId: ProjectId.make("project:b"), count: 2 },
+    ]);
     // Thread lists hide a workflow's steps, so a settled one is neither counted nor paged in.
     yield* createThread({ name: "step", project: "project:b", settledDay: 4, workflowStep: true });
     const step = (yield* store.listActiveShellIndex()).find((entry) => entry.id === id("step"));
@@ -11044,6 +11071,50 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           )
         `;
       }
+
+      // Later source output is not part of this fork. A failed decode proves the
+      // full read still loads it, even if visibility filtering discards it later.
+      const laterItemId = TurnItemId.make("turn-item:projection-fork-source-rollback:post-fork:0");
+      const [laterItem] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${laterItemId}
+      `;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+        WHERE turn_item_id = ${laterItemId}`;
+      const fullTrace = traceSqlStatements();
+      const fullFork = yield* projectionStore
+        .getThreadSnapshot(targetThreadId)
+        .pipe(Effect.withTracer(fullTrace.tracer));
+      assert.deepEqual(fullFork.projection, targetAfterRollback);
+      assert.lengthOf(
+        fullTrace.statements.filter((statement) =>
+          statement.includes("FROM orchestration_v2_projection_nodes AS node"),
+        ),
+        1,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${laterItem!.payload_json} WHERE turn_item_id = ${laterItemId}`;
+
+      // Stored fork markers belong to the inherited prefix even outside its run membership.
+      const storedMarker = {
+        ...fullFork.projection.visibleTurnItems.find((row) => row.item.type === "fork")!.item,
+        id: TurnItemId.make("turn-item:projection-fork-source-rollback:stored-marker"),
+        threadId: sourceThreadId,
+        runId: sourceRun3Id,
+        ordinal: 1000,
+      };
+      yield* projectionStore.apply(
+        turnItemUpdatedEvent("event:projection-fork-source-rollback:stored-marker", storedMarker),
+      );
+      const withStoredMarker = yield* projectionStore.getThreadSnapshot(targetThreadId);
+      assert.deepEqual(withStoredMarker.projection.visibleTurnItems[0]?.item, storedMarker);
+      assert.deepEqual(
+        withStoredMarker.projection.visibleTurnItems,
+        (yield* projectionStore.getTimelinePage(targetThreadId, { view: "activity", limit: 10 }))
+          .items,
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${storedMarker.id}`;
 
       const { statements, tracer } = traceSqlStatements();
       const boundedFork = yield* projectionStore
