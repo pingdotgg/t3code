@@ -1505,7 +1505,8 @@ const make = Effect.gen(function* () {
   });
 
   // Requests that arrive together share one read while it runs; nothing outlives it. The result
-  // holds no account: each caller resolves scopes itself, under its own pinned credential.
+  // holds no account, and the read must not consult one: it runs as whichever caller came first.
+  // Each caller resolves scopes itself, under its own pinned credential.
   const projectFlights = yield* Cache.makeWith(
     ([projectId, projectIds, host]: readonly [
       projectId: WorkspaceProjectsFilter["projectId"],
@@ -1539,10 +1540,16 @@ const make = Effect.gen(function* () {
     const shared = yield* sharedProjectReads;
     if (shared?.open && shared.reads.has(sharedReadKey(filter))) return undefined;
     syncTopologyRevision(yield* projects.topologyRevision);
-    const index = routeIndexes.get(filter.host ?? "");
+    const now = yield* Clock.currentTimeMillis;
+    const index = [filter.host ?? "", ""]
+      .map((key) => routeIndexes.get(key))
+      .find(
+        (read) =>
+          read !== undefined &&
+          now >= read.observedAt &&
+          now - read.observedAt <= WORKSPACE_REPO_INDEX_TTL_MS,
+      );
     if (index === undefined) return undefined;
-    const age = (yield* Clock.currentTimeMillis) - index.observedAt;
-    if (age < 0 || age > WORKSPACE_REPO_INDEX_TTL_MS) return undefined;
     const indexed = findCheckout(index.candidates, target);
     if (indexed === undefined) return undefined;
     const { supported } = yield* listWorkspaceProjects({
@@ -3613,9 +3620,7 @@ const make = Effect.gen(function* () {
     const supported = (yield* Effect.forEach(
       new Set(input.refs.map((ref) => ref.projectId)),
       (projectId) =>
-        listWorkspaceProjects({ projectId }).pipe(
-          Effect.flatMap((read) => withScopes(read.supported)),
-        ),
+        listWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.supported)),
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     // A multi-repository project supports several repositories under one id, and can track a
@@ -3635,7 +3640,7 @@ const make = Effect.gen(function* () {
       );
       if (project === undefined || project.api.listChangeRequestStats === undefined) continue;
       wanted.set(`${ref.projectId} ${project.host} ${repository} ${ref.number}`, {
-        project,
+        project: yield* project.scoped,
         number: ref.number,
       });
     }

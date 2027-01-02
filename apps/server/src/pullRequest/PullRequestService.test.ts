@@ -1682,10 +1682,16 @@ it.effect("routes later reads through the indexed project until the workspace ch
     yield* bumpProjectTopology(
       project({ id: "zine-2", title: "zine", workspaceRoot: "/zine-2", repository: "a/zine" }),
     );
-    assert.deepStrictEqual(yield* readFrom("a/zine", 5), ["/zine-2", 1]);
+    assert.deepStrictEqual(yield* readFrom("a/moved", 5), ["/zine", 1]);
+    assert.deepStrictEqual(yield* readFrom("a/zine", 6), ["/zine-2", 0]);
 
     yield* TestClock.adjust("61 seconds");
-    assert.deepStrictEqual(yield* readFrom("a/zine", 6), ["/zine-2", 1]);
+    assert.deepStrictEqual(yield* readFrom("a/zine", 7), ["/zine-2", 1]);
+
+    // A listing of every host says where a repository is too.
+    yield* TestClock.adjust("61 seconds");
+    yield* service.list({ state: "open" });
+    assert.deepStrictEqual(yield* readFrom("a/zine", 8), ["/zine-2", 0]);
   }),
 );
 
@@ -1695,7 +1701,6 @@ it.effect("shares one workspace read between concurrent requests, but not their 
     const release = yield* Deferred.make<void>();
     let workspaceReads = 0;
     let scopes = 0;
-    const api = { projectId: "web" as ProjectId, host: "github.com", repository: "a/zine" };
     const { repositoryIdentity, ...unresolved } = project({
       id: "zine",
       title: "zine",
@@ -1718,13 +1723,17 @@ it.effect("shares one workspace read between concurrent requests, but not their 
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           credentialScope: () => Effect.sync(() => `account-${++scopes}`),
-          getChangeRequestSummary: () => Effect.succeed(changeRequest(7, "2026-07-02T00:00:00Z")),
         }),
       ],
     });
     const read = (number: number) =>
       service
-        .summary({ ...api, number }, { recoverTransientFailure: false })
+        .batchesReads({
+          projectId: "web" as ProjectId,
+          host: "github.com",
+          repository: "a/zine",
+          number,
+        })
         .pipe(Effect.forkScoped({ startImmediately: true }));
 
     const canceled = yield* read(1);
@@ -1735,8 +1744,8 @@ it.effect("shares one workspace read between concurrent requests, but not their 
     yield* Effect.forEach(others, Fiber.join);
 
     assert.strictEqual(workspaceReads, 1);
-    // At least one each: a scope resolved under one caller's pinned account is not another's.
-    assert.isAtLeast(scopes, 3);
+    // One each: a scope resolved under one caller's pinned account is not another's.
+    assert.strictEqual(scopes, 3);
   }),
 );
 
