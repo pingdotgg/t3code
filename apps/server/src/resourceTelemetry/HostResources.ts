@@ -211,7 +211,7 @@ function parseDiskBusyMs(diskstats: string): DiskReading["busyMs"] {
 /** The busiest device's busy time between two readings, in percent. */
 function diskBusyBetween(before: DiskReading, after: DiskReading): number {
   const busiest = Math.max(
-    ...Array.from(after.busyMs, ([name, ms]) => ms - (before.busyMs.get(name) ?? ms)),
+    ...Array.from(after.busyMs, ([name, ms]) => ms - (before.busyMs.get(name) ?? 0)),
   );
   return (busiest / (after.at - before.at)) * 100;
 }
