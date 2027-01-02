@@ -558,13 +558,16 @@ const make = Effect.gen(function* () {
   const isRepository = (cwd: string) =>
     gitWorkflow.repositoryRoot(cwd).pipe(Effect.map((root) => root !== null));
 
-  // A removed worktree's leftover folder has no `.git`, so Git answers for a repository around it.
-  const isOwnCheckout = (worktreePath: string) =>
-    fileSystem
-      .exists(path.join(worktreePath, ".git"))
-      .pipe(
-        Effect.flatMap((hasGit) => (hasGit ? isRepository(worktreePath) : Effect.succeed(false))),
-      );
+  // A removed worktree can leave its folder behind, even with a partial `.git` (only
+  // `info/exclude`). Git then answers for a repository around it.
+  const hasCheckoutMetadata = Effect.fnUntraced(function* (worktreePath: string) {
+    const dotGit = path.join(worktreePath, ".git");
+    const entry = yield* fileSystem
+      .stat(dotGit)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    if (entry === undefined) return false;
+    return entry.type !== "Directory" || (yield* fileSystem.exists(path.join(dotGit, "HEAD")));
+  });
 
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
     function* (callerScope) {
@@ -577,17 +580,15 @@ const make = Effect.gen(function* () {
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
       const checkout = worktreePath ?? project.workspaceRoot;
-      const checkedOutBranch = yield* gitWorkflow.currentBranch(checkout).pipe(
-        Effect.filterOrElse(
-          (branch) => branch !== null || recordedBranch === null,
-          () =>
-            // A project can be a subfolder of its repository, with no `.git` of its own.
-            (worktreePath === null ? isRepository(checkout) : isOwnCheckout(checkout)).pipe(
-              Effect.map((detached) => (detached ? null : recordedBranch)),
-            ),
-        ),
-        Effect.orElseSucceed(() => recordedBranch),
-      );
+      const checkedOutBranch = yield* Effect.gen(function* () {
+        if (worktreePath !== null && !(yield* hasCheckoutMetadata(worktreePath))) {
+          return recordedBranch;
+        }
+        const branch = yield* gitWorkflow.currentBranch(checkout);
+        if (branch !== null || recordedBranch === null) return branch;
+        const detached = yield* isRepository(checkout);
+        return detached ? null : recordedBranch;
+      }).pipe(Effect.orElseSucceed(() => recordedBranch));
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&
@@ -607,18 +608,6 @@ const make = Effect.gen(function* () {
       return result;
     },
   );
-
-  // A removed checkout can leave .git/info/exclude behind while the server still caches the old root.
-  const hasCheckoutMetadata = Effect.fnUntraced(function* (worktreePath: string) {
-    const dotGit = path.join(worktreePath, ".git");
-    const entry = yield* fileSystem
-      .stat(dotGit)
-      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-    return (
-      entry?.type === "File" ||
-      (entry?.type === "Directory" && (yield* fileSystem.exists(path.join(dotGit, "HEAD"))))
-    );
-  });
 
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
