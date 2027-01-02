@@ -186,6 +186,14 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+interface RepositoryScopesInput {
+  readonly rootScope: OrchestrationV2CheckpointScope;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string | null;
+  /** Only for the baseline captured under the turn's checkout leases. */
+  readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -200,17 +208,13 @@ export interface CheckpointServiceV2Shape {
    * on the thread and the tracked path, so every run names the same scope. Empty when the folders
    * cannot be read: the thread then runs with its root scope alone.
    */
-  readonly repositoryScopes: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
-    readonly worktreePath: string | null;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
+  readonly repositoryScopes: (
+    input: RepositoryScopesInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
   /** As `repositoryScopes`, but null when the folders cannot be read: a rewind must not guess. */
-  readonly repositoryScopesIfReadable: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
-    readonly worktreePath: string | null;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
+  readonly repositoryScopesIfReadable: (
+    input: RepositoryScopesInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
   readonly nestedScopePaths: (
     scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
   ) => Effect.Effect<NestedScopePaths>;
@@ -225,6 +229,7 @@ export interface CheckpointServiceV2Shape {
      * the budget has no baseline this turn.
      */
     readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+    readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -1365,13 +1370,10 @@ export const layer: Layer.Layer<
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
       Effect.fn("CheckpointService.repositoryScopes")(
         function* (input) {
-          const workspace = yield* workspaceFolders.forThread(input);
-          const submodules = yield* workspaceFolders.submodules({
-            ...input,
-            folders: workspace.folders,
-          });
+          const folders = input.folders ?? (yield* workspaceFolders.forThread(input)).folders;
+          const submodules = yield* workspaceFolders.submodules({ ...input, folders });
           return yield* Effect.forEach(
-            [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
+            [...folders.filter((folder) => folder.isGitRepository), ...submodules],
             (folder) =>
               idAllocator.allocate
                 .checkpointScope({
@@ -1606,7 +1608,7 @@ export const layer: Layer.Layer<
           hasInheritedBaseline(input),
           input.thread === undefined
             ? Effect.succeed([])
-            : repositoryScopes({ rootScope: input.scope, ...input.thread }),
+            : repositoryScopes({ rootScope: input.scope, ...input.thread, folders: input.folders }),
         ],
         { concurrency: 2 },
       );
