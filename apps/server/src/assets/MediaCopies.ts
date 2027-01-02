@@ -65,19 +65,19 @@ export const keepImage = Effect.fn("MediaCopies.keepImage")(
           return Effect.succeed(null);
         }
         const { handle, info } = opened;
+        // Runs that share a provider session can copy one image at the same time.
+        const part = `${copy}.${NodeCrypto.randomUUID()}.part`;
         return Effect.tryPromise({
           try: () =>
             NodeStreamPromises.pipeline(
               handle.createReadStream({ start: 0, end: Number(info.size) - 1, autoClose: false }),
-              NodeFS.createWriteStream(`${copy}.part`),
+              NodeFS.createWriteStream(part),
             ),
           catch: (cause) => new MediaCopyError({ path: file, cause }),
         }).pipe(
-          Effect.andThen(fileSystem.rename(`${copy}.part`, copy)),
+          Effect.andThen(fileSystem.rename(part, copy)),
           Effect.as(name),
-          Effect.onError(() =>
-            fileSystem.remove(`${copy}.part`, { force: true }).pipe(Effect.ignore),
-          ),
+          Effect.onError(() => fileSystem.remove(part, { force: true }).pipe(Effect.ignore)),
         );
       }),
       Effect.scoped,

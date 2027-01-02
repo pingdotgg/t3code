@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -84,15 +85,17 @@ it.layer(NodeServices.layer)("readMessageMedia", (it) => {
       assert.equal(yield* fileSystem.readFileString(first), "first");
       assert.isUndefined(yield* reply("three", `![Shot](${shot})`));
 
-      // The file a link leads to decides what it is, and the server's own files are never kept.
-      yield* fileSystem.writeFileString(`${root}/real.jpg`, "linked");
-      yield* fileSystem.symlink(`${root}/real.jpg`, shot);
-      assert.equal(yield* keptBy("four", `![Shot](${shot})`), "linked");
-      yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
-      yield* fileSystem.writeFileString(`${secretsDir}/key.png`, "private");
-      yield* fileSystem.remove(shot);
-      yield* fileSystem.symlink(`${secretsDir}/key.png`, shot);
-      assert.isNull(yield* keptBy("five", `![Shot](${shot})`));
+      if (symlinksSupported) {
+        // The file a link leads to decides what it is, and the server's own files are never kept.
+        yield* fileSystem.writeFileString(`${root}/real.jpg`, "linked");
+        yield* fileSystem.symlink(`${root}/real.jpg`, shot);
+        assert.equal(yield* keptBy("four", `![Shot](${shot})`), "linked");
+        yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+        yield* fileSystem.writeFileString(`${secretsDir}/key.png`, "private");
+        yield* fileSystem.remove(shot);
+        yield* fileSystem.symlink(`${secretsDir}/key.png`, shot);
+        assert.isNull(yield* keptBy("five", `![Shot](${shot})`));
+      }
 
       yield* removeThreadCopies("another thread", new Set());
       assert.isTrue(yield* fileSystem.exists(first));

@@ -1,4 +1,4 @@
-import type { OrchestrationV2MessageMediaCopies } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -40,9 +40,9 @@ import {
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
 export const MarkdownImageAvailableWidthContext = createContext(0);
-/** The copies the server kept of the images in the message around, by `markdownImageSizeKey`. */
-export const MarkdownImageCopiesContext = createContext<
-  OrchestrationV2MessageMediaCopies | undefined
+/** What the server recorded of the images in the message around, by `markdownImageSizeKey`. */
+export const MarkdownImageMediaContext = createContext<
+  Pick<OrchestrationV2ConversationMessage, "mediaSizes" | "mediaCopies"> | undefined
 >(undefined);
 export const MarkdownImageAlignContext = createContext<"left" | "center" | "right" | undefined>(
   undefined,

@@ -434,7 +434,7 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useOpenThreadLink } from "./useOpenThreadLink";
 import {
   MarkdownImageAvailableWidthContext,
-  MarkdownImageCopiesContext,
+  MarkdownImageMediaContext,
   ThreadMarkdownImage,
   ThreadMarkdownImageUnavailable,
   ThreadMarkdownImageView,
@@ -1538,7 +1538,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const withGallery = useFilePreviewGallery();
   const checkpoints = useFileLinkCheckpoints(props.markdown, props.linkHandlers, props.reply);
   const { onImagePress, resolveImageSource } = props.linkHandlers;
-  const copies = useContext(MarkdownImageCopiesContext);
+  const copies = useContext(MarkdownImageMediaContext)?.mediaCopies;
   const copyOf = (href: string) => copies?.[markdownImageSizeKey(href)];
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
@@ -2232,18 +2232,17 @@ function MessageMarkdownImage(props: {
   readonly source: FilePreviewSource;
   readonly sizeKey: string;
   readonly alt: string | null;
-  readonly storedSize: ComponentPropsWithRef<typeof ThreadMarkdownImage>["storedSize"];
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
-  const copies = useContext(MarkdownImageCopiesContext);
-  const source = withImageCopy(props.source, copies?.[props.sizeKey]);
+  const media = useContext(MarkdownImageMediaContext);
+  const source = withImageCopy(props.source, media?.mediaCopies?.[props.sizeKey]);
   if (!("resource" in source) || source.resource._tag !== "media-file") return null;
   return (
     <ThreadMarkdownImage
       environmentId={source.environmentId}
       resource={source.resource}
       alt={props.alt}
-      storedSize={props.storedSize}
+      storedSize={media?.mediaSizes?.[props.sizeKey]}
       srcFragment={source.srcFragment}
       actionsSource={source.actionsSource}
       onPressPreview={props.onPressPreview}
@@ -2286,7 +2285,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     >
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <MarkdownImageCopiesContext value={message.mediaCopies}>
+          <MarkdownImageMediaContext value={message}>
             <AssistantMarkdownContent
               markdown={shownMarkdown}
               environmentId={props.environmentId}
@@ -2301,7 +2300,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               readAloudId={readAloudId}
               readAloudReadable={showAssistantMeta}
             />
-          </MarkdownImageCopiesContext>
+          </MarkdownImageMediaContext>
         </MarkdownImageAvailableWidthContext>
       ) : null}
       <MessageAttachmentList
@@ -4434,16 +4433,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     },
   };
-  // The image renderer is shared by every row; a size key names one host file, so merge them.
-  const storedMediaSizes = useMemo(() => {
-    const sizes: Record<string, { readonly width: number; readonly height: number }> = {};
-    for (const entry of props.feed) {
-      if (entry.type === "message" && entry.message.mediaSizes) {
-        Object.assign(sizes, entry.message.mediaSizes);
-      }
-    }
-    return sizes;
-  }, [props.feed]);
   const renderMarkdownImage: MarkdownImageRenderer = (image) => {
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
@@ -4522,7 +4511,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         source={media.source}
         alt={image.alt}
         sizeKey={markdownImageSizeKey(image.href)}
-        storedSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
         onPressPreview={onPressPreview}
       />
     );

@@ -64,18 +64,19 @@ export const readMessageMedia = Effect.fn("MessageMediaSizes.read")(function* (
     () => import("@t3tools/shared/markdownPipeline"),
   );
   // The renderer's own parse, so escapes, character references and theme variants key as clients see them.
-  const keysByPath = new Map<string, Array<string>>();
+  const images = new Map<string, { readonly file: string; readonly keys: Array<string> }>();
   for (const destination of new Set(chatMarkdownImageSources(message.text))) {
     const source = classifyMarkdownImageSource(destination, workspaceRoot);
     if (source._tag !== "WorkspaceFile") continue;
     if (!hostPreviewMimeTypeFromExtension(path.extname(source.path))?.startsWith("image/"))
       continue;
-    const file = path.normalize(source.path);
-    keysByPath.set(file, [...(keysByPath.get(file) ?? []), markdownImageSizeKey(destination)]);
+    const image = images.get(path.normalize(source.path)) ?? { file: source.path, keys: [] };
+    image.keys.push(markdownImageSizeKey(destination));
+    images.set(path.normalize(source.path), image);
   }
   yield* Effect.forEach(
-    [...keysByPath].slice(0, MESSAGE_MEDIA_MAX),
-    Effect.fnUntraced(function* ([file, keys]) {
+    [...images.values()].slice(0, MESSAGE_MEDIA_MAX),
+    Effect.fnUntraced(function* ({ file, keys }) {
       const copy = yield* keepImage(message, file);
       if (copy !== null) for (const key of keys) (media.mediaCopies ??= {})[key] = copy;
       const size = yield* readHostImageSize((copy && mediaCopyPath(attachmentsDir, copy)) || file);
