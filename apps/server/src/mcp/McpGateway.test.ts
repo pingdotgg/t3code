@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -1202,6 +1203,60 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
     done.resolve();
     const response = HttpServerResponse.toWeb(yield* Fiber.join(call));
     assert.include(yield* Effect.promise(() => response.text()), "finished");
+    route.close();
+  }),
+);
+
+it.effect("keeps an idle stdio event stream alive without losing notifications", () =>
+  Effect.gen(function* () {
+    let notify = () => {};
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+      },
+      (push) => {
+        notify = () => push({ method: "notifications/tools/list_changed" });
+        return {
+          closed: false,
+          close: () => {},
+          send: () => {},
+          initialize: async () => ({}),
+          ask: async () => ({ result: { capabilities: { tools: { listChanged: true } } } }),
+        };
+      },
+      undefined,
+      () => "session",
+      Effect.void,
+    );
+    yield* route.handle("POST", undefined, new TextEncoder().encode(rpc("initialize")));
+    const listen = route.handle("GET", "session", undefined);
+    const { body } = yield* listen;
+    assert(body._tag === "Stream");
+    const stalled = yield* body.stream.pipe(
+      Stream.runForEach(() => Effect.never),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("1 second");
+    notify();
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.interrupt(stalled);
+
+    const context = yield* Effect.context<never>();
+    const reader = HttpServerResponse.toWeb(yield* listen, { context }).body!.getReader();
+    const read = Effect.promise(() => reader.read()).pipe(
+      Effect.map(({ value }) => new TextDecoder().decode(value)),
+    );
+    assert.strictEqual(yield* read, ": ping\n\n");
+    yield* TestClock.adjust("1 minute");
+    assert.include(yield* read, "notifications/tools/list_changed");
+    for (let minute = 0; minute < 6; minute++) {
+      yield* TestClock.adjust("1 minute");
+      assert.strictEqual(yield* read, ": ping\n\n");
+    }
+    assert.isTrue(route.listening());
+    yield* Effect.promise(() => reader.cancel());
+    assert.isFalse(route.listening());
     route.close();
   }),
 );

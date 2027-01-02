@@ -33,6 +33,17 @@ const cancelled = (requestId: Message["id"]) => ({
   method: "notifications/cancelled",
   params: { requestId },
 });
+const ping = new TextEncoder().encode(": ping\n\n");
+// Claude drops an event stream after about 300 silent seconds and does not reopen it.
+const pingWhenSilent = (stream: Stream.Stream<Uint8Array>) =>
+  Stream.transformPull(stream, (pull) =>
+    Effect.succeed(
+      Effect.timeoutOrElse(pull, {
+        duration: "1 minute",
+        orElse: () => Effect.succeed([ping] as const),
+      }),
+    ),
+  );
 const lists = new Map([
   ["tools/list", "tools"],
   ["prompts/list", "prompts"],
@@ -227,6 +238,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         notices.clear();
         return messages;
       }),
+      pingWhenSilent,
     );
     const waiting = new Map<unknown, Message>();
     const progress = new Map<unknown, typeof events>();
@@ -619,7 +631,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             Queue.endUnsafe(queue);
           }),
         );
-        return streamEvents(stream);
+        return streamEvents(stream.pipe(pingWhenSilent));
       }
       return HttpServerResponse.jsonUnsafe(yield* result, { headers: headers() });
     });
@@ -637,7 +649,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         rests++;
         live?.close();
       },
-      listen: () => streamEvents(attached),
+      listen: () => streamEvents(Stream.prepend(attached, [ping])),
     };
   });
   let current = yield* open;
