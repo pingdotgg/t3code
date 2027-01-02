@@ -417,6 +417,8 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
  */
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
+/** Outlasts the default 5 minutes between periodic provider checks, so it holds while those run. */
+const RECENT_PROVIDER_CHECK_MS = 10 * 60 * 1_000;
 
 type ModelPreferences =
   | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
@@ -2230,6 +2232,9 @@ const make = Effect.gen(function* () {
   });
 
   const loadProviders = providerRegistry.getProviders;
+  const backgroundChecks = yield* Effect.scope;
+  /** Threads that have called `orchestrator_capabilities` since the server started. */
+  const askedCapabilities = new Set<ThreadId>();
 
   /** The folder the composer's model picker scans for this thread. */
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
@@ -3680,12 +3685,24 @@ const make = Effect.gen(function* () {
                 enabledForCaller(provider) &&
                 orchestrationCapableInstanceIds.has(provider.instanceId),
             );
-      yield* Effect.forEach(
-        unhealthy,
-        (provider) => providerRegistry.refreshInstance(provider.instanceId),
-        { concurrency: "unbounded", discard: true },
-      );
-      const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
+      // A thread that asks again wants to know what changed, such as a sign-in, so only its first call skips the wait.
+      const firstCall = parent !== undefined && !askedCapabilities.has(parent.thread.id);
+      if (parent !== undefined) askedCapabilities.add(parent.thread.id);
+      const now = yield* Clock.currentTimeMillis;
+      const answersFromCache = (provider: ServerProvider) => {
+        const age = now - Date.parse(provider.checkedAt);
+        return firstCall && age >= 0 && age < RECENT_PROVIDER_CHECK_MS;
+      };
+      const toAwait = unhealthy.filter((provider) => !answersFromCache(provider));
+      const recheck = (providers: ReadonlyArray<ServerProvider>) =>
+        Effect.forEach(
+          providers,
+          (provider) => providerRegistry.refreshInstance(provider.instanceId),
+          { concurrency: "unbounded", discard: true },
+        );
+      yield* recheck(unhealthy.filter(answersFromCache)).pipe(Effect.forkIn(backgroundChecks));
+      yield* recheck(toAwait);
+      const machineProviders = toAwait.length > 0 ? yield* loadProviders : cachedProviders;
       const toScan =
         cwd === undefined
           ? []
