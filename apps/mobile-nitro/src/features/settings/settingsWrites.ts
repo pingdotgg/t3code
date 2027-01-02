@@ -57,8 +57,13 @@ const alertFailure = createSaveAlerts((title, message) => showAlert(title, messa
 export const trySaveSettings = async (
   environments: Parameters<ScopedSettingsWriter>[0],
   plan: Parameters<ScopedSettingsWriter>[1],
-  named = environments.length > 1,
-) => settingsWriteFailure(await saveScopedSettings(environments, plan, m), named, m);
+  named?: boolean,
+) =>
+  settingsWriteFailure(
+    await saveScopedSettings(environments, plan, m),
+    named ?? environments.length > 1,
+    m,
+  );
 
 /** Saves to each environment, and says what did not save. Resolves whether all of it did. */
 export async function saveSettings(
