@@ -52,3 +52,20 @@ export function createLegacyTextEncodingDetector() {
     },
   };
 }
+
+/** A whole file's text when it is not UTF-8 but reads as GBK or CP949; null otherwise. */
+export function decodeLegacyText(chunks: ReadonlyArray<Uint8Array>): string | null {
+  const strict = (encoding: string) => {
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    try {
+      const text = chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("");
+      return text + decoder.decode();
+    } catch {
+      return null;
+    }
+  };
+  if (strict("utf-8") !== null) return null;
+  const detector = createLegacyTextEncodingDetector();
+  for (const chunk of chunks) detector.push(chunk);
+  return strict(detector.encoding());
+}

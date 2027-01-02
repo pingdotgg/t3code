@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
+import { decodeLegacyText } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -49,22 +49,6 @@ const append = (chunk: string, file = EMPTY): Downloaded => ({
   cr: chunk ? chunk.endsWith("\r") : file.cr,
 });
 
-function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
-  const strict = (encoding: string) => {
-    const decoder = new TextDecoder(encoding, { fatal: true });
-    try {
-      const text = chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("");
-      return text + decoder.decode();
-    } catch {
-      return null;
-    }
-  };
-  if (strict("utf-8") !== null) return null;
-  const detector = createLegacyTextEncodingDetector();
-  for (const chunk of chunks) detector.push(chunk);
-  return strict(detector.encoding());
-}
-
 // UTF-8 as it arrives, dropping a leading BOM as the 1 MB preview read does. Once the download
 // ends, text with replacement characters that reads as GBK or CP949 is swapped for that text.
 const decodeText = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
@@ -77,7 +61,7 @@ const decodeText = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
       Stream.tap((text) => Effect.sync(() => (replaced ||= text.includes("\uFFFD")))),
       Stream.concat(
         Stream.suspend(() => {
-          const whole = replaced ? decodeLegacy(chunks) : null;
+          const whole = replaced ? decodeLegacyText(chunks) : null;
           return whole === null ? Stream.empty : Stream.make({ whole });
         }),
       ),

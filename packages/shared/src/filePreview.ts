@@ -12,7 +12,11 @@ export {
 } from "./mediaPreview.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import { createLegacyTextEncodingDetector } from "./legacyTextEncoding.ts";
-export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+export {
+  createLegacyTextEncodingDetector,
+  decodeLegacyText,
+  type LegacyTextEncoding,
+} from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
 import { isAsxPlaylistName, isGoModuleFile, videoMimeType } from "./video.ts";
 

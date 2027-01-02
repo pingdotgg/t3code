@@ -1,6 +1,7 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
+import { decodeLegacyText } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -31,7 +32,17 @@ const fullFileTextAtom = Atom.family((key: string) => {
           // fetch buffers the whole body, so a response without a length is refused, not trusted.
           const length = Number(response.headers["content-length"] ?? Number.NaN);
           return Number.isFinite(length) && length <= MOBILE_FULL_FILE_MAX_BYTES
-            ? response.text
+            ? response.text.pipe(
+                // The preview read saw UTF-8 in the first 1 MB; GBK or CP949 can still follow.
+                Effect.filterOrElse(
+                  (text) => !text.includes("\uFFFD"),
+                  (text) =>
+                    Effect.map(
+                      response.arrayBuffer,
+                      (bytes) => decodeLegacyText([new Uint8Array(bytes)]) ?? text,
+                    ),
+                ),
+              )
             : Effect.succeed(null);
         }),
         Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
