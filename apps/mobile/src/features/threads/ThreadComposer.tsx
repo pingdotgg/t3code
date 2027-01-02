@@ -87,7 +87,7 @@ import { useProject, useProjects, useVisibleThreadShells } from "../../state/ent
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -1185,6 +1185,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   hidden={props.hidden}
                   draftKey={composerDraftKey}
                   environmentId={props.environmentId}
+                  threadRef={
+                    props.isDraft
+                      ? null
+                      : scopeThreadRef(props.environmentId, props.selectedThread.id)
+                  }
                   onOpenMention={(path) => {
                     Keyboard.dismiss();
                     if (props.isDraft) {
