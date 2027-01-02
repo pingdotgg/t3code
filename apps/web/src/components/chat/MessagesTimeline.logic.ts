@@ -261,12 +261,12 @@ export function workEntryReadOutput(
     ...new Set(
       workEntryReadRawPaths(entry as WorkLogEntry)
         .map((path) => {
-          const trimmed = path.trim().replaceAll("\\", "/");
-          if (!workspaceRoot || isHostPath(trimmed)) {
-            return trimmed;
+          const normalized = path.replaceAll("\\", "/");
+          if (!workspaceRoot || isHostPath(normalized)) {
+            return normalized;
           }
           const root = workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");
-          const relative = trimmed.replace(/^\.\//, "").replace(/^\/+/, "");
+          const relative = normalized.replace(/^\.\//, "").replace(/^\/+/, "");
           return `${root}/${relative}`;
         })
         .filter((path) => path.length > 0),

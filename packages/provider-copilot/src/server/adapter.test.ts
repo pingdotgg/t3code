@@ -658,6 +658,63 @@ describe("CopilotAdapter", () => {
         ),
     );
 
+    it.effect("keeps leading and trailing spaces in the paths tools report", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const file = " spaced.ts ";
+          const image = `${CWD}/ img.png `;
+          const { harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              const call = (toolName: string, args: object, complete: object = {}) => {
+                const toolCallId = `${toolName}-1`;
+                session.emit("tool.execution_start", { toolCallId, toolName, arguments: args });
+                session.emit("tool.execution_complete", { toolCallId, success: true, ...complete });
+              };
+              call("edit", { path: file });
+              call("apply_patch", {}, { fileEdits: [{ kind: "edit", path: file }] });
+              call("grep", { pattern: "x", path: file }, { result: { content: "match" } });
+              call("view", { path: file });
+              call(
+                "make_image",
+                {},
+                {
+                  result: {
+                    content: "saved",
+                    structuredContent: { imageGeneration: { images: [{ savedPath: image }] } },
+                  },
+                },
+              );
+              session.say("Done");
+              session.idle();
+            },
+          });
+          const { turn } = yield* thread.turn("Use the spaced files");
+          const items = harness.turnItems(turn);
+          assert.deepEqual(
+            items.flatMap((item) =>
+              item.type === "file_change"
+                ? [item.fileName]
+                : item.type === "file_search"
+                  ? (item.results ?? []).map(({ fileName }) => fileName)
+                  : [],
+            ),
+            [file, file, file],
+          );
+          assert.equal(
+            items.find((item) => item.type === "file_search")?.title,
+            `Searched x in ${file}`,
+          );
+          assert.equal(
+            items.find((item) => item.type === "dynamic_tool" && item.toolName === "Read")?.title,
+            `Read ${file}`,
+          );
+          const reply = items.find((item) => item.type === "assistant_message");
+          assert.include(reply?.text, image);
+        }),
+      ),
+    );
+
     it.effect("asks for the consent an MCP server wants and passes the answer on", () =>
       Effect.scoped(
         Effect.gen(function* () {

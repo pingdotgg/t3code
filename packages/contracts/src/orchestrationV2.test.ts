@@ -830,3 +830,37 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
   });
 });
+
+describe("file_change paths", () => {
+  const storedFileChange = (paths: object) => ({
+    id: "item-1",
+    type: "file_change",
+    threadId: "thread-1",
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.formatIso(now),
+    ...paths,
+  });
+
+  it("keeps edge whitespace when stored and sent, and rejects blank names", () => {
+    const paths = {
+      fileName: " new.ts ",
+      changes: [{ operation: "move", path: " new.ts ", oldPath: " old.ts " }],
+    };
+    const item = decodeOrchestrationV2TurnItemJson(storedFileChange(paths));
+    const sendOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
+    expect(item).toMatchObject(paths);
+    expect(encodeOrchestrationV2TurnItemJson(item)).toMatchObject(paths);
+    expect(sendOverWire(item)).toMatchObject(paths);
+    expect(() => decodeOrchestrationV2TurnItemJson(storedFileChange({ fileName: " " }))).toThrow();
+  });
+});

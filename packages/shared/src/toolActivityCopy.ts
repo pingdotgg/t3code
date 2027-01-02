@@ -42,13 +42,12 @@ export function formatSearchToolLabel(
 
 /** @public */
 export function formatReadToolLabel(path: string, extraCount = 0, resolve: M = mSource): string {
-  const trimmed = path.trim();
-  if (!trimmed) {
+  if (!path.trim()) {
     return extraCount > 0
       ? resolve(msg`Read file +${{ count: extraCount }} more`)
       : resolve(msg("Read file"));
   }
   return extraCount > 0
-    ? resolve(msg`Read ${{ path: trimmed }} +${{ count: extraCount }} more`)
-    : resolve(msg`Read ${{ path: trimmed }}`);
+    ? resolve(msg`Read ${{ path }} +${{ count: extraCount }} more`)
+    : resolve(msg`Read ${{ path }}`);
 }

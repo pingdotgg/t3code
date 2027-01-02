@@ -373,6 +373,13 @@ function compactWorkEntryText(value: string): string {
   );
 }
 
+/** Spaces in a path are part of the file's name, so only the length is capped. */
+function capPathLabel(label: string): string {
+  return label.length <= WORK_LOG_LABEL_MAX_LENGTH
+    ? label
+    : truncate(label, WORK_LOG_LABEL_MAX_LENGTH);
+}
+
 export function formatLiveThoughtPreview(markdown: string): string {
   return truncate(
     liveThoughtLine(markdown, undefined, WORK_LOG_LABEL_MAX_LENGTH),
@@ -410,7 +417,7 @@ export function workEntryRowLabel(
   );
   if (commandless) return commandless;
   const fileLabel = workEntryFileLabel(entry, resolve);
-  if (fileLabel) return compactWorkEntryText(fileLabel);
+  if (fileLabel) return capPathLabel(fileLabel);
   const action = toolGroupAction(entry);
   const isToolRead = action === "read" && entry.itemType === "dynamic_tool";
   const isSearch = action === "file-search" || action === "code-search" || action === "search";
@@ -437,15 +444,16 @@ export function workEntryRowLabel(
     if (!expanded) return resolve(msg("Read file"));
   }
   const preview =
-    entry.command ??
-    (isToolRead || (!expanded && isSearch) ? null : entry.detail) ??
-    (entry.changedFiles?.length
-      ? entry.changedFiles.length === 1
+    entry.command ?? (isToolRead || (!expanded && isSearch) ? null : entry.detail) ?? null;
+  if (preview === null && entry.changedFiles?.length) {
+    return capPathLabel(
+      entry.changedFiles.length === 1
         ? entry.changedFiles[0]!
         : resolve(
             msg`${{ path: entry.changedFiles[0]! }} +${{ count: String(entry.changedFiles.length - 1) }} more`,
-          )
-      : null);
+          ),
+    );
+  }
   if (expanded) return preview?.trim() ? truncate(preview, WORK_LOG_LABEL_MAX_LENGTH) : entry.label;
   return preview ? compactWorkEntryText(preview) || entry.label : entry.label;
 }
@@ -573,9 +581,12 @@ function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined);
 }
 
+function capitalizeFirst(value: string): string {
+  return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
 function capitalizePhrase(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.length === 0 ? value : `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
+  return capitalizeFirst(value.trim()) || value;
 }
 
 function memoizeValue<T>(build: () => T): () => T {
@@ -773,6 +784,21 @@ function itemSummary(
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
+  // A read or search title can end in a path, whose edge spaces are part of its name.
+  if (
+    title &&
+    item.title &&
+    item.title !== title &&
+    toolPresentation === null &&
+    (item.type === "file_search" ||
+      (item.type === "dynamic_tool" &&
+        classifyToolActivity({
+          itemType: "dynamic_tool_call",
+          data: { toolName: item.toolName ?? undefined, input: item.input },
+        }) === "read"))
+  ) {
+    return capitalizeFirst(item.title);
+  }
   if (title) return toolPresentation?.displayName ?? capitalizePhrase(title);
   switch (item.type) {
     case "reasoning":
@@ -792,9 +818,7 @@ function itemSummary(
           )
         : resolve(msg`Changed ${{ fileName: item.fileName }}`);
     case "file_search":
-      return (
-        item.title?.trim() || formatSearchToolLabel(item, resolve) || resolve(msg("Searched files"))
-      );
+      return formatSearchToolLabel(item, resolve) || resolve(msg("Searched files"));
     case "web_search":
       return resolve(msg("Searched the web"));
     case "approval_request":
@@ -1261,7 +1285,7 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
       ? resolve(msg("Thought"))
       : compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
-  if (fileLabel) return compactWorkEntryText(fileLabel);
+  if (fileLabel) return capPathLabel(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
   const description = workEntryCommandDescription(activity.workEntry, resolve);
@@ -3552,7 +3576,7 @@ function liveToolActivitySummary(
     );
   }
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
-  if (fileLabel) return compactWorkEntryText(fileLabel);
+  if (fileLabel) return capPathLabel(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(
     { ...activity.workEntry, toolLifecycleStatus: status },
     undefined,
@@ -3585,10 +3609,15 @@ function liveToolActivitySummary(
             ? resolve(msg`Stopped ${{ program }}`)
             : resolve(msg`Ran ${{ program }}`);
   }
-  return (
-    commandlessCommandLabel(activity.workEntry, status, resolve) ??
-    compactWorkEntryText(activity.detail ?? activity.summary)
-  );
+  const commandless = commandlessCommandLabel(activity.workEntry, status, resolve);
+  if (commandless) return commandless;
+  const label = activity.detail ?? activity.summary;
+  const namesPath =
+    activity.workEntry.itemType === "file_change" ||
+    (activity.detail === null &&
+      (activity.workEntry.itemType === "file_search" ||
+        toolGroupAction(activity.workEntry) === "read"));
+  return namesPath ? capPathLabel(label) : compactWorkEntryText(label);
 }
 
 interface ThreadFeedBuild {
