@@ -48,6 +48,7 @@ import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullReques
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
+  PullRequestTargetIncompleteError,
   namesPullRequest,
   resolveBranchTarget,
   resolveTarget,
@@ -865,7 +866,9 @@ const make = Effect.gen(function* () {
         ? { url: known.url, repository: known.repository, number: known.number }
         : { number: input.number, repository: targetRepository };
     const target = namesPullRequest(input)
-      ? yield* resolveTarget(named, project)
+      ? input.number === undefined
+        ? yield* new PullRequestTargetIncompleteError({ acceptsUrl: false })
+        : yield* resolveTarget(named, project)
       : yield* branchTarget(thread, project);
     const ref: PullRequestRef = {
       projectId: project.id,
