@@ -408,7 +408,11 @@ layer("GitLabCli.layer", (it) => {
       const tracker = yield* GitLabIssueTracker.make.pipe(
         Effect.provideService(GitLabCli.GitLabCli, cli),
       );
-      yield* tracker.getViewer({ cwd: "/repo", host: "gitlab.example.com:8080" });
+      yield* tracker.getViewer({
+        cwd: "/repo",
+        host: "gitlab.example.com:8080",
+        scope: "acme/web",
+      });
 
       assert.deepStrictEqual(environments, [
         { GITLAB_HOST: host, GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
