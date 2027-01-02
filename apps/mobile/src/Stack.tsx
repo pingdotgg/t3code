@@ -288,8 +288,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
 function modelPickerDetent() {
   if (Platform.OS !== "ios" || Platform.isPad || !initialWindowMetrics) return 0.8;
   const { frame, insets } = initialWindowMetrics;
-  const height = frame.height - insets.top - insets.bottom;
-  return height <= 620 ? "full" : Math.max(0.8, 620 / height);
+  const fraction = 620 / (frame.height - insets.top - insets.bottom);
+  // A second detent a few points short of full hangs the unfolded iPhone Duo when search focuses.
+  return fraction >= 0.9 ? "full" : Math.max(0.8, fraction);
 }
 
 const THREAD_SETTINGS_ROUTE = {
