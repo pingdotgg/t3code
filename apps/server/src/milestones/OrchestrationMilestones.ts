@@ -24,7 +24,6 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { combinePullRequestWatchWakes } from "../orchestration-v2/pullRequestWatch.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
@@ -223,35 +222,19 @@ const make = Effect.gen(function* () {
           const told = wakeSizes.get(message.id) ?? 0;
           wakeSizes.set(message.id, all.length);
           if (wakeSizes.size > WAKES_KEPT) wakeSizes.delete(wakeSizes.keys().next().value!);
-          // Updates that arrive while a wake is queued join its end. Other rewrites add none.
+          // An update that arrives while a wake is queued joins its end. Other rewrites add none.
           const stamps = all.slice(told);
-          if (stamps.length === 0) return;
-          const [first, ...rest] = (told === 0 ? [] : stamps).flatMap(({ section }) =>
-            section === undefined
-              ? []
-              : [
-                  {
-                    text: section.text,
-                    notification: {
-                      source: { kind: "monitor" as const },
-                      outcome: section.outcome,
-                      summary: section.summary,
-                    },
-                  },
-                ],
-          );
-          const { outcome, summary } =
-            first === undefined
-              ? message.notification!
-              : combinePullRequestWatchWakes([first, ...rest]).notification;
+          const [added] = stamps;
+          if (added === undefined) return;
+          const joined = told === 0 ? undefined : added.section;
           const thread = yield* projections.getThread(event.threadId);
           out.push({
             ...envelope(
-              told === 0
+              joined === undefined
                 ? `pr.watch_wake:${message.id}`
                 : `pr.watch_wake:${message.id}:${event.id}`,
               thread,
-              told === 0 ? message.createdAt : message.updatedAt,
+              joined === undefined ? message.createdAt : message.updatedAt,
               { type: "system", label: "pull request watch" },
             ),
             type: "pr.watch_wake",
@@ -260,8 +243,8 @@ const make = Effect.gen(function* () {
               repository,
               number,
             })),
-            outcome,
-            summary,
+            outcome: (joined ?? message.notification!).outcome,
+            summary: (joined ?? message.notification!).summary,
             watchEnded: stamps.some((stamp) => stamp.watchEnded === true),
           });
           break;

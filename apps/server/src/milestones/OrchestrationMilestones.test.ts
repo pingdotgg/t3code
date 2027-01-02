@@ -419,6 +419,7 @@ it.effect("tells each pull request update that joins a queued wake", () =>
         wake: {
           messageId: MessageId.make(`message:wake-${number}`),
           text: summary,
+          includesRemarks: true,
           notification: { source: { kind: "monitor" }, outcome, summary },
         },
       });
@@ -426,7 +427,7 @@ it.effect("tells each pull request update that joins a queued wake", () =>
       for (const { event } of [...storedEvents, ...storedEvents]) yield* feeder.handle(event);
     });
     yield* update(7, "#7: new comments", "updated");
-    yield* update(8, "#8: checks failed", "failed");
+    yield* update(8, "#8: checks failed, new comments", "failed");
 
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
     assert.lengthOf(runs, 2);
@@ -438,7 +439,7 @@ it.effect("tells each pull request update that joins a queued wake", () =>
       ),
       [
         [[7], "updated", "#7: new comments"],
-        [[8], "failed", "#8: checks failed"],
+        [[8], "failed", "#8: checks failed, new comments"],
       ],
     );
   }).pipe(Effect.provide(layerTest)),

@@ -786,10 +786,9 @@ export function combinePullRequestWatchWakes(
     ].join("\n\n"),
     notification: {
       source: { kind: "monitor" },
-      // A delegated task does not wait for a queued "updated" wake, so one completed part counts.
       outcome: outcomes.includes("failed")
         ? "failed"
-        : outcomes.includes("completed")
+        : outcomes.every((outcome) => outcome === "completed")
           ? "completed"
           : "updated",
       summary: [...new Set(wakes.map((wake) => wake.notification.summary))].join("; "),
@@ -883,12 +882,20 @@ export function combineQueuedCheckNotice(
 }
 
 /**
- * Each update a wake tells, with its own section. None when a part cannot be told alone, or when
- * one ends its watch: the closing for watched PRs would contradict it.
+ * Each update a wake tells, with its own section. None when a part cannot be told alone, when one
+ * ends its watch, whose notice the closing for watched PRs would contradict, or for a check notice
+ * that later ones refresh in place.
  */
 function sectionedStamps({ text, notification }: PullRequestWatchWake) {
   const { source, outcome, summary } = notification;
-  if (source.kind !== "monitor" || source.pullRequest === undefined) return [];
+  if (
+    source.kind !== "monitor" ||
+    source.pullRequest === undefined ||
+    source.failureBatch ||
+    source.approvalBatch
+  ) {
+    return [];
+  }
   const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
   if (stamps.some((stamp) => stamp.watchEnded === true)) return [];
   const sectioned = stamps.flatMap((stamp) => {
@@ -900,15 +907,16 @@ function sectionedStamps({ text, notification }: PullRequestWatchWake) {
 
 /**
  * The last queued run's wake with `wake` added, so updates that wait together take one turn.
- * Undefined unless that run is a pull request wake too: an update never passes another message.
+ * Only updates that always start together join: comments on any pull requests, or news on one
+ * commit of one watch. So none waits for another's read after a push, or passes another message.
  */
 export function foldIntoQueuedWake(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   wake: PullRequestWatchWake,
-  isStale: (stamp: ReturnType<typeof sectionedStamps>[number]) => boolean,
 ) {
-  const incoming = sectionedStamps(wake);
-  if (incoming.length === 0) return;
+  const [incoming, ...more] = sectionedStamps(wake);
+  // One at a time, so the last section is the update that joined.
+  if (incoming === undefined || more.length > 0) return;
   const last = queuedRunsInDeliveryOrder(projection).at(-1);
   const message = projection.messages.find((candidate) => candidate.id === last?.userMessageId);
   if (message?.notification === undefined) return;
@@ -916,10 +924,13 @@ export function foldIntoQueuedWake(
     text: message.text,
     notification: message.notification,
   });
-  // Beside a wake that is all outdated, as after a push, a check notice keeps its own run, where
-  // later check notices can still refresh it.
-  if (first === undefined || [first, ...rest].every(isStale)) return;
-  const otherPullRequests = [...rest, ...incoming];
+  const startsTogether = (stamp: typeof incoming) =>
+    stamp.headSha === incoming.headSha &&
+    (stamp.headSha === null ||
+      (stamp.watchStartedAt === incoming.watchStartedAt &&
+        threadPullRequestKeysEqual(stamp, incoming)));
+  if (first === undefined || ![first, ...rest].every(startsTogether)) return;
+  const otherPullRequests = [...rest, incoming];
   const sectionWake = ({ section: { text, outcome, summary } }: typeof first) => ({
     text,
     notification: { source: { kind: "monitor" as const }, outcome, summary },

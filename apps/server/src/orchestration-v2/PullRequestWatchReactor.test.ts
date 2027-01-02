@@ -1632,14 +1632,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(pushed, 3);
       assert.include(pushed[2]!.text, "Deploy");
       assert.notInclude(pushed[2]!.text, "Preview");
-      // Failures would join the queued approval, so they start from an empty queue.
-      const approvalRun = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[2]!;
-      yield* orchestrator.dispatch({
-        type: "queued-run.cancel",
-        commandId: CommandId.make(`${threadId}-cancel-approval`),
-        threadId,
-        runId: approvalRun.id,
-      });
 
       const failure = (name: string, attemptId: string) => ({
         name,
@@ -1655,6 +1647,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* reactor.sweep;
       const red = yield* notices;
       assert.lengthOf(red, 4);
+      assert.deepEqual(red.slice(0, 3), pushed);
       assert.include(red[3]!.text, "/job/1");
       assert.include(red[3]!.text, "/job/2");
 

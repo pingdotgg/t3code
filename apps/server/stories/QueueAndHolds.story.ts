@@ -647,43 +647,55 @@ describe("Spec: Queue and Holds", () => {
       Story.runningTurn(t1, "work"),
       Story.when(Thread.watchPr(t1, 7), Thread.watchPr(t1, 8)),
     ];
-    const told = (index: number, text: string, outcome: string) =>
+    const told = (index: number, text: string) =>
       Story.projection(t1, ({ runs, messages }) => {
         const message = messages.find((candidate) => candidate.id === runs[index]?.userMessageId);
-        assert.deepEqual([message?.text, message?.notification?.outcome], [text, outcome]);
+        assert.equal(message?.text, text);
       });
 
-    it.effect("share one turn, which leaves out what a push outdated", () =>
+    it.effect("share one turn for comments, and one for news on the same commit", () =>
       story(
         ...working,
-        Story.when(comment(7, "Comment on 7"), failed(7, "Checks failed on 7")),
-        Story.runs(t1, ["running", "queued"]),
-        told(1, "Comment on 7\n\nChecks failed on 7", "failed"),
         Story.when(
-          Thread.prNews(t1, 8, "Checks passed on 8", { outcome: "completed", headSha: a }),
-          comment(7, "Another comment on 7", b),
+          comment(7, "Comment on 7"),
+          comment(8, "Comment on 8"),
+          failed(7, "Conflict on 7"),
+          failed(7, "Rebase on 7"),
+          failed(8, "Conflict on 8"),
+          failed(8, "New conflict on 8", b),
         ),
-        Story.runs(t1, ["running", "queued"]),
+        Story.runs(t1, ["running", "queued", "queued", "queued", "queued"]),
+        told(1, "Comment on 7\n\nComment on 8"),
+        told(2, "Conflict on 7\n\nRebase on 7"),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "Comment on 7\n\nChecks passed on 8\n\nAnother comment on 7"),
-        // A delegated task would not wait for a queued "updated" run.
-        told(1, "Comment on 7\n\nChecks passed on 8\n\nAnother comment on 7", "completed"),
+        Story.turnStarts(t1, "Comment on 7\n\nComment on 8"),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed", "completed"]),
+        Story.turnStarts(t1, "Conflict on 7\n\nRebase on 7"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "New conflict on 8"),
       ),
     );
 
-    it.effect("wait for the read after a push, so an outdated failure is left out", () =>
+    it.effect("keep comments in order when a push holds a failed check", () =>
       story(
         ...working,
-        Story.when(comment(7, "Comment on 7"), failed(7, "Checks failed on 7")),
-        Story.advance("1 second"),
-        Story.when(Thread.queue(t1, "User message"), Thread.pushPr(t1)),
+        Story.when(comment(7, "Hold release"), failed(7, "Checks failed on 7")),
+        Story.when(Thread.pushPr(t1)),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "User message"),
-        Story.when(comment(7, "Comment after the push", b)),
+        Story.turnStarts(t1, "Hold release"),
+        Story.when(comment(7, "Release now", b)),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "Comment on 7\n\nComment after the push"),
+        Story.turnStarts(t1, "Release now"),
+      ),
+    );
+
+    it.effect("do not hold one PR's comment while another PR cannot be read", () =>
+      story(
+        ...working,
+        Story.when(failed(7, "Checks failed on 7"), comment(8, "Comment on 8")),
+        Story.when(Thread.pushPr(t1)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "Comment on 8"),
       ),
     );
 
@@ -706,7 +718,7 @@ describe("Spec: Queue and Holds", () => {
         Story.advance("1 second"),
         Story.when(Thread.queue(t1, "User message")),
         Story.advance("1 second"),
-        Story.when(comment(7, "After"), failed(8, "Also after")),
+        Story.when(comment(7, "After"), comment(8, "Also after")),
         Story.runs(t1, ["running", "queued", "queued", "queued"]),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "Before"),
@@ -722,7 +734,7 @@ describe("Spec: Queue and Holds", () => {
       (watch) =>
         story(
           ...working,
-          Story.when(failed(7, "On 7"), comment(8, "On 8")),
+          Story.when(comment(7, "On 7"), comment(8, "On 8")),
           Story.advance("1 second"),
           Story.when(Thread.unwatchPr(t1, 8)),
           ...(watch === "resumed"
@@ -740,8 +752,8 @@ describe("Spec: Queue and Holds", () => {
         ...working,
         Story.when(comment(7, long("First")), comment(7, long("Second")), comment(8, "Third")),
         Story.runs(t1, ["running", "queued", "queued"]),
-        told(1, long("First"), "updated"),
-        told(2, `${long("Second")}\n\nThird`, "updated"),
+        told(1, long("First")),
+        told(2, `${long("Second")}\n\nThird`),
       );
     });
   });

@@ -1655,9 +1655,9 @@ function isStalePullRequestWatchStamp(
 }
 
 /**
- * A push cleared the answer of a watch this wake names, and it has not read its new head yet. The
- * wake waits for that read, which starts the queue again; later queued work goes ahead of it.
- * Other news in the wake, such as comments, waits too, so no outdated check result goes with it.
+ * A push cleared the answer of every watch this wake names, and none has read its new head yet. The
+ * wake waits for those reads, which start the queue again; later queued work goes ahead of it. A
+ * wake with any current news, such as another pull request's comments, does not wait.
  */
 function pullRequestWatchWakeAwaitsRead(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
@@ -1667,18 +1667,21 @@ function pullRequestWatchWakeAwaitsRead(
   const stamps = monitorPullRequestStamps(
     projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
   ).filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
-  return stamps.some(
-    (stamp) =>
-      // A wake with remarks has no head, since a push does not make its news stale.
-      stamp.headSha !== null &&
-      stamp.watchEnded !== true &&
-      threadPullRequestsOf(projection.thread).some(
-        (link) =>
-          link.source !== "stack-dismissed" &&
-          threadPullRequestKeysEqual(link, stamp) &&
-          link.watch?.startedAt === stamp.watchStartedAt &&
-          link.watch.checksPending === undefined,
-      ),
+  return (
+    stamps.length > 0 &&
+    stamps.every(
+      (stamp) =>
+        // A wake with remarks has no head, since a push does not make its news stale.
+        stamp.headSha !== null &&
+        stamp.watchEnded !== true &&
+        threadPullRequestsOf(projection.thread).some(
+          (link) =>
+            link.source !== "stack-dismissed" &&
+            threadPullRequestKeysEqual(link, stamp) &&
+            link.watch?.startedAt === stamp.watchStartedAt &&
+            link.watch.checksPending === undefined,
+        ),
+    )
   );
 }
 
@@ -11008,11 +11011,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const wake = { text: dispatchText, notification };
         const combined =
           combineQueuedCheckNotice(projection, wake) ??
-          // A declined steer has its own message and its own place in the queue.
-          (steerFollowUpSource === undefined
-            ? foldIntoQueuedWake(projection, wake, (stamp) =>
-                isStalePullRequestWatchStamp(projection, stamp),
-              )
+          // A declined steer has its own message and place. A delegated thread's parent follows
+          // each wake's own run.
+          (steerFollowUpSource === undefined && !isDelegatedAppThread(projection.thread)
+            ? foldIntoQueuedWake(projection, wake)
             : undefined);
         if (
           combined &&
