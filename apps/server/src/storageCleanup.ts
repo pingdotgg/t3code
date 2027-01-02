@@ -82,6 +82,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -191,6 +192,16 @@ function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings
       right.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
     ),
   );
+}
+
+/** Where a checkout came from: its project's folder and the repository the checkout is of. */
+interface CheckoutSource {
+  readonly projectRoot: string;
+  /** Read from the checkout's own Git link when left out. */
+  readonly repositoryRoot?: string;
+  readonly rules: WorktreeCleanupRules;
+  /** Filled by the walk with the clones it accepted, which are checked again before removal. */
+  readonly clones: string[];
 }
 
 type LimitRecoverySettings = Pick<
@@ -457,6 +468,8 @@ const make = Effect.gen(function* () {
       nestedCheckouts: ReadonlySet<string> = new Set(),
       /** Measure only these folders inside the worktree. They must not hold any repository. */
       folders?: ReadonlyArray<string>,
+      /** The project this checkout was made from, whose excluded repositories may be fetched clones. */
+      source?: CheckoutSource,
     ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
@@ -564,6 +577,17 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
+      // Resolved at the first nested repository, so a checkout without one reads nothing more.
+      let excluded: ReadonlyArray<string> | undefined;
+      const isFetchedClone = Effect.fnUntraced(function* (target: string) {
+        if (source === undefined || inspectRepositories !== true) return false;
+        excluded ??= yield* excludedRepositoryRoots(root, source);
+        const key = pathKey(target);
+        if (!excluded.some((folder) => key === folder || insideKey(folder, key))) return false;
+        if (!(yield* holdsOnlyFetchedCommits(target, source.rules))) return false;
+        source.clones.push(target);
+        return true;
+      });
       const pending = [...(folders ?? [root])];
       let entries = 1;
       let directories = 1;
@@ -631,11 +655,15 @@ const make = Effect.gen(function* () {
               isNestedRepository(result.target, names) &&
               !(yield* isTrackedBareFixture(result.target, names))
             ) {
-              yield* Effect.annotateCurrentSpan({
-                "storage_cleanup.keep_cause": "nested_repository",
-                "storage_cleanup.nested_repository": path.relative(root, result.target),
-              });
-              return { bytes: null, reason: "contains a nested Git repository" };
+              if (!(yield* isFetchedClone(result.target))) {
+                yield* Effect.annotateCurrentSpan({
+                  "storage_cleanup.keep_cause": "nested_repository",
+                  "storage_cleanup.nested_repository": path.relative(root, result.target),
+                });
+                return { bytes: null, reason: "contains a nested Git repository" };
+              }
+              // Still walked for its size and for repositories below it; its own store is not one.
+              repositories.add(pathKey(path.join(result.target, ".git")));
             }
           }
           let children = result.children;
@@ -1188,6 +1216,8 @@ const make = Effect.gen(function* () {
     nestedCheckouts: ReadonlySet<string> = new Set(),
     /** Reuse the streamed index listing when submodule inspection follows. */
     gitlinks?: Gitlink[],
+    /** Mix before 1.17 leaves an empty `.fetch` in the folder of a dependency it fetched. */
+    allowFetchMarker = false,
   ) {
     const status = yield* git.execute({
       operation: "StorageCleanup.localChanges",
@@ -1206,10 +1236,24 @@ const make = Effect.gen(function* () {
     });
     if (status.stdoutTruncated) return "local changes exceed the inspection limit";
     const records = status.stdout.split("\0").filter(Boolean);
+    // A `sparse:` or `subdir:` dependency has its marker in that folder, not at the clone's root.
+    const fetchMarkers = new Set(
+      allowFetchMarker
+        ? yield* Effect.filter(
+            records.filter((record) => /^\?\? (?:.*\/)?\.fetch$/.test(record)),
+            (record) =>
+              fs.lstat(path.join(cwd, record.slice(3))).pipe(
+                Effect.map((info) => info.type === "File" && Number(info.size) === 0),
+                Effect.orElseSucceed(() => false),
+              ),
+          )
+        : [],
+    );
     let count = 0;
     for (let i = 0; i < records.length; i++) {
       const record = records[i]!;
       if (record[0] === " " && nestedCheckouts.has(record.slice(3))) continue;
+      if (fetchMarkers.has(record)) continue;
       count++;
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
@@ -1263,6 +1307,132 @@ const make = Effect.gen(function* () {
     );
     return file === null ? null : `has ignored files (${file})`;
   });
+
+  // The folders of this checkout that its project leaves out of its repositories: the ones its
+  // `t3.json` ignores and Mix's `deps`. Read from the project, never from the checkout being
+  // removed, where an agent could have written either file.
+  const excludedRepositoryRoots = Effect.fn("StorageCleanup.excludedRepositoryRoots")(
+    function* (root: string, source: CheckoutSource) {
+      const projectRoot = yield* fs.realPath(path.resolve(source.projectRoot));
+      const repositoryRoot = yield* fs.realPath(
+        source.repositoryRoot ?? (yield* worktreeRepository(root)),
+      );
+      const ignored = yield* WorkspaceFolders.ignoredRepositoryPaths(projectRoot).pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      const mix = (yield* fs.exists(path.join(projectRoot, "mix.exs")))
+        ? [path.join(projectRoot, "deps")]
+        : [];
+      return [...mix, ...ignored]
+        .filter((folder) => inside(projectRoot, folder) && inside(repositoryRoot, folder))
+        .map((folder) => pathKey(path.join(root, path.relative(repositoryRoot, folder))));
+    },
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+
+  // Removing the checkout deletes this clone, so its remote must hold every commit in it: each
+  // is under a remote-tracking ref or is a shallow boundary, which only a remote's answer to a
+  // fetch writes. FETCH_HEAD and tags prove nothing: Git writes both for a commit that exists
+  // only here. Commits no ref or reflog reaches are already Git's to prune.
+  const holdsOnlyFetchedCommits = Effect.fn("StorageCleanup.holdsOnlyFetchedCommits")(
+    function* (clone: string, rules: WorktreeCleanupRules) {
+      const gitDir = path.join(clone, ".git");
+      // A gitfile, `core.worktree` or an enclosing repository would make Git answer for other files.
+      const location = yield* git.execute({
+        operation: "StorageCleanup.fetchedClone",
+        cwd: clone,
+        args: ["rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir"],
+      });
+      const [topLevel, resolvedGitDir] = location.stdout.split(/\r?\n/);
+      if (
+        topLevel === undefined ||
+        resolvedGitDir === undefined ||
+        pathKey(topLevel) !== pathKey(clone) ||
+        pathKey(resolvedGitDir) !== pathKey(gitDir)
+      )
+        return false;
+      // Another checkout of this clone keeps its commits here.
+      const linked = yield* fs
+        .readDirectory(path.join(gitDir, "worktrees"))
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      if (linked.length > 0) return false;
+      // A paused operation can hold edits in its autostash while status reads clean.
+      for (const state of [...PAUSED_OPERATION_STATES, "index.lock"]) {
+        if (yield* fs.exists(path.join(gitDir, state))) return false;
+      }
+      if ((yield* fs.exists(path.join(gitDir, "reftable"))) && (yield* pausedOperationRef(clone)))
+        return false;
+      // An agent can write this clone's config, and Git runs the fsmonitor and filter commands
+      // it names as the server's user, and a promisor remote's transport when an object is
+      // missing. Global ones (Git LFS) are the user's own.
+      const commands = yield* git.execute({
+        operation: "StorageCleanup.fetchedClone",
+        cwd: clone,
+        args: [
+          "config",
+          "--show-scope",
+          "--name-only",
+          "--get-regexp",
+          "^(core\\.fsmonitor|filter\\..*\\.(clean|smudge|process)|remote\\..*\\.promisor|extensions\\.partialclone)$",
+        ],
+        allowNonZeroExit: true,
+        maxOutputBytes: 64 * 1024,
+        appendTruncationMarker: true,
+      });
+      if (
+        commands.exitCode > 1 ||
+        commands.stdoutTruncated ||
+        /^(?:local|worktree|command)\t/m.test(commands.stdout)
+      )
+        return false;
+      // Status recurses into a submodule and would run the commands its config names, which the
+      // check above does not read. Listing the index does not recurse.
+      let gitlink = false;
+      yield* git.execute({
+        operation: "StorageCleanup.fetchedClone",
+        cwd: clone,
+        args: ["ls-files", "-s"],
+        maxOutputBytes: 64 * 1024,
+        appendTruncationMarker: true,
+        keepLineCallbacksAfterTruncation: true,
+        progress: {
+          onStdoutLine: (line) =>
+            Effect.sync(() => {
+              if (line.startsWith("160000 ")) gitlink = true;
+            }),
+        },
+      });
+      if (gitlink) return false;
+      if ((yield* localChangesReason(clone, rules, undefined, undefined, true)) !== null)
+        return false;
+      const shallow = new Set(
+        (yield* fs
+          .readFileString(path.join(gitDir, "shallow"))
+          .pipe(Effect.orElseSucceed(() => ""))).split(/\r?\n/),
+      );
+      const unproven = yield* git.execute({
+        operation: "StorageCleanup.fetchedClone",
+        cwd: clone,
+        args: ["rev-list", "--all", "--reflog", "HEAD", "--not", "--remotes"],
+        maxOutputBytes: 64 * 1024,
+        appendTruncationMarker: true,
+      });
+      return (
+        !unproven.stdoutTruncated &&
+        unproven.stdout
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .every((commit) => shallow.has(commit))
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+  // The walk accepted these clones before the lease; work may have landed in one since.
+  const clonesChanged = (source: CheckoutSource) =>
+    Effect.forEach(source.clones, (clone) => holdsOnlyFetchedCommits(clone, source.rules), {
+      concurrency: 4,
+    }).pipe(Effect.map((fetched) => fetched.includes(false)));
 
   // Ignored `node_modules`, and ignored folders their own tool tagged as a cache. Any other may be
   // handmade. Git lists only folders that track nothing, never a symlink or a repository. HEAD
@@ -1825,6 +1995,7 @@ const make = Effect.gen(function* () {
         unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
         mergedHead?: string,
+        source?: CheckoutSource,
       ) {
         const gitlinks: Gitlink[] = [];
         const moved =
@@ -1850,11 +2021,15 @@ const make = Effect.gen(function* () {
           checkoutPath,
           true,
           phase === "teardown" ? nestedCheckouts : undefined,
+          undefined,
+          source,
         );
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
+        if (source !== undefined && (yield* clonesChanged(source)))
+          return { keep: "nested repository changed since check", force: false, bytes };
         // Before anything is deleted: a submodule may be the reason this checkout stays whole.
         const submodules = yield* submoduleRemoval(
           checkoutPath,
@@ -2474,6 +2649,12 @@ const make = Effect.gen(function* () {
                             ),
                         ),
                         checkout.worktreePath === taskFolder.projectPath ? mergedHead : undefined,
+                        {
+                          projectRoot: project.workspaceRoot,
+                          repositoryRoot: checkout.repositoryPath,
+                          rules: settings,
+                          clones: [],
+                        },
                       ),
                     ),
                     Effect.tap((inspected) =>
@@ -2836,7 +3017,12 @@ const make = Effect.gen(function* () {
         const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
-        const inspection = yield* measureWorktree(worktreePath, true);
+        const source: CheckoutSource = {
+          projectRoot: project.workspaceRoot,
+          rules: settings,
+          clones: [],
+        };
+        const inspection = yield* measureWorktree(worktreePath, true, undefined, undefined, source);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
         yield* withWorkspaceLease(
@@ -2861,6 +3047,7 @@ const make = Effect.gen(function* () {
               gitlinks,
             );
             if (finalChanges !== null) return keep(finalChanges);
+            if (yield* clonesChanged(source)) return keep("nested repository changed since check");
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, settings, gitlinks);
             if (submodules.reason !== null) return keep(submodules.reason);

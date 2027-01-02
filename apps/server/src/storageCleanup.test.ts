@@ -1265,6 +1265,211 @@ it.live(
     ),
 );
 
+// A dependency checked out the way Mix does it: by commit, shallow, with no branch of its own.
+const fetchedDependencyFixture = Effect.fnUntraced(function* (folder = "deps") {
+  const realFs = yield* FileSystem.FileSystem;
+  // Runs once the walk has accepted the dependency and reads on into its store.
+  let afterInspection: Effect.Effect<void> = Effect.void;
+  const fixture = yield* cleanupFixture().pipe(
+    Effect.provideService(FileSystem.FileSystem, {
+      ...realFs,
+      readDirectory: (directory, options) =>
+        (directory.endsWith(`/${folder}/icons/.git/refs`) ? afterInspection : Effect.void).pipe(
+          Effect.andThen(realFs.readDirectory(directory, options)),
+        ),
+    }),
+  );
+  const { fs, repo, worktree, command } = fixture;
+  const upstream = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-upstream-" }),
+  );
+  yield* command(upstream, ["init", "-b", "main"]);
+  yield* command(upstream, ["config", "user.email", "cleanup@example.test"]);
+  yield* command(upstream, ["config", "user.name", "Cleanup test"]);
+  yield* command(upstream, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+  yield* fs.makeDirectory(`${upstream}/optimized`);
+  yield* fs.writeFileString(`${upstream}/optimized/icon.svg`, "<svg/>\n");
+  yield* fs.writeFileString(`${upstream}/source.svg`, "<svg/>\n");
+  yield* command(upstream, ["add", "."]);
+  yield* command(upstream, ["commit", "-m", "icons"]);
+  yield* command(upstream, ["tag", "v1"]);
+  yield* command(upstream, ["commit", "--allow-empty", "-m", "next"]);
+  yield* command(upstream, ["branch", "next"]);
+  yield* command(upstream, ["reset", "--hard", "v1"]);
+  const locked = (yield* command(upstream, ["rev-parse", "HEAD"])).stdout.trim();
+  yield* fs.writeFileString(`${repo}/.git/info/exclude`, `/${folder}/\n`);
+  const dependency = `${worktree}/${folder}/icons`;
+  yield* fs.makeDirectory(dependency, { recursive: true });
+  yield* command(dependency, ["init", "--quiet"]);
+  yield* command(dependency, ["config", "user.email", "cleanup@example.test"]);
+  yield* command(dependency, ["config", "user.name", "Cleanup test"]);
+  yield* command(dependency, ["remote", "add", "origin", `file://${upstream}`]);
+  // `sparse: "optimized"`, as the Phoenix template declares heroicons.
+  yield* command(dependency, ["config", "core.sparsecheckout", "true"]);
+  yield* fs.makeDirectory(`${dependency}/.git/info`, { recursive: true });
+  yield* fs.writeFileString(`${dependency}/.git/info/sparse-checkout`, "optimized\n");
+  yield* command(dependency, [
+    "fetch",
+    "--force",
+    "--quiet",
+    "--tags",
+    "--depth",
+    "1",
+    "origin",
+    locked,
+  ]);
+  yield* command(dependency, ["checkout", "--quiet", locked]);
+  yield* fs.writeFileString(`${dependency}/optimized/.fetch`, "");
+  return {
+    ...fixture,
+    upstream,
+    dependency,
+    setAfterInspection: (hook: Effect.Effect<void>) => {
+      afterInspection = hook;
+    },
+  };
+});
+
+it.live("removes a Mix worktree whose deps hold only a fetched git dependency", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command } = yield* fetchedDependencyFixture();
+      const kept = yield* service.runNow;
+      expect(kept.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+      // Only the project's own file counts: one in the worktree is the agent's to write.
+      yield* fs.writeFileString(`${worktree}/mix.exs`, "defmodule Demo.MixProject do\nend\n");
+      yield* command(worktree, ["add", "mix.exs"]);
+      yield* command(worktree, ["commit", "-m", "mix project"]);
+      yield* command(repo, ["merge", "--ff-only", "feature"]);
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
+it.live.each([
+  "fetched back by ID",
+  "left in the reflog",
+  "tagged",
+  "uncommitted",
+  "autostashed by a paused merge",
+  "edited after its inspection",
+  "behind a command its config names",
+  "behind a remote it fetches missing objects from",
+  "in a submodule whose config names a command",
+] as const)("keeps a Mix worktree whose git dependency holds local work that is %s", (kind) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, dependency, upstream, setAfterInspection } =
+        yield* fetchedDependencyFixture();
+      yield* fs.writeFileString(`${repo}/mix.exs`, "defmodule Demo.MixProject do\nend\n");
+      yield* fs.writeFileString(`${repo}/.git/info/exclude`, "/deps/\n/mix.exs\n");
+      const locked = (yield* command(dependency, ["rev-parse", "HEAD"])).stdout.trim();
+      let patch: string | null = null;
+      const edit = fs.writeFileString(`${dependency}/optimized/icon.svg`, "<svg>patched</svg>\n");
+      if (kind === "uncommitted") yield* edit;
+      else if (kind === "edited after its inspection") setAfterInspection(Effect.orDie(edit));
+      // Git status would run this as the server's user.
+      else if (kind === "behind a command its config names")
+        yield* command(dependency, ["config", "core.fsmonitor", "echo ran > ran.txt #"]);
+      // A missing object would make Git run that remote's transport command.
+      else if (kind === "behind a remote it fetches missing objects from")
+        yield* command(dependency, ["config", "remote.origin.promisor", "true"]);
+      else if (kind === "in a submodule whose config names a command") {
+        // Git status recurses into the submodule and would run this as the server's user.
+        const submodule = `${dependency}/optimized/sub`;
+        yield* command(dependency, ["init", "--quiet", submodule]);
+        yield* command(submodule, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(submodule, ["config", "user.name", "Cleanup test"]);
+        yield* command(submodule, ["commit", "--allow-empty", "-m", "initial"]);
+        const commit = (yield* command(submodule, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(dependency, [
+          "update-index",
+          "--add",
+          "--cacheinfo",
+          `160000,${commit},optimized/sub`,
+        ]);
+        yield* command(submodule, ["config", "core.fsmonitor", "echo ran > ran.txt #"]);
+      } else if (kind === "autostashed by a paused merge") {
+        // Status reads clean while the merge is paused; aborting it would restore the edit.
+        yield* command(dependency, ["fetch", "--quiet", `file://${upstream}`, "next"]);
+        yield* edit;
+        yield* command(dependency, [
+          "merge",
+          "--autostash",
+          "--no-commit",
+          "--no-ff",
+          "FETCH_HEAD",
+        ]);
+        expect((yield* command(dependency, ["status", "--porcelain"])).stdout).toBe(
+          "?? optimized/.fetch\n",
+        );
+      } else {
+        // Committed in a checkout that is then removed, so no reflog here names the commit.
+        const scratch = `${dependency}-scratch`;
+        yield* command(dependency, ["worktree", "add", "--detach", scratch, "HEAD"]);
+        yield* fs.writeFileString(`${scratch}/optimized/icon.svg`, "<svg>patched</svg>\n");
+        yield* command(scratch, ["commit", "-am", "local patch"]);
+        patch = (yield* command(scratch, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(dependency, ["worktree", "remove", scratch]);
+        if (kind === "tagged") yield* command(dependency, ["tag", "patched", patch]);
+        else {
+          // Git already holds the object, so it names origin in FETCH_HEAD without asking it.
+          yield* command(dependency, ["fetch", "--tags", "origin", patch]);
+          yield* command(dependency, ["checkout", "-f", patch]);
+          if (kind === "left in the reflog") yield* command(dependency, ["checkout", locked]);
+        }
+      }
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason:
+          kind === "edited after its inspection"
+            ? "Nested repository changed since check"
+            : "Contains a nested Git repository",
+      });
+      expect(yield* fs.exists(dependency)).toBe(true);
+      expect(yield* fs.exists(`${dependency}/ran.txt`)).toBe(false);
+      expect(yield* fs.exists(`${dependency}/optimized/sub/ran.txt`)).toBe(false);
+      if (patch !== null)
+        expect((yield* command(dependency, ["cat-file", "-t", patch])).stdout.trim()).toBe(
+          "commit",
+        );
+    }),
+  ),
+);
+
+it.live("removes a worktree whose t3.json leaves a fully fetched clone out of the project", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, upstream } =
+        yield* fetchedDependencyFixture("vendor");
+      const clone = `${worktree}/vendor/full`;
+      yield* command(worktree, ["clone", "--quiet", `file://${upstream}`, clone]);
+      // Written in the worktree alone, it must not decide what cleanup deletes.
+      yield* fs.writeFileString(`${worktree}/t3.json`, '{"ignoreRepositories":["vendor"]}\n');
+      yield* fs.writeFileString(`${repo}/.git/info/exclude`, "/vendor/\n/t3.json\n");
+      const kept = yield* service.runNow;
+      expect(kept.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+      yield* fs.writeFileString(`${repo}/t3.json`, '{"ignoreRepositories":["vendor"]}\n');
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
@@ -1453,6 +1658,12 @@ it.live.each([
     detachedReview: true,
     outcome: "removed",
   },
+  {
+    name: "removes a merged task folder whose tracked checkout holds a fetched clone t3.json leaves out",
+    trackedCommit: false,
+    excludedClone: true,
+    outcome: "removed",
+  },
 ] as const)("$name", ({ trackedCommit, outcome, ...row }) =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1504,6 +1715,20 @@ it.live.each([
         yield* fs.makeDirectory(`${trackedCheckout}/node_modules`);
         yield* fs.writeFileString(`${trackedCheckout}/node_modules/big.bin`, "package\n");
         yield* fs.writeFileString(`${trackedCheckout}/notes.txt`, "local\n");
+      }
+      if ("excludedClone" in row) {
+        const trackedCheckout = taskFolder.repositories[0]!.worktreePath;
+        yield* fs.writeFileString(`${folder}/.git/info/exclude`, "vendor/\n");
+        yield* command(trackedCheckout, [
+          "clone",
+          "--quiet",
+          `file://${remote}`,
+          `${trackedCheckout}/vendor/icons`,
+        ]);
+        yield* fs.writeFileString(
+          `${repo}/t3.json`,
+          '{"ignoreRepositories":["dist/api/vendor"]}\n',
+        );
       }
       // The project's branch was pushed, reviewed and merged.
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
