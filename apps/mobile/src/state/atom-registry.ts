@@ -1,7 +1,7 @@
-import { scheduleFiberTask } from "@t3tools/client-runtime/platform";
 import { groupUpdatesIn } from "@t3tools/client-runtime/state/grouped-updates";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { scheduleFiberTask } from "../lib/fiberScheduling";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
