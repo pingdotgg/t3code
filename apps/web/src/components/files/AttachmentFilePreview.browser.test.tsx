@@ -10,7 +10,7 @@ import "~/index.css";
 const { refresh, assetUrlState, pdfOpens, pdfWorkerUrl } = await vi.hoisted(async () => {
   const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
   return {
-    refresh: vi.fn<() => Promise<string | null>>(),
+    refresh: vi.fn<(resource?: object) => Promise<string | null>>(),
     assetUrlState: vi.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
     pdfOpens: [] as Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>,
     pdfWorkerUrl: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
@@ -28,7 +28,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlRefresh: (_environmentId, resource) => {
     if (!resource) return refresh;
     let callback = refreshers.get(resource);
-    if (!callback) refreshers.set(resource, (callback = () => refresh()));
+    if (!callback) refreshers.set(resource, (callback = () => refresh(resource)));
     return callback;
   },
   useAssetUrlState: assetUrlState,
@@ -1817,4 +1817,57 @@ it.each([
       worker.terminate();
     }
   }
+});
+
+it("shows a spinner while preparing and downloads directly in a plain browser without buffering", async () => {
+  const previewUrl = "https://example.test/api/assets/preview/archive.bin";
+  const downloadUrl = "https://example.test/api/assets/download/archive.bin";
+  const prepared = Promise.withResolvers<string>();
+  refresh.mockReset().mockResolvedValueOnce(previewUrl).mockReturnValueOnce(prepared.promise);
+  const realFetch = globalThis.fetch;
+  const fetchDownload = vi.fn(() => new Response(new Uint8Array([1, 2, 3])));
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === previewUrl) return Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
+    if (url === downloadUrl) return Promise.resolve(fetchDownload());
+    return realFetch(input, init);
+  });
+  const clicked: Array<{ href: string; download: string }> = [];
+  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    clicked.push({ href: this.href, download: this.download });
+  });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="archive.bin"
+      mimeType="application/octet-stream"
+      sizeBytes={60_000_000}
+      asset={{
+        environmentId: EnvironmentId.make("test"),
+        resource: { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/archive.bin" },
+      }}
+    />,
+  );
+  const save = screen.getByRole("button", { name: "Save file" });
+  await userEvent.click(save);
+  const preparing = screen.getByRole("button", { name: "Preparing file…" });
+  await expect.element(preparing).toBeDisabled();
+  expect(preparing.element().querySelector("svg.lucide-loader-circle")).not.toBeNull();
+  expect(refresh).toHaveBeenLastCalledWith({
+    _tag: "draft-workspace-file",
+    cwd: "/repo",
+    path: "/repo/archive.bin",
+    disposition: "attachment",
+  });
+  expect(clicked).toHaveLength(0);
+
+  await act(async () => {
+    prepared.resolve(downloadUrl);
+    await prepared.promise;
+  });
+  await expect.element(save).toBeEnabled();
+  expect(save.element().querySelector("svg.lucide-download")).not.toBeNull();
+  expect(clicked).toEqual([{ href: downloadUrl, download: "archive.bin" }]);
+  expect(fetchDownload).not.toHaveBeenCalled();
 });
