@@ -13456,5 +13456,10 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Confié,", "other": [["count"], " confiés,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Retiré,", "other": [["count"], " retirés,"] }]],
   "40bd74cc95beb06e": "Impossible de retirer le fil au capitaine",
-  "5aabe752b834d77e": "Impossible de confier le fil au capitaine"
+  "5aabe752b834d77e": "Impossible de confier le fil au capitaine",
+  "dab9aea4c2b8b0af": "Réinitialiser l’affichage des détails du fil à la valeur par défaut",
+  "9b6cf113432ce154": "Afficher les détails du fil",
+  "3235c53959bacf7d": "fil détails carte panneau masquer masqué défaut nouveaux fils espace",
+  "58b7b16215c6e911": "Affiche la carte des détails du fil dans les fils où vous ne l’avez pas basculée. Le bouton d’en-tête permet toujours de la basculer dans n’importe quel fil.",
+  "6599b1e09cad2bc5": "Afficher les détails du fil par défaut"
 }

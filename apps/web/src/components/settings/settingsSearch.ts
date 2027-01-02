@@ -427,6 +427,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("wide full width inline page render chart dashboard artifact centered")],
   },
   {
+    id: "thread-details-open-by-default",
+    title: msg("Show thread details"),
+    to: "/settings/appearance",
+    searchTerms: [msg("thread details card panel hide hidden default new threads space")],
+  },
+  {
     id: "thread-details-items",
     title: msg("Thread details"),
     to: "/settings/appearance",
@@ -2004,6 +2010,7 @@ const SETTINGS_SUBSECTIONS = {
       "chat-width",
       "html-preview-width",
       "thread-details-items",
+      "thread-details-open-by-default",
       "sidebar-row-layout",
       "effort-display",
       "math-rendering",

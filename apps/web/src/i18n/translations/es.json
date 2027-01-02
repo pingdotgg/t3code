@@ -13403,5 +13403,10 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Movido,", "other": ["Movidos ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Quitado,", "other": ["Quitados ", ["count"], ","] }]],
   "40bd74cc95beb06e": "No se pudo quitar el hilo del capitán",
-  "5aabe752b834d77e": "No se pudo mover el hilo al capitán"
+  "5aabe752b834d77e": "No se pudo mover el hilo al capitán",
+  "dab9aea4c2b8b0af": "Restablecer «Mostrar detalles del hilo» al valor predeterminado",
+  "9b6cf113432ce154": "Mostrar detalles del hilo",
+  "3235c53959bacf7d": "hilo detalles tarjeta panel ocultar oculto predeterminado nuevos hilos espacio",
+  "58b7b16215c6e911": "Muestra la tarjeta de detalles del hilo en hilos donde no la hayas alternado. El botón del encabezado sigue alternándola en cualquier hilo.",
+  "6599b1e09cad2bc5": "Mostrar detalles del hilo de forma predeterminada"
 }

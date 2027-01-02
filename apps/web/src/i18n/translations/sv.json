@@ -13129,5 +13129,10 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Flyttad,", "other": ["Flyttade ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Borttagen,", "other": ["Borttagna ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Det gick inte att ta bort tråden från kaptenen",
-  "5aabe752b834d77e": "Det gick inte att flytta tråden till kaptenen"
+  "5aabe752b834d77e": "Det gick inte att flytta tråden till kaptenen",
+  "dab9aea4c2b8b0af": "Återställ visning av tråddetaljer till standard",
+  "9b6cf113432ce154": "Visa tråddetaljer",
+  "3235c53959bacf7d": "tråd detaljer kort panel dölj dold standard nya trådar utrymme",
+  "58b7b16215c6e911": "Visar kortet med tråddetaljer i trådar där du inte har växlat det. Knappen i rubrikfältet växlar det fortfarande i alla trådar.",
+  "6599b1e09cad2bc5": "Visa tråddetaljer som standard"
 }
