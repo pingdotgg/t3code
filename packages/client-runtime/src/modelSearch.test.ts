@@ -188,4 +188,19 @@ describe("rankModelPickerSearch", () => {
       ]),
     ).toEqual(["GPT-5.6 Sol", "GPT-5.6 Sol Fast"]);
   });
+
+  it("finds a model by an ID that names another effort, without widening IDs that match", () => {
+    const devin = { driverKind: "acp", providerDisplayName: "Devin" };
+    const fusion = "Fusion (GPT-6.3 Astra High Thinking + SWE-2.1 Medium)";
+    const models: CatalogModel[] = [
+      { ...devin, name: fusion, slug: "fusion-gpt-6-3-astra-high-sidekick-swe-2-1-medium" },
+      { ...devin, name: "SWE-2.1", slug: "swe-2-1" },
+      { ...devin, name: "Flash (High)", slug: "flash-high" },
+      { ...devin, name: "Flash (Low)", slug: "flash-low" },
+    ];
+
+    expect(search("fusion-gpt-6-3-astra-medium-sidekick-swe-2-1-medium", models)).toEqual([fusion]);
+    expect(search("fusion-gpt-6-3-astra-low", models)).toEqual([fusion]);
+    expect(search("flash-low", models)).toEqual(["Flash (Low)"]);
+  });
 });
