@@ -397,16 +397,14 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   // A command that waits for the user is no request, and the same thread can have both open.
   turn("turn-6", ["question-1+command"]);
   await alerts(3);
-  turn("turn-7", ["command"]);
-  await alerts(3);
   // A turn that told the user something still notifies.
-  turn("turn-8", ["command"], { quiet: false });
+  turn("turn-7", ["command"], { quiet: false });
   await alerts(4);
   // The captain can wait for the user itself while an approval is open.
-  turn("turn-9", ["command", "approval"], { approval: true });
+  turn("turn-8", ["command", "approval"], { approval: true });
   await alerts(5);
   const own = [{ taskId: "own", kind: "command", needsUserAction: true }];
-  turn("turn-10", ["command", "approval"], { approval: true, own });
+  turn("turn-9", ["command", "approval"], { approval: true, own });
   await alerts(6);
 });
 

@@ -823,6 +823,17 @@ export function captainRowRemoval(
     : { environmentId: remote.environmentId, threadId: remote.threadId };
 }
 
+/** What these threads wait on the user for, each by an id that stays the same over a captain's turns. */
+export const userAskIds = (
+  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "id" | "source">>,
+): ReadonlyArray<string> =>
+  threads.flatMap(({ id, source }) => [
+    ...(source.pendingRuntimeRequest ? [source.pendingRuntimeRequest.id] : []),
+    ...(source.pendingBackgroundTasks ?? []).flatMap((task) =>
+      task.needsUserAction ? [`${id}:${task.taskId}:${task.needsUserActionAt}`] : [],
+    ),
+  ]);
+
 /** What a request asks, for the one line its thread has in the captain's list. */
 export function captainRequestText(request: CaptainRequest, resolve: M): string {
   switch (request.kind) {

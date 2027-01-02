@@ -59,6 +59,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { userAskIds } from "@t3tools/client-runtime/state/captain";
 import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -76,9 +77,11 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
-  /** What a captain's row has alerted for. Kept while its next turn hides that. */
+  /** What a captain's row has alerted for. Kept until none of its threads asks for anything. */
   readonly captainAlerted: ReadonlySet<string>;
 }
+
+const NOTHING_ALERTED: ReadonlySet<string> = new Set();
 
 type ToastId = ReturnType<typeof toastManager.add>;
 /** A shown notification; on Windows desktop it lives in the main process and has no events here. */
@@ -590,22 +593,20 @@ export function startThreadNotifications(
             status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       const runId = thread.latestRun?.runId ?? "";
-      // A captain's next turn brings open requests back. News is another one, or a turn that spoke.
-      const spoke = RESTING_STATUSES.has(rawThread.status) && rawThread.latestRunQuiet !== true;
-      const captainAsks: ReadonlyArray<string> =
-        rawThread.captain && subagentRequest !== null && requestId === null
-          ? registry
-              .get(captainRequestThreadsAtom({ environmentId, threadId: rawThread.id }))
-              .concat(thread)
-              .flatMap(({ id, source }) => [
-                ...(source.pendingRuntimeRequest ? [source.pendingRuntimeRequest.id] : []),
-                ...(source.pendingBackgroundTasks ?? []).flatMap((task) =>
-                  task.needsUserAction ? [`${id}:${task.taskId}:${task.needsUserActionAt}`] : [],
-                ),
-              ])
-              .concat(spoke ? runId : [])
+      const resting = RESTING_STATUSES.has(rawThread.status);
+      const spoke = resting && rawThread.latestRunQuiet !== true;
+      const alerted = prior?.captainAlerted ?? NOTHING_ALERTED;
+      const askingThreads =
+        rawThread.captain && (subagentRequest !== null || alerted.size > 0)
+          ? registry.get(captainRequestThreadsAtom({ environmentId, threadId: rawThread.id }))
           : [];
-      const captainNews = captainAsks.some((id) => !prior?.captainAlerted.has(id));
+      // A captain's next turn brings open requests back. News is another one, or a turn that spoke.
+      const captainAsks =
+        rawThread.captain && subagentRequest !== null && requestId === null
+          ? [...userAskIds([...askingThreads, thread]), ...(spoke ? [runId] : [])]
+          : [];
+      const captainNews = captainAsks.some((id) => !alerted.has(id));
+      const nothingOpen = resting && subagentRequest === null && askingThreads.length === 0;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
       const attention = !needsAttention
@@ -629,8 +630,10 @@ export function startThreadNotifications(
         attention,
         requestId,
         captainAlerted: captainNews
-          ? new Set([...(prior?.captainAlerted ?? []), ...captainAsks, runId])
-          : (prior?.captainAlerted ?? new Set<string>()),
+          ? new Set([...alerted, ...captainAsks, runId])
+          : nothingOpen
+            ? NOTHING_ALERTED
+            : alerted,
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,
