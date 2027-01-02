@@ -80,6 +80,7 @@ import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
+  isSameInode,
   listTranscriptFiles,
   readDirectoryVolumeId,
   readPhysicalSourceId,
@@ -109,6 +110,7 @@ import {
   readIndex,
   snapshotReader,
   type ScanIndex,
+  LEGACY_SCAN_INDEX_FILE_NAME,
   SCAN_INDEX_FILE_NAME,
 } from "./usageScanIndex.ts";
 
@@ -222,6 +224,11 @@ const CachedSource = Schema.Struct({
   // Keep canonical roots when a symlink disappears, so its cached files still belong here.
   transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
+
+/** An indexed entry's position is on disk, so its identity is kept in memory. */
+function savedFileId(entry: CachedFile): string | undefined {
+  return entry.indexed ? entry.indexed.fileId : entry.position.fileId;
+}
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
@@ -1127,6 +1134,7 @@ export const make = Effect.gen(function* () {
       provider: entry.provider,
       size: entry.size,
       mtimeMs: entry.mtimeMs,
+      fileId: savedFileId(entry),
       malformedRecords: entry.malformedRecords,
       recordCount: entry.indexed?.count ?? entry.records.length,
       models: meta.models,
@@ -1532,6 +1540,9 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
       yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
+    yield* fileSystem
+      .remove(path.join(config.stateDir, LEGACY_SCAN_INDEX_FILE_NAME))
+      .pipe(Effect.ignore);
     yield* sweepStaleAtomicWriteDirectories(config.stateDir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -1742,6 +1753,7 @@ export const make = Effect.gen(function* () {
     filePath: string,
     size: number,
     mtimeMs: number,
+    inode: number,
     provider: UsageProviderKind,
     format: TranscriptUsageFormat<unknown>,
     scan: {
@@ -1758,7 +1770,13 @@ export const make = Effect.gen(function* () {
   }> {
     const previous = fileCache.get(filePath);
     // Provider is part of the identity. Never reuse a parse from another provider.
-    if (previous?.provider === provider && previous.size === size && previous.mtimeMs === mtimeMs) {
+    const fileId = previous && savedFileId(previous);
+    if (
+      previous?.provider === provider &&
+      previous.size === size &&
+      previous.mtimeMs === mtimeMs &&
+      (fileId === undefined || isSameInode(fileId, inode))
+    ) {
       return {
         records: recordsForScan(previous),
         malformedRecords: previous.malformedRecords,
@@ -1769,7 +1787,7 @@ export const make = Effect.gen(function* () {
     // Decode the position and the records together only for changed files.
     const cached =
       previous?.provider === provider ? (previous.indexed?.read() ?? previous) : undefined;
-    // Only a strictly grown file may resume. Same size with a new mtime, or
+    // Only a strictly grown file may resume. Same size with a new mtime or inode, or
     // a shrunken file, means rewritten content; re-parse it whole.
     const resumeFrom = cached !== undefined && size > cached.size ? cached.position : undefined;
 
@@ -1964,9 +1982,15 @@ export const make = Effect.gen(function* () {
     const read = yield* Effect.forEach(
       files,
       (file) =>
-        readFileRecords(file.path, file.size, file.mtimeMs, provider, format, scan).pipe(
-          Effect.map((result) => ({ path: file.path, ...result })),
-        ),
+        readFileRecords(
+          file.path,
+          file.size,
+          file.mtimeMs,
+          file.inode,
+          provider,
+          format,
+          scan,
+        ).pipe(Effect.map((result) => ({ path: file.path, ...result }))),
       { concurrency: TRANSCRIPT_READ_CONCURRENCY },
     );
     const parsedFiles: ScannedFile[] = read.map(

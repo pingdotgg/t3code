@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import {
   CommandId,
   MessageId,
@@ -2209,7 +2210,6 @@ const make = Effect.gen(function* () {
       )
     )
       return;
-    const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const tryAction = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
@@ -2305,30 +2305,26 @@ const make = Effect.gen(function* () {
     // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
     // Stop drops those, so only after it does an ended item leave nothing to wait for.
     let stopRequested = false;
-    yield* Stream.fromEffect(tryAction).pipe(
-      Stream.concat(
-        Stream.mergeAll(
-          // Background work can end without another run, and nothing else archives the thread later.
-          (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated", "turn-item.updated"] as const)
-            : (["run.updated"] as const)
-          ).map((eventType) =>
-            orchestrator.streamStoredEventsFrom({
-              threadId: input.threadId,
-              afterSequence,
-              eventType,
-            }),
-          ),
-          { concurrency: "unbounded" },
-        ).pipe(
-          Stream.filter(({ event }) => {
-            if (event.type !== "turn-item.updated") return true;
-            if (event.payload.type === "run_interrupt_request") stopRequested = true;
-            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
-          }),
-          Stream.mapEffect(() => tryAction),
-        ),
-      ),
+    const ready = yield* Deferred.make<void>();
+    // A busy thread may evict every event from the ring during the initial state read.
+    const changes = orchestrator
+      .streamStoredEventsFrom({
+        threadId: input.threadId,
+        liveOnly: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+      })
+      .pipe(
+        Stream.filter(({ event }) => {
+          if (event.type === "run.updated") return true;
+          if (input.action !== "archive") return false;
+          if (event.type === "provider-thread.updated") return true;
+          if (event.type !== "turn-item.updated") return false;
+          if (event.payload.type === "run_interrupt_request") stopRequested = true;
+          return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+        }),
+        Stream.map(() => undefined),
+      );
+    yield* Stream.merge(Stream.fromEffect(Deferred.await(ready)), changes).pipe(
+      Stream.mapEffect(() => tryAction),
       Stream.filter((done) => done),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),
