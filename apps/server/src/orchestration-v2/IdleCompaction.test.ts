@@ -427,8 +427,9 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
     { mode: "beforeCacheExpires", compactSnoozed: true, reads: 1 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, turnedOnLater: true, reads: 2 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$compactSnoozed",
+    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$compactSnoozed/$turnedOnLater",
     (scenario) => {
       const test = {
         override: "default",
@@ -480,7 +481,7 @@ describe("IdleCompactionService", () => {
         const runtimeLayer = makeIdleCompactionRuntime({
           settings: {
             idleCompaction: test.mode,
-            compactSnoozedThreads: "compactSnoozed" in test,
+            compactSnoozedThreads: "compactSnoozed" in test && !("turnedOnLater" in test),
             providerInstances:
               "unconfigured" in test
                 ? {}
@@ -524,10 +525,16 @@ describe("IdleCompactionService", () => {
               },
             ],
           });
+          if ("turnedOnLater" in test) {
+            for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+            expect(dispatches).toBe(0);
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* settings.updateSettings({ compactSnoozedThreads: true });
+          }
           yield* Deferred.await(done);
         }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
         expect(historyReads).toBe(test.reads);
-        expect(dispatches).toBe(test.reads);
+        expect(dispatches).toBe(Math.min(test.reads, 1));
       });
     },
   );
