@@ -58,6 +58,7 @@ import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { T3ConnectHostGuidance } from "./T3ConnectHostGuidanceRow";
 
 export const ACCESS_SETTINGS_SECTION_ID = "access-settings";
 
@@ -194,6 +195,7 @@ export function AccessSettingsSection() {
               />
             ),
           )}
+          <T3ConnectHostGuidance environmentId={null} />
           <SettingsRow
             title={gt`Your permissions`}
             description={summary === null ? gt`Checking…` : m(summary)}

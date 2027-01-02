@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  isCloudSignInBlockedByOrigin,
+  resolveCloudPublicConfig,
+} from "./publicConfig.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -43,6 +47,7 @@ describe("hasCloudPublicConfig", () => {
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "http://relay.example.test");
 
     expect(hasCloudPublicConfig()).toBe(false);
+    expect(isCloudSignInBlockedByOrigin()).toBe(false);
   });
 
   describe("browser origins", () => {
@@ -58,6 +63,7 @@ describe("hasCloudPublicConfig", () => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
         expect(hasCloudPublicConfig()).toBe(true);
+        expect(isCloudSignInBlockedByOrigin()).toBe(false);
       },
     );
 
@@ -67,6 +73,7 @@ describe("hasCloudPublicConfig", () => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
         expect(hasCloudPublicConfig()).toBe(false);
+        expect(isCloudSignInBlockedByOrigin()).toBe(true);
       },
     );
 

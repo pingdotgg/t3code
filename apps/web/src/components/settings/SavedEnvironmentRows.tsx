@@ -91,6 +91,7 @@ import {
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { T3ConnectHostGuidance, T3ConnectHostGuidanceRow } from "./T3ConnectHostGuidanceRow";
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -977,10 +978,7 @@ function ConfiguredCloudLinkRow({
           description={gt`This environment was removed from T3 Connect. Run \`t3 connect link\` on the host to link it again.`}
         />
       ) : (
-        <SettingsRow
-          title={setting("t3-connect").title}
-          description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
-        />
+        <T3ConnectHostGuidanceRow />
       )}
       {signedOut && showSwitch ? null : (
         <SettingsRow
@@ -1066,7 +1064,7 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) return null;
+  if (!hasCloudPublicConfig()) return <T3ConnectHostGuidance environmentId={environmentId} />;
   if (!canReadRelay) {
     return (
       <SettingsRow

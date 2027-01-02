@@ -133,6 +133,14 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
+/** This build has T3 Connect, but production Clerk rejects the browser origin it is served on. */
+export function isCloudSignInBlockedByOrigin(config = resolveCloudPublicConfig()): boolean {
+  return (
+    Boolean(config.clerkPublishableKey && config.clerkJwtTemplate && config.relayUrl) &&
+    !hasCloudPublicConfig(config)
+  );
+}
+
 export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;

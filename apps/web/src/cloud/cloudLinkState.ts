@@ -24,7 +24,7 @@ const EMPTY_CLOUD_LINK_STATE_ATOM = Atom.make(
   AsyncResult.success<EnvironmentCloudLinkStateResult | null>(null),
 ).pipe(Atom.keepAlive, Atom.withLabel("cloud-link:null"));
 
-function refreshCloudLinkState(target: CloudLinkTarget | null): void {
+export function refreshCloudLinkState(target: CloudLinkTarget | null): void {
   if (target && readEnvironmentScope(target.environmentId, AuthRelayReadScope)) {
     appAtomRegistry.refresh(cloudLinkStateAtom(target.environmentId));
   }

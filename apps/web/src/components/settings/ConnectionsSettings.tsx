@@ -161,6 +161,7 @@ import {
   LocalEnvironmentMcpUrlRow,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
+import { T3ConnectHostGuidance } from "./T3ConnectHostGuidanceRow";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -1727,6 +1728,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           </>
         )}
+        <T3ConnectHostGuidance environmentId={primaryEnvironmentId} />
       </SettingsSection>
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
