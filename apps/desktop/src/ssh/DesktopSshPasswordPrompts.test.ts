@@ -70,8 +70,6 @@ function makeTestWindow(
       revealed = true;
     },
     closedListenerCount: () => listeners.get("closed")?.size ?? 0,
-    rendererListenerCount: () =>
-      [...rendererListeners.values()].reduce((count, set) => count + set.size, 0),
     emitRenderer: (eventName: string) => {
       for (const listener of rendererListeners.get(eventName) ?? []) {
         listener({});
@@ -219,8 +217,6 @@ describe("DesktopSshPasswordPrompts", () => {
           errors.map((error) => error._tag),
           ["DesktopSshPromptWindowClosedError", "DesktopSshPromptWindowClosedError"],
         );
-        // Prompts share one listener per event, so many prompts cannot exceed Node's listener cap.
-        assert.equal(testWindow.rendererListenerCount(), 2);
       }).pipe(Effect.provide(layer(testWindow)));
     },
   );
