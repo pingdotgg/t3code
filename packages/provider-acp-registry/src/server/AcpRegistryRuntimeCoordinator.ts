@@ -3,6 +3,7 @@ import type {
   AcpRegistryUrlAuthAction,
 } from "@t3tools/contracts/acpRegistry";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -91,6 +92,14 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       ) => Effect.Effect<void>,
       options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
+    /** Where a session reads the model catalog its instance shows; null removes it. */
+    readonly setCatalogSource: (
+      instanceId: ProviderInstanceId,
+      models: Effect.Effect<ReadonlyArray<ServerProviderModel>> | null,
+    ) => Effect.Effect<void>;
+    readonly getCatalogModels: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<ReadonlyArray<ServerProviderModel>>;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -139,6 +148,24 @@ const make = Effect.gen(function* () {
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
   const sessionMutationPermit = yield* Semaphore.make(1);
+  const catalogSources = yield* Ref.make<
+    ReadonlyMap<ProviderInstanceId, Effect.Effect<ReadonlyArray<ServerProviderModel>>>
+  >(new Map());
+  const setCatalogSource: AcpRegistryRuntimeCoordinator["Service"]["setCatalogSource"] = (
+    instanceId,
+    models,
+  ) =>
+    Ref.update(catalogSources, (current) =>
+      models === null
+        ? withoutEntry(current, instanceId)
+        : new Map(current).set(instanceId, models),
+    );
+  const getCatalogModels: AcpRegistryRuntimeCoordinator["Service"]["getCatalogModels"] = Effect.fn(
+    "AcpRegistryRuntimeCoordinator.getCatalogModels",
+  )(function* (instanceId) {
+    const source = (yield* Ref.get(catalogSources)).get(instanceId);
+    return source === undefined ? [] : yield* source;
+  });
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
     agentId,
@@ -333,6 +360,8 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
+    setCatalogSource,
+    getCatalogModels,
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,

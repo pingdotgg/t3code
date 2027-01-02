@@ -66,7 +66,6 @@ import {
   acpRegistryModelsToDiscover,
   makeAcpRegistryLearnedModelOptionsStore,
   withAcpRegistryLearnedModelOptions,
-  withKnownOptionValues,
 } from "./learnedModelOptions.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -191,17 +190,10 @@ function modelsFromDiscovery(
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
-  const previousOptions = (slug: string) =>
-    previousModels.find((model) => model.slug === slug)?.capabilities?.optionDescriptors ?? [];
   const capabilities =
     discovery === undefined || discovery.configOptions.length === 0
       ? EMPTY_CAPABILITIES
-      : createModelCapabilities({
-          optionDescriptors: withKnownOptionValues(
-            discovery.configOptions,
-            previousOptions(discovery.currentModelId ?? "default"),
-          ),
-        });
+      : createModelCapabilities({ optionDescriptors: discovery.configOptions });
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
@@ -212,19 +204,16 @@ function modelsFromDiscovery(
   const capabilitiesFor = ({ id: slug, reasoningEffort }: AcpRegistryProbeModel) => {
     if (slug === discovery?.currentModelId) return capabilities;
     // The levels a model advertises replace the ones an earlier session reported.
-    const previous = previousOptions(slug);
-    const own = previous.filter(
+    const own = (
+      previousModels.find((model) => model.slug === slug)?.capabilities?.optionDescriptors ?? []
+    ).filter(
       (descriptor) =>
         !sharedIds.has(descriptor.id) &&
         (reasoningEffort === undefined ||
           descriptor.type !== "select" ||
           descriptor.role !== "reasoning"),
     );
-    const optionDescriptors = [
-      ...withKnownOptionValues(shared, previous),
-      ...own,
-      ...(reasoningEffort ? [reasoningEffort] : []),
-    ];
+    const optionDescriptors = [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])];
     return optionDescriptors.length === 0
       ? EMPTY_CAPABILITIES
       : createModelCapabilities({ optionDescriptors });
@@ -1293,6 +1282,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           }),
       ),
     );
+
+    if (Option.isSome(runtimeCoordinator)) {
+      // A session resolves the default of an option its thread chose from the catalog shown here.
+      yield* runtimeCoordinator.value.setCatalogSource(
+        instanceId,
+        snapshot.getSnapshot.pipe(Effect.map((provider) => provider.models)),
+      );
+      yield* Effect.addFinalizer(() => runtimeCoordinator.value.setCatalogSource(instanceId, null));
+    }
 
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),

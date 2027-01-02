@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -279,6 +280,8 @@ interface OpenRegistryHarnessOptions {
   readonly storedModel?: string;
   readonly storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
   readonly liveConfiguration?: AcpRegistryLiveConfiguration;
+  /** The model catalog the instance already shows. */
+  readonly catalog?: ReadonlyArray<ServerProviderModel>;
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
@@ -316,6 +319,9 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
       const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       if (options.liveConfiguration !== undefined) {
         yield* base.publishLiveConfiguration(instanceId, options.liveConfiguration);
+      }
+      if (options.catalog !== undefined) {
+        yield* base.setCatalogSource(instanceId, Effect.succeed(options.catalog));
       }
       return AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
         ...base,
@@ -562,6 +568,7 @@ describe("AcpRegistryAdapter", () => {
       readonly storedModePick?: string;
       readonly storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
       readonly liveConfiguration?: AcpRegistryLiveConfiguration;
+      readonly catalog?: ReadonlyArray<ServerProviderModel>;
       readonly turnModels?: ReadonlyArray<string>;
       readonly rejectedModel?: string;
     }) {
@@ -584,6 +591,7 @@ describe("AcpRegistryAdapter", () => {
           ...(input.liveConfiguration === undefined
             ? {}
             : { liveConfiguration: input.liveConfiguration }),
+          ...(input.catalog === undefined ? {} : { catalog: input.catalog }),
           runtime: {
             sessionId: "agent-session",
             initializeResult: defaultAcpInitializeResult({
@@ -787,7 +795,7 @@ describe("AcpRegistryAdapter", () => {
     );
 
     // github/copilot-cli#5363: session/new reports built-in defaults, so selected model + shown effort must be written.
-    it.effect.each(["a session's own value", "a thread that chose the same value"] as const)(
+    it.effect.each(["a session's own value", "a thread that chose a value"] as const)(
       "writes the selected Copilot model and the shown effort when session/new reports defaults: published by %s",
       (publisher) =>
         Effect.gen(function* () {
@@ -821,14 +829,28 @@ describe("AcpRegistryAdapter", () => {
               ],
             },
           };
+          // With no live state, only the catalog knows the model's xhigh. The thread's own
+          // pick must publish that, so the composer shows what the next session is sent.
           const published =
             publisher === "a session's own value"
               ? known
               : (yield* openPicks({
                   ...copilot,
-                  liveConfiguration: known,
-                  storedOptions: [{ id: "reasoning_effort", value: "xhigh" }],
+                  catalog: [
+                    {
+                      slug: "claude-sonnet-5.5",
+                      name: "Sonnet",
+                      isCustom: false,
+                      capabilities: { optionDescriptors: known.configOptions },
+                    },
+                  ],
+                  storedOptions: [{ id: "reasoning_effort", value: "medium" }],
                 })).configurations[0];
+          assert.equal(
+            published?.configOptions.find((option) => option.id === "reasoning_effort")
+              ?.currentValue,
+            "xhigh",
+          );
           assert.isDefined(published);
           const { controller } = yield* openPicks({ ...copilot, liveConfiguration: published });
           assert.deepEqual(controller.configWrites(), [

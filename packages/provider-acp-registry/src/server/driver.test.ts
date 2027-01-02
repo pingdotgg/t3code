@@ -33,7 +33,10 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import {
+  normalizeAcpRegistryLiveConfiguration,
+  withAcpRegistryKnownThreadOptionValues,
+} from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -139,46 +142,51 @@ describe("acpRegistrySnapshotReadiness", () => {
   });
 
   // regression: #71137 a value one thread chose became the catalog default of every thread
-  it("keeps the known value of an option whose live value a thread chose", () => {
-    const option = (id: string, currentValue?: string) => ({
-      id,
-      label: id,
-      type: "select" as const,
-      options: ["low", "high"].map((value) => ({ id: value, label: value })),
-      ...(currentValue === undefined ? {} : { currentValue }),
-    });
+  it("keeps each model's own default when threads that chose a value publish", () => {
     const models = [
-      { id: "a", name: "A", description: null },
-      { id: "b", name: "B", description: null },
+      { id: "x", name: "X", description: null },
+      { id: "y", name: "Y", description: null },
     ];
-    const probed = applyAcpRegistryLiveConfiguration(
-      buildCheckedAcpRegistrySnapshot({
-        ...identity,
-        settings: decodeSettings({ agentId: "test-agent" }),
-        checkedAt: "2026-08-13T10:00:00.000Z",
-        inspection: {
-          status: "ready",
-          agentId: "test-agent",
-          version: "1.0.0",
-          distribution: "npx",
-        },
-      }),
-      { models, currentModelId: "a", configOptions: [option("autonomy", "high")] },
-      [],
-    );
-    const values = (configOptions: ReadonlyArray<ReturnType<typeof option>>) =>
-      applyAcpRegistryLiveConfiguration(
-        probed,
-        { models, currentModelId: "a", configOptions },
+    let provider = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+    });
+    // One session publishes, then the snapshot applies it, as the adapter and the driver do.
+    const publish = (currentModelId: string, effort: string, chosen: boolean) => {
+      const live = {
+        models,
+        currentModelId,
+        modelOptionIds: ["effort"],
+        configOptions: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select" as const,
+            options: ["low", "high"].map((id) => ({ id, label: id })),
+            currentValue: effort,
+          },
+        ],
+      };
+      provider = applyAcpRegistryLiveConfiguration(
+        provider,
+        chosen ? withAcpRegistryKnownThreadOptionValues(live, ["effort"], provider.models) : live,
         [],
-      ).models.map(
-        (model) =>
-          model.capabilities?.optionDescriptors?.find(({ id }) => id === "autonomy")?.currentValue,
       );
+      return Object.fromEntries(
+        provider.models.map((model) => [
+          model.slug,
+          model.capabilities?.optionDescriptors?.find(({ id }) => id === "effort")?.currentValue,
+        ]),
+      );
+    };
 
-    expect(values([option("autonomy")])).toEqual(["high", "high"]);
-    // A session that did not choose the value still reports the agent's own.
-    expect(values([option("autonomy", "low")])).toEqual(["low", "low"]);
+    publish("y", "low", false);
+    expect(publish("x", "high", false)).toEqual({ x: "high", y: "low" });
+    // A thread's pick changes neither its own model's default nor takes the other model's.
+    expect(publish("y", "high", true)).toEqual({ x: "high", y: "low" });
+    expect(publish("x", "low", true)).toEqual({ x: "high", y: "low" });
   });
 
   it("overlays live configuration without dropping probe-owned session capabilities", () => {

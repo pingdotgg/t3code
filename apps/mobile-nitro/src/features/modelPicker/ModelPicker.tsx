@@ -192,10 +192,15 @@ export function useThreadPicks(ref: ThreadRef | null) {
 }
 const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
 
-/** The option values the thread's own session reports. `ref` is null until the thread exists. */
-export function useThreadReportedSelection(ref: ThreadRef | null) {
+/**
+ * The option values the thread's own session reports. `ref` is null until the thread exists.
+ * Only ACP Registry sessions share one catalog across threads, so only their threads are read.
+ */
+export function useThreadReportedSelection(ref: ThreadRef | null, current: ModelOption | null) {
   return useAtomValue(
-    ref ? environmentThreadDetails.threadOutlineAtom(ref) : NO_SHELL,
+    ref && current?.driver === "acpRegistry"
+      ? environmentThreadDetails.threadOutlineAtom(ref)
+      : NO_SHELL,
     reportedSelectionOf,
   );
 }
@@ -888,7 +893,7 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const reported = useThreadReportedSelection(threadPicks.stored ? threadTarget : null);
+  const reported = useThreadReportedSelection(threadPicks.stored ? threadTarget : null, current);
   const descriptors = optionDescriptors(current, selection, reported);
   const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>

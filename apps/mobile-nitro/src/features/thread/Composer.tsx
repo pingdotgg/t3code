@@ -1131,7 +1131,7 @@ export const Composer = memo(function Composer(props: {
   const summary = useModelSummary(
     picks.current,
     picks.selection,
-    useThreadReportedSelection(props.run !== undefined ? props.threadRef : null),
+    useThreadReportedSelection(props.run !== undefined ? props.threadRef : null, picks.current),
   );
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;

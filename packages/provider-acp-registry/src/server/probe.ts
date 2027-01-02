@@ -11,7 +11,12 @@ import {
   type AcpRegistryUrlAuthAction,
 } from "@t3tools/contracts/acpRegistry";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import type {
+  ServerProviderModel,
+  ServerProviderSkill,
+  ServerProviderSlashCommand,
+} from "@t3tools/contracts/server";
+import { withKnownOptionValues } from "./learnedModelOptions.ts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -277,20 +282,27 @@ export function normalizeAcpRegistryLiveConfiguration(
 
 /**
  * The catalog is shared by every thread of the instance, and a value one thread chose is not
- * what another thread starts with. Those options keep their choices and lose the value.
+ * what another thread starts with. Such an option is published with the value the catalog
+ * already shows for the session's model, or with none when the catalog has none.
  */
-export function withoutAcpRegistryThreadOptionValues(
+export function withAcpRegistryKnownThreadOptionValues(
   configuration: AcpRegistryLiveConfiguration,
-  threadOptionIds: ReadonlyArray<string> = [],
+  threadOptionIds: ReadonlyArray<string>,
+  catalog: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>,
 ): AcpRegistryLiveConfiguration {
-  if (threadOptionIds.length === 0) return configuration;
+  const known =
+    catalog.find((model) => model.slug === (configuration.currentModelId ?? "default"))
+      ?.capabilities?.optionDescriptors ?? [];
   return {
     ...configuration,
-    configOptions: configuration.configOptions.map((descriptor) => {
-      if (!threadOptionIds.includes(descriptor.id)) return descriptor;
-      const { currentValue: _threadValue, ...shape } = descriptor;
-      return shape;
-    }),
+    configOptions: withKnownOptionValues(
+      configuration.configOptions.map((descriptor) => {
+        if (!threadOptionIds.includes(descriptor.id)) return descriptor;
+        const { currentValue: _threadValue, ...shape } = descriptor;
+        return shape;
+      }),
+      known,
+    ),
   };
 }
 

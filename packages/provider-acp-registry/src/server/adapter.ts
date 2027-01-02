@@ -47,9 +47,8 @@ import {
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
-  withoutAcpRegistryThreadOptionValues,
+  withAcpRegistryKnownThreadOptionValues,
 } from "./probe.ts";
-import { withKnownOptionValues } from "./learnedModelOptions.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import { ACP_QUOTA_EXCEEDED } from "./requestRefusal.ts";
@@ -410,26 +409,27 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
               }
             : {}),
           onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
-            const normalized = withoutAcpRegistryThreadOptionValues(
-              normalizeAcpRegistryLiveConfiguration(configOptions, modeState, modelState),
-              updateOptions?.threadOptionIds,
+            const live = normalizeAcpRegistryLiveConfiguration(
+              configOptions,
+              modeState,
+              modelState,
             );
-            const catalogKey = acpRegistryLiveCatalogKey(normalized);
+            const threadOptionIds = updateOptions?.threadOptionIds ?? [];
+            const catalogKey = acpRegistryLiveCatalogKey(live);
             const includeCatalog =
               catalogKey.length > 0 && catalogKey !== updateOptions?.lastCatalogKey;
             // What is published is what the composer shows and what a new session starts with,
-            // so an option the thread chose keeps the value published before it.
-            return runtimeCoordinator.getLiveConfiguration(options.instanceId).pipe(
-              Effect.flatMap((published) =>
+            // so the default of an option the thread chose is resolved here, once.
+            return (
+              threadOptionIds.length === 0
+                ? Effect.succeed(live)
+                : Effect.map(runtimeCoordinator.getCatalogModels(options.instanceId), (catalog) =>
+                    withAcpRegistryKnownThreadOptionValues(live, threadOptionIds, catalog),
+                  )
+            ).pipe(
+              Effect.flatMap((normalized) =>
                 runtimeCoordinator.publishLiveConfiguration(options.instanceId, {
                   ...normalized,
-                  configOptions: withKnownOptionValues(
-                    normalized.configOptions,
-                    Option.match(published, {
-                      onNone: () => [],
-                      onSome: ({ configOptions }) => configOptions,
-                    }),
-                  ),
                   ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
                   supportsAudioInput: updateOptions?.supportsAudioInput === true,
                 }),
