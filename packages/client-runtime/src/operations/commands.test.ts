@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadLaunchError,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
@@ -319,6 +320,71 @@ describe("V2 environment commands", () => {
         },
       });
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect.each([
+    { stored: true, outcome: "Success", launches: 2 },
+    { stored: false, outcome: "Failure", launches: 1 },
+  ] as const)(
+    "a launch error after the message was stored ($stored) ends in $outcome",
+    ({ stored, outcome, launches }) =>
+      Effect.gen(function* () {
+        const commandIds: CommandId[] = [];
+        const messageId = MessageId.make("message-launch-error");
+        const supervisor = yield* makeSupervisor({
+          commands: [],
+          projects: [],
+          projection: {
+            ...v2Projection,
+            runs: [
+              { userMessageId: stored ? messageId : MessageId.make("message-of-another-send") },
+            ] as unknown as OrchestrationV2ThreadProjection["runs"],
+          },
+        });
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const failingClient = {
+          ...session.client,
+          [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launch: OrchestrationV2ThreadLaunchInput) =>
+            Effect.suspend(() => {
+              commandIds.push(launch.commandId);
+              return new OrchestrationV2ThreadLaunchError({
+                commandId: launch.commandId,
+                projectId: launch.projectId,
+                message: "Failed to launch thread",
+              });
+            }),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(
+          supervisor.session,
+          Option.some({ ...session, client: failingClient }),
+        );
+
+        const exit = yield* startThreadTurn({
+          commandId: CommandId.make("launch-error"),
+          threadId: v2ThreadId,
+          message: { messageId, role: "user", text: "hello", attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            createThread: {
+              projectId: ProjectId.make("project-1"),
+              title: "Thread",
+              modelSelection: v2Projection.thread.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
+            },
+          },
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+        );
+
+        expect(exit._tag).toBe(outcome);
+        expect(commandIds).toEqual(Array(launches).fill("launch-error"));
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("sends title seed and delivery intent without fetching the full projection", () =>
