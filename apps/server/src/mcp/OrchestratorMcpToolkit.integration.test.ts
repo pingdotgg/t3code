@@ -133,6 +133,13 @@ const codexProviderSnapshot: ServerProvider = {
   skills: [],
 };
 
+const codexHomeWithMcpServer = Effect.fn("codexHomeWithMcpServer")(function* (name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-orchestrator-mcp-codex-home-" });
+  yield* fs.writeFileString(`${home}/config.toml`, `[mcp_servers.${name}]\ncommand = "echo"\n`);
+  return home;
+}, Effect.provide(NodeServices.layer));
+
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -159,7 +166,15 @@ describe("orchestrator MCP toolkit", () => {
       const layerConfig = ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-orchestrator-mcp-toolkit-",
       }).pipe(Layer.provide(NodeServices.layer));
-      const layerSettings = ServerSettings.layerTest();
+      const codexHome = yield* codexHomeWithMcpServer("team-chat");
+      const layerSettings = ServerSettings.layerTest({
+        providerInstances: {
+          [codexInstanceId]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: codexHome },
+          },
+        },
+      });
       const environmentId = EnvironmentId.make("environment:mcp-replay");
       const layerEnvironment = Layer.succeed(
         ServerEnvironment.ServerEnvironment,
@@ -764,6 +779,15 @@ describe("orchestrator MCP toolkit", () => {
           Effect.withTracer(tracer),
         );
         expect(capabilities.isError).not.toBe(true);
+        // A captain has no MCP servers itself, so it picks the instance to delegate to from this.
+        expect(capabilities.structuredContent).toMatchObject({
+          providers: [
+            {
+              providerInstanceId: codexInstanceId,
+              mcpServers: expect.arrayContaining(["team-chat"]),
+            },
+          ],
+        });
         expect(messageReads).toHaveLength(messageReadsBeforeCapabilities);
         // The caller check reads only the thread row, never its history.
         expect(new Set(projectionTableReads.slice(tableReadsBeforeCapabilities))).toEqual(
