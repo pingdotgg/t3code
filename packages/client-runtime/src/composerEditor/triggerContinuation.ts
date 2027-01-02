@@ -2,6 +2,7 @@ import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
+  SEPARATED_MENTION_PATTERNS,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -104,6 +105,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     isLineReferenceQuery(query) ||
+    SEPARATED_MENTION_PATTERNS[input.pullRequestSigil].test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;

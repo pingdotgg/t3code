@@ -113,15 +113,55 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
+const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
+
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
 // The sigil is the host's: GitHub writes `#123`, GitLab writes merge requests as `!123` and `#` names an issue.
 const PULL_REQUEST_TRIGGER_PATTERNS: Record<PullRequestReferenceSigil, RegExp> = {
+  "#": new RegExp(String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#${PULL_REQUEST_QUERY}`, "u"),
+  "!": new RegExp(String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})!${PULL_REQUEST_QUERY}`, "u"),
+};
+
+// In a word that starts with a mention or path, a bracket may belong to the name still being
+// spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
+// the other full-width marks start a pull request there.
+const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
+
+function separatedPullRequest(sigil: PullRequestReferenceSigil): string {
+  return `${sigil}(?<=${MENTION_SEPARATOR}${sigil})`;
+}
+
+const SEPARATED_PULL_REQUEST_TRIGGER_PATTERNS: Record<PullRequestReferenceSigil, RegExp> = {
+  "#": new RegExp(`${separatedPullRequest("#")}${PULL_REQUEST_QUERY}`, "u"),
+  "!": new RegExp(`${separatedPullRequest("!")}${PULL_REQUEST_QUERY}`, "u"),
+};
+
+// An `@` or pull request mention that starts right after full-width punctuation inside a word.
+// Each branch reads its own character first, so long words are scanned quickly.
+const SEPARATED_REFERENCE_PATTERNS: Record<PullRequestReferenceSigil, RegExp> = {
   "#": new RegExp(
-    String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+    String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${separatedPullRequest("#")}`,
     "u",
   ),
   "!": new RegExp(
-    String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})!([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+    String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${separatedPullRequest("!")}`,
+    "u",
+  ),
+};
+
+/**
+ * A mention that starts right after full-width punctuation inside a word, for the host's sigil. It
+ * ends the `@` mention before it, which does not come back once the new one is finished
+ * (`@src，#123。`). A currency sign counts only before a letter, so a price stays in a file name
+ * (`@报价，￥100`).
+ */
+export const SEPARATED_MENTION_PATTERNS: Record<PullRequestReferenceSigil, RegExp> = {
+  "#": new RegExp(
+    String.raw`${SEPARATED_REFERENCE_PATTERNS["#"].source}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
+    "u",
+  ),
+  "!": new RegExp(
+    String.raw`${SEPARATED_REFERENCE_PATTERNS["!"].source}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
     "u",
   ),
 };
@@ -131,8 +171,10 @@ function detectComposerPullRequestTrigger(
   cursor: number,
   sigil: PullRequestReferenceSigil,
 ) {
-  if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = PULL_REQUEST_TRIGGER_PATTERNS[sigil].exec(token);
+  const pattern = /^[/@\p{Sc}]/u.test(token)
+    ? SEPARATED_PULL_REQUEST_TRIGGER_PATTERNS[sigil]
+    : PULL_REQUEST_TRIGGER_PATTERNS[sigil];
+  const match = pattern.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -171,14 +213,25 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
 }
 
 // File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
-// so a later `，@` begins the next mention while full-width marks inside a file name stay in the query.
-const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
-  "u",
-);
+// so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
+const PATH_TRIGGER_PATTERNS: Record<PullRequestReferenceSigil, RegExp> = {
+  "#": new RegExp(
+    String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERNS["#"].source})\S)*)$`,
+    "u",
+  ),
+  "!": new RegExp(
+    String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERNS["!"].source})\S)*)$`,
+    "u",
+  ),
+};
 
-function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
-  const match = PATH_TRIGGER_PATTERN.exec(token);
+function detectComposerPathTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
+  const match = PATH_TRIGGER_PATTERNS[sigil].exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
@@ -192,6 +245,24 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
     rangeStart: tokenStart + match.index,
     rangeEnd: cursor,
   };
+}
+
+function detectComposerMentionTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
+  // An open path mention such as `(@app/(!foo` is a file search even where a `!` sigil follows a `(`.
+  const openPath =
+    sigil === "!" && detectComposerPathTrigger(token, tokenStart, cursor, sigil) !== null;
+  const pullRequestTrigger = openPath
+    ? null
+    : detectComposerPullRequestTrigger(token, cursor, sigil);
+  if (pullRequestTrigger) return pullRequestTrigger;
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor, sigil);
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
@@ -221,6 +292,11 @@ export function detectComposerTrigger(
 
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
+    // `/tmp/log，@src` mentions a file right after the path.
+    const mention = SEPARATED_REFERENCE_PATTERNS[pullRequestSigil].test(token)
+      ? detectComposerMentionTrigger(token, tokenStart, cursor, pullRequestSigil)
+      : null;
+    if (mention) return mention;
     if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
     return {
       kind: "slash-command",
@@ -229,16 +305,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  // An open path mention such as `(@app/(!foo` is a file search even where a `!` sigil follows a `(`.
-  const openPath =
-    pullRequestSigil === "!" && detectComposerPathTrigger(token, tokenStart, cursor) !== null;
-  const pullRequestTrigger = openPath
-    ? null
-    : detectComposerPullRequestTrigger(token, cursor, pullRequestSigil);
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
-  if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return detectComposerMentionTrigger(token, tokenStart, cursor, pullRequestSigil);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
