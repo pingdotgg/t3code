@@ -15,6 +15,8 @@ import { DpopProof } from "@t3tools/client-runtime/relay";
 import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
 import * as Layer from "effect/Layer";
 
+import { DPOP_PROOF_KEY_STORAGE_KEY, readSecureItem } from "../../lib/launchReads";
+
 export class CloudDpopError extends Schema.TaggedError<CloudDpopError>()("CloudDpopError", {
   message: Schema.String,
   i18nMessage: Schema.optionalKey(MarkedText),
@@ -76,8 +78,6 @@ export interface DpopProofKeyPair {
   readonly privateJwk: DpopPrivateJwk;
   readonly publicJwk: DpopPublicJwk;
 }
-
-const DPOP_PROOF_KEY_STORAGE_KEY = "t3code.cloud.dpop-proof-key";
 
 interface NativeDpopKeys {
   /** A 32-byte private scalar followed by its 65-byte uncompressed public point. */
@@ -148,7 +148,7 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
 const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair | null, CloudDpopError> {
     const stored = yield* Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
+      try: () => readSecureItem(DPOP_PROOF_KEY_STORAGE_KEY),
       catch: cloudDpopError(msg("Could not read the DPoP proof key.")),
     });
     if (!stored) return null;

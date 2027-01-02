@@ -19,6 +19,7 @@ import {
   isLiveSubagentTurnItem,
   changedWorkflowAgents,
   countLiveSubagentTurnItems,
+  countSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
   waitingOnSubagentsLabel,
@@ -1699,7 +1700,11 @@ function groupFeedEntriesByRun(
         }
         steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
       }
-      pendingUserBoundary = entry.message.createdAt;
+      const steersPendingResponse =
+        isSteerMessage(entry.message) && responseKey === entry.message.runId;
+      if (!steersPendingResponse || pendingUserBoundary === null) {
+        pendingUserBoundary = entry.message.createdAt;
+      }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
       responseKey = entry.message.runId ?? runlessKey;
       if (!isSteerMessage(entry.message)) previousKey = responseKey;
@@ -2501,15 +2506,12 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  let total = 0;
-  const active = countLiveSubagentTurnItems(
-    agents.map(({ projectedItem }) => projectedItem.item),
-    display.workflowAgents,
-  );
+  const items = agents.map(({ projectedItem }) => projectedItem.item);
+  const active = countLiveSubagentTurnItems(items, display.workflowAgents);
+  const total = countSubagentTurnItems(items, "total", display.workflowAgents);
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
-    total += display.workflowAgents?.get(item.subagentId)?.total ?? 1;
     const live = isLiveSubagentTurnItem(item);
     if (
       item.status === "failed" ||
@@ -2535,10 +2537,7 @@ function mobileAgentRows(
           groupId,
           count: routine.length - 2,
           expanded: showAll,
-          summary: subagentGroupSummary(
-            agents.map(({ projectedItem }) => projectedItem.item),
-            resolve,
-          ).label,
+          summary: subagentGroupSummary(items, total, resolve).label,
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
@@ -2974,9 +2973,9 @@ export function deriveThreadFeedPresentation(
       waitingOn > 0 &&
       lastContentRow?.type === "activity-group" &&
       lastContentRow.runId === activeRunId &&
-      lastContentRow.activities.filter(({ projectedItem }) =>
-        isLiveSubagentTurnItem(projectedItem.item),
-      ).length === waitingOn;
+      countLiveSubagentTurnItems(
+        lastContentRow.activities.map(({ projectedItem }) => projectedItem.item),
+      ) === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(
