@@ -77,25 +77,6 @@ export function scopedSwitch<Environment extends SwitchEnvironment>(
   };
 }
 
-/** One switch for a setting that is saved to every target, or with `blocked` to none. */
-export const settingSwitch = <Settings>(
-  targets: ReadonlyArray<{
-    readonly environment: SwitchEnvironment;
-    readonly settings: Settings;
-  }>,
-  on: (settings: Settings) => boolean,
-  blocked: string | undefined,
-  resolve: M,
-): ScopedSwitch =>
-  scopedSwitch(
-    targets.map(({ environment, settings }) => ({
-      environment,
-      on: on(settings),
-      blocked: { on: blocked ?? null, off: blocked ?? null },
-    })),
-    resolve,
-  );
-
 /** What a mixed switch says: the one that differs, or how many have it on. Null when all agree. */
 function mixedSwitchNote(
   targets: ReadonlyArray<{ readonly label: string; readonly on: boolean }>,

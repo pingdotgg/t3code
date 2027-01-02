@@ -1,13 +1,14 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
-import { type M, msg, type Msg } from "gt-i18n";
+import { type M, msg } from "gt-i18n";
 
-import type { EnvironmentServerConfig } from "./connection/presentation.ts";
+import { managedRuntimeModeDenial } from "./contractLabels.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 
 /** An environment, or a project's checkout on one, that a settings page reads and writes. */
@@ -15,7 +16,10 @@ export interface SettingTarget {
   readonly environment: {
     readonly environmentId: EnvironmentId;
     readonly label: string;
-    readonly serverConfig: EnvironmentServerConfig;
+    readonly serverConfig: {
+      readonly settings: ServerSettings;
+      readonly managedPolicy?: ManagedPolicySummary | undefined;
+    } | null;
   };
   readonly projectId: ProjectId | null;
   readonly settings: ServerSettings;
@@ -32,31 +36,70 @@ export interface SettingAccess {
   readonly canWrite: (environmentId: EnvironmentId) => boolean;
 }
 
-/** Why one of `keys` can't be changed on a target, or null when all can. */
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Dot paths of what `patch` sets, as a policy names them. */
+const patchPaths = (patch: object, prefix = ""): string[] =>
+  Object.entries(patch).flatMap(([key, value]) =>
+    isPlainObject(value) && Object.keys(value).length > 0
+      ? patchPaths(value, `${prefix}${key}.`)
+      : [`${prefix}${key}`],
+  );
+
+/** What a control changes: a patch, or the paths of its settings when any value may follow. */
+export type SettingChange = ServerSettingsPatch | ReadonlyArray<string>;
+
+const isPaths = (change: SettingChange): change is ReadonlyArray<string> => Array.isArray(change);
+
+/** Why `change` can't go to an environment, or null when it can. */
+export function settingBlock(
+  environment: {
+    readonly environmentId: EnvironmentId;
+    readonly serverConfig: { readonly managedPolicy?: ManagedPolicySummary | undefined } | null;
+  },
+  change: SettingChange,
+  canWrite: SettingAccess["canWrite"],
+  resolve: M,
+): string | null {
+  const policy = environment.serverConfig?.managedPolicy;
+  const named = isPaths(change) ? change : patchPaths(change);
+  // Once an environment saved its cleanup rules as `worktreeCleanup`, a rule changes both.
+  const paths = named.some((path) => path.startsWith("storageCleanup.worktree"))
+    ? [...named, "worktreeCleanup"]
+    : named;
+  if (policy !== undefined && paths.some((path) => isManagedSettingPath(policy, path))) {
+    return resolve(msg`Managed by ${{ organization: policy.organization }}.`);
+  }
+  // The server accepts a mode above its ceiling and lowers it, so the save would look lost.
+  const mode = isPaths(change) ? undefined : change.defaultRuntimeMode;
+  const denial = mode === undefined ? undefined : managedRuntimeModeDenial(policy, mode, resolve);
+  return (
+    denial ??
+    (canWrite(environment.environmentId) ? null : resolve(msg("You don't have permission")))
+  );
+}
+
+/** Why a target can't take `change`, or null when it can. */
 function blockedReason(
   { environment }: SettingTarget,
-  keys: ReadonlyArray<string>,
+  change: SettingChange,
   access: SettingAccess,
-): string | Msg | null {
-  if (
-    access.checkouts !== null &&
+  resolve: M,
+): string | null {
+  const keys = isPaths(change) ? change : Object.keys(change);
+  return access.checkouts !== null &&
     keys.some(
       (key) => !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey),
     )
-  ) {
-    return msg("Select All projects to change");
-  }
-  const policy = environment.serverConfig.managedPolicy;
-  if (policy !== undefined && keys.some((key) => isManagedSettingPath(policy, key))) {
-    return msg`Managed by ${{ organization: policy.organization }}.`;
-  }
-  return access.canWrite(environment.environmentId) ? null : msg("You don't have permission");
+    ? resolve(msg("Select All projects to change"))
+    : settingBlock(environment, change, access.canWrite, resolve);
 }
 
-/** How a control for `keys` stands. A change goes to every target that allows it. */
+/** How a control for `change` stands. It goes to every target that allows it. */
 export function settingAvailability<Target extends SettingTarget>(
   targets: ReadonlyArray<Target>,
-  keys: ReadonlyArray<string>,
+  change: SettingChange,
   access: SettingAccess,
   resolve: M,
 ): {
@@ -66,13 +109,13 @@ export function settingAvailability<Target extends SettingTarget>(
   /** Why nothing can change, or which environments stay as they are. */
   readonly note: string | undefined;
 } {
-  const open = targets.filter((target) => blockedReason(target, keys, access) === null);
+  const open = targets.filter((target) => blockedReason(target, change, access, resolve) === null);
   const [first] = targets;
   if (first === undefined || open.length === targets.length) {
     return { targets, disabled: first === undefined, note: undefined };
   }
   if (open.length === 0) {
-    return { targets, disabled: true, note: resolve(blockedReason(first, keys, access) ?? "") };
+    return { targets, disabled: true, note: blockedReason(first, change, access, resolve) ?? "" };
   }
   const blocked = new Map(
     targets
@@ -109,12 +152,13 @@ function targetLabel(
 /** One setting on every target of a page, for the shared switch row. */
 export const settingSwitchTargets = (
   targets: ReadonlyArray<SettingTarget>,
-  key: keyof ServerSettings,
+  change: SettingChange,
   isOn: (settings: ServerSettings) => boolean,
   access: SettingAccess,
+  resolve: M,
 ): ReadonlyArray<SwitchTarget<{ readonly label: string }>> =>
   targets.map((target) => {
-    const blocked = blockedReason(target, [key], access);
+    const blocked = blockedReason(target, change, access, resolve);
     return {
       environment: { label: targetLabel(target, targets, access.checkouts) },
       on: isOn(target.settings),
