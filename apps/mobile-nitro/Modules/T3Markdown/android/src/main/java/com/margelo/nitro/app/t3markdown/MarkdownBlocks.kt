@@ -272,18 +272,21 @@ internal class TableSegment(
     val widths = IntArray(columns)
     for (column in 0 until columns) {
       var widest = 0
-      var formulaWidth = 0
+      var unbreakableWidth = 0
       for (row in rows) {
         val cell = row.getOrNull(column) ?: continue
         if (cell.isEmpty()) continue
         if (cell is Spanned) {
           for (span in cell.getSpans(0, cell.length, FormulaSpan::class.java)) {
-            formulaWidth = max(formulaWidth, span.getSize(paint, cell, cell.getSpanStart(span), cell.getSpanEnd(span), null))
+            unbreakableWidth = max(unbreakableWidth, span.getSize(paint, cell, cell.getSpanStart(span), cell.getSpanEnd(span), null))
+          }
+          for (span in cell.getSpans(0, cell.length, MarkdownImageSpan::class.java)) {
+            unbreakableWidth = max(unbreakableWidth, span.getSize(paint, cell, cell.getSpanStart(span), cell.getSpanEnd(span), null))
           }
         }
         widest = max(widest, ceil(Layout.getDesiredWidth(cell, paint)).toInt())
       }
-      widths[column] = max(minColumn, max(formulaWidth, min(widest, maxText)) + padH * 2)
+      widths[column] = max(minColumn, max(unbreakableWidth, min(widest, maxText)) + padH * 2)
     }
     val metrics = paint.fontMetricsInt
     val emptyRow = metrics.descent - metrics.ascent
@@ -736,11 +739,13 @@ private class TableGridView(context: Context) : View(context) {
       for (column in shown.columnWidths.indices) {
         val cell = shown.cells[row][column]
         if (cell != null) {
-          val dx = x + half + shown.padH
-          val dy = y + half + shown.padV
-          canvas.translate(dx, dy)
+          val columnWidth = shown.columnWidths[column]
+          val rowHeight = shown.rowHeights[row]
+          val saved = canvas.save()
+          canvas.clipRect(x + half, y + half, x + columnWidth + half, y + rowHeight + half)
+          canvas.translate(x + half + shown.padH, y + half + shown.padV)
           cell.draw(canvas)
-          canvas.translate(-dx, -dy)
+          canvas.restoreToCount(saved)
         }
         x += shown.columnWidths[column]
       }
