@@ -20,6 +20,7 @@ const {
   readFileSyncMock,
   symlinkSyncMock,
   readlinkSyncMock,
+  realpathSyncNativeMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
@@ -34,6 +35,7 @@ const {
   readFileSyncMock: vi.fn(),
   symlinkSyncMock: vi.fn(),
   readlinkSyncMock: vi.fn(),
+  realpathSyncNativeMock: vi.fn((path: string) => path),
 }));
 
 vi.mock("electron", () => ({
@@ -64,6 +66,7 @@ vi.mock("node:fs", () => ({
   copyFileSync: copyFileSyncMock,
   symlinkSync: symlinkSyncMock,
   readlinkSync: readlinkSyncMock,
+  realpathSync: { native: realpathSyncNativeMock },
 }));
 
 vi.mock("node:child_process", () => ({
@@ -96,6 +99,7 @@ describe("DesktopPreReadyPlatform", () => {
     readFileSyncMock.mockReset().mockReturnValue("{}");
     symlinkSyncMock.mockReset();
     readlinkSyncMock.mockReset();
+    realpathSyncNativeMock.mockReset().mockImplementation((path: string) => path);
   });
 
   it.effect(
@@ -298,6 +302,55 @@ describe("DesktopPreReadyPlatform", () => {
             );
             assert.notEqual(expected, path.resolve(configured));
             assert.include(handler ?? "", `T3CODE_HOME='${expected}'`);
+          }
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+    },
+  );
+
+  it.effect(
+    "uses the physical home parent for relative T3CODE_HOME climbing above a symlinked home in pre-ready startup and URL handler",
+    () => {
+      vi.stubEnv("VITE_DEV_SERVER_URL", "");
+      getSwitchValueMock.mockReturnValue("");
+      realpathSyncNativeMock.mockImplementation((target: string) =>
+        target === "/home/alice" ? "/mnt/people/alice" : target,
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerPosix));
+          for (const [configured, expected] of [
+            ["../work-profile", "/mnt/people/work-profile"],
+            ["../profile /", "/mnt/people/profile /"],
+          ] as const) {
+            const expectedSettingsPath = path.join(expected, "userdata", "desktop-settings.json");
+            const expectedScalePath = path.join(expected, "userdata", "linux-device-scale-factor");
+            vi.stubEnv("T3CODE_HOME", configured);
+            const readPaths: string[] = [];
+            readFileSyncMock.mockImplementation((filePath: string) => {
+              readPaths.push(filePath);
+              if (filePath === expectedSettingsPath) {
+                return JSON.stringify({ linuxPasswordStore: "kwallet6" });
+              }
+              return "{}";
+            });
+            let handler: string | undefined;
+            writeFileSyncMock.mockImplementation((filePath: string, contents: string | Buffer) => {
+              if (filePath === "/xdg/com.t3tools.T3Code/open-url") handler = String(contents);
+            });
+            yield* Layer.build(
+              layerPrimaryLinuxStartup({
+                XDG_DATA_HOME: "/xdg",
+                APPIMAGE: "/Applications/current.AppImage",
+                T3CODE_HOME: configured,
+              }),
+            );
+            assert.include(readPaths, expectedSettingsPath);
+            assert.include(readPaths, expectedScalePath);
+            assert.include(handler ?? "", `T3CODE_HOME='${expected}'`);
+            assert.notInclude(handler ?? "", "/home/work-profile");
+            assert.notInclude(handler ?? "", "/home/profile /");
           }
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));

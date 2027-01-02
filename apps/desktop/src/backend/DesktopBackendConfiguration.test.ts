@@ -439,6 +439,67 @@ describe("DesktopBackendConfiguration", () => {
   );
 
   it.effect(
+    "resolvePrimary uses the physical home parent when a packaged relative T3CODE_HOME climbs above a symlinked home",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const basePath = yield* Path.Path;
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-backend-config-symlink-home-",
+        });
+        const realTempDir = yield* fileSystem.realPath(tempDir);
+        const physicalParent = basePath.join(realTempDir, "mnt", "people");
+        const physicalHome = basePath.join(physicalParent, "alice");
+        const linkParent = basePath.join(realTempDir, "home");
+        const symlinkHome = basePath.join(linkParent, "alice");
+        const launchDir = basePath.join(realTempDir, "launch");
+        yield* fileSystem.makeDirectory(physicalHome, { recursive: true });
+        yield* fileSystem.makeDirectory(linkParent, { recursive: true });
+        yield* fileSystem.symlink(physicalHome, symlinkHome);
+
+        const pathWithLaunchCwd: Path.Path = {
+          ...basePath,
+          resolve: (...segments) => basePath.resolve(launchDir, ...segments),
+        };
+        const expectedBaseDir = basePath.join(physicalParent, "work-profile");
+        const hostEnv = { T3CODE_HOME: "../work-profile" };
+
+        const config = yield* Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          return yield* configuration.resolvePrimary;
+        }).pipe(
+          Effect.provide(
+            layerBackendConfiguration().pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+              Layer.provideMerge(DesktopWslServerTree.layerTest()),
+              Layer.provideMerge(
+                layerEnvironment(symlinkHome, {
+                  isPackaged: true,
+                  platform: "linux",
+                  t3Home: "../work-profile",
+                  path: pathWithLaunchCwd,
+                }),
+              ),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+        assert.equal(config.bootstrap.t3Home, expectedBaseDir);
+        assert.equal(config.env.T3CODE_HOME, expectedBaseDir);
+        const backendEnv: Record<string, string | undefined> = {
+          ...(config.extendEnv ? hostEnv : {}),
+          ...config.env,
+        };
+        assert.equal(backendEnv.T3CODE_HOME, expectedBaseDir);
+        assert.notEqual(config.env.T3CODE_HOME, basePath.join(linkParent, "work-profile"));
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
     "resolvePrimary clears blank T3CODE_HOME, keeps the default home, and keeps WSL isolated from host T3CODE_HOME",
     () =>
       Effect.gen(function* () {

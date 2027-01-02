@@ -11,6 +11,7 @@ import {
 describe("DesktopEarlyElectronStartup", () => {
   const joinPath = NodePath.posix.join;
   const resolvePath = NodePath.posix.resolve;
+  const realPath = (path: string) => path;
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
@@ -19,6 +20,7 @@ describe("DesktopEarlyElectronStartup", () => {
       isPackaged: true,
       joinPath,
       resolvePath,
+      realPath,
       readFileString: (path) => {
         assert.equal(path, "/home/user/.t3-test/userdata/desktop-settings.json");
         return JSON.stringify({ linuxPasswordStore: "kwallet6" });
@@ -35,6 +37,7 @@ describe("DesktopEarlyElectronStartup", () => {
       isPackaged: true,
       joinPath,
       resolvePath,
+      realPath,
       readFileString: (path) => {
         assert.equal(path, "/home/user/work-profile/userdata/desktop-settings.json");
         return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
@@ -46,6 +49,7 @@ describe("DesktopEarlyElectronStartup", () => {
       isPackaged: false,
       joinPath,
       resolvePath,
+      realPath,
       readFileString: (path) => {
         assert.equal(
           path,
@@ -59,6 +63,45 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(devPreference, "gnome-libsecret");
   });
 
+  it("resolves packaged relative T3CODE_HOME climbing above a symlinked home against the physical parent", () => {
+    const symlinkHome = "/home/alice";
+    const physicalHome = "/mnt/people/alice";
+    const preference = resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "../work-profile" },
+      homeDirectory: symlinkHome,
+      isPackaged: true,
+      joinPath,
+      resolvePath,
+      realPath: (path) => (path === symlinkHome ? physicalHome : path),
+      readFileString: (path) => {
+        assert.equal(path, "/mnt/people/work-profile/userdata/desktop-settings.json");
+        return JSON.stringify({ linuxPasswordStore: "kwallet6" });
+      },
+    });
+    assert.equal(preference, "kwallet6");
+
+    const applied: Array<[string, string]> = [];
+    restoreEarlyLinuxDeviceScaleFactor({
+      env: { T3CODE_HOME: "../work-profile" },
+      homeDirectory: symlinkHome,
+      isPackaged: true,
+      joinPath,
+      resolvePath,
+      realPath: (path) => (path === symlinkHome ? physicalHome : path),
+      commandLine: {
+        hasSwitch: () => false,
+        getSwitchValue: () => "",
+        appendSwitch: (name, value) => applied.push([name, value]),
+      },
+      readFileString: (path) => {
+        assert.equal(path, "/mnt/people/work-profile/userdata/linux-device-scale-factor");
+        return "2";
+      },
+      writeFileString: () => {},
+    });
+    assert.deepEqual(applied, [["force-device-scale-factor", "2"]]);
+  });
+
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},
@@ -66,6 +109,7 @@ describe("DesktopEarlyElectronStartup", () => {
       isPackaged: true,
       joinPath,
       resolvePath,
+      realPath,
       readFileString: () => {
         throw new Error("missing");
       },
@@ -139,6 +183,7 @@ describe("Linux device scale persistence failures", () => {
     isPackaged: true,
     joinPath: NodePath.posix.join,
     resolvePath: NodePath.posix.resolve,
+    realPath: (path: string) => path,
   };
 
   it("keeps startup available with default scaling when saved state cannot be read", () => {

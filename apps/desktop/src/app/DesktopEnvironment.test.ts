@@ -2,6 +2,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
@@ -134,6 +135,71 @@ describe("DesktopEnvironment", () => {
 
       assert.equal(environment.appDataDirectory, "/home/alice/.config");
     }),
+  );
+
+  it.effect(
+    "resolves packaged relative T3CODE_HOME paths that climb above a symlinked home against the physical parent",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-env-symlink-home-",
+        });
+        const physicalRoot = yield* fileSystem.realPath(tempDir);
+        const physicalParent = `${physicalRoot}/mnt/people`;
+        const physicalHome = `${physicalParent}/alice`;
+        const physicalOtherHome = `${physicalParent}/bob`;
+        const linkParent = `${physicalRoot}/home`;
+        const symlinkHome = `${linkParent}/alice`;
+        const renamedSymlinkHome = `${linkParent}/renamed`;
+        yield* fileSystem.makeDirectory(physicalHome, { recursive: true });
+        yield* fileSystem.makeDirectory(physicalOtherHome, { recursive: true });
+        yield* fileSystem.makeDirectory(linkParent, { recursive: true });
+        yield* fileSystem.symlink(physicalHome, symlinkHome);
+        yield* fileSystem.symlink(physicalOtherHome, renamedSymlinkHome);
+
+        const parentProfile = yield* makeEnvironment(
+          { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
+          { T3CODE_HOME: "../work-profile" },
+        );
+        const nestedClimb = yield* makeEnvironment(
+          { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
+          { T3CODE_HOME: "sub/../../work-profile" },
+        );
+        const trailingSpace = yield* makeEnvironment(
+          { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
+          { T3CODE_HOME: "../profile /" },
+        );
+        const differentBasename = yield* makeEnvironment(
+          { platform: "linux", isPackaged: true, homeDirectory: renamedSymlinkHome },
+          { T3CODE_HOME: "../renamed/work-profile" },
+        );
+        const childProfile = yield* makeEnvironment(
+          { platform: "linux", isPackaged: true, homeDirectory: symlinkHome },
+          { T3CODE_HOME: "./work-profile" },
+        );
+        const devParentProfile = yield* makeEnvironment(
+          { platform: "linux", isPackaged: false, homeDirectory: symlinkHome },
+          { T3CODE_HOME: "../work-profile" },
+        );
+
+        const expectedWorkProfile = `${physicalParent}/work-profile`;
+        const expectedTrailingSpace = `${physicalParent}/profile /`;
+        assert.equal(parentProfile.baseDir, expectedWorkProfile);
+        assert.equal(parentProfile.stateDir, `${expectedWorkProfile}/userdata`);
+        assert.deepEqual(parentProfile.configuredT3Home, Option.some(expectedWorkProfile));
+        assert.notEqual(parentProfile.baseDir, `${linkParent}/work-profile`);
+
+        assert.equal(nestedClimb.baseDir, expectedWorkProfile);
+        assert.equal(trailingSpace.baseDir, expectedTrailingSpace);
+        assert.deepEqual(trailingSpace.configuredT3Home, Option.some(expectedTrailingSpace));
+
+        assert.equal(differentBasename.baseDir, `${physicalParent}/renamed/work-profile`);
+        assert.notEqual(differentBasename.baseDir, `${linkParent}/renamed/work-profile`);
+
+        assert.equal(childProfile.baseDir, `${symlinkHome}/work-profile`);
+        assert.equal(devParentProfile.baseDir, devParentProfile.path.resolve("../work-profile"));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("opens the folder picker in a folder whose name ends in a space", () =>

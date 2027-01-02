@@ -97,6 +97,7 @@ export const resolveEarlyLinuxElectronOptionsFromProcess = (
     isPackaged: Electron.app.isPackaged,
     joinPath: NodePath.posix.join,
     resolvePath: NodePath.posix.resolve,
+    realPath: (path) => NodeFS.realpathSync.native(path),
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
   });
 
@@ -243,6 +244,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
         isPackaged: Electron.app.isPackaged,
         joinPath: NodePath.posix.join,
         resolvePath: NodePath.posix.resolve,
+        realPath: (path) => NodeFS.realpathSync.native(path),
         commandLine: Electron.app.commandLine,
         readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
         writeFileString: (path, value) => {
@@ -325,6 +327,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
                     isPackaged: Electron.app.isPackaged,
                     joinPath: NodePath.posix.join,
                     resolvePath: NodePath.posix.resolve,
+                    realPath: (path) => NodeFS.realpathSync.native(path),
                     t3Home: linuxDesktopEntryConfig.t3Home,
                   }),
                 ),
