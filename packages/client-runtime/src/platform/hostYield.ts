@@ -2,8 +2,11 @@
 import * as Effect from "effect/Effect";
 import * as Scheduler from "effect/Scheduler";
 
+import { runIsolated } from "./runEach.ts";
+
 /** React Native's own task queue, the one React renders from. Other hosts do not have it. */
 interface NativeRuntimeScheduler {
+  readonly unstable_UserBlockingPriority: number;
   readonly unstable_NormalPriority: number;
   readonly unstable_LowPriority: number;
   readonly unstable_scheduleCallback: (priority: number, task: () => void) => unknown;
@@ -53,6 +56,63 @@ const FIBER_SLICE_MS = 8;
 let sliceEndsAt = 0;
 
 /**
+ * How long fibers may run ahead of the host in one go. On a slow phone, many connections that
+ * come up together need about this long. Fibers earn one millisecond back for each one the host
+ * runs.
+ */
+const FIBER_CREDIT_MS = 250;
+/** When fibers have earned back all their credit. Infinity until they may go first. */
+let creditFullAt = Infinity;
+let waitingFibers: Array<() => void> = [];
+
+const creditLeft = (now: number) => FIBER_CREDIT_MS - Math.max(0, creditFullAt - now);
+
+const runFiberTask = (task: () => void) => {
+  const start = performance.now();
+  runIsolated(task);
+  const end = performance.now();
+  creditFullAt = Math.min(
+    end + 2 * FIBER_CREDIT_MS,
+    Math.max(creditFullAt, start) + 2 * (end - start),
+  );
+};
+
+const askForFiberTurn = () => {
+  const native = nativeRuntimeScheduler();
+  if (native === undefined) setTimeout(runWaitingFibers, FIBER_CREDIT_MS / 2);
+  // React Native runs this within a quarter of a second, also while renders keep coming.
+  else native.unstable_scheduleCallback(native.unstable_UserBlockingPriority, runWaitingFibers);
+};
+
+function runWaitingFibers() {
+  // At least half: a shorter turn only adds a redraw of half-finished work.
+  creditFullAt = Math.min(creditFullAt, performance.now() + FIBER_CREDIT_MS / 2);
+  let index = 0;
+  do runFiberTask(waitingFibers[index++]!);
+  while (index < waitingFibers.length && creditLeft(performance.now()) > 0);
+  waitingFibers = waitingFibers.slice(index);
+  if (waitingFibers.length > 0) askForFiberTurn();
+}
+
+const runFirstOrWait = (task: () => void) => {
+  if (waitingFibers.length > 0) waitingFibers.push(task);
+  else if (creditLeft(performance.now()) > 0) runFiberTask(task);
+  else {
+    waitingFibers.push(task);
+    askForFiberTurn();
+  }
+};
+
+/**
+ * From now on `scheduleFiberTask` runs fibers at once while they have credit. React keeps its
+ * place in the host's queue for as long as one render leads to the next, up to five seconds on a
+ * slow phone. Call this once the first frame is on its way, which many connections would delay.
+ */
+export const letFibersGoFirst = (): void => {
+  creditFullAt = 0;
+};
+
+/**
  * An `AtomRegistry`'s `scheduleTask` for React Native. Effect's default there is a microtask, so
  * timers, touches and renders wait until every fiber is idle, which takes over a second when
  * many environments connect. Here a slice of microtasks ends in a host turn. A host turn for
@@ -63,7 +123,12 @@ export const scheduleFiberTask = (task: () => void): (() => void) => {
   const run = () => {
     if (!cancelled) task();
   };
-  if (performance.now() < sliceEndsAt) queueMicrotask(run);
+  if (creditFullAt !== Infinity) {
+    // Checked in the microtask, for tasks queued together.
+    queueMicrotask(() => {
+      if (!cancelled) runFirstOrWait(run);
+    });
+  } else if (performance.now() < sliceEndsAt) queueMicrotask(run);
   else {
     runInHostTurn(() => {
       sliceEndsAt = performance.now() + FIBER_SLICE_MS;

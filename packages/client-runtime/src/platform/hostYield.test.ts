@@ -3,12 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
 import {
+  letFibersGoFirst,
   makeFirstFiberScheduler,
   runWhenFibersWait,
   scheduleFiberTask,
   yieldToHostTimer,
 } from "./hostYield.ts";
 
+const USER_BLOCKING_PRIORITY = 2;
 const NORMAL_PRIORITY = 3;
 
 /** React Native's queue: tasks of one priority run in the order they came, and React renders there. */
@@ -123,5 +125,44 @@ describe("yields on React Native", () => {
     run("fourth");
     await settle();
     expect(host.ran).toEqual(["first", "second", "third", "fourth"]);
+  });
+
+  // Last: fibers go first from here on.
+  it("runs fibers ahead of renders after the launch, until their credit is spent", async () => {
+    const turns: Array<{ priority: number; task: () => void }> = [];
+    vi.stubGlobal("nativeRuntimeScheduler", {
+      unstable_UserBlockingPriority: USER_BLOCKING_PRIORITY,
+      unstable_NormalPriority: NORMAL_PRIORITY,
+      unstable_scheduleCallback: (priority: number, task: () => void) =>
+        turns.push({ priority, task }),
+    });
+    let now = 3_000_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const settle = async () => {
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    };
+    let ran = 0;
+    const fiber = (wakes: number) => () => {
+      ran += 1;
+      now += 50;
+      if (wakes > 0) scheduleFiberTask(fiber(wakes - 1));
+    };
+    letFibersGoFirst();
+
+    scheduleFiberTask(fiber(9));
+    await settle();
+    expect(ran).toBe(5);
+    expect(turns.map(({ priority }) => priority)).toEqual([USER_BLOCKING_PRIORITY]);
+
+    turns.shift()!.task();
+    await settle();
+    expect(ran).toBe(8);
+
+    // The host ran for a while, so the rest has its full credit.
+    now += 1_000;
+    turns.shift()!.task();
+    await settle();
+    expect(ran).toBe(10);
+    expect(turns).toEqual([]);
   });
 });
