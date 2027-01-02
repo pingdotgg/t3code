@@ -114,10 +114,6 @@ type AppThread = OrchestrationV2ThreadProjection["thread"];
 // structure changes, which the incremental timeline relies on.
 const structureTurnItems = new WeakMap<TurnItem, ThreadStructureTurnItem>();
 const structureVisibleTurnItems = new WeakMap<VisibleTurnItem, ThreadStructureVisibleTurnItem>();
-// A closed thread's atoms go at once while its projection stays in memory, so reopening it finds
-// these instead of walking every item again.
-const structureByProjection = new WeakMap<OrchestrationV2ThreadProjection, ThreadStructure>();
-const noticeRowsByStructure = new WeakMap<ThreadStructure, UsageLimitNoticeRows | null>();
 
 function isNonWorkflowMessageReplacement(
   previous: ReadonlyArray<OrchestrationV2ConversationMessage>,
@@ -446,13 +442,8 @@ export function makeThreadStructureSelector() {
     ) {
       previous = {
         environmentId: next.environmentId,
-        projection:
-          structureByProjection.get(next.projection) ??
-          toThreadStructure(next.projection, previousProjection, previous?.projection),
+        projection: toThreadStructure(next.projection, previousProjection, previous?.projection),
       };
-    }
-    if (next !== null && previous !== null && next.projection !== previousProjection) {
-      structureByProjection.set(next.projection, previous.projection);
     }
     // Comparing the latest projection lets consecutive replacements bypass history scans.
     previousProjection = next?.projection ?? null;
@@ -521,13 +512,7 @@ export function makeUsageLimitNoticeRowsSelector() {
   return (thread: EnvironmentThreadStructure | null): UsageLimitNoticeRows | null => {
     if (thread !== previous) {
       previous = thread;
-      const known = thread === null ? null : noticeRowsByStructure.get(thread.projection);
-      if (thread === null || known !== undefined) {
-        value = known ?? null;
-      } else {
-        value = deriveUsageLimitNoticeRows(thread.projection);
-        noticeRowsByStructure.set(thread.projection, value);
-      }
+      value = thread === null ? null : deriveUsageLimitNoticeRows(thread.projection);
     }
     return value;
   };

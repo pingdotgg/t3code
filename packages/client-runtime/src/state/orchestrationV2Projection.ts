@@ -413,26 +413,15 @@ function upsertVisibleTurnItem(
   return updated;
 }
 
-// Every reopen of a thread kept in memory restores the same projection again.
-const restoredProjections = new WeakMap<
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadProjection
->();
-
 // Older caches can retain delivered queued input hidden by the former visibility rule.
 // Request cards retained outside the window must not be pulled into the timeline.
 export function restoreCachedProjectionVisibility(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const known = restoredProjections.get(projection);
-  if (known !== undefined) return known;
   const visibleTurnItems = activeVisibleTurnItems(projection, {});
-  const restored =
-    visibleTurnItems === projection.visibleTurnItems
-      ? projection
-      : { ...projection, visibleTurnItems };
-  restoredProjections.set(projection, restored);
-  return restored;
+  return visibleTurnItems === projection.visibleTurnItems
+    ? projection
+    : { ...projection, visibleTurnItems };
 }
 
 export function applyOrchestrationV2ProjectionEvent(

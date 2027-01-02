@@ -396,79 +396,6 @@ const chunkBytes = (message: RpcMessage.FromServerEncoded) =>
   Buffer.byteLength(JSON.stringify(message));
 
 describe("terminal output stream", () => {
-  it.effect("sends replies before terminal output that waits on a full socket", () =>
-    Effect.gen(function* () {
-      const sent: Array<string> = [];
-      const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
-      const socketFull = yield* Deferred.make<void>();
-      const drained = yield* Deferred.make<void>();
-      const base = yield* RpcServer.Protocol.make((write) =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(receive, write);
-          const serialization = yield* RpcSerialization.RpcSerialization;
-          return {
-            disconnects: yield* Queue.unbounded<number>(),
-            send: (_clientId, response) =>
-              Effect.gen(function* () {
-                sent.push("requestId" in response ? String(response.requestId) : response._tag);
-                if (sent.length > 1) return;
-                yield* Deferred.succeed(socketFull, undefined);
-                yield* Deferred.await(drained);
-              }),
-            end: () => Effect.void,
-            clientIds: Effect.succeed(new Set([0])),
-            initialMessage: Effect.succeedNone,
-            supportsAck: true,
-            supportsTransferables: false,
-            supportsSpanPropagation: false,
-            supportsNotifications: true,
-            codecFor: serialization.codecFor,
-          };
-        }),
-      );
-      const protocol = withOutputWindow(base);
-      yield* Effect.forkScoped(
-        protocol.run(() => Effect.void),
-        { startImmediately: true },
-      );
-      const write = yield* Deferred.await(receive);
-      const output = (requestId: string): RpcMessage.ResponseChunkEncoded => ({
-        _tag: "Chunk",
-        requestId,
-        values: [eventWith("data", "x")],
-      });
-      const exit = (requestId: string): RpcMessage.ResponseExitEncoded => ({
-        _tag: "Exit",
-        requestId,
-        exit: { _tag: "Success", value: null },
-      });
-      const queue = (response: RpcMessage.FromServerEncoded) =>
-        Effect.forkChild(protocol.send(0, response), { startImmediately: true });
-      for (const id of ["1", "2", "3"]) {
-        yield* write(0, {
-          _tag: "Request",
-          id,
-          tag: WS_METHODS.terminalAttach,
-          payload: null,
-          headers: [],
-        });
-      }
-
-      const first = yield* queue(output("1"));
-      yield* Deferred.await(socketFull);
-      const second = yield* queue(output("2"));
-      const closed = yield* queue(output("3"));
-      const replies = yield* Effect.forEach(["4", "5"], (id) => queue(exit(id)));
-      // A stream that ends while it waits must not keep the turn.
-      yield* Fiber.interrupt(closed);
-      yield* Deferred.succeed(drained, undefined);
-      yield* Fiber.joinAll([first, second, ...replies]);
-      yield* protocol.send(0, exit("6"));
-
-      assert.deepEqual(sent, ["1", "4", "5", "2", "6"]);
-    }).pipe(Effect.provide(RpcSerialization.layerJson)),
-  );
-
   it.effect.each([WS_METHODS.terminalAttach])(
     "releases only the ACK-stalled subscriber on %s and resumes safely",
     (tag) =>
@@ -512,7 +439,7 @@ describe("terminal output stream", () => {
                     .subscribe(listener, registerCleanup)
                     .pipe(Effect.tap(() => listener(initial))),
                 attach(publisher, "fresh history"),
-                256 * 1024,
+                { maxQueued: 256 * 1024 },
               ),
             ),
           ),
@@ -661,7 +588,7 @@ describe("terminal output stream", () => {
       const data = "界".repeat(1024);
       for (let index = 0; index < 1024; index++) yield* publisher.publish(output(data));
 
-      // Twenty 3 KiB events fill a 64 KiB batch and coalesce into one output event per batch.
+      // Ten 3 KiB events fill a 32 KiB batch and coalesce into one output event per batch.
       let deliveredChars = 0;
       let batches = 0;
       while (deliveredChars < 1020 * data.length) {
@@ -670,11 +597,11 @@ describe("terminal output stream", () => {
         const event = batch[0]!;
         assert.equal(event.type, "output");
         if (event.type !== "output") throw new Error("Expected output event");
-        assert.isAtMost(Buffer.byteLength(event.data), 64 * 1024);
+        assert.isAtMost(Buffer.byteLength(event.data), 32 * 1024);
         deliveredChars += event.data.length;
         batches += 1;
       }
-      assert.equal(batches, 51);
+      assert.equal(batches, 102);
       assert.equal(deliveredChars, 1020 * data.length);
       const tail = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
       assert.isUndefined(tail.pollUnsafe());
@@ -683,11 +610,52 @@ describe("terminal output stream", () => {
     }),
   );
 
+  it.effect("sends the history after an overflow in pieces, with the cursor on the last", () =>
+    Effect.gen(function* () {
+      const publisher = makePublisher();
+      const history = "a".repeat(32 * 1024 - 1) + "😀" + "b".repeat(40 * 1024);
+      const full = snapshot(history);
+      assert(full.type === "snapshot");
+      const resync = { ...full, snapshot: { ...full.snapshot, sequence: 7 } };
+      const pull = yield* Stream.toPull(
+        terminalOutputStream(
+          attach(publisher, history),
+          (listener, registerCleanup) =>
+            publisher.subscribe(listener, registerCleanup).pipe(Effect.tap(() => listener(resync))),
+          { maxQueued: 1024 },
+        ),
+      );
+      // Opening a terminal still sends its history whole.
+      assert.deepEqual(yield* pull, [full]);
+      for (let index = 0; index < 2; index++) yield* publisher.publish(output("x".repeat(1024)));
+
+      const [first] = yield* pull;
+      assert(first.type === "snapshot");
+      yield* publisher.publish(output("live", 8));
+      const rest = [...(yield* pull), ...(yield* pull)];
+      assert.deepEqual(
+        rest.map((event) => event.type === "output" && event.sequence),
+        [undefined, 7],
+      );
+      assert.isUndefined(first.snapshot.sequence);
+      const text = [
+        first.snapshot.history,
+        ...rest.map((e) => (e.type === "output" ? e.data : "")),
+      ];
+      assert.equal(text.join(""), history);
+      for (const piece of text) assert.equal(Buffer.from(piece).toString(), piece);
+      yield* TestClock.adjust("10 millis");
+      assert.deepEqual(yield* pull, [output("live", 8)]);
+    }),
+  );
+
   it.effect("charges snapshot history but never overflows on one snapshot", () =>
     Effect.gen(function* () {
       const publisher = makePublisher();
       const history = "界".repeat(16 * 1024);
-      const events = terminalOutputStream(attach(publisher, history), undefined, 32 * 1024);
+      const events = terminalOutputStream(attach(publisher, history), undefined, {
+        maxQueued: 32 * 1024,
+      });
       const pull = yield* Stream.toPull(events);
       // A snapshot larger than the budget is still delivered.
       assert.deepEqual(yield* pull, [snapshot(history)]);

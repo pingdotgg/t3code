@@ -2738,7 +2738,7 @@ it.layer(
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
       const ptyAdapter = new GatedPtyAdapter();
-      const historyByteLimit = 64 * 1024;
+      const historyByteLimit = 32 * 1024;
       const { manager } = yield* createManager(5, { ptyAdapter, historyByteLimit });
       const input = openInput();
       const pull = yield* Stream.toPull(
@@ -2811,7 +2811,9 @@ it.layer(
 
   it.effect("sends bounded attach streams only the history the client retains", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        historyByteLimit: 32 * 1024,
+      });
       const maxHistoryBytes = 9;
       yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;

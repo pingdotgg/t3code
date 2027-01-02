@@ -5,16 +5,17 @@ import { SOCKET_BYTE_WINDOWED_STREAMS } from "@t3tools/shared/socketFrameParts";
 import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Latch from "effect/Latch";
 import * as Stream from "effect/Stream";
 import type * as RpcServer from "effect/rpc/RpcServer";
 
 const MAX_PENDING_CHUNKS = 8;
 const MAX_PENDING_BYTES = 64 * 1024;
+// Nothing overtakes a message on its way, so terminal text travels in pieces of this size. Two fit
+// the smallest window, which keeps a slow link busy while the first one's Ack returns.
+const OUTPUT_PIECE_BYTES = 32 * 1024;
 // A terminal window starts at MAX_PENDING_BYTES and grows with the link, up to these.
 const MAX_WINDOW_CHUNKS = 64;
 const MAX_WINDOW_BYTES = 1024 * 1024;
@@ -110,60 +111,6 @@ function recordAck(window: Window, now: number) {
 
 const millis = (clock: Clock.Clock) => Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
 
-interface SendLane {
-  readonly replies: Array<Deferred.Deferred<void>>;
-  readonly output: Array<Deferred.Deferred<void>>;
-}
-
-/**
- * Sends one message per client at a time. The socket makes a send wait once its buffer is full, and
- * what waits here meanwhile goes out replies first, so busy terminals do not hold up the rest.
- */
-function makeSendLanes() {
-  // A client has a lane only while one of its sends runs.
-  const lanes = new Map<number, SendLane>();
-  const release = (clientId: number, lane: SendLane) =>
-    Effect.sync(() => {
-      const next = lane.replies.shift() ?? lane.output.shift();
-      if (next === undefined) lanes.delete(clientId);
-      else Deferred.doneUnsafe(next, Exit.void);
-    });
-  return <A, E, R>(
-    clientId: number,
-    queue: keyof SendLane,
-    send: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        const lane = lanes.get(clientId);
-        if (lane === undefined) {
-          const opened: SendLane = { replies: [], output: [] };
-          lanes.set(clientId, opened);
-          return Effect.ensuring(restore(send), release(clientId, opened));
-        }
-        const turn = Deferred.makeUnsafe<void>();
-        const waiting = lane[queue];
-        waiting.push(turn);
-        return restore(Deferred.await(turn)).pipe(
-          Effect.onInterrupt(() => {
-            const index = waiting.indexOf(turn);
-            // Gone from the queue means the turn was already handed over, so pass it on.
-            if (index === -1) return release(clientId, lane);
-            waiting.splice(index, 1);
-            return Effect.void;
-          }),
-          Effect.andThen(
-            // Yields first: handing the turn on within this call would nest once per waiting send.
-            Effect.ensuring(
-              restore(Effect.andThen(Effect.yieldNow, send)),
-              release(clientId, lane),
-            ),
-          ),
-        );
-      }),
-    );
-}
-
 export interface OutputWindowOptions {
   readonly ackWindow?: number;
 }
@@ -180,7 +127,6 @@ export function withOutputWindow(
   // RpcServer drops a disconnected client before its streams exit, so their Exit never
   // reaches send; departed clients are pruned when a window opens instead.
   const clients = new Map<number, Map<string, Window>>();
-  const sendInLane = makeSendLanes();
   let receive: Parameters<RpcServer.Protocol["Service"]["run"]>[0];
   const windowFor = (clientId: number, requestId: string) => clients.get(clientId)?.get(requestId);
   const openWindow = Effect.fnUntraced(function* (
@@ -237,13 +183,12 @@ export function withOutputWindow(
     },
     send: (clientId, response, transferables) =>
       Effect.clockWith((clock) => {
-        const reply = protocol.send(clientId, response, transferables);
+        const send = protocol.send(clientId, response, transferables);
         if (response._tag === "Exit") {
           clients.get(clientId)?.delete(String(response.requestId));
         } else if (response._tag === "Chunk") {
           const requestId = String(response.requestId);
           const pushAndAck = (window: Window) => {
-            const send = sendInLane(clientId, window.bytes ? "output" : "replies", reply);
             recordSend(window, window.bytes ? chunkSize(response.values) : 0, millis(clock));
             if (!isFull(window)) {
               return send.pipe(
@@ -267,7 +212,7 @@ export function withOutputWindow(
             return openWindow(clientId, requestId, false).pipe(Effect.flatMap(pushAndAck));
           }
         }
-        return sendInLane(clientId, "replies", reply);
+        return send;
       }),
   };
 }
@@ -327,6 +272,50 @@ function coalesceBatch<A extends TerminalEvent | TerminalAttachStreamEvent>(
   return coalesced as [A, ...A[]];
 }
 
+/**
+ * Output faster than the link overflows the queue again and again, and each resync sends the whole
+ * history. This turns it into a short snapshot and the output that completes it, which the window
+ * can pace. Only the last piece has the sequence, so a client that loses the connection before it
+ * has no cursor to resume from and attaches from the start.
+ */
+function splitResyncSnapshot<A extends TerminalEvent | TerminalAttachStreamEvent>(
+  event: A,
+): [A, ...A[]] {
+  if (event.type !== "snapshot" || event.snapshot.history.length <= OUTPUT_PIECE_BYTES) {
+    return [event];
+  }
+  const { history, sequence, ...snapshot } = event.snapshot;
+  if (
+    snapshot.status !== "running" ||
+    snapshot.incremental === true ||
+    snapshot.error !== undefined ||
+    snapshot.historySequenceState !== undefined ||
+    sequence === undefined
+  ) {
+    return [event];
+  }
+  const pieces: Array<string> = [];
+  for (let start = 0; start < history.length;) {
+    let end = Math.min(start + OUTPUT_PIECE_BYTES, history.length);
+    const last = history.charCodeAt(end - 1);
+    if (end < history.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    pieces.push(history.slice(start, end));
+    start = end;
+  }
+  const { threadId, terminalId } = snapshot;
+  const events: [TerminalAttachStreamEvent, ...TerminalAttachStreamEvent[]] = [
+    { type: "snapshot", snapshot: { ...snapshot, history: pieces[0]! } },
+    ...pieces.slice(1).map((data, index) => ({
+      type: "output" as const,
+      threadId,
+      terminalId,
+      data,
+      ...(index === pieces.length - 2 ? { sequence } : {}),
+    })),
+  ];
+  return events as [A, ...A[]];
+}
+
 type Listener<A> = (event: A) => Effect.Effect<void>;
 // Acquisition must register cleanup synchronously with installing the listener.
 type Subscribe<A, E> = (
@@ -337,12 +326,20 @@ type Subscribe<A, E> = (
 export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStreamEvent, E>(
   subscribe: Subscribe<A, E>,
   resync?: Subscribe<A, E>,
-  maxQueued = MAX_QUEUED_OUTPUT,
+  options?: {
+    readonly maxQueued?: number;
+    /** Runs as an event leaves the queue, before it can be coalesced or split. */
+    readonly onTake?: (event: A) => void;
+  },
 ): Stream.Stream<A, E> {
   return Stream.unwrap(
     Effect.gen(function* () {
       const clock = yield* Clock.Clock;
       const ready = yield* Latch.make();
+      const maxQueued = options?.maxQueued ?? MAX_QUEUED_OUTPUT;
+      let resynced = false;
+      // The rest of a split snapshot, which goes out before anything queued.
+      let pieces: A[] = [];
       let pending: Array<A | undefined> = [];
       let sizes: number[] = [];
       let head = 0;
@@ -363,7 +360,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         queued = 0;
         lifecycle = 0;
       };
-      const urgent = () => lifecycle > 0 || queued >= MAX_PENDING_BYTES;
+      const urgent = () => lifecycle > 0 || queued >= OUTPUT_PIECE_BYTES;
       yield* Effect.addFinalizer(() => Effect.sync(release));
 
       const listen = (from: Subscribe<A, E>) =>
@@ -403,12 +400,13 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         pending[head] = undefined;
         head += 1;
         if (event.type !== "output") lifecycle -= 1;
+        options?.onTake?.(event);
         return event;
       };
       const takeBatch = (): Arr.NonEmptyReadonlyArray<A> => {
         let bytes = sizes[head]!;
         const batch: [A, ...A[]] = [take()];
-        while (head < pending.length && bytes + sizes[head]! <= MAX_PENDING_BYTES) {
+        while (head < pending.length && bytes + sizes[head]! <= OUTPUT_PIECE_BYTES) {
           bytes += sizes[head]!;
           batch.push(take());
         }
@@ -418,13 +416,19 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
           sizes = sizes.slice(head);
           head = 0;
         }
-        return coalesceBatch(batch);
+        if (!resynced || batch.length > 1) return coalesceBatch(batch);
+        const [first, ...rest] = splitResyncSnapshot(batch[0]);
+        pieces = rest;
+        return [first];
       };
 
       const pull: Effect.Effect<Arr.NonEmptyReadonlyArray<A>, E | Cause.Done> = Effect.suspend(
         () => {
+          const piece = pieces.shift();
+          if (piece !== undefined) return Effect.succeed([piece]);
           if (overflowed) {
             overflowed = false;
+            resynced = true;
             return resync ? listen(resync).pipe(Effect.andThen(pull)) : Cause.done();
           }
           ready.closeUnsafe();

@@ -4857,11 +4857,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 setBehind(false);
                 return resyncSession(input, listener, stopsBehind(registerCleanup), delivered);
               }),
-          ).pipe(
-            Stream.map((event) => {
-              trackDelivered(event);
-              return event;
-            }),
+            { onTake: trackDelivered },
           ),
         ),
       ),
