@@ -60,6 +60,7 @@ export interface CachedFile {
   readonly indexed?: {
     readonly count: number;
     readonly read: () => CachedFile;
+    readonly retain: () => void;
     readonly saved: SavedRollup | undefined;
   };
   readonly records: readonly UsageRecord[];

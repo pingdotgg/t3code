@@ -3541,21 +3541,32 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("keeps indexed history through a timestamp change and a full save", () =>
+  it.effect("accepts a touched snapshot but rejects a new snapshot ID", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const next = `${transcript}-next.jsonl`;
       yield* Effect.gen(function* () {
         const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
         const service = yield* UsageService.make;
-        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 7)));
+        const early = claudeLine(1, 3).replace("10:00:00", "09:30:00");
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, early + claudeLine(3, 4)));
         yield* service.readSummary(WINDOW);
         yield* service.awaitPersisted;
         yield* Effect.promise(async () => {
           await NodeFSP.rm(transcript);
-          await NodeFSP.utimes(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), 1, 1);
+          await NodeFSP.utimes(cachePath, 1, 1);
         });
         assert.strictEqual(totalOutputTokens(yield* service.readSummary(HOURLY)), 7);
+        // The saved UTC total spans midnight in Honolulu.
+        const local = yield* service.readSummary({ ...WINDOW, timeZone: "Pacific/Honolulu" });
+        assert.deepStrictEqual(
+          local.buckets.map((bucket) => [bucket.day, bucket.totals.outputTokens]),
+          [
+            ["2026-07-31", 3],
+            ["2026-08-01", 4],
+          ],
+        );
         yield* Effect.promise(() => NodeFSP.writeFile(next, claudeLine(2, 5)));
         assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
         yield* service.awaitPersisted;
@@ -3563,6 +3574,19 @@ describe("UsageService", () => {
         const restarted = yield* UsageService.make;
         assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(HOURLY)), 12);
         yield* restarted.awaitPersisted;
+        yield* Effect.promise(async () => {
+          const snapshot = await NodeFSP.readFile(cachePath, "utf8");
+          const other = snapshot.replace(
+            /"baseId":"[^"]+"/,
+            '"baseId":"00000000-0000-0000-0000-000000000000"',
+          );
+          assert.strictEqual(other.length, snapshot.length);
+          await NodeFSP.writeFile(`${cachePath}.new`, other);
+          await NodeFSP.rename(`${cachePath}.new`, cachePath);
+        });
+        const rejected = yield* Effect.exit(restarted.readSummary(HOURLY));
+        assert.ok(Exit.isFailure(rejected));
+        assert.match(String(rejected.cause), /Usage snapshot changed/);
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-touched-snapshot", home, settings })),

@@ -239,28 +239,33 @@ export async function openIndex(
   register: (entry: CachedFile, summary: Summary) => void,
 ) {
   const indexed: ScanCache = new Map();
+  const paths: string[] = [];
   const layout: ScanLayout = { header, ranges: new Map() };
   const decodeShared = makeScanFileDecoder(header, formats, indexed);
   if (!decodeShared || !header.baseId) throw new Error("Invalid usage snapshot");
   for (const [path, offset, length, summary] of rows) {
-    if (indexed.size && indexed.size % 1024 === 0) await NodeTimersPromises.setImmediate();
+    if (paths.length && paths.length % 1024 === 0) await NodeTimersPromises.setImmediate();
+    // Lookup keys and changes both refer to the original positions, even for rejected files.
+    paths.push(path);
     layout.ranges.set(path, [offset, length]);
     if (summary === null) {
       const raw = decodeShared(JSON.parse(read(fd, offset, length)));
-      if (!raw) throw new Error("Invalid usage snapshot");
-      indexed.set(path, raw);
+      if (raw) indexed.set(path, raw);
       continue;
     }
+    let shared: CachedFile | undefined;
     const entry = new IndexedFile(summary, {
       count: summary.recordCount,
-      read: () => readFile(path),
+      read: () => shared ?? readFile(path),
+      retain: () => {
+        shared ??= readFile(path);
+      },
       saved: summary.saved,
     });
     register(entry, summary);
     indexed.set(path, entry);
   }
 
-  const paths = [...indexed.keys()];
   const visit = (key: string, match: (path: string) => void) => {
     const first = keyHash(key, paths.length) * paths.length;
     let lo = 0;
@@ -277,7 +282,13 @@ export async function openIndex(
   return {
     read: snapshotReader(file, layout, formats, identity),
     document: header,
-    snapshot: { files: indexed, paths, id: header.baseId, order: undefined, complete: true },
+    snapshot: {
+      files: indexed,
+      paths,
+      id: header.baseId,
+      order: undefined,
+      complete: indexed.size === paths.length,
+    },
     visit,
   };
 }

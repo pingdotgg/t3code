@@ -480,6 +480,8 @@ export const make = Effect.gen(function* () {
   const restoreKeys = (path: string) => {
     const entry = fileCache.get(path);
     if (!entry?.indexed || getFileMeta(entry).uniqueDedupeKeys.length) return;
+    // Shared requests need the exact records on every scan.
+    entry.indexed.retain();
     fileMetaCache.delete(entry);
     addDedupeCounts(entry);
   };
@@ -1162,7 +1164,7 @@ export const make = Effect.gen(function* () {
       maxTimestampMs: meta.maxTimestampMs,
       saved: daily
         ? ([daily.priceKey(entry) + daily.timeZone, daily.build(entry)] as const)
-        : (fileRollupCache.get(entry)?.entries().next().value ?? entry.indexed?.saved),
+        : (Array.from(fileRollupCache.get(entry) ?? []).at(-1) ?? entry.indexed?.saved),
     };
   };
   const withSnapshot = <A, E>(use: (file: NodeFSP.FileHandle) => Effect.Effect<A, E>) =>
@@ -1194,7 +1196,7 @@ export const make = Effect.gen(function* () {
         });
       },
     );
-  const loadIndex = (layout?: ScanLayout) =>
+  const loadIndex = Effect.fn("UsageService.loadIndex")((layout?: ScanLayout) =>
     withSnapshot((file) =>
       Effect.gen(function* () {
         let index: ScanIndex | undefined;
@@ -1211,10 +1213,11 @@ export const make = Effect.gen(function* () {
         if (!index) return;
         const opened = yield* Effect.promise(() => prepareIndex(file.fd, index));
         readIndexed = opened.read;
-        if (layout) pendingLayout = index;
+        if (layout && opened.snapshot.complete) pendingLayout = index;
         return opened;
       }),
-    ).pipe(Effect.catchCause(() => Effect.undefined));
+    ).pipe(Effect.catchCause(() => Effect.undefined)),
+  );
   const saveIndex = Effect.fn("UsageService.saveIndex")(
     (layout: ScanLayout, snapshot: NonNullable<typeof base>) =>
       withSnapshot((file) =>
