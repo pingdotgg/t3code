@@ -54,7 +54,7 @@ function useThreadLinkShellSummary(ref: ScopedThreadRef | null) {
 /** `label` is the link's written text; an autolink has none. */
 export function MarkdownThreadLink(props: {
   readonly environmentId: EnvironmentId;
-  /** The thread the link is written in; a linked environment's thread can open in its right panel. */
+  /** The thread the link is written in; its right panel can show a side thread the link names. */
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly link: ThreadLink;
   readonly label: string | null;
@@ -161,6 +161,7 @@ export function MarkdownThreadLink(props: {
       record={{ ...ref, title }}
       projectId={resolved?.metadata.projectId ?? null}
       copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
+      panelRef={panelRef}
     />
   );
 }

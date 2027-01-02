@@ -384,6 +384,7 @@ export function McpAppFrame(props: {
             latest.current.navigation,
             { environmentId, threadId: conversationThreadId },
             link,
+            latest.current.openInspectorPreview,
           );
           return;
         }

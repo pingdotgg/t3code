@@ -4,14 +4,17 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useClientSettings } from "~/hooks/useSettings";
+import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { useProjectIconFallbacks } from "~/state/projects";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { canOpenBeside } from "~/lib/canOpenBeside";
+import { openSideThread, resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { readThreadShell, useProject } from "~/state/entities";
@@ -34,6 +37,8 @@ export function ThreadContextChip(props: {
   projectId?: ProjectId | null;
   copyMarkdown?: string;
   unreadable?: boolean;
+  /** The thread the chip is in, whose right panel can show a subagent or side chat. */
+  panelRef?: ScopedThreadRef | null | undefined;
 }) {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
@@ -57,6 +62,18 @@ export function ThreadContextChip(props: {
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
+  const trigger = useSideThreadTrigger();
+  const panelRef = props.panelRef ?? null;
+  const opensBeside = () => view === window && canOpenBeside(threadRef, panelRef);
+  const beside = trigger((intent) =>
+    openSideThread({
+      threadRef,
+      panelRef,
+      intent,
+      navigate: (ref) =>
+        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
+    }),
+  );
   return (
     <Tooltip>
       <TooltipTrigger
@@ -68,7 +85,25 @@ export function ThreadContextChip(props: {
               <Link
                 to="/$environmentId/$threadId"
                 params={{ environmentId, threadId }}
+                onMouseDown={(event) => {
+                  if (opensBeside()) beside.onMouseDown?.(event);
+                }}
+                onAuxClick={(event) => {
+                  if (opensBeside()) beside.onAuxClick?.(event);
+                }}
+                onKeyDown={(event) => {
+                  if (opensBeside()) beside.onKeyDown?.(event);
+                }}
+                onContextMenu={(event) => {
+                  if (opensBeside()) beside.onContextMenu?.(event);
+                }}
                 onClick={(event) => {
+                  if (beside.onClick && opensBeside()) {
+                    if (event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    beside.onClick(event);
+                    return;
+                  }
                   const shell = readThreadShell(threadRef);
                   if (shell?.lineage.sideChat !== true || event.button !== 0) return;
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
