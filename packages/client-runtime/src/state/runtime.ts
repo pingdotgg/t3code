@@ -99,6 +99,9 @@ interface EnvironmentCommandAtomOptions<Input, A, E, R> extends Omit<
   ) => Effect.Effect<A, E, R>;
 }
 
+/** Return an unsubscribe function to defer a due poll, or undefined to run it now. */
+export type DeferIntervalRefresh = (refresh: () => void) => (() => void) | undefined;
+
 interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   EnvironmentAtomOptions<Input, A, E, R>,
   "execute"
@@ -116,6 +119,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
+  readonly deferIntervalRefresh?: DeferIntervalRefresh | undefined;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
   readonly refreshTrigger?: (
     target: {
@@ -641,7 +645,7 @@ const refreshOnSignalWhileRead =
   };
 
 const refreshEveryUntilFinal =
-  <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
+  <V>(intervalMs: number, isFinal: (value: V) => boolean, defer?: DeferIntervalRefresh) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
     Atom.transform(
       self,
@@ -649,7 +653,12 @@ const refreshEveryUntilFinal =
         const value = get(self);
         if (!isFinal(value)) {
           // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          const handle = setTimeout(() => get.refresh(self), intervalMs);
+          const handle = setTimeout(() => {
+            const refresh = () => get.refresh(self);
+            const cancel = defer?.(refresh);
+            if (cancel) get.addFinalizer(cancel);
+            else refresh();
+          }, intervalMs);
           get.addFinalizer(() => clearTimeout(handle));
         }
         return value;
@@ -979,7 +988,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       const intervalQuery =
         options.refreshIntervalMs === undefined
           ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+          : cache.pipe(
+              refreshEveryUntilFinal(
+                options.refreshIntervalMs,
+                isFinal,
+                options.deferIntervalRefresh,
+              ),
+            );
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined
@@ -1137,6 +1152,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly refreshIntervalMs?: number;
+    readonly deferIntervalRefresh?: DeferIntervalRefresh | undefined;
     readonly refreshTrigger?: (target: {
       readonly environmentId: EnvironmentIdType;
       readonly input: EnvironmentRpcInput<TTag>;
@@ -1150,6 +1166,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     ...(options.persistence === undefined ? {} : { persistence: options.persistence }),
     ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
     ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    deferIntervalRefresh: options.deferIntervalRefresh,
     ...(options.refreshIntervalMs === undefined
       ? {}
       : { refreshIntervalMs: options.refreshIntervalMs }),

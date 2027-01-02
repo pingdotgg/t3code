@@ -55,6 +55,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { isPageInView, subscribePageReturn } from "../lib/documentActivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { EnvironmentPullRequestStat } from "../components/pullRequest/pullRequestList.logic";
@@ -551,6 +552,10 @@ export function subscribePullRequestFilesViewedAnswers(
 
 // Answers are stamped on arrival: older servers leave no other ordering for same-dated reads.
 export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
+  deferDetailPoll: (refresh) =>
+    typeof window === "undefined" || isPageInView(window)
+      ? undefined
+      : subscribePageReturn(refresh),
   acceptedEdit: ({ environmentId, input }, edit, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
       const reference = pullRequestObservationReference(
