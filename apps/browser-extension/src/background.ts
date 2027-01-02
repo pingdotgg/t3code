@@ -39,7 +39,9 @@ interface WorkerGlobal extends WebExtensionApi {
     };
     readonly onMessage: PageMessageEvent;
     readonly onStartup: WakeEvent;
-    readonly onInstalled: WakeEvent;
+    readonly onInstalled: {
+      addListener(listener: (details: { readonly reason: string }) => void): void;
+    };
   };
   readonly alarms?: WebExtensionApi["alarms"] & { readonly onAlarm: WakeEvent };
   readonly storage: {
@@ -67,7 +69,12 @@ const pageMessages = buffered(api.runtime.onMessage);
 // Being started is all these are for: the layers reconnect whenever the worker runs.
 const wake = () => undefined;
 api.runtime.onStartup.addListener(wake);
-api.runtime.onInstalled.addListener(wake);
+api.runtime.onInstalled.addListener(({ reason }) => {
+  // Nothing works before the user agrees, which the popup asks for, so it opens as a page once.
+  if (__T3_STORE_BUILD__ && reason === "install") {
+    void api.tabs.create({ url: api.runtime.getURL("popup.html") }).catch(wake);
+  }
+});
 api.alarms?.onAlarm.addListener(wake);
 // A tab that finished loading may be a T3 Code page that pairs. Safari stops an idle worker and
 // wakes it only for listeners added here, and the update that woke it comes once.

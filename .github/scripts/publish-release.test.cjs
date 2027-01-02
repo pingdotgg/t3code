@@ -210,16 +210,20 @@ test("a release stays a draft when a file cannot be uploaded", async (t) => {
   );
 });
 
-test("a patch that cannot be uploaded is left out of the release and its checksums", async (t) => {
+test("an extra that cannot be uploaded is left out of the release and its checksums", async (t) => {
   const contents = {
     SHA256SUMS: "a1  app.dmg\nb2  good.patch\nc3  bad.patch\n",
     "good.patch": "good",
     "bad.patch": "bad",
+    "T3-Code-chrome-web-store-1.zip": "store",
   };
   const { error, releases, names, uploaded } = await publish(t, {
     contents,
-    patterns: [...FILES, "*.patch"],
-    faults: { "bad.patch": Array(9).fill("refused") },
+    patterns: [...FILES, "*.patch", "*.zip"],
+    faults: {
+      "bad.patch": Array(9).fill("refused"),
+      "T3-Code-chrome-web-store-1.zip": Array(9).fill("refused"),
+    },
   });
   assert.ifError(error);
   assert.equal(releases[0].draft, false);
@@ -265,6 +269,14 @@ test("a public release that appears after a lost create is left alone", async (t
 
 for (const [title, { assets = ["app.dmg", "nightly.yml", "SHA256SUMS"], ...options }, error] of [
   ["a complete public release is left alone", {}, undefined],
+  [
+    "one without the store package is left alone",
+    {
+      contents: { "T3-Code-chrome-web-store-1.zip": "store" },
+      patterns: [...FILES, "*.zip"],
+    },
+    undefined,
+  ],
   ["an incomplete one is an error", { assets: ["app.dmg"] }, /without nightly\.yml, SHA256SUMS/],
   ["one from another commit is an error", { release: { target: "other" } }, /already public from/],
 ]) {

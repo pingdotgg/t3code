@@ -52,6 +52,7 @@ const makeWorker = (
       });
     const handlers = PopupRpcs.toLayer({
       Snapshot: () => SubscriptionRef.changes(snapshot),
+      Agree: command("Agree"),
       PairFromLink: command("PairFromLink"),
       PairFromActiveTab: command("PairFromActiveTab"),
       SetEnvironmentEnabled: command("SetEnvironmentEnabled"),

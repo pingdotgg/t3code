@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vp build",
+    "build:store": "vp build --mode store",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run"
   },

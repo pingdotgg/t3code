@@ -649,6 +649,30 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Kept on each stable release, to compare the next one with what the store has. The app
+      # does not need it, so a failure here never stops the release.
+      - name: Build the Chrome Web Store package
+        id: store_package
+        if: needs.preflight.outputs.release_channel == 'stable'
+        continue-on-error: true
+        shell: bash
+        run: |
+          # Older release refs have no store build.
+          if node -e "process.exit(require('./apps/browser-extension/package.json').scripts['build:store'] ? 0 : 1)"; then
+            vp run --filter @t3tools/browser-extension build:store
+            mv apps/browser-extension/dist-store.zip "$RUNNER_TEMP/T3-Code-chrome-web-store-${{ needs.preflight.outputs.version }}.zip"
+          fi
+
+      - name: Upload the Chrome Web Store package
+        if: steps.store_package.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome-web-store
+          path: ${{ runner.temp }}/T3-Code-chrome-web-store-*.zip
+          if-no-files-found: ignore
+          retention-days: 30
+
       # The release job runs this bundle, so publishing needs no install.
       - name: Bundle the updater manifest merge
         working-directory: scripts
@@ -1077,6 +1101,16 @@ jobs:
           name: nitro-android-apk
           path: ${{ runner.temp }}/nitro-android-apk
 
+      - id: store_package
+        name: Download the Chrome Web Store package
+        if: needs.preflight.outputs.release_channel == 'stable'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: chrome-web-store
+          merge-multiple: true
+          path: ${{ runner.temp }}/chrome-web-store
+
       # Installers verify archives against this file, so it is written from the
       # signed bytes that get uploaded, never from an earlier stage.
       - name: Write CLI archive checksums
@@ -1172,6 +1206,11 @@ jobs:
             if [[ "${{ steps.nitro_android_apk.outcome }}" == "success" ]]; then
               for apk in "$RUNNER_TEMP"/nitro-android-apk/*.apk; do
                 [[ -f "$apk" ]] && echo "$apk"
+              done
+            fi
+            if [[ "${{ steps.store_package.outcome }}" == "success" ]]; then
+              for package in "$RUNNER_TEMP"/chrome-web-store/*.zip; do
+                [[ -f "$package" ]] && echo "$package"
               done
             fi
             # The script moves only finished, verified patches here.

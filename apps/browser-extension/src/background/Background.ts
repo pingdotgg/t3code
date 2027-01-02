@@ -15,7 +15,7 @@ import { PopupRequestError, PopupRpcs } from "../shared/PopupRpc.ts";
 import * as Automation from "./Automation.ts";
 import * as Connections from "./Connections.ts";
 import * as Dpop from "./Dpop.ts";
-import type * as PageEngine from "./PageEngine.ts";
+import * as PageEngine from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
@@ -93,6 +93,14 @@ const pairsWithItself = (url: URL) => {
   try {
     const { httpBaseUrl } = resolveRemotePairingTarget({ pairingUrl: url.href });
     return originOf(httpBaseUrl) === url.origin;
+  } catch {
+    return false;
+  }
+};
+
+const isLocalPage = (href: string) => {
+  try {
+    return isLocalLoopbackHost(new URL(href).hostname);
   } catch {
     return false;
   }
@@ -432,19 +440,21 @@ const layerPopup = PopupRpcs.toLayer(
     });
     // A pairing page opened before the extension was installed, or before the browser restarted,
     // is still waiting. Only its URL is read: the worker starts often, and pages are not probed.
-    yield* call("tabs.query", () => api.tabs.query({})).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
-      Effect.flatMap((tabs) =>
-        Effect.forEach(
-          tabs,
-          (tab) =>
-            tab.id !== undefined && tab.url !== undefined && isPairBrowserPage(tab.url)
-              ? checkPage({ ...tab, id: tab.id }, tab.url)
-              : Effect.void,
-          { discard: true },
+    const checkWaitingPages = (waits: (url: string) => boolean) =>
+      call("tabs.query", () => api.tabs.query({})).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
+        Effect.flatMap((tabs) =>
+          Effect.forEach(
+            tabs,
+            (tab) =>
+              tab.id !== undefined && tab.url !== undefined && waits(tab.url)
+                ? checkPage({ ...tab, id: tab.id }, tab.url)
+                : Effect.void,
+            { discard: true },
+          ),
         ),
-      ),
-    );
+      );
+    if ((yield* state.get).agreed) yield* checkWaitingPages(isPairBrowserPage);
     // An offer without a link needs its tab, so it goes with it and another tab may offer.
     yield* listen(api.tabs.onRemoved).pipe(
       Stream.runForEach(([tabId]) =>
@@ -472,10 +482,12 @@ const layerPopup = PopupRpcs.toLayer(
       Effect.forkScoped,
     );
     yield* listen(tabUpdates).pipe(
-      Stream.runForEach(([tabId, change, tab]) =>
-        change.status !== "complete" || tab.url === undefined
-          ? Effect.void
-          : checkPage({ ...tab, id: tabId }, tab.url),
+      Stream.runForEach(
+        Effect.fnUntraced(function* ([tabId, change, tab]) {
+          if (change.status !== "complete" || tab.url === undefined) return;
+          if (!(yield* state.get).agreed) return;
+          yield* checkPage({ ...tab, id: tabId }, tab.url);
+        }),
       ),
       Effect.forkScoped,
     );
@@ -485,10 +497,12 @@ const layerPopup = PopupRpcs.toLayer(
         state.changes.pipe(
           // The popup is open over one tab, so each change asks again what that tab is.
           Stream.mapEffect((current) =>
-            call("tabs.query", () =>
-              api.tabs.query({ active: true, lastFocusedWindow: true }),
+            (current.agreed
+              ? call("tabs.query", () =>
+                  api.tabs.query({ active: true, lastFocusedWindow: true }),
+                ).pipe(Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []))
+              : Effect.succeed<ReadonlyArray<BrowserTab>>([])
             ).pipe(
-              Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
               Effect.map(([active]) =>
                 WorkerState.toPopupSnapshot(
                   current,
@@ -499,6 +513,13 @@ const layerPopup = PopupRpcs.toLayer(
             ),
           ),
         ),
+      // T3 Code may be open here already, and what loaded before the answer was not looked at.
+      Agree: () =>
+        state
+          .update((current) => ({ ...current, agreed: true }))
+          .pipe(
+            Effect.andThen(checkWaitingPages((url) => isPairBrowserPage(url) || isLocalPage(url))),
+          ),
       PairFromLink: ({ link }) => pair(link),
       PairFromActiveTab: () => pairFromActiveTab(),
       AcceptPairingOffer: ({ origin }) => acceptOffer(origin),
@@ -612,12 +633,21 @@ const layerWakeAlarm = Layer.effectDiscard(
   }),
 );
 
-/** Chromium has the debugger protocol; Firefox and Safari script the page instead. */
+/**
+ * Chromium has the debugger protocol; Firefox and Safari script the page instead. The Chrome Web
+ * Store lets text run as code only through that protocol, so its build leaves the other engine,
+ * which runs text itself, out of the bundle.
+ */
 const layerPageEngine: Layer.Layer<PageEngine.PageEngine, never, WebExtension.WebExtension> =
   Layer.unwrap(
     Effect.map(Effect.service(WebExtension.WebExtension), (api) =>
       api.debugger === undefined
-        ? PageEngineDom.layer
+        ? typeof __T3_STORE_BUILD__ === "boolean" && __T3_STORE_BUILD__
+          ? Layer.effect(
+              PageEngine.PageEngine,
+              Effect.die("This build needs Chromium's debugger API."),
+            )
+          : PageEngineDom.layer
         : PageEngineCdp.layer.pipe(
             Layer.provide(Layer.succeed(WebExtension.Debugger)(api.debugger)),
           ),

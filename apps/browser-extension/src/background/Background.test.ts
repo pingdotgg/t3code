@@ -35,6 +35,7 @@ import { pageShim } from "./pageShim.ts";
 import * as Storage from "./Storage.ts";
 import type { HudCommand } from "./pageHud.ts";
 import * as WebExtension from "./WebExtension.ts";
+import * as WorkerState from "./WorkerState.ts";
 import type { MessageSender } from "./WebExtension.ts";
 
 const SERVER = "http://127.0.0.1:3773";
@@ -1552,4 +1553,35 @@ it.effect("a page that takes the place of the one that offered to pair supplies 
     yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin: hosted }));
     assert.deepStrictEqual(yield* pairedIds(worker), []);
   }),
+);
+
+it.effect("the store build looks at no page and pairs with nothing until the user agrees", () =>
+  Effect.gen(function* () {
+    const storage = yield* makeStorage;
+    const worker = yield* startWorkerOn(storage);
+    const scripted = vi.spyOn(worker.browser.api.scripting, "executeScript");
+    const { id } = yield* Effect.promise(() =>
+      worker.browser.api.tabs.create({ url: `${SERVER}/pair-browser#token=x` }),
+    );
+    assert.isTrue((yield* now(worker)).asksConsent);
+    assert.deepStrictEqual(worker.requests, []);
+    assert.strictEqual(scripted.mock.calls.length, 0);
+
+    // The page that waited meanwhile pairs without being opened again.
+    yield* worker.popup.Agree({});
+    yield* snapshotWhere(worker, ({ environments }) => environments.length === 1);
+    assert.strictEqual(urlOf(worker, id), `${SERVER}/pair-browser#paired`);
+
+    yield* storage.local.written(({ key }) => key === "agreed");
+    const restarted = yield* startWorkerOn(storage);
+    assert.isUndefined((yield* now(restarted)).asksConsent);
+    assert.lengthOf((yield* now(restarted)).environments, 1);
+
+    // As when the browser could not save the answer: what was paired must not connect.
+    yield* Effect.promise(() => storage.local.area.remove("agreed"));
+    const unanswered = yield* startWorkerOn(storage);
+    assert.isTrue((yield* now(unanswered)).asksConsent);
+    assert.deepStrictEqual((yield* now(unanswered)).environments, []);
+    assert.deepStrictEqual(unanswered.requests, []);
+  }).pipe(Effect.provideService(WorkerState.AsksConsent, true)),
 );
