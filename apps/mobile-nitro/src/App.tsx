@@ -56,6 +56,7 @@ import {
 } from "./navigation/rootNavigation.ts";
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
+import { useTabRootBack } from "./navigation/useTabRootBack.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
@@ -102,6 +103,7 @@ function ChatsTab() {
 
 function PullRequestsTab() {
   const m = useMessages();
+  const rootBack = useTabRootBack();
   return (
     <TabStack.Navigator
       tabName="PullRequests"
@@ -112,7 +114,7 @@ function PullRequestsTab() {
       <TabStack.Screen
         name="PullRequestList"
         component={ForgeListScreen}
-        options={{ title: m(msg("Pull requests")) }}
+        options={{ title: m(msg("Pull requests")), ...rootBack }}
       />
       {detailScreens(m)}
     </TabStack.Navigator>
@@ -121,6 +123,7 @@ function PullRequestsTab() {
 
 function IssuesTab() {
   const m = useMessages();
+  const rootBack = useTabRootBack();
   return (
     <TabStack.Navigator
       tabName="IssuesTab"
@@ -131,7 +134,10 @@ function IssuesTab() {
       <TabStack.Screen
         name="IssueList"
         component={IssuesScreen}
-        options={{ title: m(msg({ context: "screen title, list of issues" })`Issues`) }}
+        options={{
+          title: m(msg({ context: "screen title, list of issues" })`Issues`),
+          ...rootBack,
+        }}
       />
       {detailScreens(m)}
     </TabStack.Navigator>
@@ -140,12 +146,16 @@ function IssuesTab() {
 
 function UsageTab() {
   const m = useMessages();
+  const rootBack = useTabRootBack();
   return (
     <UsageStack.Navigator initialRouteName="Usage">
       <UsageStack.Screen
         name="Usage"
         component={UsageScreen}
-        options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
+        options={{
+          title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`),
+          ...rootBack,
+        }}
       />
       <UsageStack.Screen
         name="UsageAccount"

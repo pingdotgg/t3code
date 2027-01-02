@@ -9,6 +9,7 @@ import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavi
 import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
+import { useTabRootBack } from "../../navigation/useTabRootBack.ts";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
@@ -147,6 +148,7 @@ const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
   const m = useMessages();
+  const rootBack = useTabRootBack();
   return (
     <SettingsStack.Navigator
       tabName="SettingsTab"
@@ -157,7 +159,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Settings"
         component={SettingsScreen}
-        options={{ title: m(msg("Settings")) }}
+        options={{ title: m(msg("Settings")), ...rootBack }}
       />
       <SettingsStack.Screen
         name="Environments"
