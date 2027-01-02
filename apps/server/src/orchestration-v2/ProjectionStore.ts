@@ -130,7 +130,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
+  CAPTAIN_ROLE_ITEM_PREFIX,
+  MESSAGE_USER_TOOL_NAME,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
@@ -859,7 +862,7 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "activity";
+  readonly view?: "messages" | "activity" | "captain";
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -3025,6 +3028,9 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
   return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
 }
 
+const decodeCaptainCall = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown])),
+);
 const decodeQuietRunTools = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
@@ -13464,6 +13470,150 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
 
+    // A captain may answer a thread send in plain text. Only replace the assistant text of
+    // runs that actually sent a reply, even when the two items are on opposite sides of a cursor.
+    const captainReplies = Effect.fn("ProjectionStore.captainReplies")(function* (
+      thread: OrchestrationV2AppThread,
+      scopes: ReadonlyArray<Statement.Fragment>,
+      visible?: ReadonlySet<TurnItemId>,
+    ) {
+      const ids = new Set<TurnItemId>();
+      const runs = new Set<RunId>();
+      if (scopes.length === 0) return { ids, runs };
+      const queries = scopes.map(
+        (scope) => sql`
+        SELECT turn_item_id AS id, run_id AS runId, thread_id AS threadId,
+          json_extract(payload_json, '$.toolName', '$.output') AS call,
+          COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS sentAt
+        FROM orchestration_v2_projection_turn_items ${scope}
+          AND inline_work_output >= 0 AND inline_work_output = 1
+          AND type = 'dynamic_tool' AND status = 'completed' AND payload_json LIKE '%sentMessage%'`,
+      );
+      const candidates = yield* sql<{
+        id: TurnItemId;
+        runId: RunId | null;
+        threadId: ThreadId;
+        call: string;
+        sentAt: string;
+      }>`${sql.join(" UNION ALL ", false)(queries)}`;
+      const wrapped: Array<{ threadId: ThreadId; runId: RunId; sentAt: string }> = [];
+      for (const tool of candidates) {
+        if (visible && !visible.has(tool.id)) continue;
+        // Decode the SQLite envelope before the tool decoder counts the provider's bytes.
+        const [toolName, output] = yield* decodeCaptainCall(tool.call);
+        if (sentMessageFromToolItem({ toolName, output }) === undefined) continue;
+        ids.add(tool.id);
+        if (tool.runId === null) continue;
+        if (
+          resolveT3McpToolId(toolName) === MESSAGE_USER_TOOL_NAME ||
+          (toolName === "execute" &&
+            tool.threadId === thread.id &&
+            thread.captain != null &&
+            tool.sentAt >= thread.captain.promotedAt)
+        ) {
+          runs.add(tool.runId);
+        } else if (toolName === "execute") {
+          wrapped.push({ threadId: tool.threadId, runId: tool.runId, sentAt: tool.sentAt });
+        }
+      }
+      if (wrapped.length === 0) return { ids, runs };
+      // OpenCode wraps both progress and replies in execute. Forks inherit sends, so use
+      // the source thread's role changes, including those outside the page.
+      const changes = yield* sql<{
+        threadId: ThreadId;
+        promotedAt: string | null;
+        at: string | null;
+      }>`
+        SELECT source.thread_id AS threadId,
+          json_extract(source.payload_json, '$.captain.promotedAt') AS promotedAt,
+          json_extract(notice.payload_json, '$.startedAt') AS at
+        FROM orchestration_v2_projection_threads AS source
+        LEFT JOIN orchestration_v2_projection_turn_items AS notice
+          INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          ON notice.thread_id = source.thread_id AND notice.type = 'system_notice'
+          AND notice.status = 'completed' AND notice.turn_item_id GLOB ${`${CAPTAIN_ROLE_ITEM_PREFIX}*`}
+          AND json_extract(notice.payload_json, '$.captainThread') IS NULL
+        WHERE source.thread_id IN ${sql.in([...new Set(wrapped.map((tool) => tool.threadId))])}`;
+      const bySource = Map.groupBy(changes, (change) => change.threadId);
+      for (const tool of wrapped) {
+        const history = bySource.get(tool.threadId);
+        if (!history) continue;
+        const promotedAt = history[0]!.promotedAt;
+        let captain = promotedAt !== null && tool.sentAt >= promotedAt;
+        // Before the current promotion the thread was ordinary. Each earlier role change
+        // flips that state, including the first demotion of a thread created as a captain.
+        for (const { at } of history) {
+          if (at !== null && tool.sentAt < at && (promotedAt === null || at < promotedAt)) {
+            captain = !captain;
+          }
+        }
+        if (captain) runs.add(tool.runId);
+      }
+      return { ids, runs };
+    });
+
+    const isMessage = (
+      type: OrchestrationV2TurnItem["type"],
+      id: TurnItemId,
+      runId: RunId | null,
+      replies?: Effect.Success<ReturnType<typeof captainReplies>>,
+    ) =>
+      type === "user_message" ||
+      type === "proposed_plan" ||
+      (type === "assistant_message" && (runId === null || !replies?.runs.has(runId))) ||
+      replies?.ids.has(id) === true;
+
+    // Only inspect sends in the runs being paged. A long-lived captain can have thousands.
+    const captainKeys = Effect.fn("ProjectionStore.captainKeys")(function* (
+      thread: OrchestrationV2AppThread,
+      items: Statement.Fragment,
+      start: Statement.Fragment,
+      descending: boolean,
+      limit: number,
+    ) {
+      const keys: Array<typeof TimelineKey.Type> = [];
+      const direction = sql.literal(descending ? "DESC" : "ASC");
+      const past = sql.literal(descending ? "<" : ">");
+      const size = Math.max(16, limit * 2);
+      let range = start;
+      while (keys.length < limit) {
+        const rows = yield* sql<{
+          ordinal: number;
+          turn_item_id: TurnItemId;
+          run_id: RunId | null;
+          type: OrchestrationV2TurnItem["type"];
+        }>`
+          SELECT ordinal, turn_item_id, run_id, type ${items} ${range}
+          AND (type IN ('user_message', 'assistant_message', 'proposed_plan')
+            OR (type = 'dynamic_tool' AND status = 'completed' AND inline_work_output = 1))
+          ORDER BY ordinal ${direction}, turn_item_id ${direction} LIMIT ${size}`;
+        const last = rows.at(-1);
+        if (!last) break;
+        const runIds = new Set<RunId>();
+        const runless: TurnItemId[] = [];
+        for (const row of rows) {
+          if (row.type !== "assistant_message" && row.type !== "dynamic_tool") continue;
+          if (row.run_id !== null) runIds.add(row.run_id);
+          else if (row.type === "dynamic_tool") runless.push(row.turn_item_id);
+        }
+        // An OR between the two lookups lets SQLite scan every completed tool in the thread.
+        const scopes: Statement.Fragment[] = [];
+        if (runIds.size > 0) {
+          scopes.push(sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+            WHERE thread_id = ${thread.id} AND run_id IN (SELECT value FROM json_each(${encodeIdList([...runIds])}))`);
+        }
+        if (runless.length > 0) scopes.push(sql`WHERE turn_item_id IN ${sql.in(runless)}`);
+        const replies = yield* captainReplies(thread, scopes);
+        for (const row of rows) {
+          if (isMessage(row.type, row.turn_item_id, row.run_id, replies)) keys.push(row);
+          if (keys.length === limit) break;
+        }
+        if (rows.length < size) break;
+        range = sql`AND (ordinal, turn_item_id) ${past} (${last.ordinal}, ${last.turn_item_id})`;
+      }
+      return keys;
+    });
+
     /** Page from the requested end. Positions count all visible items, even in the messages view. */
     const readLocalTimelinePage = Effect.fn("ProjectionStore.readLocalTimelinePage")(function* (
       local: LocalTimeline,
@@ -13502,9 +13652,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const allItems = sql`FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}`;
       const activity = options.view === "activity";
-      const matches = activity
-        ? allItems
-        : sql`FROM orchestration_v2_projection_turn_items
+      const captain = options.view === "captain";
+      const matches =
+        activity || captain
+          ? allItems
+          : sql`FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} ${visible}
               AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
@@ -13530,18 +13682,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const past = sql.literal(descending ? "<" : ">");
       const through = sql.literal(descending ? ">=" : "<=");
       const cursor = boundary && sql`(${boundary.ordinal}, ${boundary.turn_item_id})`;
+      const range = cursor ? sql`AND (ordinal, turn_item_id) ${past} ${cursor}` : sql``;
+      const oppositeRange = cursor && sql`AND (ordinal, turn_item_id) ${through} ${cursor}`;
+      const limit = Math.min(totalItems, options.limit) + 1;
       const [keys, oppositeRows] = yield* Effect.all(
         [
-          sql<typeof TimelineKey.Type>`
-            SELECT ordinal, turn_item_id ${matches}
-            ${cursor ? sql`AND (ordinal, turn_item_id) ${past} ${cursor}` : sql``}
-            ORDER BY ordinal ${direction}, turn_item_id ${direction}
-            LIMIT ${Math.min(totalItems, options.limit) + 1}`,
-          cursor !== undefined && !activity
-            ? sql`
-                SELECT 1 ${matches}
-                AND (ordinal, turn_item_id) ${through} ${cursor} LIMIT 1`
-            : Effect.succeed([]),
+          captain
+            ? captainKeys(local.records.thread, matches, range, descending, limit)
+            : sql<typeof TimelineKey.Type>`
+                SELECT ordinal, turn_item_id ${matches}
+                ${range}
+                ORDER BY ordinal ${direction}, turn_item_id ${direction}
+                LIMIT ${limit}`,
+          oppositeRange === undefined || activity
+            ? Effect.succeed([])
+            : captain
+              ? captainKeys(local.records.thread, matches, oppositeRange, !descending, 1)
+              : sql`SELECT 1 ${matches} ${oppositeRange} LIMIT 1`,
         ],
         { concurrency: "unbounded" },
       );
@@ -13617,6 +13774,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : null;
             const whole = Effect.gen(function* () {
               const index = yield* readSnapshotTimelineIndex(threadId, false);
+              const replies =
+                options.view === "captain" && options.itemId === undefined
+                  ? yield* captainReplies(
+                      index.records.thread,
+                      [
+                        sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+                        WHERE thread_id IN ${sql.in(index.threadIds)}`,
+                      ],
+                      new Set(index.visible.map((row) => row.sourceItemId)),
+                    )
+                  : undefined;
               const attachmentOwners =
                 options.attachmentId === undefined
                   ? undefined
@@ -13636,7 +13804,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      isMessage(row.item.type, row.sourceItemId, row.item.runId, replies)
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

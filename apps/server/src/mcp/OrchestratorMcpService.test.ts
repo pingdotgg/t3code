@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -65,12 +66,20 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeDynamicToolItem,
+  makeThread,
+  makeTurnItem,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { captainRoleNotice } from "../orchestration-v2/captain.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -5287,6 +5296,200 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
   };
+
+  it.effect("reads what a captain sent without substituting its private closing text", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const threadId = ThreadId.make("thread:captain-read");
+      const before = DateTime.makeUnsafe(DateTime.toEpochMillis(EPOCH) - 1_000);
+      const thread = makeThread(threadId, before, {
+        captain: { promotedAt: DateTime.formatIso(EPOCH) },
+      });
+      yield* store.apply(threadCreatedEvent("captain:created", thread));
+      const runId = RunId.make("run:captain");
+      const plain = RunId.make("run:plain");
+      for (const [ordinal, id] of [plain, runId].entries()) {
+        const run = makeRun({
+          id,
+          threadId,
+          ordinal: ordinal + 1,
+          status: "completed",
+          startedAt: id === plain ? before : EPOCH,
+          completedAt: EPOCH,
+        });
+        yield* store.apply(runEvent(`create:${id}`, "run.created", run));
+      }
+      const sent = makeDynamicToolItem(threadId, TurnItemId.make("sent"), EPOCH, {
+        runId,
+        ordinal: 3,
+        toolName: "mcp__t3-code__message_user",
+        output: { sentMessage: "Android is on hold." },
+      });
+      const closing = makeTurnItem(threadId, TurnItemId.make("closing"), EPOCH, {
+        runId,
+        ordinal: 4,
+        type: "assistant_message",
+        messageId: MessageId.make("message:closing"),
+        text: "I replied to the user.",
+        streaming: false,
+      });
+      yield* store.apply(
+        turnItemUpdatedEvent("captain:failed", {
+          ...sent,
+          id: TurnItemId.make("failed"),
+          runId: plain,
+          ordinal: 1,
+          output: { isError: true, sentMessage: "Not sent" },
+        }),
+      );
+      yield* store.apply(
+        turnItemUpdatedEvent("captain:plain", {
+          ...closing,
+          id: TurnItemId.make("plain"),
+          runId: plain,
+          ordinal: 2,
+          messageId: MessageId.make("message:plain"),
+          text: "Direct reply",
+        }),
+      );
+      yield* store.apply(turnItemUpdatedEvent("captain:sent", sent));
+      yield* store.apply(turnItemUpdatedEvent("captain:closing", closing));
+      const page = yield* mcp.readThread(client, { threadId, limit: 1 });
+      assert.deepEqual(
+        page.items.map((item) => [item.type, item.text, item.itemId, item.position]),
+        [["assistant_message", "Android is on hold.", sent.id, 2]],
+      );
+      const earlier = yield* mcp.readThread(client, {
+        threadId,
+        beforePosition: page.earlierPosition!,
+      });
+      assert.deepEqual(
+        earlier.items.map((item) => item.text),
+        ["Direct reply"],
+      );
+      const next = yield* mcp.readThread(client, {
+        threadId,
+        afterPosition: 1,
+        maxCharsPerItem: 7,
+      });
+      assert.deepEqual(
+        next.items.map((item) => item.text),
+        ["Android"],
+      );
+      const rest = yield* mcp.readThread(client, {
+        threadId,
+        itemId: sent.id,
+        textOffset: next.items[0]!.nextTextOffset!,
+      });
+      assert.equal(rest.items[0]?.text, " is on hold.");
+      const activity = yield* mcp.readThread(client, { threadId, view: "activity" });
+      assert.deepEqual(
+        activity.items.slice(-2).map((item) => item.type),
+        ["dynamic_tool", "assistant_message"],
+      );
+      assert.equal(activity.items.at(-1)?.text, closing.text);
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
+
+  it.effect("distinguishes OpenCode replies from progress across captain changes and forks", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const threadId = ThreadId.make("thread:opencode");
+      const thread = makeThread(threadId, EPOCH);
+      yield* store.apply(threadCreatedEvent("opencode:created", thread));
+      const setCaptain = Effect.fnUntraced(function* (captain: boolean, seconds: number) {
+        const now = DateTime.add(EPOCH, { seconds });
+        const at = DateTime.formatIso(now);
+        const commandId = CommandId.make(`role:${seconds}`);
+        yield* store.apply({
+          id: EventId.make(commandId),
+          type: "thread.tool-overrides-updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            captain: captain ? { promotedAt: at } : null,
+            captainEndedAt: captain ? null : at,
+            updatedAt: now,
+          },
+        });
+        const notice = captainRoleNotice(
+          { type: "thread.captain.set", threadId, commandId, captain },
+          now,
+        );
+        yield* store.apply(turnItemUpdatedEvent(notice.id, { ...notice, ordinal: seconds * 2 }));
+      });
+      const send = Effect.fnUntraced(function* (
+        seconds: number,
+        sentMessage: string,
+        text: string,
+      ) {
+        const now = DateTime.add(EPOCH, { seconds });
+        const runId = RunId.make(`run:${seconds}`);
+        const run = makeRun({
+          id: runId,
+          threadId,
+          ordinal: seconds,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        });
+        yield* store.apply(runEvent(`create:${runId}`, "run.created", run));
+        const sent = makeDynamicToolItem(threadId, TurnItemId.make(`sent:${seconds}`), now, {
+          runId,
+          ordinal: seconds * 2,
+          toolName: "execute",
+          output: JSON.stringify({ sentMessage }),
+        });
+        const closing = makeTurnItem(threadId, TurnItemId.make(`closing:${seconds}`), now, {
+          runId,
+          ordinal: seconds * 2 + 1,
+          type: "assistant_message",
+          messageId: MessageId.make(`message:${seconds}`),
+          text,
+          streaming: false,
+        });
+        yield* store.apply(turnItemUpdatedEvent(sent.id, sent));
+        yield* store.apply(turnItemUpdatedEvent(closing.id, closing));
+        return runId;
+      });
+      const read = (id: ThreadId, limit?: number) =>
+        mcp
+          .readThread(client, { threadId: id, limit, maxCharsPerItem: 12 })
+          .pipe(Effect.map(({ items }) => items.map((item) => item.text)));
+
+      yield* send(1, "Working", "Direct reply");
+      yield* setCaptain(true, 2);
+      // OpenCode's JSON string fits the decoder's byte budget only when decoded once.
+      const reply = "界".repeat(3_000);
+      const runId = yield* send(3, reply, "I replied to the user.");
+      const expected = ["Working", "Direct reply", reply.slice(0, 12)];
+      assert.deepEqual(yield* read(threadId), expected);
+      // An attachment lookup makes the next read use the cached timeline, as forks do.
+      yield* store.getTimelinePage(threadId, { attachmentId: "absent", limit: 1 });
+      assert.deepEqual(yield* read(threadId), expected);
+
+      const forkId = ThreadId.make("thread:captain-fork");
+      const forkedAt = DateTime.add(EPOCH, { seconds: 4 });
+      const fork = makeThread(forkId, forkedAt, {
+        forkedFrom: { type: "run", threadId, runId },
+        captainEndedAt: DateTime.formatIso(forkedAt),
+      });
+      yield* store.apply(threadCreatedEvent("captain:fork", fork));
+      assert.deepEqual(yield* read(forkId, 1), expected.slice(-1));
+      yield* setCaptain(false, 5);
+      assert.deepEqual(yield* read(threadId, 1), expected.slice(-1));
+      assert.deepEqual(yield* read(forkId), expected);
+
+      yield* send(6, "Checking", "All done");
+      const ordinary = [...expected, "Checking", "All done"];
+      assert.deepEqual(yield* read(threadId), ordinary);
+      yield* setCaptain(true, 7);
+      assert.deepEqual(yield* read(threadId), ordinary);
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
 
   it.effect("refuses waiting without orchestration capability before reading the target", () =>
     Effect.gen(function* () {

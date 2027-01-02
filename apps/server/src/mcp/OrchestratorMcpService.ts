@@ -114,6 +114,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -1748,13 +1749,18 @@ function commandPage(
 // A single large item can take many budget probes. Format and redact the full source once.
 function prepareTimelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
+  readonly captain: boolean;
   readonly maxChars: number;
   readonly textOffset?: number;
   readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }) {
   const { item } = input.row;
-  const itemText = turnItemText(item);
+  const sent =
+    input.captain && item.type === "dynamic_tool" && item.status === "completed"
+      ? sentMessageFromToolItem(item)
+      : undefined;
+  const itemText = sent ?? turnItemText(item);
   const text =
     itemText === null
       ? null
@@ -1772,8 +1778,8 @@ function prepareTimelineItem(input: {
           hasOutput: item.output !== undefined,
         }
       : undefined;
-  const title = item.title === null ? null : withVisibleDel(item.title);
-  return { input, title, text, offset, description, command };
+  const title = item.title === null || sent !== undefined ? null : withVisibleDel(item.title);
+  return { input, title, text, offset, description, command, sent };
 }
 
 function timelineItem(
@@ -1808,7 +1814,7 @@ function timelineItem(
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
-    type: input.row.item.type,
+    type: source.sent === undefined ? input.row.item.type : "assistant_message",
     ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,
     title: source.title,
@@ -4741,6 +4747,9 @@ const make = Effect.gen(function* () {
         requestedRunLimit,
       );
       const view = input.view ?? "messages";
+      const captain =
+        view === "messages" &&
+        (target.thread.captain != null || target.thread.captainEndedAt != null);
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
@@ -4751,7 +4760,7 @@ const make = Effect.gen(function* () {
             ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
             : {}),
           limit,
-          view,
+          view: captain ? "captain" : view,
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadRecordFailure("timeline")));
@@ -4849,6 +4858,7 @@ const make = Effect.gen(function* () {
         },
         timeline.items.map((row) => ({
           row,
+          captain,
           maxChars,
           messagesByThreadId,
           pastedTextSources:
