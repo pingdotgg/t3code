@@ -310,7 +310,15 @@ export function AddProjectRepositoryScreen() {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingLookup = useRef<object | null>(null);
   const trimmed = input.trim();
+
+  const changeInput = (next: string) => {
+    setInput(next);
+    if (next === input) return;
+    pendingLookup.current = null;
+    setSubmitting(false);
+  };
 
   const lookup = async () => {
     if (environment === null || trimmed.length === 0 || submitting) return;
@@ -338,6 +346,8 @@ export function AddProjectRepositoryScreen() {
       return;
     }
     setSubmitting(true);
+    const pending = {};
+    pendingLookup.current = pending;
     const result = await executeAtomQuery(
       appAtomRegistry,
       sourceControlEnvironment.repository({
@@ -346,7 +356,11 @@ export function AddProjectRepositoryScreen() {
       }),
       { reportFailure: false },
     );
+    // The repository was edited while it was looked up, so the answer is for the old one.
+    if (pendingLookup.current !== pending) return;
+    pendingLookup.current = null;
     setSubmitting(false);
+    if (!navigation.isFocused()) return;
     if (result._tag === "Failure") {
       setError(failureMessage(result));
       return;
@@ -377,7 +391,7 @@ export function AddProjectRepositoryScreen() {
                 : addProjectRemoteSourcePathHint(source, m)
             }
             defaultValue=""
-            onChange={setInput}
+            onChange={changeInput}
           />
           <Button
             label={
