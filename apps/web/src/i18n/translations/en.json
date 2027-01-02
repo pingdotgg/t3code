@@ -7630,6 +7630,7 @@
   "f207560eef7a6e83": "Importing…",
   "cc8e87df9bd2d18f": ["Checking ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Couldn’t import from ", { "i": 1, "v": "v" }],
+  "d11061045c66dec5": "Choose a letter, number, or function key with Ctrl, Alt, or Super.",
   "ed54c0ae91cde3e2": "Couldn't prepare the changes. Check Advanced for help.",
   "0a3b48e9d137869d": "Shortcut saved",
   "427e93936e9b1b90": ["Use ", ["shortcut"], " from another app."],

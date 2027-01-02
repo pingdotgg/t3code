@@ -8841,6 +8841,7 @@
   "f207560eef7a6e83": "Importowanie…",
   "cc8e87df9bd2d18f": ["Sprawdzanie ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Nie udało się zaimportować z ", { "i": 1, "v": "v" }],
+  "d11061045c66dec5": "Wybierz literę, cyfrę lub klawisz funkcyjny z Ctrl, Alt lub Super.",
   "ed54c0ae91cde3e2": "Nie udało się przygotować zmian. Sprawdź sekcję Zaawansowane, aby uzyskać pomoc.",
   "0a3b48e9d137869d": "Zapisano skrót",
   "427e93936e9b1b90": ["Użyj ", ["shortcut"], " z innej aplikacji."],

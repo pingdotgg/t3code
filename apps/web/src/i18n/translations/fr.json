@@ -8207,6 +8207,7 @@
   "f207560eef7a6e83": "Import…",
   "cc8e87df9bd2d18f": ["Vérification de ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Impossible d’importer depuis ", { "i": 1, "v": "v" }],
+  "d11061045c66dec5": "Choisissez une lettre, un chiffre ou une touche de fonction avec Ctrl, Alt ou Super.",
   "ed54c0ae91cde3e2": "Impossible de préparer les modifications. Consultez Avancé pour obtenir de l’aide.",
   "0a3b48e9d137869d": "Raccourci enregistré",
   "427e93936e9b1b90": ["Utilisez ", ["shortcut"], " depuis une autre app."],

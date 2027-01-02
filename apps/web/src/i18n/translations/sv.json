@@ -7902,6 +7902,7 @@
   "f207560eef7a6e83": "Importerar…",
   "cc8e87df9bd2d18f": ["Kontrollerar ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["Kunde inte importera från ", { "i": 1, "v": "v" }],
+  "d11061045c66dec5": "Välj en bokstav, siffra eller funktionstangent med Ctrl, Alt eller Super.",
   "ed54c0ae91cde3e2": "Kunde inte förbereda ändringarna. Se Avancerat för hjälp.",
   "0a3b48e9d137869d": "Kortkommandot sparades",
   "427e93936e9b1b90": ["Använd ", ["shortcut"], " från en annan app."],

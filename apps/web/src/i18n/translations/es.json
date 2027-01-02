@@ -8155,6 +8155,7 @@
   "f207560eef7a6e83": "Importando…",
   "cc8e87df9bd2d18f": ["Comprobando ", { "i": 1, "v": "v" }],
   "2ece3d2e0fae668d": ["No se pudo importar de ", { "i": 1, "v": "v" }],
+  "d11061045c66dec5": "Elige una letra, un número o una tecla de función con Ctrl, Alt o Super.",
   "ed54c0ae91cde3e2": "No se pudieron preparar los cambios. Consulta Avanzado para obtener ayuda.",
   "0a3b48e9d137869d": "Atajo guardado",
   "427e93936e9b1b90": ["Usa ", ["shortcut"], " desde otra app."],
