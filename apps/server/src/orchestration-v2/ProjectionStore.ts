@@ -4105,6 +4105,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 batch.nodeReads.has(node.id) &&
                 batch.nodeReads.get(node.id) === undefined &&
                 node.runId !== null &&
+                !node.countsForRun &&
+                node.runtimeRequestId === null &&
+                node.checkpointScopeId === null &&
                 node.parentNodeId === node.rootNodeId &&
                 (node.kind === "tool_call" ||
                   node.kind === "reasoning" ||
@@ -4118,6 +4121,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     JOIN orchestration_v2_projection_run_attempts attempt ON attempt.run_id = item.run_id
                     WHERE item.node_id = ${node.id} AND item.thread_id = ${node.threadId}
                       AND item.run_id = ${node.runId} AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)}
+                      AND CASE WHEN item.type IN ('assistant_message', 'reasoning')
+                        THEN item.type ELSE 'tool_call' END = ${node.kind}
                       AND item.status = ${node.status} AND attempt.root_node_id = ${node.rootNodeId}
                       AND attempt.attempt_ordinal = 1 AND attempt.status <> 'superseded'
                       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts

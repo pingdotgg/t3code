@@ -2668,8 +2668,12 @@ export const layer: Layer.Layer<
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
             const tokenUsage = event.providerTurn.tokenUsage;
+            // A queued update has already waited for its deadline or a command barrier.
+            // Never put it back into the separate ten-second usage buffer.
+            const batched = yield* EventSink.inProviderBatch;
             let crossesCompactionTrigger = false;
             if (
+              !batched &&
               input.session.prepareCompaction !== undefined &&
               event.providerTurn.status === "running" &&
               tokenUsage !== undefined &&
@@ -2688,7 +2692,8 @@ export const layer: Layer.Layer<
               crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
               compactionTrigger = trigger;
             }
-            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
+            const immediate =
+              batched || viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
