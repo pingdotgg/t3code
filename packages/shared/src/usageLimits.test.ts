@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
@@ -1308,12 +1309,18 @@ describe("/usage-limits", () => {
       auth,
       usageLimits: { ...limits, resetCredits: { availableCount: 2 } },
     };
-    const connected = (remote: ServerProvider) => ({
+    const connected = (
+      remote: ServerProvider,
+      usageLimitSources: UsageLimitSourceSnapshots = [],
+    ) => ({
       environmentId: local,
       presentations: new Map([
         [
           EnvironmentId.make("env-remote"),
-          { entry: { target: { label: "Laptop" } }, serverConfig: { providers: [remote] } },
+          {
+            entry: { target: { label: "Laptop" } },
+            serverConfig: { providers: [remote], usageLimitSources },
+          },
         ],
       ]),
     });
@@ -1343,6 +1350,22 @@ describe("/usage-limits", () => {
     );
     expect(pooled?.accounts).toMatchObject([
       { id: "hub:duplicate", limits: { ...expected, resetCredits: undefined } },
+      { id: "hub:oss", limits },
+    ]);
+
+    // Claude hubs report no workspace, so the login that stands in for the account has to match it.
+    const standIn = collectProviderUsageLimits(
+      routed.instanceId,
+      [routed, { ...signedIn, instanceId: ProviderInstanceId.make("codex-login") }],
+      sources,
+      now,
+      null,
+      connected(provider({}), [
+        { ...sources[0]!, accounts: [{ ...sources[0]!.accounts[0]!, usageLimits: newer }] },
+      ]),
+    );
+    expect(standIn?.accounts).toMatchObject([
+      { id: "codex-login", limits: { ...expected, resetCredits: { availableCount: 2 } } },
       { id: "hub:oss", limits },
     ]);
 

@@ -69,7 +69,7 @@ export function useUsageLimitsPanel(input: {
     ) ?? providers;
   const presentations = useAtomValue(
     activePanel !== null
-      ? environmentPresentations.presentationsWithProvidersAtom
+      ? environmentPresentations.otherLimitReportsAtom(providerEnvironmentId ?? environmentId)
       : noPresentationsAtom,
   );
   const report =

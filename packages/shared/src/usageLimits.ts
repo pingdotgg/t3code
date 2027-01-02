@@ -246,16 +246,15 @@ function providersWithLimits(providers: readonly ServerProvider[]): readonly Ser
   );
 }
 
-export type LimitPresentations = ReadonlyMap<
-  EnvironmentId,
-  {
-    readonly entry: { readonly target: { readonly label: string } };
-    readonly serverConfig: {
-      readonly providers: readonly ServerProvider[];
-      readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
-    } | null;
-  }
->;
+export interface LimitPresentation {
+  readonly entry: { readonly target: { readonly label: string } };
+  readonly serverConfig: {
+    readonly providers: readonly ServerProvider[];
+    readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+  } | null;
+}
+
+export type LimitPresentations = ReadonlyMap<EnvironmentId, LimitPresentation>;
 
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
@@ -601,11 +600,17 @@ export function withEnvironmentReports(
   providers: readonly ServerProvider[],
   usageLimitSources: UsageLimitSourceSnapshots,
 ): LimitPresentations {
-  return new Map(presentations).set(environmentId, {
-    // No label: a thread does not prefix its own hubs with its machine.
-    entry: { target: { label: "" } },
-    serverConfig: { providers, usageLimitSources },
-  });
+  // First and unlabeled: a hub other machines read too keeps the thread's own name for it.
+  const reports = new Map<EnvironmentId, LimitPresentation>([
+    [
+      environmentId,
+      { entry: { target: { label: "" } }, serverConfig: { providers, usageLimitSources } },
+    ],
+  ]);
+  for (const [id, presentation] of presentations ?? []) {
+    if (id !== environmentId) reports.set(id, presentation);
+  }
+  return reports;
 }
 
 function isDirectLogin({ auth }: ServerProvider) {
@@ -1328,6 +1333,7 @@ function latestReadings(
   connected: { readonly environmentId: EnvironmentId; readonly presentations: LimitPresentations },
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
+  routed: boolean,
 ) {
   const { environmentId } = connected;
   const reports = withEnvironmentReports(
@@ -1346,8 +1352,20 @@ function latestReadings(
       ? own
       : { ...reading, resetCredits: own.resetCredits };
   return {
-    native: (provider: ServerProvider, own: ServerProviderUsageLimits) =>
-      keepCredits(resolveLatestAccountUsageLimits(provider, reports), own),
+    resolveKey,
+    native: (provider: ServerProvider, own: ServerProviderUsageLimits) => {
+      const reading = resolveLatestAccountUsageLimits(provider, reports) ?? own;
+      // Behind a hub the login stands in for a hub account, whose reports may name no workspace.
+      const row =
+        routed &&
+        provider.auth.workspaceId &&
+        isDirectLogin(provider) &&
+        limitsNotice(reading) === null
+          ? rows.get(nativeRowKey(resolveKey, environmentId, provider))?.limits
+          : undefined;
+      const newer = row && Date.parse(row.checkedAt) > Date.parse(reading.checkedAt);
+      return keepCredits(newer ? row : reading, own);
+    },
     hub: (source: UsageLimitSourceSnapshot, account: UsageLimitSourceAccount) =>
       keepCredits(
         rows.get(hubRowKey(resolveKey, environmentId, source, account))?.limits,
@@ -1383,16 +1401,18 @@ export function collectProviderUsageLimits(
   if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources))) {
     return null;
   }
-  const resolveKey = accountKeyResolver([
-    ...providers.filter((provider) => provider.enabled).map(nativeReport),
-    ...sources.flatMap((source) => source.accounts),
-  ]);
+  const latest = connected && latestReadings(connected, providers, sources, hubs.length > 0);
+  const resolveKey =
+    latest?.resolveKey ??
+    accountKeyResolver([
+      ...providers.filter((provider) => provider.enabled).map(nativeReport),
+      ...sources.flatMap((source) => source.accounts),
+    ]);
   // Behind a hub, a local login counts only when it is one of the accounts the hub routes to.
   const routedKeys =
     hubs.length > 0
       ? new Set(hubs.flatMap((source) => source.accounts.filter(routes).map(resolveKey)))
       : null;
-  const latest = connected && latestReadings(connected, providers, sources);
   type NativeSnapshot = { provider: ServerProvider; limits: ServerProviderUsageLimits };
   const nativeByAccount = new Map<
     string,

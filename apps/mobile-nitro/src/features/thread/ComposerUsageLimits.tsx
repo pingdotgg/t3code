@@ -53,7 +53,9 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const presentations = useAtomValue(
+    environmentPresentations.otherLimitReportsAtom(props.threadRef.environmentId),
+  );
   const report =
     picks.selection && picks.config
       ? collectProviderUsageLimits(

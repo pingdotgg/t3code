@@ -365,6 +365,29 @@ describe("presentations with providers", () => {
     }
   });
 
+  it("re-emits other environments' limit reports only when one of theirs changes", () => {
+    const h = harness();
+    const atom = h.full.otherLimitReportsAtom(FIRST);
+    let emits = 0;
+    const stop = h.registry.subscribe(atom, () => (emits += 1));
+    try {
+      const second = h.registry.get(h.configs(SECOND))!;
+      expect([...h.registry.get(atom).keys()]).toEqual([SECOND]);
+      h.registry.set(h.configs(FIRST), { ...config(), providers: [] });
+      h.registry.set(h.configs(SECOND), { ...second, cwd: "/moved" });
+      h.registry.set(
+        h.state,
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "backoff" }),
+      );
+      expect(emits).toBe(0);
+      h.registry.set(h.configs(SECOND), { ...second, providers: [] });
+      expect(emits).toBe(1);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
+
   it("orders pinned environments first and re-emits when pin state changes", () => {
     const h = harness();
     const stopPresentations = h.registry.subscribe(h.full.presentationsAtom, () => {});

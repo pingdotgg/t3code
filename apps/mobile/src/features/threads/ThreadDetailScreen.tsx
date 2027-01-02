@@ -1396,7 +1396,7 @@ function ThreadDetailBody(
   }
   const usageLimitPresentations = useAtomValue(
     usageLimitsPanel !== null
-      ? environmentPresentations.presentationsWithProvidersAtom
+      ? environmentPresentations.otherLimitReportsAtom(props.environmentId)
       : NO_LIMIT_PRESENTATIONS_ATOM,
   );
   const usageLimitsReport =

@@ -6,6 +6,7 @@ import {
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import type { LimitPresentation, LimitPresentations } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -246,6 +247,31 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous !== null && mapsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("environment-presentations-with-providers"));
 
+  // For views open all the time: changes only when another environment's limit reports can have.
+  const otherLimitReportsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const previous = Option.getOrNull(get.self<LimitPresentations>());
+      const next = new Map<EnvironmentId, LimitPresentation>();
+      for (const id of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        if (id === environmentId) continue;
+        const entry = get(presentationAtom(id))?.entry;
+        const config = get(input.serverConfigValueAtom(id));
+        if (!entry || !config) continue;
+        const { providers, usageLimitSources } = config;
+        const prior = previous?.get(id);
+        next.set(
+          id,
+          prior?.entry === entry &&
+            prior.serverConfig?.providers === providers &&
+            prior.serverConfig.usageLimitSources === usageLimitSources
+            ? prior
+            : { entry, serverConfig: { providers, usageLimitSources } },
+        );
+      }
+      return previous !== null && mapsEqual(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`environment-other-limit-reports:${environmentId}`)),
+  );
+
   return {
     presentationAtom,
     connectionAtom,
@@ -254,6 +280,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     serverConfigsAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
+    otherLimitReportsAtom,
   };
 }
 

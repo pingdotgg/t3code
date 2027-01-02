@@ -226,6 +226,12 @@ describe("resolveThreadDetailsLimits", () => {
     },
   );
 
+  it("names the thread's own hub when another environment reads it too", () => {
+    const other = connected([], [localHub]);
+    const pool = resolveThreadDetailsLimits(instanceId, "opus", [routed], [localHub], now, other);
+    expect(pool?.kind === "pool" && poolSources(pool.windows[0]!).hubs).toEqual(["Hub"]);
+  });
+
   it("pools hub accounts when a hub-routed instance fails its own probe despite reporting an account email", () => {
     const hubClaude = {
       ...routed,
