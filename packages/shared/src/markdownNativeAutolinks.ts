@@ -1,4 +1,6 @@
 import type { Link, Root, RootContent } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -26,7 +28,7 @@ const autolinkParser = unified()
 
 /** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown);
+  SCRIPT_PUNCTUATION.test(markdown) || CJK_DELIMITER.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -138,6 +140,68 @@ function withEdits(source: string, edits: readonly NativeAutolinkEdit[], end = s
   return parts.join("") + source.slice(cursor, end);
 }
 
+// `*` or `~` with punctuation on one side and a Chinese, Japanese or Korean letter on the other.
+const CJK_LETTER = String.raw`[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]`;
+const CJK_DELIMITER = new RegExp(
+  String.raw`[\p{P}\p{S}](?:\*+|~+)(?=${CJK_LETTER})|${CJK_LETTER}(?:\*+|~+)(?=[\p{P}\p{S}])`,
+  "u",
+);
+const PUNCTUATION_BEFORE = /(?<=[\p{P}\p{S}])/uy;
+const PUNCTUATION_AFTER = /(?=[\p{P}\p{S}])/uy;
+const LETTER_BEFORE = /(?<=[^\s\p{P}\p{S}])/uy;
+const LETTER_AFTER = /(?=[^\s\p{P}\p{S}])/uy;
+
+const cjkParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough);
+
+/**
+ * Web opens and closes bold, italic and struck text next to CJK punctuation, as in `**注意。**请`.
+ * md4c follows plain CommonMark and shows the `**`, so a zero-width space goes between the two.
+ */
+function markdownWithCjkDelimiters(markdown: string): string {
+  if (!CJK_DELIMITER.test(markdown)) return markdown;
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const offsets = new Set<number>();
+  const visit = (node: Root | RootContent) => {
+    if (mayHoldNativeMath(node, source)) return;
+    const from = node.position?.start.offset;
+    const to = node.position?.end.offset;
+    const marked = node.type === "strong" || node.type === "emphasis" || node.type === "delete";
+    if (marked && from !== undefined && to !== undefined && source[from] !== "_") {
+      // md4c judges a whole run such as `***` at once.
+      const mark = source[from];
+      let opening = from;
+      let opened = from;
+      let closing = to;
+      let closed = to;
+      while (source[opening - 1] === mark) opening--;
+      while (source[opened] === mark) opened++;
+      while (source[closing - 1] === mark) closing--;
+      while (source[closed] === mark) closed++;
+      if (
+        atBoundary(LETTER_BEFORE, source, opening) &&
+        atBoundary(PUNCTUATION_AFTER, source, opened)
+      )
+        offsets.add(opened);
+      if (
+        atBoundary(PUNCTUATION_BEFORE, source, closing) &&
+        atBoundary(LETTER_AFTER, source, closed)
+      )
+        offsets.add(closing);
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(cjkParser.parse(source));
+  const edits = [...offsets]
+    .sort((left, right) => left - right)
+    .map((offset) => ({ start: offset, end: offset, content: "\u200B" }));
+  return edits.length === 0 ? markdown : bom + withEdits(source, edits);
+}
+
 /** Writes each bare `http(s)` URL GFM links as `<url>` (see above), parsing the whole document. */
 function wholeNativeAutolinks(markdown: string): string {
   if (!HTTP_SCHEME.test(markdown)) return markdown;
@@ -183,7 +247,8 @@ interface Settled {
  */
 export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
-  return (markdown) => {
+  return (input) => {
+    const markdown = markdownWithCjkDelimiters(input);
     if (!HTTP_SCHEME.test(markdown)) return markdown;
     if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
       return wholeNativeAutolinks(markdown);

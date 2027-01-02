@@ -1,4 +1,9 @@
-import { unified } from "unified";
+import type { Root, RootContent } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { type PluggableList, unified } from "unified";
 import { expect, it, vi } from "vite-plus/test";
 
 import { createNativeAutolinker, markdownWithNativeAutolinks } from "./markdownNativeAutolinks.ts";
@@ -49,3 +54,38 @@ it("streams to the same output as rewriting each snapshot whole", () => {
     }
   }
 });
+
+it.each([
+  "**注意：**请先备份数据。",
+  "这是**「重要」**的内容",
+  "**重要。**次の手順へ進みます。",
+  "~~旧方案。~~新方案",
+  "请用***“粗斜体”***标注",
+  "*（参考）*说明 https://example.com/a，然后继续",
+  "- 第一项**（必填）**说明\n\n> 引用**“文字”**结束",
+  "| 列 |\n| --- |\n| 值**（甲）**乙 |",
+])("lets a CommonMark parser find the emphasis web finds in %s", (markdown) => {
+  const styled = (source: string, plugins: PluggableList) => {
+    const found: string[] = [];
+    const visit = (node: Root | RootContent) => {
+      if (node.type === "strong" || node.type === "emphasis" || node.type === "delete") {
+        const text = source.slice(node.position!.start.offset, node.position!.end.offset);
+        found.push(`${node.type} ${text.replaceAll("\u200B", "")}`);
+      }
+      if ("children" in node) node.children.forEach(visit);
+    };
+    visit(unified().use(remarkParse).use(remarkGfm).use(plugins).parse(source));
+    return found;
+  };
+  const web = styled(markdown, [remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough]);
+  expect(web).not.toEqual([]);
+  expect(styled(markdown, [])).not.toEqual(web);
+  expect(styled(markdownWithNativeAutolinks(markdown), [])).toEqual(web);
+});
+
+it.each(["**注意** 请", "`**注意。**请`", "```\n**注意。**请\n```", "3 * 4。*中", "**Note:**next"])(
+  "leaves %s as written",
+  (markdown) => {
+    expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+  },
+);
