@@ -138,6 +138,27 @@ const traceSqlStatements = () => {
   return { statements, tracer, queryTransactions };
 };
 
+/** Counts the times a read sends a query while none of its others is waiting for rows. */
+const countQueryWaits = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    let open = 0;
+    let waits = 0;
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        if (options.kind !== "client" || !/^SELECT\b|^sqlite\b/.test(options.name)) return span;
+        if (open++ === 0) waits++;
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          open--;
+          end(endTime, exit);
+        };
+        return span;
+      },
+    });
+    return Effect.map(Effect.withTracer(read, tracer), () => waits);
+  });
+
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
 const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -514,6 +535,17 @@ it.effect("routes full projection reads to readers and retains uncommitted write
     );
     assert.isAbove(queries.length, 1);
     assert.deepEqual([...new Set(queries.map((row) => row.connection))], ["reader"]);
+    // Independent reads wait for the event loop together, not one after another.
+    assert.deepEqual(
+      yield* Effect.all([
+        countQueryWaits(
+          store.getThreadRecords(parentId, ["runs", "attempts", "nodes", "messages", "plans"]),
+        ),
+        countQueryWaits(store.getTurnStartContext(parentId, parent.runs[0]!.id)),
+        countQueryWaits(store.getCheckpointContext(parentId)),
+      ]),
+      [2, 4, 1],
+    );
     const commitRequested = yield* Deferred.make<void>();
     const writer = yield* Deferred.await(commitRequested).pipe(
       Effect.andThen(
@@ -2522,6 +2554,32 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: "Title for thread:archived",
     },
   );
+
+  // A settle script may delete what a thread with an unknown worktree still uses.
+  const project = ProjectId.make("project:worktree-paths");
+  const elsewhere = ProjectId.make("project:elsewhere");
+  const damaged = [ThreadId.make("thread:active"), ThreadId.make("thread:local")];
+  const unknownIn = (projectId: ProjectId) =>
+    store
+      .getWorktreeUse(projectId, "/worktrees/none", () => false)
+      .pipe(Effect.map(({ unknownThreadIds }) => [...unknownThreadIds].sort()));
+  assert.deepEqual(yield* unknownIn(project), []);
+  yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+    WHERE project_id = ${project}`;
+  // Without a stored project, the threads count for every project.
+  assert.deepEqual(yield* unknownIn(elsewhere), damaged);
+  yield* sql`INSERT INTO projection_projects
+    (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${project}, 'Worktree paths', '/worktree-paths', '[]', '', '')`;
+  for (const payload of ['{"worktreePath":', '{"worktreePath":" \\t"}']) {
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+      WHERE project_id = ${project}`;
+    assert.deepEqual(yield* unknownIn(project), damaged);
+  }
+  assert.deepEqual(yield* unknownIn(elsewhere), []);
+  // Later tests share this database.
+  yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE project_id = ${project}`;
+  yield* sql`DELETE FROM projection_projects WHERE project_id = ${project}`;
 });
 
 const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
@@ -2915,6 +2973,20 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
+  for (const childThreadId of [childThreadIds.delivered!, childThreadIds["no-delivery"]!]) {
+    yield* store.apply(
+      threadCreatedEvent(
+        `event:${childThreadId}:created`,
+        makeThread(childThreadId, now, {
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "subagent",
+            rootThreadId: threadId,
+          },
+        }),
+      ),
+    );
+  }
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -10986,6 +11058,50 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           )
         `;
       }
+
+      // Later source output is not part of this fork. A failed decode proves the
+      // full read still loads it, even if visibility filtering discards it later.
+      const laterItemId = TurnItemId.make("turn-item:projection-fork-source-rollback:post-fork:0");
+      const [laterItem] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${laterItemId}
+      `;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+        WHERE turn_item_id = ${laterItemId}`;
+      const fullTrace = traceSqlStatements();
+      const fullFork = yield* projectionStore
+        .getThreadSnapshot(targetThreadId)
+        .pipe(Effect.withTracer(fullTrace.tracer));
+      assert.deepEqual(fullFork.projection, targetAfterRollback);
+      assert.lengthOf(
+        fullTrace.statements.filter((statement) =>
+          statement.includes("FROM orchestration_v2_projection_nodes AS node"),
+        ),
+        1,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${laterItem!.payload_json} WHERE turn_item_id = ${laterItemId}`;
+
+      // Stored fork markers belong to the inherited prefix even outside its run membership.
+      const storedMarker = {
+        ...fullFork.projection.visibleTurnItems.find((row) => row.item.type === "fork")!.item,
+        id: TurnItemId.make("turn-item:projection-fork-source-rollback:stored-marker"),
+        threadId: sourceThreadId,
+        runId: sourceRun3Id,
+        ordinal: 1000,
+      };
+      yield* projectionStore.apply(
+        turnItemUpdatedEvent("event:projection-fork-source-rollback:stored-marker", storedMarker),
+      );
+      const withStoredMarker = yield* projectionStore.getThreadSnapshot(targetThreadId);
+      assert.deepEqual(withStoredMarker.projection.visibleTurnItems[0]?.item, storedMarker);
+      assert.deepEqual(
+        withStoredMarker.projection.visibleTurnItems,
+        (yield* projectionStore.getTimelinePage(targetThreadId, { view: "activity", limit: 10 }))
+          .items,
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${storedMarker.id}`;
 
       const { statements, tracer } = traceSqlStatements();
       const boundedFork = yield* projectionStore

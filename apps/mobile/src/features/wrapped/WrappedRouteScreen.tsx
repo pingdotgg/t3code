@@ -27,6 +27,7 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useConnectionController } from "../connection/useConnectionController";
 import { environmentCatalog } from "../../connection/catalog";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
+import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -73,6 +74,16 @@ async function writePng(dataUrl: string, filename: string): Promise<string> {
     encoding: FileSystem.EncodingType.Base64,
   });
   return uri;
+}
+
+async function savePng(dataUrl: string, filename: string): Promise<void> {
+  // Photos may still be reading the previous card, so each save writes its own file.
+  const uri = await writePng(dataUrl, `${uuidv4()}-${filename}`);
+  try {
+    await saveToMediaLibrary(uri, "image/png", filename);
+  } finally {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+  }
 }
 
 interface WrappedWebViewMessage {
@@ -153,9 +164,7 @@ function WrappedWebViewStage({
         .then((uri) => Sharing.shareAsync(uri, { mimeType: "image/png" }))
         .catch(() => Alert.alert(gt`Could not share file`));
     } else if (payload.type === "save-png" && payload.dataUrl) {
-      void writePng(payload.dataUrl, filename)
-        .then((uri) => saveToMediaLibrary(uri, "image/png", filename))
-        .catch(() => Alert.alert(gt`Could not save image`));
+      void savePng(payload.dataUrl, filename).catch(() => Alert.alert(gt`Could not save image`));
     }
   };
 

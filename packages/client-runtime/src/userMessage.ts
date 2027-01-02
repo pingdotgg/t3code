@@ -69,6 +69,14 @@ export function withoutVoiceReferences(
   return result + text.slice(cursor);
 }
 
+// Only a list, heading or quote marker on every line. A marker with text after it is real Markdown.
+const BARE_MARKERS = /^(?:(?: {0,3}(?:[-+*]|>+|#{1,6}|\d{1,9}[.)]))?[ \t]*(?:\r?\n|$))+$/;
+
+/** Markdown draws a message like "1." or "#" as an empty block, so its markers are escaped. */
+export function withLiteralBareMarkers(text: string): string {
+  return BARE_MARKERS.test(text) ? text.replace(/[-+*>#.)]+/g, "\\$&") : text;
+}
+
 export function fileQuotePreview(record: ReviewCommentContextRecord) {
   // A selection within an excerpt can have a zero-based index relative to that excerpt.
   const firstLine = Number(/^L(\d+)/u.exec(record.rangeLabel)?.[1]) || record.startIndex + 1;

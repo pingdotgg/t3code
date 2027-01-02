@@ -17,7 +17,8 @@ import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { modelSelectionCommandType } from "@t3tools/shared/model";
+import { findProviderModel } from "@t3tools/shared/listedModels";
+import { findProviderOptionConflict, modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -55,7 +56,7 @@ export function queueEntry(
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  return { queuedRunId: run.id, ...cutQueuedText(withVisibleDel(message.text), limit) };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -329,12 +330,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           projection: { thread },
         } = yield* readThread(input.threadId);
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const provider = providers.find(
+          (candidate) => candidate.instanceId === modelSelection.instanceId,
+        );
+        const conflict =
+          provider &&
+          findProviderOptionConflict(
+            findProviderModel(provider, modelSelection.model)?.capabilities?.optionDescriptors ??
+              [],
+            modelSelection.options ?? [],
+          );
+        if (conflict) {
+          const [left, right] = conflict;
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Model ${modelSelection.model} rejected options: ${left.id}=${left.value} cannot run with ${right.id}=${right.value}.`,
+          });
+        }
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
           picked: modelSelection.options,
-          descriptors: providerOptionDescriptors(
-            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-          ),
+          descriptors: providerOptionDescriptors(provider),
           held:
             thread.modelSelection.instanceId === modelSelection.instanceId
               ? thread.modelSelection.options
@@ -455,6 +471,21 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ),
         );
     }),
+  ),
+  t3_thread_delegation_claims: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.client?.linked !== true)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment can review the threads that claim its parents.",
+          });
+        const remote = yield* RemoteDelegation.RemoteDelegation;
+        return yield* remote.delegationClaims(scope, input);
+      }),
+    // The service keeps a fenced link to the threads it started.
+    { linkedCallers: "allowed" },
   ),
   t3_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",
@@ -612,6 +643,36 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           command = { ...common, type: `thread.${input.action}` };
       }
       const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
+  t3_captain_thread: writesThread((input) =>
+    Effect.gen(function* () {
+      const { threads, projection, caller } = yield* readThread(input.threadId);
+      const { id, lineage } = projection.thread;
+      if (caller === undefined || caller.captain == null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Only a captain can take over or give back threads.",
+        });
+      }
+      if (input.action === "give_back" && lineage.parentThreadId !== caller.id) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "You do not run this thread, so you cannot give it back.",
+        });
+      }
+      const result = yield* threads
+        .dispatch({
+          type: "thread.captain.assign",
+          commandId: yield* newCommandId(),
+          threadId: id,
+          byCaptain: true,
+          ...(input.action === "take_over"
+            ? { captainThreadId: caller.id }
+            : { captainThreadId: null, expectedCaptainThreadId: caller.id }),
+        })
+        .pipe(Effect.mapError(dispatchFailure));
       return { sequence: result.sequence };
     }),
   ),

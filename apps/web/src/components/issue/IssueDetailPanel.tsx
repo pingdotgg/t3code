@@ -740,7 +740,7 @@ export function IssueDetailPanel({
           }
         }}
         className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
+          "min-h-0 flex-1 scroll-pt-10 overflow-y-auto",
           // Room for the floating composer, so the last comment can scroll clear of it.
           detail.capabilities.comment && "pb-32",
         )}
@@ -820,8 +820,9 @@ export function IssueDetailPanel({
                 onChange={(event) => setTitleDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
-                  event.preventDefault();
                   event.stopPropagation();
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  event.preventDefault();
                   cancelEditing("title");
                 }}
               />
