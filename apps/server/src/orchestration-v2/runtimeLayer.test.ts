@@ -5475,7 +5475,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect.each([
     { task: "recurring", limit: "active", schedule: "interval", resends: 0, status: "cancelled" },
     { task: "one-time", limit: "active", schedule: "once", resends: 0, status: "queued" },
-    { task: "one-time", limit: "expired", schedule: "once", resends: 1, status: "starting" },
+    {
+      task: "one-time",
+      limit: "reset while down",
+      schedule: "once",
+      resends: 1,
+      status: "starting",
+    },
   ] as const)(
     "[#44755] a restart leaves a $task scheduled prompt $status when the usage limit is $limit",
     ({ task, limit, schedule, resends, status }) =>
@@ -5484,7 +5490,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const sql = yield* SqlClient.SqlClient;
-        const threadId = ThreadId.make(`restart-limited-${task}-${limit}`);
+        const threadId = ThreadId.make(`restart-limited-${task}-${status}`);
         const taskId = ScheduledTaskId.make(`${threadId}:task`);
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
@@ -5510,7 +5516,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* thread.send("limited", "user", true);
         const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
         yield* thread.end("limited", "failed", "", {}, { class: "usage_limit", resetAt });
-        if (limit === "expired") yield* TestClock.adjust("2 hours");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -5526,7 +5531,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         yield* recovery.prepareForShutdown;
         yield* recovery.reconcile("shutdown");
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(limit === "active" ? "1 second" : "2 hours");
         yield* recovery.recover;
         const run = yield* thread.runFor("scheduled");
         assert.equal(run.status, status);

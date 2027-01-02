@@ -722,7 +722,9 @@ export const make = Effect.gen(function* () {
         const scheduledTaskId = queuedMessages.find(
           (message) => message.id === run.userMessageId,
         )?.scheduledTaskId;
+        // The limit can reset while the server is down, so only startup decides.
         if (
+          trigger === "startup" &&
           scheduledTaskId !== undefined &&
           (yield* scheduledResendLimited(run).pipe(Effect.mapError(readFailed)))
         ) {
