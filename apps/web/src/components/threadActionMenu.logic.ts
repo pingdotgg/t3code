@@ -10,6 +10,7 @@ import type { MessageResolver } from "../i18n/messages";
 export type ThreadActionMenuId =
   | "find"
   | "popout"
+  | "new-thread-in-project"
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
@@ -115,6 +116,8 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  /** Set where the menu also starts a thread in this project. */
+  readonly newThreadProject?: string | null;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
@@ -184,6 +187,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "organize",
     "hand-off",
     "popout",
+    "new-thread-in-project",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -635,6 +639,15 @@ export function buildThreadActionMenuItems(
             id: "popout" as const,
             label: resolve(msg("Pop out into window")),
             icon: "square-arrow-out-up-right",
+          },
+        ]
+      : []),
+    ...(state.newThreadProject
+      ? [
+          {
+            id: "new-thread-in-project" as const,
+            label: resolve(msg`New thread in ${{ project: state.newThreadProject }}`),
+            icon: "message-square-plus",
           },
         ]
       : []),

@@ -118,12 +118,15 @@ export function useThreadActionMenu(input: {
   /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
   readonly onStartRename?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  /** Starts a thread in the thread's project, where nothing else beside the menu does. */
+  readonly newThreadInProject?: { readonly project: string; readonly open: () => void } | undefined;
   readonly canShareWithGuest: boolean;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
   const m = useMessages();
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
+  const { newThreadInProject } = input;
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -215,6 +218,7 @@ export function useThreadActionMenu(input: {
         captain: captainMenuState(thread, readEnvironmentCaptainsEnabled(thread.environmentId)),
         captains: readCaptainsFor([thread]),
         canLeaveCaptain: runBy !== null,
+        newThreadProject: newThreadInProject?.project ?? null,
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -341,6 +345,9 @@ export function useThreadActionMenu(input: {
           });
           return;
         }
+        case "new-thread-in-project":
+          newThreadInProject?.open();
+          return;
         case "new-thread-on-branch":
           return newThreadOnBranch(thread, handleNewThread, m);
         case "settle":
