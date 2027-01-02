@@ -494,18 +494,6 @@ export function evaluatePullRequestWatch(
   if (detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
   }
-  const toldBehind = !headMoved && watch.behind === true;
-  const behind =
-    detail.baseComparison === "behind" || (toldBehind && detail.baseComparison !== "up-to-date");
-  if (
-    watch.wakeOnBehind &&
-    behind &&
-    !toldBehind &&
-    detail.mergeability !== "conflicting" &&
-    !detail.rebaseRequired
-  ) {
-    changes.push({ kind: "behind" });
-  }
   const toldRebase = !headMoved && watch.rebaseRequired === true;
   if (detail.rebaseRequired === true && !toldRebase) {
     changes.push({ kind: "needs-rebase" });
@@ -514,6 +502,13 @@ export function evaluatePullRequestWatch(
   // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
   const conflicting =
     detail.mergeability === "unknown" ? toldConflict : detail.mergeability === "conflicting";
+  const toldBehind = !headMoved && watch.behind === true;
+  const behind = toldBehind
+    ? detail.baseComparison !== "up-to-date"
+    : detail.baseComparison === "behind" && !conflicting && !rebaseRequired;
+  if (watch.wakeOnBehind && behind && !toldBehind) {
+    changes.push({ kind: "behind" });
+  }
 
   // The queue's checks run on a commit of its own, so its head can stay green after the queue
   // drops it. After the first read, IDs avoid comparing the server clock with the host clock.

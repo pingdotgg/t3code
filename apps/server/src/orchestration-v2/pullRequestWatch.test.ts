@@ -210,6 +210,25 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  it.each([
+    ["conflicting", { mergeability: "conflicting" }, { mergeability: "unknown" }],
+    ["needs-rebase", { rebaseRequired: true }, { rebaseRequired: undefined }],
+  ] as const)("reports behind once after %s clears on the same head", (kind, blocked, unknown) => {
+    const behind = detail({ baseComparison: "behind", rebaseRequired: false });
+    const read = (state: ThreadPullRequestWatch, value = behind) =>
+      evaluatePullRequestWatch(state, value, noRemarks);
+    const blockedDetail = { ...behind, ...blocked };
+    const first = read(watch({ wakeOnBehind: true }), blockedDetail);
+    assert.deepEqual(first.changes, [{ kind }]);
+    const checking = read(first.next, { ...behind, ...unknown });
+    assert.deepEqual(checking.changes, []);
+    const clear = read(checking.next);
+    assert.deepEqual(clear.changes, [{ kind: "behind" }]);
+    assert.deepEqual(read(clear.next).changes, []);
+    const blockedAgain = read(clear.next, blockedDetail);
+    assert.deepEqual(read(blockedAgain.next).changes, []);
+  });
+
   it("baselines existing failures but reports an existing conflict and rebase once", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],

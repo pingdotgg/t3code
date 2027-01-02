@@ -692,7 +692,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, [...reported, "#12: checks passed"]);
+      const caughtUp = [...reported, "#12: checks passed"];
+      assert.deepEqual(yield* summaries, caughtUp);
+
+      baseComparison = "behind";
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, [...caughtUp, "#12: behind base branch"]);
       yield* watch(false, "end");
     }),
   );
