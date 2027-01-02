@@ -13,23 +13,24 @@ export async function antigravityManagedPath(
   segments: ReadonlyArray<string>,
   kind: "file" | "directory",
 ): Promise<{ readonly path: string; readonly info: NodeFS.Stats } | undefined> {
-  let current = profileRoot;
-  let info: NodeFS.Stats | undefined;
-  for (const [index, segment] of segments.entries()) {
-    current = NodePath.join(current, segment);
-    info = await NodeFSP.lstat(current).catch(() => undefined);
-    const expectFile = kind === "file" && index === segments.length - 1;
-    if (
-      info === undefined ||
-      info.isSymbolicLink() ||
-      (expectFile ? !info.isFile() : !info.isDirectory())
-    ) {
-      return undefined;
-    }
-  }
-  if (info === undefined) return undefined;
-  return (await NodeFSP.realpath(current).catch(() => undefined)) === current
-    ? { path: current, info }
+  const path = NodePath.join(profileRoot, ...segments);
+  // Asked for together: a roster scan checks thousands of these, and each wait is a round trip.
+  const [realPath, ...infos] = await Promise.all([
+    NodeFSP.realpath(path).catch(() => undefined),
+    ...segments.map((_, index) =>
+      NodeFSP.lstat(NodePath.join(profileRoot, ...segments.slice(0, index + 1))).catch(
+        () => undefined,
+      ),
+    ),
+  ]);
+  const info = infos.pop();
+  // `lstat` reports a link as neither a file nor a directory.
+  const expected = kind === "file" ? info?.isFile() : info?.isDirectory();
+  return info !== undefined &&
+    expected &&
+    realPath === path &&
+    infos.every((parent) => parent?.isDirectory())
+    ? { path, info }
     : undefined;
 }
 

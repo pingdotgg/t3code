@@ -2268,11 +2268,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const bad = yield* batch({ ...base, nativeTaskId: "call_bad" });
 
         const profileName = path.basename(profile);
-        const inboxOpens = openSpy.mock.calls.filter(([target]) => {
-          const file = String(target);
-          return file.includes(profileName) && path.basename(path.dirname(file)) === "messages";
-        }).length;
-        expect(inboxOpens).toBe(6);
+        const inboxOpens = () =>
+          openSpy.mock.calls.filter(([target]) => {
+            const file = String(target);
+            return file.includes(profileName) && path.basename(path.dirname(file)) === "messages";
+          }).length;
+        expect(inboxOpens()).toBe(6);
 
         expect(swarm.entries.map((entry) => entry.childKey)).toEqual([
           "11111111-1111-4111-8111-000000000001",
@@ -2291,6 +2292,15 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toEqual([]);
         yield* write(sibling, "messages/1.json", JSON.stringify({ sender: "peer" }));
         expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toHaveLength(1);
+
+        // Later scans open only what changed: here a sibling that now claims the same call.
+        openSpy.mockClear();
+        const poll = readAntigravitySubagentTranscript({ ...base, nativeTaskId: "call_ok" });
+        expect((yield* poll).entries).toHaveLength(1);
+        expect(inboxOpens()).toBe(0);
+        yield* setupChild("11111111-1111-4111-8111-000000000004", "call_ok", "invoke_subagent");
+        expect((yield* poll).entries).toEqual([]);
+        expect(inboxOpens()).toBe(1);
       }),
   );
 });
