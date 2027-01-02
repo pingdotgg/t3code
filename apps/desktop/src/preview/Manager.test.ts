@@ -2188,6 +2188,80 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("releases a recorded key whose page cannot report its release", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const contents = makeTestPreviewWebContents(async () => ({
+          toJPEG: () => Buffer.from("frame"),
+          getSize: () => ({ width: 800, height: 600 }),
+        }));
+        const listeners = new Map<string, (...args: never[]) => void>();
+        let recordingInput: ((event: unknown, input: unknown) => void) | undefined;
+        Object.assign(contents, {
+          isFocused: () => true,
+          focusedFrame: {},
+          on: (event: string, listener: (...args: never[]) => void) =>
+            listeners.set(event, listener),
+          ipc: {
+            on: (channel: string, listener: typeof recordingInput) => {
+              if (channel === "preview:recording-input") recordingInput = listener;
+            },
+            off: vi.fn(),
+          },
+        });
+        Object.assign(contents.hostWebContents!, { focus: vi.fn(), send: vi.fn() });
+        fromId.mockReturnValue(contents);
+        yield* manager.createTab("tab_held_key");
+        yield* manager.registerWebview("tab_held_key", 42);
+        yield* manager.setForwardedShortcuts([
+          { command: "sidebar.toggle", shortcut: parseKeybindingShortcut("ctrl+b")! },
+        ]);
+        const received: DesktopPreviewRecordingInputEvent["input"][] = [];
+        yield* manager.subscribeRecordingInputs(({ input }) =>
+          Effect.sync(() => {
+            received.push(input);
+          }),
+        );
+        yield* manager.startRecording("tab_held_key", {
+          showKeyPresses: true,
+          showMousePresses: false,
+        });
+        const navigate = () => listeners.get("did-navigate")!();
+        const enter = { type: "key", label: "↵", held: true, width: 800 } as const;
+        const control = { ...enter, label: "Ctrl" };
+
+        recordingInput?.(null, enter);
+        navigate();
+        navigate();
+        yield* Effect.yieldNow;
+        expect(received.splice(0)).toEqual([enter, { ...enter, held: false }]);
+
+        recordingInput?.(null, control);
+        listeners.get("before-input-event")!(
+          { preventDefault: vi.fn() } as never,
+          {
+            type: "keyDown",
+            key: "b",
+            code: "KeyB",
+            meta: false,
+            control: true,
+            shift: false,
+            alt: false,
+          } as never,
+        );
+        yield* Effect.yieldNow;
+        expect(received.splice(0)).toEqual([control, { ...control, held: false }]);
+
+        // A key the page already released keeps its own timing.
+        recordingInput?.(null, enter);
+        recordingInput?.(null, { ...enter, held: false });
+        navigate();
+        yield* Effect.yieldNow;
+        expect(received).toEqual([enter, { ...enter, held: false }]);
+      }),
+    ),
+  );
+
   effectIt.effect("closes an initializing picture-in-picture without blocking later opens", () =>
     withManager((manager) =>
       Effect.gen(function* () {

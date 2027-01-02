@@ -19,6 +19,7 @@ import {
   type PreviewAnnotationSubmissionResult,
   type DesktopPreviewRecordingArtifact,
   type DesktopPreviewRecordingFrame,
+  type DesktopPreviewRecordingInput,
   type DesktopPreviewRecordingInputEvent,
   type DesktopPreviewScreenshotArtifact,
   type DesktopPreviewTabDefaults,
@@ -1350,7 +1351,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (Option.isSome(next)) yield* emitIfCurrent(tabId, next.value);
     });
     const sync = () => runFork(syncState(true));
-    const syncNavigation = () => runFork(syncState(false, true));
+    const syncNavigation = () => {
+      releaseRecordingKey();
+      runFork(syncState(false, true));
+    };
     const syncInPageNavigation = () => runFork(syncState(false));
     const restoreRecordingCursor = () =>
       runFork(
@@ -1610,8 +1614,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           : undefined,
       );
     });
+    let heldRecordingKey: DesktopPreviewRecordingInput | null = null;
     const recordingInput = (_event: unknown, input: unknown) => {
       if (!isRecordingInput(input)) return;
+      if (input.type !== "pointer") {
+        heldRecordingKey = input.type === "key" && input.held ? input : null;
+      }
       return runFork(
         Effect.gen(function* () {
           const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
@@ -1627,6 +1635,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           );
         }),
       );
+    };
+    // A page never reports the release of a key it was replaced under, nor of one still held when
+    // the app swallows the next press: Chromium then drops key-ups until another press.
+    const releaseRecordingKey = () => {
+      if (heldRecordingKey) recordingInput(undefined, { ...heldRecordingKey, held: false });
     };
     // Chromium splits one search across several updates (the ordinal and the
     // final count can land separately), so every update is forwarded.
@@ -1724,6 +1737,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
+    const swallow = (event: Electron.Event) => {
+      event.preventDefault();
+      releaseRecordingKey();
+    };
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
       const host = wc.hostWebContents;
@@ -1754,7 +1771,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         holdsKeyboardFocus(wc) &&
         (input.isAutoRepeat || !forwarded || currentMainWindow.isFullScreen())
       ) {
-        event.preventDefault();
+        swallow(event);
         if (!input.isAutoRepeat) currentMainWindow.setFullScreen(!currentMainWindow.isFullScreen());
         return;
       }
@@ -1762,7 +1779,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         // The page keeps these keys. Only the main-frame preload can report one it
         // left unhandled, so a focused iframe (e.g. Google Docs' input) keeps its own find or zoom.
         if (PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
-        event.preventDefault();
+        swallow(event);
         if (!input.isAutoRepeat) {
           if (
             forwarded.command === "workspace.focusNext" ||
@@ -1779,7 +1796,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         return;
       }
       if (isPreviewRefreshShortcut(input, hostPlatform)) {
-        event.preventDefault();
+        swallow(event);
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(
