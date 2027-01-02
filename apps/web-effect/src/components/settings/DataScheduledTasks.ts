@@ -306,7 +306,7 @@ export function rebaseTaskDraft(
   task: ScheduledTask,
 ): RebasedDraft<TaskDraft> {
   const remote = taskToDraft(task);
-  const { base, draft } = rebaseScheduledTaskSchedule(
+  const { base, draft, kept } = rebaseScheduledTaskSchedule(
     "scheduleMode",
     [
       ["timeOfDay"],
@@ -342,6 +342,7 @@ export function rebaseTaskDraft(
   );
   return {
     base,
+    kept,
     draft: {
       ...draft,
       // A thread bound elsewhere during the edit is not the user's to drop.
