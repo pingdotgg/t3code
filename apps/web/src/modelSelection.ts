@@ -1,5 +1,4 @@
 import { resolveTextGenerationProvider } from "@t3tools/client-runtime/provider-instance-settings";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -25,8 +24,11 @@ import {
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  scopedModelSelectionsAreMixed,
+  type ScopedModelTarget,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import * as Arr from "effect/Array";
-import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
@@ -335,11 +337,7 @@ export function resolveEffectiveDefaultModelSelection(
 
 export function defaultModelSelectionsAreMixed(
   clientSettings: ClientSettings,
-  targets: ReadonlyArray<{
-    projectId: ProjectId | null;
-    settings: ServerSettings;
-    providers: ReadonlyArray<ServerProvider>;
-  }>,
+  targets: readonly ScopedModelTarget[],
 ): boolean {
   const selections = targets.map(({ projectId, settings, providers }) => {
     const stored = settings.defaultModelSelection;
@@ -348,6 +346,9 @@ export function defaultModelSelectionsAreMixed(
         ? resolveProjectDefaultProviderModelSelection(providers, settings, projectId)
         : resolveDefaultProviderModelSelection(providers, stored);
     return {
+      providers,
+      projectId,
+      settings,
       stored,
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
@@ -362,7 +363,28 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
-  return selections.some((selection) => !Equal.equals(selection, selections[0]));
+  return (
+    scopedModelSelectionsAreMixed(selections, (target) => target.stored) ||
+    scopedModelSelectionsAreMixed(selections, (target) => target.effective)
+  );
+}
+
+export function offersScopedModel(client: ClientSettings) {
+  return (
+    settings: ServerSettings,
+    provider: ServerProvider,
+    model: string,
+    textGeneration: boolean,
+  ) => {
+    const optionsFor = textGeneration
+      ? getTextGenerationModelOptionsByInstance
+      : getCustomModelOptionsByInstance;
+    const options = optionsFor(
+      { ...client, ...settings, ...resolveModelPreferences(settings, client) },
+      [provider],
+    ).get(provider.instanceId);
+    return options?.some((option) => option.slug === model && !option.isUnavailable) ?? false;
+  };
 }
 
 export function getCustomModelOptionsByInstance(

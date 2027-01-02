@@ -22,6 +22,7 @@ import * as Equal from "effect/Equal";
 import { type M, mSource, msg } from "gt-i18n";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import { resolveScopedModelPatch, type ScopedModelSource } from "../scopedModelSelection.ts";
 import { patchProjectOverrides } from "../scopedSettings.ts";
 import { type SettingAccess, settingBlock, type SettingChange } from "../settingSwitch.ts";
 import { environmentWorktreeCleanupPatch } from "../worktreeCleanupSettings.ts";
@@ -313,6 +314,7 @@ function projectOverrideWrites(
   update: (
     settings: ServerSettings,
     member: SettingsScopeMember,
+    environment: ScopedSettingsEnvironment,
   ) => ProjectSettingsOverrides | null,
 ): ScopedServerWrite[] {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
@@ -323,7 +325,7 @@ function projectOverrideWrites(
       continue;
     }
     const settings = environment.serverConfig.settings;
-    const entry = update(settings, member);
+    const entry = update(settings, member, environment);
     const existing = writes.get(member.environmentId);
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
@@ -350,13 +352,17 @@ function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): S
 
 /**
  * With `canWrite` or `refuses`, each target gets only the settings it allows, and `leftOut` names
- * the rest. Without them, the server refuses a write that holds a locked one.
+ * the rest. Without them, the server refuses a write that holds a locked one. With `modelSource`,
+ * a model choice is saved under the ID its account has on each target.
  */
 export function planScopedSettingsPatch(
   scope: SettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: SettingsWriteLimits & { readonly deviceOnly?: boolean },
+  options?: SettingsWriteLimits & {
+    readonly deviceOnly?: boolean;
+    readonly modelSource?: ScopedModelSource;
+  },
   m: M = mSource,
 ): ScopedSettingsPlan {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -380,10 +386,31 @@ export function planScopedSettingsPatch(
     options ?? {},
     m,
   );
-  const patchFor = (environmentId: EnvironmentId, projectId: ProjectId | null) =>
-    Object.fromEntries(
+  const lacksModel: ScopedSettingsPlan["leftOut"][number][] = [];
+  const patchFor = (
+    { environmentId, label }: ScopedSettingsEnvironment,
+    projectId: ProjectId | null,
+    settings: ServerSettings,
+  ): ServerSettingsPatch => {
+    const allowed = Object.fromEntries(
       Object.entries(wholePatch).filter(([key]) => allows(environmentId, projectId, key)),
     ) as ServerSettingsPatch;
+    if (!options?.modelSource) return allowed;
+    const local = resolveScopedModelPatch(allowed, options.modelSource, {
+      environmentId,
+      projectId,
+      settings,
+    });
+    if (local) return local;
+    lacksModel.push({
+      environmentId,
+      projectId,
+      label,
+      settings: Object.keys(allowed),
+      reason: m(msg`Model unavailable on ${{ environments: label }}.`),
+    });
+    return {};
+  };
   // Client settings are stored per device, so a project has nowhere to keep an override.
   const unscopableKeys = isProjectScope
     ? [
@@ -400,8 +427,12 @@ export function planScopedSettingsPatch(
       : isProjectScope
         ? unscopableKeys.length > 0
           ? []
-          : projectOverrideWrites(members, environments, (settings, { environmentId, id }) =>
-              patchProjectOverrides(settings, id, patchFor(environmentId, id)),
+          : projectOverrideWrites(members, environments, (settings, { id }, environment) =>
+              patchProjectOverrides(
+                settings,
+                id,
+                patchFor(environment, id, resolveProjectSettings(settings, id).settings),
+              ),
             )
         : scope.kind === "all" || scope.kind === "environment"
           ? connectedEnvironments.flatMap((environment) => {
@@ -417,13 +448,23 @@ export function planScopedSettingsPatch(
                     previous,
                     environmentWorktreeCleanupPatch(
                       previous,
-                      patchFor(environment.environmentId, null),
+                      patchFor(environment, null, previous),
                     ),
                   ),
                 },
               ];
             })
           : [];
+  // `refuses` already left out targets without the model. A queued save can still lose its account.
+  if (lacksModel[0] !== undefined) {
+    return {
+      clientPatch: {},
+      hasClientWrite: false,
+      serverWrites: [],
+      leftOut: [...leftOut, ...lacksModel],
+      unavailableReason: lacksModel[0].reason,
+    };
+  }
   const hasClientWrite = Object.keys(clientPatch).length > 0;
   const hasWrite = hasClientWrite || serverWrites.length > 0;
   const unavailableReason =

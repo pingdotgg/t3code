@@ -1,3 +1,4 @@
+import { modelOverrideSwitch } from "@t3tools/client-runtime/scoped-model-selection";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -24,7 +25,11 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import {
+  separateModelSeed,
+  useScopedModelDisabledReason,
+  useScopedModelMixed,
+} from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -73,8 +78,8 @@ export function SourceControlWritingSettingsSection() {
   const instructionsMixed = targets.length > 0 && uniformStyle.customInstructions === null;
   const templatesMixed = targets.length > 0 && uniformStyle.followChangeRequestTemplates === null;
   const writingStyleMixed = modeMixed || instructionsMixed;
-  const mixedWriterModel = useScopedSettingsMixed(["sourceControlWriterModelSelection"]);
-  const mixedReviewGuideModel = useScopedSettingsMixed(["reviewGuideModelSelection"]);
+  const mixedWriterModel = useScopedModelMixed("sourceControlWriterModelSelection");
+  const mixedReviewGuideModel = useScopedModelMixed("reviewGuideModelSelection");
   const mixedReviewGuideInstructions = useScopedSettingsMixed(["reviewGuideInstructions"]);
   const reviewGuideInstructionsEdited = useRef(false);
   const scopeKey = targets.map((target) => `${target.environmentId}:${target.projectId}`).join(",");
@@ -120,7 +125,7 @@ export function SourceControlWritingSettingsSection() {
     settings,
     projectEffectiveTextGenerationProviders,
   );
-  const usesDedicatedModel = settings.sourceControlWriterModelSelection !== null;
+  const writerSwitch = modelOverrideSwitch(targets, "sourceControlWriterModelSelection");
   const activeSelection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -145,12 +150,11 @@ export function SourceControlWritingSettingsSection() {
   const writerModelDisabledReason = useScopedModelDisabledReason(
     "sourceControlWriterModelSelection",
     settings,
-    writerEntries,
   );
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
-  const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
+  const guideSwitch = modelOverrideSwitch(targets, "reviewGuideModelSelection");
   // Resolve against agents this project can use, so the fallback never lands on one it turned off.
   const projectAgentProviders = reviewGuideProviders.filter((provider) =>
     instanceEntries.some(
@@ -177,7 +181,6 @@ export function SourceControlWritingSettingsSection() {
   const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
     "reviewGuideModelSelection",
     settings,
-    instanceEntries,
   );
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
@@ -330,6 +333,7 @@ export function SourceControlWritingSettingsSection() {
           <SettingsRow
             serverScoped
             settingKeys={["reviewGuideModelSelection"]}
+            mixed={mixedReviewGuideModel}
             {...setting("review-guide-model")}
             description={gt`Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex, Claude or Grok Build if that model is a text generator.`}
             control={
@@ -339,7 +343,7 @@ export function SourceControlWritingSettingsSection() {
                 </span>
               ) : (
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                  {(usesReviewGuideModel || mixedReviewGuideModel) && canEnableReviewGuideModel ? (
+                  {guideSwitch.overridden && canEnableReviewGuideModel ? (
                     <ProviderModelPicker
                       environmentId={environmentId}
                       activeInstanceId={reviewGuideSelection.instanceId}
@@ -371,7 +375,7 @@ export function SourceControlWritingSettingsSection() {
                       }}
                     />
                   ) : null}
-                  {usesReviewGuideModel &&
+                  {guideSwitch.overridden &&
                   canEnableReviewGuideModel &&
                   !mixedReviewGuideModel &&
                   reviewGuideInstanceEntry ? (
@@ -395,9 +399,8 @@ export function SourceControlWritingSettingsSection() {
                     />
                   ) : null}
                   <Switch
-                    mixed={mixedReviewGuideModel}
-                    checked={mixedReviewGuideModel ? false : usesReviewGuideModel}
-                    disabled={!usesReviewGuideModel && !canEnableReviewGuideModel}
+                    {...guideSwitch.switchState}
+                    disabled={!guideSwitch.overridden && !canEnableReviewGuideModel}
                     onCheckedChange={(checked) => {
                       if (!checked) {
                         updateSettings({ reviewGuideModelSelection: null });
@@ -415,7 +418,8 @@ export function SourceControlWritingSettingsSection() {
                         entries: instanceEntries,
                         preferred: writerIsAgent ? activeSelection : reviewGuideSelection,
                       });
-                      const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
+                      const reason =
+                        seed && reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
                         toastManager.add({
                           type: "error",
@@ -522,6 +526,7 @@ export function SourceControlWritingSettingsSection() {
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWriterModelSelection"]}
+          mixed={mixedWriterModel}
           {...setting("source-control-writer-model")}
           description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
           control={
@@ -535,12 +540,12 @@ export function SourceControlWritingSettingsSection() {
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {(usesDedicatedModel || mixedWriterModel) && !canEnableDedicatedModel ? (
+                {writerSwitch.overridden && !canEnableDedicatedModel ? (
                   <span className="text-sm text-muted-foreground">
                     <T>No text generation providers available.</T>
                   </span>
                 ) : null}
-                {(usesDedicatedModel || mixedWriterModel) && canEnableDedicatedModel ? (
+                {writerSwitch.overridden && canEnableDedicatedModel ? (
                   <ProviderModelPicker
                     environmentId={environmentId}
                     activeInstanceId={activeSelection.instanceId}
@@ -583,7 +588,7 @@ export function SourceControlWritingSettingsSection() {
                     }}
                   />
                 ) : null}
-                {usesDedicatedModel &&
+                {writerSwitch.overridden &&
                 canEnableDedicatedModel &&
                 !mixedWriterModel &&
                 writerInstanceEntry ? (
@@ -607,9 +612,8 @@ export function SourceControlWritingSettingsSection() {
                   />
                 ) : null}
                 <Switch
-                  mixed={mixedWriterModel}
-                  checked={mixedWriterModel ? false : usesDedicatedModel}
-                  disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
+                  {...writerSwitch.switchState}
+                  disabled={!writerSwitch.overridden && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
                     if (!checked) {
                       updateSettings({ sourceControlWriterModelSelection: null });
@@ -624,7 +628,7 @@ export function SourceControlWritingSettingsSection() {
                       entries: writerEntries,
                       preferred: defaultModelSelection,
                     });
-                    const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+                    const reason = seed && writerModelDisabledReason(seed.instanceId, seed.model);
                     if (reason) {
                       toastManager.add({
                         type: "error",

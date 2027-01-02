@@ -97,20 +97,20 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   return environments.map((environment) => {
     const config = environment.serverConfig;
     if (config === null) return environment;
-    const settings = writes.reduce(
-      (current, write) =>
-        write.environmentId === environment.environmentId &&
-        pendingWriteApplies(write, config.settings)
-          ? applyServerSettingsPatch(
-              current,
-              write
-                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
-                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
-                write.patch,
-            )
-          : current,
-      config.settings,
-    );
+    const settings = writes.reduce((current, write) => {
+      if (
+        write.environmentId !== environment.environmentId ||
+        !pendingWriteApplies(write, config.settings)
+      ) {
+        return current;
+      }
+      const replanned = write.plan?.([
+        { ...environment, serverConfig: { ...config, settings: current } },
+      ]);
+      const next = replanned?.serverWrites[0];
+      if (next === undefined && replanned?.leftOut[0] !== undefined) return current;
+      return applyServerSettingsPatch(current, next?.patch ?? write.patch);
+    }, config.settings);
     if (settings === config.settings) return environment;
     // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
     const { idleCompaction: _mode, ...legacy } = settings;
@@ -311,10 +311,21 @@ export function createScopedSettingsWriter(options: {
     let write = planned;
     let result: SentWrite["result"];
     try {
+      // Planned alone: what another environment lost since cannot hold back this one's save.
       const replanned =
-        settings === null ? null : plan(withSettings(environments, environmentId, settings));
-      write =
-        replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
+        settings === null
+          ? null
+          : plan(
+              withSettings(
+                environments.filter((entry) => entry.environmentId === environmentId),
+                environmentId,
+                settings,
+              ),
+            );
+      const next = replanned?.serverWrites[0];
+      const refused = next === undefined ? replanned?.leftOut[0] : undefined;
+      if (refused !== undefined) throw new Error(refused.reason);
+      write = next ?? planned;
       result = await persist(save, write, m);
     } catch (error) {
       // A change can refuse the newer settings; the value it showed must not stay on the page.

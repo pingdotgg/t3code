@@ -676,6 +676,7 @@ it.layer(
         assert.strictEqual(status.version, "1.0.0");
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.type, "chatgpt");
+        assert.strictEqual(status.auth.subscriptionAccount, true);
         assert.strictEqual(status.auth.label, "ChatGPT Pro 200 Subscription");
         assert.strictEqual(status.auth.email, "test@example.com");
         assert.deepStrictEqual(status.setup, { canAuthenticate: false, canInstall: false });
@@ -4027,6 +4028,7 @@ it.layer(
         const status = yield* Fiber.join(check);
         assert.strictEqual(status.version, "2.1.0");
         assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.auth.subscriptionAccount, true);
       }),
     );
 
@@ -4285,6 +4287,7 @@ it.layer(
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.label, "Claude API Key");
+        assert.strictEqual(status.auth.subscriptionAccount, undefined);
         assert.strictEqual(status.modelsIncomplete, undefined);
       }).pipe(
         Effect.provide(

@@ -1,3 +1,4 @@
+import { targetsLackingModel } from "@t3tools/client-runtime/scoped-model-selection";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
@@ -25,7 +26,7 @@ import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSe
 import { saveScopedSettings } from "../../state/settingsWriter";
 import { toastManager } from "../ui/toast";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { targetsLackingModel } from "./useScopedModelAvailability";
+import { readScopedModelSource } from "./useScopedModelAvailability";
 
 export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
@@ -73,10 +74,19 @@ export function useUpdateScopedSettings() {
    */
   return (
     patch: ScopedSettingsPatch,
-    options?: { readonly onFailed?: () => void; readonly source?: ScopedSettingsTarget },
+    options?: {
+      readonly onFailed?: () => void;
+      readonly source?: ScopedSettingsTarget;
+      readonly resetTextGenerationModel?: boolean;
+    },
   ) => {
     const source = options?.source ?? target;
-    const lacking = source && targets.length > 1 ? targetsLackingModel(targets, source, patch) : [];
+    // Reset restores each server's stock selection, independent of the displayed account.
+    const modelSource =
+      source && targets.length > 1 && !options?.resetTextGenerationModel
+        ? readScopedModelSource(source)
+        : undefined;
+    const lacking = modelSource ? targetsLackingModel(targets, modelSource, patch) : [];
     const lacks =
       lacking.length === 0
         ? null
@@ -101,7 +111,14 @@ export function useUpdateScopedSettings() {
         : null;
     run(
       environments,
-      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly, refuses }, m),
+      (current) =>
+        planScopedSettingsPatch(
+          scope,
+          current,
+          patch,
+          { deviceOnly, refuses, ...(modelSource ? { modelSource } : {}) },
+          m,
+        ),
       options?.onFailed,
     );
   };

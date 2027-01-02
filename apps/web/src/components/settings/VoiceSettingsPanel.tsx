@@ -1,3 +1,4 @@
+import { modelOverrideSwitch } from "@t3tools/client-runtime/scoped-model-selection";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -145,7 +146,11 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import {
+  separateModelSeed,
+  useScopedModelDisabledReason,
+  useScopedModelMixed,
+} from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -598,7 +603,7 @@ function CleanupModelRow() {
   const textGenerationProviders = targets.providers;
   const instanceEntries = targets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = settings.speechPostProcessingModelSelection !== null;
+  const cleanupSwitch = modelOverrideSwitch(scopeTargets, "speechPostProcessingModelSelection");
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -619,8 +624,8 @@ function CleanupModelRow() {
   const modelDisabledReason = useScopedModelDisabledReason(
     "speechPostProcessingModelSelection",
     settings,
-    instanceEntries,
   );
+  const mixedCleanupModel = useScopedModelMixed("speechPostProcessingModelSelection");
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -637,6 +642,7 @@ function CleanupModelRow() {
     <SettingsRow
       serverScoped
       settingKeys={["speechPostProcessingModelSelection"]}
+      mixed={mixedCleanupModel}
       {...setting("speech-post-processing-model")}
       title={gt`Cleanup model`}
       description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
@@ -647,12 +653,12 @@ function CleanupModelRow() {
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {dedicated && (!hasProvider || !instanceEntry) ? (
+            {cleanupSwitch.overridden && (!hasProvider || !instanceEntry) ? (
               <span className="text-sm text-muted-foreground">
                 <T>No text generation providers available.</T>
               </span>
             ) : null}
-            {dedicated && hasProvider && instanceEntry ? (
+            {cleanupSwitch.overridden && hasProvider && instanceEntry ? (
               <>
                 <ProviderModelPicker
                   environmentId={environment?.environmentId ?? null}
@@ -663,27 +669,37 @@ function CleanupModelRow() {
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   settingLabel={gt`Cleanup model`}
+                  {...(mixedCleanupModel ? { triggerLabel: gt`Mixed` } : {})}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model, instanceEntries))
+                    setModel(
+                      pickModelSelection(
+                        mixedCleanupModel ? null : selection,
+                        instanceId,
+                        model,
+                        instanceEntries,
+                      ),
+                    )
                   }
                 />
-                <TraitsPicker
-                  provider={instanceEntry.driverKind}
-                  models={instanceEntry.models}
-                  model={selection.model}
-                  modelOptions={selection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
-                    setModel(createModelSelection(selection.instanceId, selection.model, options))
-                  }
-                />
+                {!mixedCleanupModel ? (
+                  <TraitsPicker
+                    provider={instanceEntry.driverKind}
+                    models={instanceEntry.models}
+                    model={selection.model}
+                    modelOptions={selection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    onModelOptionsChange={(options) =>
+                      setModel(createModelSelection(selection.instanceId, selection.model, options))
+                    }
+                  />
+                ) : null}
               </>
             ) : null}
             <Switch
-              checked={dedicated}
-              disabled={!dedicated && !hasProvider}
+              {...cleanupSwitch.switchState}
+              disabled={!cleanupSwitch.overridden && !hasProvider}
               onCheckedChange={(checked) =>
                 updateSettings({
                   speechPostProcessingModelSelection: checked
