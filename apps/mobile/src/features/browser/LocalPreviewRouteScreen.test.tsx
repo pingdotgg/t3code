@@ -187,23 +187,21 @@ it("blames the port only for port-refused failures and clears stale cause state"
       title: "Not connected to the environment",
     });
 
-    // Retrying clears the earlier refused access so a local error without a new refusal stays neutral.
+    // Retrying clears an unconsumed refused access so a local error without a new refusal stays neutral.
     const retry = disconnectedError?.onAction;
     expect(retry).toBeTypeOf("function");
-    act(() => retry?.());
+    act(() => {
+      state.onAccess?.(false);
+      retry?.();
+    });
     expect(fail(undefined)).toMatchObject({
       title: "Can't reach localhost:5173",
       detail: "This page couldn't load. Try again.",
     });
 
-    // Submitting a new URL clears the earlier refused access as well.
+    // Submitting a new URL clears an unconsumed refused access as well.
     act(() => {
       state.onAccess?.(false);
-    });
-    expect(fail(undefined)).toMatchObject({
-      title: "Not connected to the environment",
-    });
-    act(() => {
       state.onSubmit?.("http://localhost:4173/app");
     });
     expect(fail(undefined)).toMatchObject({
