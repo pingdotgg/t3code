@@ -41,6 +41,12 @@ const sameEntries = (a: PendingThreadRequestResponses, b: PendingThreadRequestRe
       entry.commandId === b[index]!.commandId && entry.attempted === b[index]!.attempted,
   );
 
+const isFor =
+  (thread: ScopedThreadRef, requestId: RuntimeRequestId) => (entry: PendingThreadRequestResponse) =>
+    entry.environmentId === thread.environmentId &&
+    entry.threadId === thread.threadId &&
+    entry.requestId === requestId;
+
 /**
  * Answers, dismissals and approval decisions given while their environment has no session: the
  * response is stored on the device and sent once it has one. Each is handed to a session at most
@@ -78,10 +84,13 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
     );
   const forget = (commandId: CommandId) =>
     update((stored) => stored.filter((entry) => entry.commandId !== commandId));
-  const setAttempted = (commandId: CommandId, attempted: boolean) =>
-    update((stored) =>
-      stored.map((entry) => (entry.commandId === commandId ? { ...entry, attempted } : entry)),
-    );
+  /** Stores a claimed entry that was not sent; a tab that started meanwhile dropped it as sent. */
+  const release = (entry: PendingThreadRequestResponse) =>
+    update((stored) => {
+      const others = stored.filter((other) => other.commandId !== entry.commandId);
+      // Dropped, the request could be answered again, and that answer stands.
+      return others.some(isFor(entry, entry.requestId)) ? others : [...others, entry];
+    });
   /** False when it was cancelled or another tab took it. */
   const claim = Effect.fnUntraced(function* (commandId: CommandId) {
     let claimed = false;
@@ -107,7 +116,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
           Effect.onExit((exit) =>
             Effect.ignore(
               Exit.isFailure(exit) && isUnsent(exit.cause)
-                ? setAttempted(entry.commandId, false)
+                ? release(entry)
                 : forget(entry.commandId),
             ),
           ),
@@ -147,13 +156,6 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   yield* Stream.runForEach(store.changes, () => Effect.ignore(update((stored) => stored))).pipe(
     Effect.forkScoped,
   );
-
-  const isFor =
-    (thread: ScopedThreadRef, requestId: RuntimeRequestId) =>
-    (entry: PendingThreadRequestResponse) =>
-      entry.environmentId === thread.environmentId &&
-      entry.threadId === thread.threadId &&
-      entry.requestId === requestId;
 
   /**
    * Sends the response, or stores it when its environment has no session to send it on. A null

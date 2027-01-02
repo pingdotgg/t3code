@@ -39,6 +39,7 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   makeThreadRequestOutboxStore,
@@ -889,6 +890,29 @@ describe("responses while the environment is offline", () => {
       yield* Deferred.fail((yield* Queue.take(h.requests)).reply, lostReply);
       expect((yield* Fiber.await(sending))._tag).toBe("Failure");
       expect(h.registry.get(h.queuedRequestsAtom)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps an unsent response that another tab dropped while it was being sent", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* h.commands.respondToUserInput.run(h.registry, answer);
+      yield* h.reconnect();
+      const first = yield* Queue.take(h.requests);
+      yield* h.requestStore.update(() => []);
+      yield* Deferred.fail(
+        first.reply,
+        new EnvironmentRpcUnavailableError({
+          environmentId: ENVIRONMENT_ID,
+          message: "No session",
+        }),
+      );
+      yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items[0]?.attempted === false);
+
+      yield* h.reconnect("cached");
+      yield* h.reconnect();
+      const again = yield* Queue.take(h.requests);
+      expect(again.command.commandId).toBe(first.command.commandId);
     }),
   );
 
