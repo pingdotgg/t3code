@@ -442,7 +442,10 @@ const withLateConfigDiscovery = <E, R>(
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    readonly newProjectDestination?: (settings: ContractServerSettings) => string;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   // A settings change can rename the environment; its label rides along to the accumulator.
@@ -604,10 +607,17 @@ const withLateConfigDiscovery = <E, R>(
               settings,
               observability: { ...current.observability, ...telemetryStatus },
             };
-            if (event.label === current.environment.label) return [updated, [event.event]];
-            // Clients read the environment's label from snapshots, so a rename resends one.
+            const newProjectDestination =
+              options?.newProjectDestination?.(settings) ?? current.newProjectDestination;
+            if (
+              event.label === current.environment.label &&
+              newProjectDestination === current.newProjectDestination
+            )
+              return [updated, [event.event]];
+            // Clients read the label and the projects folder from snapshots, so a change resends one.
             const next = {
               ...updated,
+              ...(newProjectDestination === undefined ? {} : { newProjectDestination }),
               environment: { ...current.environment, label: event.label },
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
@@ -2335,6 +2345,16 @@ export const layerServerConfigWsRpc = (options: {
       const secretResolver = yield* SecretResolver.SecretResolver;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const path = yield* Path.Path;
+      const home = yield* HostProcess.HomeDirectory;
+      // An unusable setting is shown as typed; creating a project then explains what is wrong.
+      const newProjectDestination = ({ addProjectBaseDirectory }: ContractServerSettings) =>
+        ManagedProjectFolders.resolveNamedProjectsRoot(
+          addProjectBaseDirectory,
+          managedFolders.namedProjectsRoot,
+          path,
+          home,
+        ) ?? addProjectBaseDirectory;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const refusedUpdatesRef = yield* ServerSelfUpdate.RefusedUpdates;
@@ -2507,6 +2527,7 @@ export const layerServerConfigWsRpc = (options: {
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
+          newProjectDestination: newProjectDestination(currentSettings),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
@@ -2903,7 +2924,7 @@ export const layerServerConfigWsRpc = (options: {
                 serverConfig.environment.capabilities.serverUpdateStaging === true
                   ? SubscriptionRef.changes(refusedUpdatesRef)
                   : Stream.empty,
-                { discoveryDeltas: input.discoveryDeltas === true },
+                { discoveryDeltas: input.discoveryDeltas === true, newProjectDestination },
               );
               const knownConfigMatched =
                 input.knownConfigDigest !== undefined &&

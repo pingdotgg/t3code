@@ -5813,9 +5813,68 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           switched.cause,
           ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
+        assert.equal(switched.cause.reason, "account");
       }
       assert.lengthOf(h.claude.offers(), 2);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #64452 changed MCP servers or skills must not fail as a model/setting change
+  it.effect.each(["renamed command", "skill turned off"] as const)(
+    "keeps background shell work when the thread's tools change (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const command = { type: "stdio", command: "files", args: [], env: [] } as const;
+        const { before, after } = {
+          "renamed command": {
+            before: agentTools([{ name: "files", transport: command }], []),
+            after: agentTools([{ name: "files-2", transport: command }], []),
+          },
+          "skill turned off": {
+            before: agentTools([], []),
+            after: agentTools([], ["review"]),
+          },
+        }[change];
+        let changed = false;
+        const h = yield* makeClaudeHarness({
+          // The gateway closes the route of a command that Settings no longer lists.
+          query: { mcp: { lostStdioRoute: () => changed && change === "renamed command" } },
+        });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const session = makeMcpSession(h.threadId);
+        yield* sessions.set({ ...session, tools: before });
+        yield* h.startTurn("Request 1");
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.finishTurn();
+
+        changed = true;
+        yield* sessions.set({ ...session, tools: after });
+        yield* h.startTurn("Request 2");
+        yield* h.finishTurn("Understood.");
+        assert.equal(h.claude.processCount(), 1);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        // A new T3 credential is not a tool change: the old process could no longer call T3.
+        yield* sessions.set({ ...session, tools: after, authorizationHeader: "Bearer other" });
+        const refused = yield* h.startTurn("Request 3").pipe(Effect.flip);
+        assert.instanceOf(
+          refused.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+
+        // Once the work ends, the next message starts a process with the new tools.
+        yield* sessions.set({ ...session, tools: after });
+        yield* h.claude.emitAll([wakeNotification, F.bgTasksChanged([]), wakeTurnInit]);
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn(WAKE_SUMMARY);
+        yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.claude.emitAndWait(wakeResult);
+        yield* h.awaitTerminal(3);
+        yield* h.startTurn("Request 4");
+        assert.equal(h.claude.processCount(), 2);
+        yield* h.finishTurn();
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   describe("reverting a refused message during background work", () => {
@@ -11198,37 +11257,41 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const reportSessionCron = (h: ClaudeHarness, recurring: boolean) => {
+    const cron: SessionCronSummary = {
+      id: "35f28405",
+      schedule: "13 0 * * *",
+      recurring,
+      prompt: "Start the overnight task.",
+    };
+    return Effect.forEach(
+      (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+      (hook) =>
+        Effect.promise((signal) =>
+          hook(
+            {
+              hook_event_name: "Stop",
+              session_id: NATIVE_SESSION,
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              stop_hook_active: false,
+              session_crons: [cron],
+            },
+            undefined,
+            { signal },
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+  };
+
   it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
     "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
     ({ exitsDuringTurn }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Run this at 00:13.");
-        const cron: SessionCronSummary = {
-          id: "35f28405",
-          schedule: "13 0 * * *",
-          recurring: false,
-          prompt: "Start the overnight task.",
-        };
-        yield* Effect.forEach(
-          (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
-          (hook) =>
-            Effect.promise((signal) =>
-              hook(
-                {
-                  hook_event_name: "Stop",
-                  session_id: NATIVE_SESSION,
-                  transcript_path: "/tmp/transcript.jsonl",
-                  cwd: "/tmp",
-                  stop_hook_active: false,
-                  session_crons: [cron],
-                },
-                undefined,
-                { signal },
-              ),
-            ),
-          { concurrency: "unbounded", discard: true },
-        );
+        yield* reportSessionCron(h, false);
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
         assert.lengthOf(h.publishedRoster(), 1);
@@ -11253,6 +11316,47 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         assert.deepEqual(h.publishedRoster(), []);
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #69772 a tool change must neither refuse the message nor lose a scheduled job
+  it.effect.each([
+    { recurring: false, version: "2.1.358", processes: 1 },
+    { recurring: true, version: "2.1.358", processes: 2 },
+    { recurring: true, version: "2.1.280", processes: 1 },
+  ] as const)(
+    "a tool change beside a session cron (recurring=$recurring, Claude $version) uses $processes process(es)",
+    ({ recurring, version, processes }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const session = makeMcpSession(h.threadId, { tools: agentTools([], []) });
+        yield* sessions.set(session);
+        const withToken = (token: string) => ({
+          runtimePolicy: {
+            environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+          },
+        });
+        yield* h.startTurn("Run this at 00:13.", withToken("first-token"));
+        yield* h.claude.emitAndWait(F.init({ claude_code_version: version }));
+        yield* reportSessionCron(h, recurring);
+        yield* h.finishTurn("Scheduled.");
+
+        yield* sessions.set({ ...session, tools: agentTools([], ["review"]) });
+        yield* h.startTurn("Anything new?", withToken("first-token"));
+        assert.equal(h.claude.processCount(), processes);
+        // A failed turn reports no crons, and the job must still keep the process alive.
+        yield* h.claude.emitAndWait(
+          F.result({ result: "API Error", isError: true, terminalReason: "api_error" }),
+        );
+        assert.equal((yield* h.awaitTerminal(2)).status, "failed");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.lengthOf(h.publishedRoster(), 1);
+
+        // A renewed token still reaches Claude, as it would without the tool change.
+        yield* h.startTurn("List the pull requests.", withToken("renewed-token"));
+        assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "renewed-token");
+        yield* h.finishTurn();
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -11288,9 +11392,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
 
-        // Intervening user turn before the wakeup fires preserves the hold.
+        // Intervening user turn before the wakeup fires keeps the process and its hold.
+        changed = true;
         yield* TestClock.adjust("10 seconds");
         yield* h.startTurn("What time is it?", { providerTurnOrdinal: 2 });
+        assert.equal(h.claude.processCount(), 1);
         yield* h.claude.emitAndWait(wakeTurnInit);
         const noon = "00000000-0000-4000-8000-00000000a002";
         yield* h.claude.emitAndWait(F.assistantText("Noon.", { uuid: noon }));
@@ -11307,17 +11413,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           })}\n`,
         );
 
-        changed = true;
-        const refused = yield* h
-          .startTurn("Read my files.", { providerTurnOrdinal: 3 })
-          .pipe(Effect.flip);
-        assert.instanceOf(
-          refused.cause,
-          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
-        );
-        assert.equal(h.claude.closeCount(), 0);
-
-        // Reverting the refused message, which Claude never got, leaves the wakeup scheduled.
+        // Reverting a message that Claude never got leaves the wakeup scheduled.
         const reverted = yield* h.runtime.rollbackThread({
           providerThread: h.lastProviderThread(),
           target: {
@@ -14433,7 +14529,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
         assert.equal(
           failure.message,
-          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError({ reason: "model" })
+            .message,
         );
         // Mobile opens its hidden background line, which holds Stop, for this code.
         assert.equal(failure.code, "background_work_running");

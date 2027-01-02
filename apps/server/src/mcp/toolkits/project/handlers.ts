@@ -936,6 +936,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              useProjectsFolder: true,
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
