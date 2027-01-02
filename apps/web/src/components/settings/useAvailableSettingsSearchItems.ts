@@ -13,6 +13,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
+import { mSource } from "gt-react";
 import { useHiddenSettingsState } from "./useHiddenSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
@@ -78,6 +79,7 @@ export function useAvailableSettingsSearchItems() {
     phoneAlertHoldTargets(
       environments,
       () => true,
+      mSource,
       cloudLinkState?.publishAgentActivity === true ? primaryEnvironmentId : null,
     ).length > 0;
   // Same fallback as the Connections row: older servers imply a tunnel from `linked`.

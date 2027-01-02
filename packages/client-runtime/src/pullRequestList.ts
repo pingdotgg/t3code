@@ -408,6 +408,21 @@ export function pullRequestViewMatches(
   return key(view) === key(scope);
 }
 
+export function forgeRowAuthorAndLabelsAreEqual(
+  previous: Pick<PullRequestListEntry, "author" | "labels">,
+  next: Pick<PullRequestListEntry, "author" | "labels">,
+) {
+  return (
+    previous.author?.login === next.author?.login &&
+    previous.author?.avatarUrl === next.author?.avatarUrl &&
+    previous.labels.length === next.labels.length &&
+    previous.labels.every(
+      (label, index) =>
+        label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
+    )
+  );
+}
+
 /** Whether a list row would draw the same; rows are rebuilt on every answer. */
 export function pullRequestListRowsAreEqual(
   previous: PullRequestListEntry & { readonly environmentId?: string },
@@ -433,14 +448,8 @@ export function pullRequestListRowsAreEqual(
       previous.checksState === next.checksState &&
       previous.reviewDecision === next.reviewDecision &&
       previous.viewerReviewRequested === next.viewerReviewRequested &&
-      previous.author?.login === next.author?.login &&
-      previous.author?.avatarUrl === next.author?.avatarUrl &&
       previous.stack?.position === next.stack?.position &&
       previous.stack?.size === next.stack?.size &&
-      previous.labels.length === next.labels.length &&
-      previous.labels.every(
-        (label, index) =>
-          label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
-      ))
+      forgeRowAuthorAndLabelsAreEqual(previous, next))
   );
 }
