@@ -165,6 +165,7 @@ import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   acpChoiceId,
+  acpProviderOptionDescriptors,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
@@ -609,8 +610,6 @@ export interface AcpAdapterFlavor {
   readonly customModels?: ReadonlyArray<string>;
   /** The agent may run another model than session/new reports, so the model is always written. */
   readonly alwaysSetModel?: boolean;
-  /** Values the client shows for options a new session's selection leaves unset. */
-  readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   /**
    * The agent advertises its model option only after `session/new` returns
    * (Kiro sends it in a `config_option_update`), so in-session model switching
@@ -3525,6 +3524,51 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : null,
           );
         });
+        /** The option values each session runs with, which clients show for options the thread never set. */
+        const reportedSelections = new Map<string, ModelSelection>();
+        const recordReportedSelection = Effect.fnUntraced(function* (
+          sessionId: string,
+          selection: ModelSelection,
+        ) {
+          // Without it, the shown options are not the session's own and can use other ids or values.
+          if (flavor.onSessionConfigurationUpdate === undefined) return false;
+          const configOptions = yield* runtime.getConfigOptions;
+          const modelOption = findModelConfigOption(configOptions);
+          const reported: ModelSelection = {
+            instanceId: selection.instanceId,
+            // An agent that moved to another model reports that model's options.
+            model:
+              modelOption?.type === "select" &&
+              flattenSelectChoices(modelOption.options).some(
+                (choice) => choice.value === selection.model,
+              )
+                ? modelOption.currentValue
+                : selection.model,
+            options: acpProviderOptionDescriptors({
+              configOptions,
+              modeState: yield* runtime.getModeState,
+            }).flatMap(({ id, currentValue }) =>
+              currentValue === undefined ? [] : [{ id, value: currentValue }],
+            ),
+          };
+          const previous = reportedSelections.get(sessionId);
+          if (previous !== undefined && modelSelectionsEqual(previous, reported)) return false;
+          reportedSelections.set(sessionId, reported);
+          return true;
+        });
+        const withReportedSelection = (
+          providerThread: OrchestrationV2ProviderThread,
+        ): OrchestrationV2ProviderThread => {
+          const modelSelection = reportedSelections.get(
+            providerThread.nativeThreadRef?.nativeId ?? "",
+          );
+          return modelSelection === undefined
+            ? providerThread
+            : {
+                ...providerThread,
+                nativeMetadata: { ...providerThread.nativeMetadata, modelSelection },
+              };
+        };
         /** Overlays the live delivery record, so a reopened session knows what its history holds. */
         const withDeliveredInstructions = (
           providerThread: OrchestrationV2ProviderThread,
@@ -4088,7 +4132,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           yield* Queue.offer(events, {
             ...event,
-            providerThread: withDeliveredInstructions(event.providerThread),
+            providerThread: withReportedSelection(withDeliveredInstructions(event.providerThread)),
             ...(keepsReading ? { pendingBackgroundWork: true } : {}),
           });
         });
@@ -9811,6 +9855,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 notification.update.sessionUpdate === "current_mode_update"
               ) {
                 yield* publishSessionConfiguration(runtime);
+                const sessionId = notification.sessionId;
+                // Null while the session is being configured; configureSession records the result.
+                const selection = yield* Ref.get(activeSelection);
+                if (
+                  selection !== null &&
+                  sessionId === (yield* Ref.get(activeSessionId)) &&
+                  (yield* recordReportedSelection(sessionId, selection))
+                ) {
+                  const currentTurn = yield* Ref.get(activeTurn);
+                  yield* publishProviderThreadState(
+                    sessionId,
+                    currentTurn?.finalized === false && currentTurn.nativeThreadId === sessionId
+                      ? currentTurn
+                      : null,
+                  );
+                }
               }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
               // Turn projection misses compactions that finish while idle or after settlement.
@@ -10700,8 +10760,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(prewarmFiber, { threadId, fiber });
         });
 
-        // Read before the session exists: its own config updates replace what the client showed.
-        const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
@@ -10843,7 +10901,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
-          unsetOptionDefaults: NonNullable<ModelSelection["options"]> = [],
         ) {
           yield* Ref.set(activeSelection, null);
           const requestedModel = modelSelection.model;
@@ -10978,24 +11035,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : undefined;
             return granted !== undefined && !isRuntimeModeAbove(granted, ceiling);
           };
-          const explicitSelections = modelSelection.options ?? [];
-          const implicitSelections = unsetOptionDefaults.filter(
-            (implicit) => !explicitSelections.some((selection) => selection.id === implicit.id),
-          );
-          const optionSelections = [...explicitSelections, ...implicitSelections].flatMap(
-            (selection) => {
-              if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
-              if (providerWritten && selection.id === "provider") return [];
-              if (!withinCeiling(selection)) return [];
-              return [
-                selection.value === ACP_EMPTY_OPTION_VALUE
-                  ? { ...selection, value: "" }
-                  : selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE
-                    ? { ...selection, value: ACP_EMPTY_OPTION_VALUE }
-                    : selection,
-              ];
-            },
-          );
+          const optionSelections = (modelSelection.options ?? []).flatMap((selection) => {
+            if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
+            if (providerWritten && selection.id === "provider") return [];
+            if (!withinCeiling(selection)) return [];
+            return [
+              selection.value === ACP_EMPTY_OPTION_VALUE
+                ? { ...selection, value: "" }
+                : selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE
+                  ? { ...selection, value: ACP_EMPTY_OPTION_VALUE }
+                  : selection,
+            ];
+          });
           const availableConfigIds = new Set(configOptions.map((option) => option.id));
           const hasNativeConfigWithSyntheticModeId = availableConfigIds.has(
             ACP_SESSION_MODE_OPTION_ID,
@@ -11141,15 +11192,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
+          yield* recordReportedSelection(startResult.sessionId, modelSelection);
           yield* publishSessionConfiguration(runtime);
         });
 
-        yield* configureSession(
-          started,
-          input.modelSelection,
-          input.runtimePolicy,
-          started.sessionId !== input.initialNativeThreadId ? unsetOptionDefaults : [],
-        );
+        yield* configureSession(started, input.modelSelection, input.runtimePolicy);
         yield* Ref.set(activeSelection, input.modelSelection);
         yield* Ref.set(activeInteractionMode, input.runtimePolicy.interactionMode);
         const createdAt = yield* DateTime.now;
@@ -14316,13 +14363,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     threadInput.providerThread,
                   );
                   // The load itself can report a compaction, so the record may already be lost.
-                  resumedProviderThread = withDeliveredInstructions({
-                    ...threadInput.providerThread,
-                    ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
-                    providerSessionId: input.providerSessionId,
-                    status: "idle" as const,
-                    updatedAt: now,
-                  });
+                  resumedProviderThread = withReportedSelection(
+                    withDeliveredInstructions({
+                      ...threadInput.providerThread,
+                      ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
+                      providerSessionId: input.providerSessionId,
+                      status: "idle" as const,
+                      updatedAt: now,
+                    }),
+                  );
                   return resumedProviderThread;
                 }),
               );

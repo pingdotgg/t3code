@@ -386,28 +386,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                   ),
               }
             : {}),
-          // A new Copilot session starts at its own effort, not the one the composer shows.
-          ...(isCopilot
-            ? {
-                unsetOptionDefaults: runtimeCoordinator
-                  .getLiveConfiguration(options.instanceId)
-                  .pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => [],
-                        onSome: ({ configOptions }) =>
-                          configOptions.flatMap((descriptor) =>
-                            descriptor.type === "select" &&
-                            descriptor.role === "reasoning" &&
-                            descriptor.currentValue !== undefined
-                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                              : [],
-                          ),
-                      }),
-                    ),
-                  ),
-              }
-            : {}),
           onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
             const normalized = normalizeAcpRegistryLiveConfiguration(
               configOptions,
@@ -420,6 +398,10 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             return runtimeCoordinator
               .publishLiveConfiguration(options.instanceId, {
                 ...normalized,
+                // These values are one thread's picks, while every thread shows the published ones.
+                configOptions: normalized.configOptions.map(
+                  ({ currentValue: _threadValue, ...option }) => option,
+                ),
                 ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
                 supportsAudioInput: updateOptions?.supportsAudioInput === true,
               })

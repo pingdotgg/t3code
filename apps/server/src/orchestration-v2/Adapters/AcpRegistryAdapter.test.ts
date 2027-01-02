@@ -6,10 +6,15 @@ import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/p
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistryAdapterDriver } from "@t3tools/provider-acp-registry/server";
-import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
+import {
+  AcpRegistryDriver,
+  applyAcpRegistryLiveConfiguration,
+  buildCheckedAcpRegistrySnapshot,
+} from "@t3tools/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,
+  normalizeAcpRegistryLiveConfiguration,
   type AcpRegistryLiveConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
@@ -30,6 +35,7 @@ import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
@@ -278,7 +284,6 @@ interface OpenRegistryHarnessOptions {
   readonly modelSelection?: ModelSelection;
   readonly storedModel?: string;
   readonly storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
-  readonly liveConfiguration?: AcpRegistryLiveConfiguration;
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
@@ -314,9 +319,6 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     Effect.gen(function* () {
       const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      if (options.liveConfiguration !== undefined) {
-        yield* base.publishLiveConfiguration(instanceId, options.liveConfiguration);
-      }
       return AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
         ...base,
         publishLiveConfiguration: (targetId, config) =>
@@ -561,7 +563,6 @@ describe("AcpRegistryAdapter", () => {
       readonly storedModel?: string;
       readonly storedModePick?: string;
       readonly storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
-      readonly liveConfiguration?: AcpRegistryLiveConfiguration;
       readonly turnModels?: ReadonlyArray<string>;
       readonly rejectedModel?: string;
     }) {
@@ -581,9 +582,6 @@ describe("AcpRegistryAdapter", () => {
             : input.storedModePick !== undefined
               ? { storedOptions: [{ id: ACP_SESSION_MODE_OPTION_ID, value: input.storedModePick }] }
               : {}),
-          ...(input.liveConfiguration === undefined
-            ? {}
-            : { liveConfiguration: input.liveConfiguration }),
           runtime: {
             sessionId: "agent-session",
             initializeResult: defaultAcpInitializeResult({
@@ -786,46 +784,132 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
-    // github/copilot-cli#5363: session/new reports built-in defaults, so selected model + shown effort must be written.
-    it.effect(
-      "writes the selected Copilot model and the shown effort when session/new reports defaults",
-      () =>
+    // regression: #71137 an untouched thread showed the autonomy another thread picked
+    it.effect.each(["fixture-agent", "github-copilot-cli"])(
+      "keeps one %s thread's options out of another thread and out of the shown defaults",
+      (agentId) =>
         Effect.gen(function* () {
-          const { controller } = yield* openPicks({
-            agentId: "github-copilot-cli",
-            storedModel: "claude-sonnet-5.5",
-            liveConfiguration: {
-              models: [],
-              currentModelId: null,
-              configOptions: [
-                {
-                  id: "reasoning_effort",
-                  label: "Reasoning effort",
-                  type: "select",
-                  role: "reasoning",
-                  currentValue: "xhigh",
-                  options: [
-                    { id: "medium", label: "medium" },
-                    { id: "xhigh", label: "xhigh" },
-                  ],
-                },
-              ],
-            },
-            runtime: {
-              configOptions: [
-                selectOpt("model", "model", "claude-sonnet-5.5", [
-                  "claude-sonnet-5.5",
-                  "claude-haiku-4.5",
-                ]),
-                selectOpt("reasoning_effort", "thought_level", "medium", ["medium", "xhigh"]),
-              ],
-            },
+          const instanceId = ProviderInstanceId.make("acp-registry-test");
+          const levels = ["low", "medium", "high"];
+          const agentOptions = (autonomy = "high", effort = "medium") => [
+            modelOpt("model", "hermes", false, ["hermes"]),
+            selectOpt("autonomy", "_autonomy", autonomy, levels),
+            selectOpt("effort", "thought_level", effort, levels),
+          ];
+          const openThread = (
+            name: string,
+            storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>,
+          ) => {
+            const picked: Record<string, string> = {};
+            return openRegistryHarness({
+              settings: { agentId, authMethodId: "test" },
+              threadId: ThreadId.make(name),
+              instanceId,
+              storedModel: "hermes",
+              ...(storedOptions === undefined ? {} : { storedOptions }),
+              runtime: {
+                initializeResult: defaultAcpInitializeResult({
+                  protocolVersion: 1,
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [{ id: "test", name: "Test" }],
+                }),
+                configOptions: agentOptions(),
+                onSetConfigOption: (id, value) =>
+                  Effect.sync(() => {
+                    picked[id] = String(value);
+                    return { configOptions: agentOptions(picked.autonomy, picked.effort) };
+                  }),
+                onPrompt: () => Effect.succeed(END_TURN),
+              },
+            });
+          };
+          const a = yield* openThread("thread-a");
+          yield* a.thread.turn("test prompt");
+          const picks = ["autonomy", "effort"].map((id) => ({ id, value: "low" }));
+          const b = yield* openThread("thread-b", picks);
+          yield* b.thread.turn("test prompt");
+          const optionWrites = (reg: typeof a) =>
+            reg
+              .controller()
+              .configWrites()
+              .filter(({ configId }) => configId !== "model");
+          assert.deepEqual(optionWrites(a), []);
+          assert.deepEqual(
+            optionWrites(b),
+            picks.map(({ id, value }) => ({ configId: id, value })),
+          );
+
+          const probed = applyAcpRegistryLiveConfiguration(
+            buildCheckedAcpRegistrySnapshot({
+              instanceId,
+              displayName: undefined,
+              accentColor: undefined,
+              continuationKey: "test",
+              settings: yield* decodeRegistrySettings({ agentId }),
+              checkedAt: "2027-01-01T00:00:00.000Z",
+              inspection: {
+                status: "ready",
+                agentId,
+                version: "1.0.0",
+                distribution: "npx",
+              },
+            }),
+            normalizeAcpRegistryLiveConfiguration(agentOptions()),
+            [],
+          );
+          const afterB = applyAcpRegistryLiveConfiguration(probed, b.latestPublished()!, []);
+          const defaults = afterB.models.find((model) => model.slug === "hermes")?.capabilities
+            ?.optionDescriptors;
+          const shown = (reg?: typeof a) =>
+            Object.fromEntries(
+              (defaults ?? []).map((option) => [
+                option.id,
+                getProviderOptionCurrentValue(
+                  option,
+                  reg?.modelSelection,
+                  reg?.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+                    .nativeMetadata?.modelSelection,
+                ),
+              ]),
+            );
+          assert.deepEqual(shown(), { autonomy: "high", effort: "medium" });
+          assert.deepEqual(shown(a), { autonomy: "high", effort: "medium" });
+
+          // The agent changes its own autonomy while idle; only that thread follows.
+          yield* a.controller().emitSessionUpdate({
+            sessionUpdate: "config_option_update",
+            configOptions: agentOptions("medium"),
           });
-          assert.deepEqual(controller.configWrites(), [
-            { configId: "model", value: "claude-sonnet-5.5" },
-            { configId: "reasoning_effort", value: "xhigh" },
-          ]);
+          yield* a.awaitMarker("after autonomy change");
+          assert.deepEqual(shown(a), { autonomy: "medium", effort: "medium" });
+          assert.deepEqual(
+            b.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.nativeMetadata
+              ?.modelSelection,
+            { instanceId, model: "hermes", options: picks },
+          );
         }).pipe(Effect.provide(layerTest)),
+    );
+
+    // github/copilot-cli#5363: session/new can misreport the model, so the selected one must be written.
+    it.effect("writes the selected Copilot model but no option the thread never set", () =>
+      Effect.gen(function* () {
+        const { controller } = yield* openPicks({
+          agentId: "github-copilot-cli",
+          storedModel: "claude-sonnet-5.5",
+          runtime: {
+            configOptions: [
+              selectOpt("model", "model", "claude-sonnet-5.5", [
+                "claude-sonnet-5.5",
+                "claude-haiku-4.5",
+              ]),
+              selectOpt("reasoning_effort", "thought_level", "medium", ["medium", "xhigh"]),
+            ],
+          },
+        });
+        assert.deepEqual(controller.configWrites(), [
+          { configId: "model", value: "claude-sonnet-5.5" },
+        ]);
+      }).pipe(Effect.provide(layerTest)),
     );
 
     it.effect.each(["config", "legacy"] as const)(

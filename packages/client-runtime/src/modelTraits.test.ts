@@ -1,7 +1,13 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildTraitsTriggerDisplay, getDescriptorStringValue } from "./modelTraits.ts";
+import {
+  buildTraitsTriggerDisplay,
+  getDescriptorStringValue,
+  getTraitSelectChange,
+  withoutReportedOptions,
+} from "./modelTraits.ts";
 
 describe("buildTraitsTriggerDisplay", () => {
   it.each([
@@ -52,5 +58,50 @@ describe("buildTraitsTriggerDisplay", () => {
     });
 
     expect(display).toMatchObject({ label: "Rápido", speedIcon: "fast" });
+  });
+});
+
+describe("withoutReportedOptions", () => {
+  // regression: #71137 picking an effort also saved the catalog's autonomy over the session's own
+  it("saves a pick without the options the session reports and the user never set", () => {
+    const select = (id: string, currentValue: string) => ({
+      id,
+      label: id,
+      type: "select" as const,
+      options: ["low", "medium", "high"].map((level) => ({ id: level, label: level })),
+      currentValue,
+    });
+    const effort = select("effort", "medium");
+    const descriptors = [effort, select("autonomy", "low"), select("speed", "medium")];
+    const thread = { instanceId: ProviderInstanceId.make("acp"), model: "m" };
+    const change = getTraitSelectChange(
+      {
+        descriptors,
+        primarySelectDescriptor: effort,
+        ultrathinkPromptControlled: false,
+        ultrathinkInBodyText: false,
+      },
+      effort,
+      "",
+      "high",
+    );
+    expect(
+      withoutReportedOptions(
+        change!.modelOptions!,
+        "effort",
+        { ...thread, options: [{ id: "speed", value: "medium" }] },
+        {
+          ...thread,
+          options: [
+            { id: "effort", value: "medium" },
+            { id: "autonomy", value: "high" },
+            { id: "speed", value: "medium" },
+          ],
+        },
+      ),
+    ).toEqual([
+      { id: "effort", value: "high" },
+      { id: "speed", value: "medium" },
+    ]);
   });
 });
