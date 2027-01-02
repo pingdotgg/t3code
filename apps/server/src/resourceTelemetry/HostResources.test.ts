@@ -262,28 +262,32 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* read;
+  it.effect(
+    "applies only shared memory limits when agents run in a slice outside the server's cgroup",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = yield* read;
 
-      // memory.max caps only the server; agents use the host's memory beside it.
-      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
-      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          [`${cgroup}/memory.max`]: [`${GiB}\n`],
-        }).pipe(
-          Layer.provide(
-            Layer.succeed(AgentScope.AgentScope, {
-              ...AgentScope.AgentScope.defaultValue(),
-              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
-            }),
+        // The server's own 1 GiB cap does not hold the agents; the 3 GiB above both groups does.
+        assert.strictEqual(snapshot.totalMemoryBytes, 3 * GiB);
+        assert.strictEqual(snapshot.availableMemoryBytes, GiB);
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            ...unlimitedCgroup,
+            [`${cgroup}/memory.max`]: [`${GiB}\n`],
+            "/sys/fs/cgroup/memory.max": [`${3 * GiB}\n`],
+            "/sys/fs/cgroup/memory.current": [`${2 * GiB}\n`],
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(AgentScope.AgentScope, {
+                ...AgentScope.AgentScope.defaultValue(),
+                controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+              }),
+            ),
           ),
         ),
       ),
-    ),
   );
 
   it.effect("keeps host values when the cgroup has no limits", () =>
