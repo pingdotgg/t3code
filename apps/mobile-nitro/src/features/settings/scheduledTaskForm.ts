@@ -1,3 +1,4 @@
+import { toAsciiDecimal, toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -86,7 +87,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
 }
 
 export function parseIntervalMinutes(value: string): number {
-  return Number(value.trim().replace(",", "."));
+  return Number(toAsciiDecimal(value));
 }
 
 /** The schedule to save, or null when the draft is not a valid schedule. */
@@ -101,7 +102,7 @@ export function scheduleFromDraft(
     const coalesceKey = draft.coalesceKey.trim();
     if ([replayKey, coalesceKey].some((key) => key && !isWebhookDedupeTemplate(key))) return null;
     const coalesceWindowSeconds = draft.coalesceWindowSeconds?.trim()
-      ? Number(draft.coalesceWindowSeconds)
+      ? Number(toAsciiDigits(draft.coalesceWindowSeconds))
       : undefined;
     if (
       coalesceWindowSeconds !== undefined &&

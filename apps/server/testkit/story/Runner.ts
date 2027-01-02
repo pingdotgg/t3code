@@ -468,7 +468,11 @@ const run = Effect.fn("Story.run")(function* (
         return yield* settle;
       }
       case "FailWrites": {
-        if (step.failing === "refused") {
+        if (step.failing === "completion") {
+          yield* sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_v2_projection_turn_items
+            WHEN NEW.type='command_execution' AND NEW.status='completed'
+            BEGIN SELECT RAISE(ABORT, 'refused completion'); END`.pipe(Effect.orDie);
+        } else if (step.failing === "refused") {
           yield* sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_events
             BEGIN SELECT RAISE(ABORT, 'refused'); END`.pipe(Effect.orDie);
         } else if (step.failing) {

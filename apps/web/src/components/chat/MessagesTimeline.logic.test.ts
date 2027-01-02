@@ -590,6 +590,7 @@ describe("deriveMessagesTimelineRows", () => {
       second: number,
       role: "user" | "assistant",
       inputIntent?: "turn_start" | "steer",
+      text = id,
     ): TimelineEntry => ({
       kind: "message",
       id,
@@ -597,7 +598,7 @@ describe("deriveMessagesTimelineRows", () => {
       message: {
         id: MessageId.make(id),
         role,
-        text: id,
+        text,
         runId,
         ...(inputIntent ? { inputIntent } : {}),
         createdAt: time(second),
@@ -611,13 +612,18 @@ describe("deriveMessagesTimelineRows", () => {
       createdAt: time(second),
       entry: { id, createdAt: time(second), runId, label: "Ran command", tone: "tool" },
     });
-    const rows = (expandedRunIds: ReadonlySet<RunId>) =>
+    const rows = (
+      expandedRunIds: ReadonlySet<RunId>,
+      beforeSteer: TimelineEntry = work("work-before-steer", 4),
+      agents: TimelineEntry[] = [],
+    ) =>
       deriveMessagesTimelineRows({
         timelineEntries: [
           message("prompt", 0, "user", "turn_start"),
-          work("work-before-steer", 4),
+          beforeSteer,
           message("steer", 10, "user", "steer"),
           work("work-after-steer", 15),
+          ...agents,
           message("final", 30, "assistant"),
           {
             kind: "event",
@@ -661,6 +667,35 @@ describe("deriveMessagesTimelineRows", () => {
       "final",
       "late-subagent",
     ]);
+
+    const reply = message(
+      "reply",
+      4,
+      "assistant",
+      undefined,
+      "The command writes a single line of JSON to standard output. Each line contains the command result, its exit status and any errors.",
+    );
+    const afterReply = rows(new Set(), reply);
+    expect(afterReply.map((row) => row.id)).toEqual([
+      "prompt",
+      "reply",
+      "steer",
+      `turn-fold:${segmentKey}`,
+      "final",
+      "late-subagent",
+    ]);
+
+    const agents = ["a", "b"].map((id): TimelineEntry => ({
+      kind: "event",
+      id,
+      createdAt: time(16),
+      projectedItem: {
+        item: { id, type: "subagent", status: "running", runId, subagentId: id },
+      } as OrchestrationV2ProjectedTurnItem,
+    }));
+    const bothFolded = rows(new Set(), undefined, agents);
+    expect(bothFolded[1]).toMatchObject({ id: `turn-fold:${runId}`, agents: undefined });
+    expect(bothFolded[3]).toMatchObject({ id: `turn-fold:${segmentKey}`, agents: { running: 2 } });
   });
 
   it("keeps the previous turn folded while a newly sent message awaits its turn", () => {
@@ -2076,6 +2111,8 @@ describe("v2 run and attempt history", () => {
     [false, "completed", 9, "You stopped after 5s"],
     // A restart cancels the command without a stop event.
     [false, "cancelled", 7, "Worked for 7s"],
+    // A failed provider retry's row starts at the first retry; the turn ran until the last one.
+    [false, "failed", 8, "Worked for 8s"],
   ] as const)(
     "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
     (requestedFirst, lastWorkStatus, lastWorkEnd, expectedLabel) => {
@@ -2095,7 +2132,7 @@ describe("v2 run and attempt history", () => {
             : {
                 projectedItem: {
                   item: {
-                    type: "command_execution",
+                    type: lastWorkStatus === "failed" ? "error" : "command_execution",
                     status: lastWorkStatus,
                     completedAt: DateTime.makeUnsafe(time(endedSecond)),
                   },
@@ -2160,7 +2197,9 @@ describe("v2 run and attempt history", () => {
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
           work("stopped-work-2", "turn-1", 4, lastWorkEnd),
-          ...(lastWorkStatus === "cancelled" ? [] : [interrupt("run_interrupt_result", 5)]),
+          ...(lastWorkStatus === "cancelled" || lastWorkStatus === "failed"
+            ? []
+            : [interrupt("run_interrupt_result", 5)]),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
           message("next-reply", "assistant", "turn-2", 14),

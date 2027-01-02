@@ -132,7 +132,10 @@ import {
   selectThreadStartCheckpointInPagedHistory,
 } from "./chat/threadSelections";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  scratchRecoverySupport,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -158,6 +161,7 @@ import {
   getUserQueuedThreadRuns,
   hasPendingMergeBack,
   threadCanSteer,
+  threadProviderSwitchAwaitsWorktree,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { canContinueConversation, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -1453,6 +1457,9 @@ export default function ChatView(props: ChatViewProps) {
       ? {
           path: workspacePath,
           changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
+          canLeaveProject:
+            activeThreadShell?.lineage.sideChat !== true ||
+            scratchRecoverySupport(environmentById.get(environmentId)?.serverConfig) === "all",
           canMove:
             canMoveWorkspace &&
             canOperateThread &&
@@ -3782,6 +3789,7 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
+    providerSwitchAwaitsWorktree: threadProviderSwitchAwaitsWorktree(serverProjection),
     multipleModelSelections,
     runtimeMode,
     isLocalDraftThread,
@@ -4726,9 +4734,15 @@ export default function ChatView(props: ChatViewProps) {
                                   activeThread !== undefined &&
                                   canRemoveFromCaptain(activeThread.source, runningCaptain.id)
                                     ? () =>
-                                        moveToCaptain([scopeThreadRef(environmentId, threadId)], {
-                                          from: runningCaptain.id,
-                                        })
+                                        void moveToCaptain(
+                                          [scopeThreadRef(environmentId, threadId)],
+                                          {
+                                            from: scopeThreadRef(
+                                              runningCaptain.environmentId,
+                                              runningCaptain.id,
+                                            ),
+                                          },
+                                        )
                                     : undefined
                                 }
                               />

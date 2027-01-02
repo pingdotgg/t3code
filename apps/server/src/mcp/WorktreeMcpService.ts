@@ -555,17 +555,21 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // A removed worktree's leftover folder has no `.git`, so Git answers for a repository around it.
-  const isOwnCheckout = (worktreePath: string) =>
-    fileSystem
-      .exists(path.join(worktreePath, ".git"))
-      .pipe(
-        Effect.flatMap((hasGit) =>
-          hasGit
-            ? gitWorkflow.repositoryRoot(worktreePath).pipe(Effect.map((root) => root !== null))
-            : Effect.succeed(false),
-        ),
-      );
+  const isRepository = (cwd: string) =>
+    gitWorkflow.repositoryRoot(cwd).pipe(Effect.map((root) => root !== null));
+
+  // A removed worktree can leave its folder behind, even with a partial `.git` (only
+  // `info/exclude`). Git then answers for a repository around it.
+  const hasCheckoutMetadata = Effect.fn("WorktreeMcpService.hasCheckoutMetadata")(function* (
+    worktreePath: string,
+  ) {
+    const dotGit = path.join(worktreePath, ".git");
+    const entry = yield* fileSystem
+      .stat(dotGit)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    if (entry === undefined) return false;
+    return entry.type !== "Directory" || (yield* fileSystem.exists(path.join(dotGit, "HEAD")));
+  });
 
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
     function* (callerScope) {
@@ -577,19 +581,16 @@ const make = Effect.gen(function* () {
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
-        worktreePath === null
-          ? recordedBranch
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(
-              Effect.filterOrElse(
-                (branch) => branch !== null || recordedBranch === null,
-                () =>
-                  isOwnCheckout(worktreePath).pipe(
-                    Effect.map((detached) => (detached ? null : recordedBranch)),
-                  ),
-              ),
-              Effect.orElseSucceed(() => recordedBranch),
-            );
+      const checkout = worktreePath ?? project.workspaceRoot;
+      const checkedOutBranch = yield* Effect.gen(function* () {
+        if (worktreePath !== null && !(yield* hasCheckoutMetadata(worktreePath))) {
+          return recordedBranch;
+        }
+        const branch = yield* gitWorkflow.currentBranch(checkout);
+        if (branch !== null || recordedBranch === null) return branch;
+        const detached = yield* isRepository(checkout);
+        return detached ? null : recordedBranch;
+      }).pipe(Effect.orElseSucceed(() => recordedBranch));
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&
@@ -613,14 +614,13 @@ const make = Effect.gen(function* () {
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread; leftovers can keep the folder.
     if (
       worktreePath !== null &&
       worktreePath !== workspaceRoot &&
-      (yield* fileSystem.exists(worktreePath))
+      (yield* hasCheckoutMetadata(worktreePath))
     ) {
       const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
-      if (worktreeRefs.isRepo) {
+      if (worktreeRefs.isRepo && worktreeRefs.isAtRepositoryRoot !== false) {
         return worktreeRefs;
       }
     }

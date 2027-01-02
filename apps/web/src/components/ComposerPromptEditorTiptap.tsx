@@ -631,6 +631,7 @@ const ComposerCitationExtension = Node.create({
 
 function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const commentContext = use(ComposerCitationCommentContext);
+  const { threadRef } = use(ComposerContextActionsContext);
   const citation = node.attrs.citation as AssistantCitation;
   const citeKey = node.attrs.citeKey as string;
   const commentTarget =
@@ -766,6 +767,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     >
       <AssistantCitationChip
         citation={citation}
+        threadRef={threadRef}
         commentEditor={{
           open: commentTarget !== null,
           sourceAnchor: commentTarget?.sourceAnchor,
@@ -2914,6 +2916,11 @@ function ComposerPromptEditorTiptapInner(
                   placeholderClassName,
                   keepsOfferSpace && "invisible",
                 )}
+                // Mouse clicks pass through to the editor, but a screen reader's Enter clicks this element itself.
+                // React sets a DOM onclick for `onClick`, which makes NVDA read the text as "clickable".
+                onClickCapture={(event) => {
+                  if (event.target === event.currentTarget) editor?.view.focus();
+                }}
               >
                 {placeholder}
                 {placeholderSuffix}

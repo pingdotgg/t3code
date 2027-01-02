@@ -378,6 +378,7 @@ interface RememberedPrLookupValue {
 interface SharedPrLookupGitReads {
   open: boolean;
   queriedProvider: boolean;
+  branchRemoteKey?: string;
   readonly cwd: string;
   readonly epoch: number;
   remotes: ReadonlyArray<string> | undefined;
@@ -2086,26 +2087,54 @@ export const make = Effect.gen(function* () {
           ),
         );
     });
-  const readLookupConfigValue = (cwd: string, key: string) =>
-    Effect.flatMap(prLookupGitReads, (shared) => {
-      if (isActivePrLookupGitReads(shared, cwd)) {
-        const cached = shared.configValues.get(key);
-        if (cached !== undefined) return Effect.succeed(cached.value);
-      }
-      return Clock.currentTimeMillis.pipe(
-        Effect.flatMap((readAtMs) =>
-          gitCore.readConfigValue(cwd, key).pipe(
-            Effect.tap((value) =>
-              Effect.sync(() => {
-                if (isActivePrLookupGitReads(shared, cwd)) {
-                  shared.configValues.set(key, { readAtMs, value });
-                }
-              }),
-            ),
-          ),
-        ),
-      );
-    });
+  const readBranchRemoteAndOrigin = Effect.fn("GitManager.readBranchRemoteAndOrigin")(function* (
+    shared: SharedPrLookupGitReads,
+    key: string,
+    readAtMs: number,
+  ) {
+    // Only origin is always read. Tracking probes must read any other URL when they select it.
+    const pattern = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const result = yield* gitCore
+      .execute({
+        operation: "GitManager.readBranchRemote",
+        cwd: shared.cwd,
+        args: ["config", "-z", "--get-regexp", `^(${pattern}|remote\\.origin\\.url)$`],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    // Exit 1 means no key matched; anything else falls back to the individual reads.
+    if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
+    const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
+    const remote = trimAsciiWhitespace(entries.findLast(([name]) => name === key)?.[1] ?? "");
+    // A branch can have changed remotes since for-each-ref. Read both sides of a fork together.
+    if (remote && remote !== "." && remote !== "origin") return remote;
+    const urls = entries
+      .filter(([name]) => name === "remote.origin.url")
+      .map(([, value]) => value ?? "");
+    const url = yield* fetchUrlFrom(shared.cwd, urls);
+    if (isActivePrLookupGitReads(shared, shared.cwd)) {
+      shared.remoteUrls.set("origin", { readAtMs, value: url });
+    }
+    return remote || null;
+  });
+  // Untraced: cache hits would add empty spans, and the Git reads have their own.
+  const readLookupConfigValue = Effect.fnUntraced(function* (cwd: string, key: string) {
+    const shared = yield* prLookupGitReads;
+    const active = isActivePrLookupGitReads(shared, cwd);
+    const cached = active ? shared.configValues.get(key) : undefined;
+    if (cached !== undefined) return cached.value;
+
+    const readAtMs = yield* Clock.currentTimeMillis;
+    const paired =
+      active && shared.branchRemoteKey === key && !shared.remoteUrls.has("origin")
+        ? yield* readBranchRemoteAndOrigin(shared, key, readAtMs)
+        : undefined;
+    const value = paired === undefined ? yield* gitCore.readConfigValue(cwd, key) : paired;
+    if (isActivePrLookupGitReads(shared, cwd)) {
+      shared.configValues.set(key, { readAtMs, value });
+    }
+    return value;
+  });
   const readLookupRemoteUrl = (cwd: string, remoteName: string) =>
     Effect.flatMap(prLookupGitReads, (shared) => {
       if (isActivePrLookupGitReads(shared, cwd)) {
@@ -2132,28 +2161,36 @@ export const make = Effect.gen(function* () {
   const readRemoteUrlNullable = (cwd: string, remoteName: string) =>
     readLookupRemoteUrl(cwd, remoteName).pipe(Effect.orElseSucceed(() => null));
 
-  // Whether the remote's host creates change requests in this remote's repository. A host's tools
-  // can let configuration, such as gh's default repository, name another one.
-  const targetsRemote = Effect.fn("targetsRemote")(function* (
+  // Whether the remote's host creates change requests in `repository`, null when it has no say or
+  // could not tell. A host's tools can let configuration, such as gh's default repository, name a
+  // repository other than the remote's own.
+  const createsChangeRequestsIn = Effect.fn("createsChangeRequestsIn")(function* (
     cwd: string,
     remoteName: string,
-    remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
+    remoteUrl: string | null,
+    repository: string | null,
   ) {
     const provider =
-      remote.remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remote.remoteUrl);
-    if (remote.remoteUrl === null || provider === null) return true;
-    const context = { provider, remoteName, remoteUrl: remote.remoteUrl };
+      remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remoteUrl);
+    if (remoteUrl === null || provider === null) return null;
+    const context = { provider, remoteName, remoteUrl };
     const handle = yield* sourceControlProviders
       .resolveHandle({ cwd, context })
       .pipe(Effect.orElseSucceed(() => null));
-    const createsChangeRequestsIn = handle?.provider.createsChangeRequestsIn;
-    if (createsChangeRequestsIn === undefined) return true;
-    return yield* createsChangeRequestsIn({
-      cwd,
-      context: handle?.context ?? context,
-      repository: remote.repositoryNameWithOwner,
-    });
+    const ask = handle?.provider.createsChangeRequestsIn;
+    if (ask === undefined) return null;
+    return yield* ask({ cwd, context: handle?.context ?? context, repository });
   });
+
+  // An unreadable target leaves the remote's own repository as the one to assume.
+  const targetsRemote = (
+    cwd: string,
+    remoteName: string,
+    remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
+  ) =>
+    createsChangeRequestsIn(cwd, remoteName, remote.remoteUrl, remote.repositoryNameWithOwner).pipe(
+      Effect.map((targets) => targets ?? true),
+    );
 
   const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
     cwd: string,
@@ -2954,11 +2991,66 @@ export const make = Effect.gen(function* () {
     return { baseBranch: "main", baseRef: "main" };
   });
 
-  const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
+  // The `upstream` copy of a fork's base branch, when it is origin's copy plus commits and the host
+  // confirms change requests go to `upstream`. Those commits are already in the target, so they
+  // are not part of the change request. Either copy can be the stale one, and a target the host
+  // could not name proves nothing, so anything else keeps origin's copy.
+  const forkTargetBaseRef = Effect.fn("forkTargetBaseRef")(function* (
     cwd: string,
     baseBranch: string,
   ) {
-    if (baseBranch.startsWith("refs/")) return baseBranch;
+    const upstreamRef = `refs/remotes/upstream/${baseBranch}`;
+    const aheadOfOrigin = yield* gitCore
+      .execute({
+        cwd,
+        operation: "GitManager.forkTargetBaseRef",
+        args: [
+          "rev-list",
+          "--left-right",
+          "--count",
+          `refs/remotes/origin/${baseBranch}...${upstreamRef}`,
+        ],
+      })
+      .pipe(
+        Effect.map((result) => /^0\t[1-9]/u.test(result.stdout)),
+        Effect.orElseSucceed(() => false),
+      );
+    if (!aheadOfOrigin) return null;
+    const [origin, upstream] = yield* Effect.all(
+      [readRemoteUrlNullable(cwd, "origin"), resolveRemoteRepositoryContext(cwd, "upstream")],
+      { concurrency: "unbounded" },
+    );
+    // Only the owner and name are compared, so a mirror on another host is not the target.
+    const host = (remoteUrl: string | null) =>
+      (remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remoteUrl)?.baseUrl) ??
+      null;
+    if (
+      upstream.repositoryNameWithOwner === null ||
+      host(origin) === null ||
+      host(origin) !== host(upstream.remoteUrl)
+    ) {
+      return null;
+    }
+    const targetsUpstream = yield* createsChangeRequestsIn(
+      cwd,
+      "origin",
+      origin,
+      upstream.repositoryNameWithOwner,
+    );
+    return targetsUpstream === true ? upstreamRef : null;
+  });
+
+  const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
+    cwd: string,
+    baseBranch: string,
+    fork: boolean,
+  ) {
+    if (baseBranch.startsWith("refs/")) {
+      // A worktree started from the fetched origin base records that tracking ref.
+      const originPrefix = "refs/remotes/origin/";
+      if (!fork || !baseBranch.startsWith(originPrefix)) return baseBranch;
+      return (yield* forkTargetBaseRef(cwd, baseBranch.slice(originPrefix.length))) ?? baseBranch;
+    }
     const remoteName = yield* gitCore
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
@@ -2966,6 +3058,10 @@ export const make = Effect.gen(function* () {
       const remote = yield* gitCore
         .resolveRemoteTrackingCommit({ cwd, refName: baseBranch, fallbackRemoteName: remoteName })
         .pipe(Effect.orElseSucceed(() => null));
+      if (fork && remote?.remoteRefName === `origin/${baseBranch}`) {
+        const targetBase = yield* forkTargetBaseRef(cwd, baseBranch);
+        if (targetBase !== null) return targetBase;
+      }
       if (remote) return remote.commitSha;
     }
     // Without a tracking ref, Git resolves a short name to a tag before a local branch.
@@ -3257,6 +3353,7 @@ export const make = Effect.gen(function* () {
       readonly baseBranch: string;
       readonly baseRef: string;
       readonly headBranch: string;
+      readonly fork: boolean;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
     expectedBranch?: string,
   ) {
@@ -3349,6 +3446,7 @@ export const make = Effect.gen(function* () {
       baseBranch,
       baseRef,
       headBranch: headContext.headBranch,
+      fork: headContext.isCrossRepository,
     });
     const bodyFile = path.join(
       tempDir,
@@ -3459,7 +3557,7 @@ export const make = Effect.gen(function* () {
       pushRemoteRef,
       undefined,
       false,
-      ({ provider, baseBranch, baseRef, headBranch }) =>
+      ({ provider, baseBranch, baseRef, headBranch, fork }) =>
         Effect.gen(function* () {
           const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
           yield* emit({
@@ -3467,7 +3565,7 @@ export const make = Effect.gen(function* () {
             phase: "pr",
             label: `Generating ${terms.shortLabel} content...`,
           });
-          const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef);
+          const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef, fork);
           const { rangeContext, policy, changeRequestTemplate, thread } = yield* Effect.all(
             {
               rangeContext: gitCore.readRangeContext(cwd, baseRangeRef),
@@ -4163,6 +4261,13 @@ export const make = Effect.gen(function* () {
       const cached = yield* Effect.exit(Cache.getOption(prLookupCache, cacheKey));
       if (Exit.isSuccess(cached) ? Option.isSome(cached.value) : options.retryFailure === true)
         yield* Cache.invalidate(prLookupCache, cacheKey);
+    }
+    const shared = yield* prLookupGitReads;
+    if (
+      (remoteName === null || remoteName === "origin") &&
+      isActivePrLookupGitReads(shared, cacheCwd)
+    ) {
+      shared.branchRemoteKey = `branch.${branch}.remote`;
     }
     let cached = yield* getPrLookup(cacheKey);
     // Lookup may use a fork instead of the saved upstream; verify the remote actually queried.
@@ -5045,9 +5150,22 @@ export const make = Effect.gen(function* () {
               args: ["checkout", "-b", resolvedBranch, "--"],
               timeoutMs: null,
             })
-            .pipe(Effect.asVoid)
-        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(Effect.asVoid);
+            .pipe(Effect.andThen(gitCore.readCurrentBranch(cwd)))
+        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+            Effect.map((result) => result.refName),
+          );
     yield* checkout.pipe(
+      Effect.flatMap((switchedBranch) =>
+        switchedBranch === resolvedBranch
+          ? Effect.void
+          : Effect.fail(
+              new GitManagerError({
+                operation: "runFeatureBranchStep",
+                cwd,
+                detail: `${resolvedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
+              }),
+            ),
+      ),
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.
       Effect.tapError(() =>
@@ -5211,7 +5329,7 @@ export const make = Effect.gen(function* () {
                   input.filePaths,
                   options?.progressReporter,
                   progress.actionId,
-                  stepBranch,
+                  branchStep.name ?? stepBranch,
                 ),
               ),
             )

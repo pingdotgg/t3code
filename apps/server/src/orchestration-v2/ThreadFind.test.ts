@@ -198,8 +198,7 @@ const commit = Effect.fn("ThreadFindTest.commit")(function* (
 ) {
   const store = yield* EventStore.EventStoreV2;
   const projection = yield* ProjectionStore.ProjectionStoreV2;
-  yield* store.append({ events });
-  yield* Effect.forEach(events, projection.apply, { discard: true });
+  yield* projection.applyStoredEvents(yield* store.append({ events }));
 });
 const putItems = (items: readonly OrchestrationV2TurnItem[], version = "initial") =>
   commit(
@@ -677,6 +676,21 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("skips a run's /compact prompt, which the timeline shows as a divider", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("compact", 1, "/compact", "user_message"),
+        { ...item("runless", 2, "/compact", "user_message"), runId: null },
+        item("question", 3, "what does /compact do?", "user_message"),
+      ]);
+
+      const found = yield* projection.searchThread({ threadId, query: "/compact", index: 0 });
+      assert.equal(found.totalMatches, 2);
+      assert.equal(found.match?.entryId, "runless");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("starts at the reading position and wraps when no later match exists", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -771,6 +785,28 @@ describe("V2 thread find", () => {
       assert.equal(first.totalMatches, 2);
       assert.equal(first.match?.entryId, "message:8");
       assert.equal(last.match?.entryId, "message:510");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds text that an earlier search skipped, including text its source hides", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("split", 1, "**Web**Socket and `re`connect"),
+        item("linked", 2, "**[pre](https://example.com)**_fix_", "user_message"),
+        item("entity", 3, "na&iuml;ve"),
+        item("accents", 4, "Nai\u0308ve in `src/file.ts:12`"),
+      ]);
+      const find = (query: string) =>
+        projection
+          .searchThread({ threadId, query })
+          .pipe(Effect.map(({ totalMatches }) => totalMatches));
+      assert.equal(yield* find("absent"), 0);
+      assert.equal(yield* find("websocket AND reconnect"), 1);
+      assert.equal(yield* find("prefix"), 1);
+      assert.equal(yield* find("naïve"), 2);
+      assert.equal(yield* find("file.ts · L12"), 1);
+      assert.equal(yield* find("absent"), 0);
     }).pipe(Effect.provide(layerTest)),
   );
 
