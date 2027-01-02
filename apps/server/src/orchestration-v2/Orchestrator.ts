@@ -1508,6 +1508,14 @@ function nextQueuedRun(
   );
 }
 
+function firstQueuedMessage(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): OrchestrationV2Run | undefined {
+  return queuedRunsInDeliveryOrder(projection).find(
+    (run) => !isAutomaticCompletionRun(projection, run),
+  );
+}
+
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
 // model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
 function followsCurrentConversation(
@@ -3158,6 +3166,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  // Queue positions only order messages within their lane, so a Send now made while the last run's
+  // checkpoint is captured is kept here to start ahead of older automatic deliveries. It counts
+  // only while that message is the first one queued, so a later reorder or pick wins.
+  const captureStarts = new Map<ThreadId, RunId>();
+  const nextRunToStart = (projection: Parameters<typeof nextQueuedRun>[0]) => {
+    const first = firstQueuedMessage(projection);
+    return first !== undefined &&
+      first.queueHeld !== true &&
+      first.id === captureStarts.get(projection.thread.id)
+      ? first
+      : nextQueuedRun(projection);
+  };
+
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
     cause: unknown,
@@ -3170,7 +3191,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const queuedRun =
       queuedRunId === undefined
-        ? nextQueuedRun(projection)
+        ? nextRunToStart(projection)
         : projection.runs.find((run) => run.id === queuedRunId && run.status === "queued");
     if (queuedRun === undefined) return;
     // Failing this run would make it the latest one and hide the unresolved setup from later messages.
@@ -3491,7 +3512,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
+        captureStarts.delete(threadId);
+        return;
+      }
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -3503,9 +3527,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
-        projection.runs.some(isActiveRun)
+        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed")
       ) {
+        return;
+      }
+      // Nothing is stored as active here, so the active run only awaits its checkpoint capture.
+      if (projection.runs.some(isActiveRun)) {
+        const first = firstQueuedMessage(projection);
+        if (first !== undefined && first.id === options?.queuedRunId) {
+          captureStarts.set(threadId, first.id);
+        }
         return;
       }
 
@@ -3522,7 +3553,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? nextRunToStart(projection)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
@@ -4497,6 +4528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
       );
+      captureStarts.delete(threadId);
     },
     (effect, threadId, options?) =>
       effect.pipe(
@@ -17009,8 +17041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
-      const alreadyFirst =
-        queue.find((run) => !isAutomaticCompletionRun(projection, run))?.id === queuedRun.id;
+      const alreadyFirst = firstQueuedMessage(projection)?.id === queuedRun.id;
       if (!stops && alreadyFirst && queuedRun.queueHeld !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -22837,12 +22868,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: true,
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      // A retried Send now must not override a newer pick or bring back one that a Stop cleared.
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId, { userStarted: true }));
     }
     // Archive refusal receipts outlive their events. A queued continuation already
     // has a message even while the failed run is still the latest executed run.
@@ -23367,14 +23394,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   }, withCommandMetrics);
 
   // Before releasing the thread lock, an accepted Stop must invalidate waiting retries, and a
-  // committed move must drop the launch failure of the workspace it left.
+  // committed move must drop the launch failure of the workspace it left. A saved Send now must also
+  // reach its start when the connection drops.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
-    if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
+    const holdsQueue = command.type === "run.interrupt" && command.holdQueue === true;
+    if (
+      command.type !== "thread.stop" &&
+      command.type !== "thread.workspace.move" &&
+      command.type !== "queued-run.start" &&
+      !holdsQueue
+    ) {
+      return dispatch;
+    }
     return dispatch.pipe(
       Effect.tap((result) => {
-        if (result.replayed) return Effect.void;
+        if (result.replayed || command.type === "queued-run.start") return Effect.void;
         if (command.type === "thread.workspace.move") {
           return Effect.forEach(
             new Set(result.storedEvents.map((stored) => stored.event.threadId)),
@@ -23382,6 +23418,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             { discard: true },
           );
         }
+        captureStarts.delete(command.threadId);
+        if (holdsQueue) return Effect.void;
         rewindStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
       }),
