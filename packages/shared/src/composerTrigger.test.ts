@@ -232,7 +232,7 @@ describe("detectComposerTrigger", () => {
       });
     }
     // A finished mention does not reopen the file search before it.
-    for (const text of ["@src，#123。", "/tmp/说明，草稿/file(#123"]) {
+    for (const text of ["@src，#123。", "@src，$review。", "/tmp/说明，草稿/file(#123"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
     expect(detectComposerTrigger("/model，再看", "/model，再看".length)).toMatchObject({

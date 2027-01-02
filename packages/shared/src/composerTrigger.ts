@@ -119,22 +119,28 @@ const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
-// In a word that starts with a mention or path, a bracket before `#` may belong to the name still
-// being spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so
-// only the other full-width marks start a pull request there.
-const SEPARATED_PULL_REQUEST = String.raw`#(?<=(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}#)`;
+// In a word that starts with a mention or path, a bracket may belong to the name still being
+// spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
+// the other full-width marks start a pull request there.
+const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
+const SEPARATED_PULL_REQUEST = `#(?<=${MENTION_SEPARATOR}#)`;
 const SEPARATED_PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
   `${SEPARATED_PULL_REQUEST}${PULL_REQUEST_QUERY}`,
   "u",
 );
 
+// An `@` or `#` mention that starts right after full-width punctuation inside a word. Each branch
+// reads its own character first, so long words are scanned quickly.
+const SEPARATED_REFERENCE = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${SEPARATED_PULL_REQUEST}`;
+const SEPARATED_REFERENCE_PATTERN = new RegExp(SEPARATED_REFERENCE, "u");
+
 /**
- * An `@` or `#` mention that starts right after full-width punctuation inside a word. It ends the
- * `@` mention or path before it, which does not come back once the new one is finished
- * (`@src，#123。`). Each branch reads its own character first, so long words are scanned quickly.
+ * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
+ * before it, which does not come back once the new one is finished (`@src，#123。`). A currency
+ * sign counts only before a letter, so a price stays in a file name (`@报价，￥100`).
  */
 export const SEPARATED_MENTION_PATTERN = new RegExp(
-  String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${SEPARATED_PULL_REQUEST}`,
+  String.raw`${SEPARATED_REFERENCE}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
   "u",
 );
 
@@ -239,7 +245,7 @@ export function detectComposerTrigger(
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
     // `/tmp/log，@src` mentions a file right after the path.
-    const mention = SEPARATED_MENTION_PATTERN.test(token)
+    const mention = SEPARATED_REFERENCE_PATTERN.test(token)
       ? detectComposerMentionTrigger(token, tokenStart, cursor)
       : null;
     if (mention) return mention;

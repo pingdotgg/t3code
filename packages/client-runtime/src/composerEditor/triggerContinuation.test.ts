@@ -65,6 +65,7 @@ describe("continueComposerTrigger", () => {
     ["an email address", "@alice and bob", "@alice and bob@example.com"],
     ["a line reference", "@My File", "@My File.ts:12"],
     ["a pasted pull request", "/tmp/log，@src", "/tmp/log，@src，#123。"],
+    ["a pasted skill after a space", "@My File", "@My File，$review。"],
     ["its closing parenthesis", "(@My File", "(@My File)"],
     ["a space right after the @", "@", "@ "],
     ["a space after a command", "/model", "/model "],
