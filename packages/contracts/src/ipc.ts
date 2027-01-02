@@ -634,6 +634,7 @@ export interface DesktopPreviewOpenLinkEvent {
   tabId: string;
   url: string;
   background: boolean;
+  openedByAgent: boolean;
 }
 
 export interface DesktopPreviewFindResultEvent {

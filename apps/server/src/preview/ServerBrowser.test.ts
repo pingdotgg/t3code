@@ -1327,6 +1327,21 @@ it.effect("a person keeps control of an agent's tab when its page crashes", () =
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       expect(sessions.map((session) => session.tabId)).toContain(desktopTab);
 
+      // Nor may it close the tab a person controls before the next page is ready.
+      const attachDesktop = browser.attachViewer({
+        ...viewerInput(desktopTab, true),
+        sessionId: "person",
+      });
+      yield* (yield* attachDesktop).input({ type: "takeControl" });
+      desktopDetaches.emit("detach", key);
+      for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
+      expect(
+        yield* broker
+          .invoke<void>({ scope, tabId: desktopTab, operation: "close", input: {} })
+          .pipe(Effect.flip),
+      ).toMatchObject(refused);
+      yield* (yield* attachDesktop).input({ type: "releaseControl" });
+
       // Closing the tab while an agent waits for its next page must not set it up again.
       desktopConnections.at(-1)!.context.page.emit("crash");
       const connections = desktopConnections.length;
@@ -1445,6 +1460,40 @@ it.effect("enforces provider ownership and explicit targets when a session has m
       expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toContainEqual(
         expect.objectContaining({ tabId: unclaimed.tabId }),
       );
+
+      const openLink = manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+        agentOpenerTabId: tabId,
+      });
+      const linked = yield* openLink;
+      const link = { scope, tabId: PreviewTabId.make(linked.tabId) };
+      // An owned tab from `manager.open` starts on first use.
+      yield* broker.invoke({ ...link, operation: "evaluate", input: { expression: "linked()" } });
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        ...link,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({ tabId: linked.tabId, openerTabId: tabId, ownedByCaller: true }),
+      );
+      yield* broker.invoke<void>({ ...link, operation: "close", input: {} });
+      const unstarted = yield* openLink;
+      contextFailure = new Error("Chromium launch failed");
+      const closeUnstarted = (session: typeof scope) =>
+        broker.invoke<void>({
+          scope: session,
+          tabId: PreviewTabId.make(unstarted.tabId),
+          operation: "close",
+          input: {},
+        });
+      expect(yield* closeUnstarted(asSession("agent-b")).pipe(Effect.flip)).toMatchObject({
+        _tag: "PreviewAutomationExecutionError",
+      });
+      yield* closeUnstarted(scope);
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.filter(({ openerTabId }) => openerTabId === tabId)).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );

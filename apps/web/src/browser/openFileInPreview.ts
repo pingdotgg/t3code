@@ -63,12 +63,15 @@ export async function openUrlInPreview<E>(input: {
   readonly url: string;
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
+  readonly agentOpenerTabId?: PreviewOpenInput["agentOpenerTabId"];
   readonly background?: boolean;
   /** From `startPanelOpen`, when the open began before this call. */
   readonly openPanel?: ReturnType<typeof startPanelOpen>;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
-  const threadRef = rightPanelHostRef(input.threadRef);
+  // An agent reaches only its own thread's tabs, so a tab it opened stays there.
+  const threadRef =
+    input.agentOpenerTabId === undefined ? rightPanelHostRef(input.threadRef) : input.threadRef;
   const openPanel = input.openPanel ?? startPanelOpen();
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
@@ -90,6 +93,7 @@ export async function openUrlInPreview<E>(input: {
       url: input.url,
       viewport: defaults.viewport,
       profileId: input.profileId ?? defaults.profileId,
+      agentOpenerTabId: input.agentOpenerTabId,
       ...(runtime === undefined
         ? {}
         : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),

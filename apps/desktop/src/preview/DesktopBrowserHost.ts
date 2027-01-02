@@ -260,7 +260,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** A person used this window's own controls, such as the address bar, on the page. */
     readonly personTookPage: (source: Electron.WebContents) => void;
-    /** Whether what the page does now follows the agent's input, not a viewer's. */
+    /** Whether what the page does now follows the agent's input, not a person's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
     readonly pressedLocally: (source: Electron.WebContents) => boolean;
@@ -1189,12 +1189,20 @@ export const make = Effect.gen(function* () {
 
   const personTookPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab) tab.agentOwnsPage = false;
+    if (!tab) return;
+    tab.agentLedAt = Number.NEGATIVE_INFINITY;
+    tab.agentOwnsPage = false;
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+    if (!tab) return false;
+    if (tab.agentOwnsPage) return true;
+    // `select` claims nothing, so an agent's recent calls count too, unless a person's own click
+    // or key left the guest a focused frame.
+    return (
+      source.focusedFrame === null && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS
+    );
   };
 
   const pressedLocally = (source: Electron.WebContents) => {

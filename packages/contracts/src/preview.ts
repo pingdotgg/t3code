@@ -190,7 +190,7 @@ export const PreviewSessionSnapshot = Schema.Struct({
   automationOwner: Schema.optional(Schema.String),
   reveal: Schema.optional(Schema.Boolean),
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
-  /** The tab whose page opened this one as a popup; clients return to it when the popup closes. */
+  /** The tab that opened this one as a popup or an agent's link; clients return to it on close. */
   openerTabId: Schema.optional(PreviewTabId),
   updatedAt: Schema.String,
 });
@@ -205,6 +205,8 @@ export const PreviewOpenInput = Schema.Struct({
   colorScheme: Schema.optional(PreviewAppearancePreference),
   zoomFactor: Schema.optional(PreviewZoomFactor),
   reveal: Schema.optional(Schema.Boolean),
+  /** The tab it was opened from, when an agent did it. The server copies that tab's owner. */
+  agentOpenerTabId: Schema.optional(PreviewTabId),
 });
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;
 
