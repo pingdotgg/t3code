@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "./advertisedEndpoint.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -107,32 +108,6 @@ const normalizeRemoteBaseUrl = (
   return url;
 };
 
-const toHttpBaseUrl = (url: URL): string => {
-  const next = new URL(url.toString());
-  if (next.protocol === "ws:") {
-    next.protocol = "http:";
-  } else if (next.protocol === "wss:") {
-    next.protocol = "https:";
-  }
-  next.pathname = "/";
-  next.search = "";
-  next.hash = "";
-  return next.toString();
-};
-
-const toWsBaseUrl = (url: URL): string => {
-  const next = new URL(url.toString());
-  if (next.protocol === "http:") {
-    next.protocol = "ws:";
-  } else if (next.protocol === "https:") {
-    next.protocol = "wss:";
-  }
-  next.pathname = "/";
-  next.search = "";
-  next.hash = "";
-  return next.toString();
-};
-
 export interface ResolvedRemotePairingTarget {
   readonly credential: string;
   readonly httpBaseUrl: string;
@@ -228,8 +203,8 @@ export const resolveRemotePairingTarget = (input: {
       );
       return {
         credential: hostedPairingRequest.token,
-        httpBaseUrl: toHttpBaseUrl(hostedBackendUrl),
-        wsBaseUrl: toWsBaseUrl(hostedBackendUrl),
+        httpBaseUrl: normalizeHttpBaseUrl(hostedBackendUrl.href),
+        wsBaseUrl: deriveWsBaseUrl(hostedBackendUrl.href),
       };
     }
 
@@ -239,8 +214,8 @@ export const resolveRemotePairingTarget = (input: {
     }
     return {
       credential,
-      httpBaseUrl: toHttpBaseUrl(url),
-      wsBaseUrl: toWsBaseUrl(url),
+      httpBaseUrl: normalizeHttpBaseUrl(url.href),
+      wsBaseUrl: deriveWsBaseUrl(url.href),
     };
   }
 
@@ -256,7 +231,7 @@ export const resolveRemotePairingTarget = (input: {
 
   return {
     credential: pairingCode,
-    httpBaseUrl: toHttpBaseUrl(normalizedHost),
-    wsBaseUrl: toWsBaseUrl(normalizedHost),
+    httpBaseUrl: normalizeHttpBaseUrl(normalizedHost.href),
+    wsBaseUrl: deriveWsBaseUrl(normalizedHost.href),
   };
 };
