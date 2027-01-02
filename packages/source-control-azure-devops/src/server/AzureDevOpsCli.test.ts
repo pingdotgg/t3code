@@ -400,7 +400,7 @@ describe("AzureDevOpsCli.executeAll", () => {
   it.effect("does not ask again for reads that were rate limited or ran out of time", () =>
     Effect.gen(function* () {
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const commands = [show("1"), show("2")];
+      const commands = [show("1"), show("2"), show("3")];
       const read = az
         .executeAll({ cwd: "/repo", concurrency: 2, commands })
         .pipe(
@@ -414,11 +414,15 @@ describe("AzureDevOpsCli.executeAll", () => {
       mockRun.mockImplementation((input) => {
         const boundary = input.args.at(-1) ?? "";
         return Effect.succeed({
-          ...processOutput(`{"id":1}\n${boundary} 0\n${boundary} 1\n`),
-          stderr: `${boundary} 0\nERROR: TF400733: The request has been canceled\n${boundary} 1\n`,
+          ...processOutput(`{"id":1}\n${boundary} 0\n${boundary} 1\n${boundary} 1\n`),
+          stderr: `${boundary} 0\nERROR: TF400733: The request has been canceled\n${boundary} 1\nERROR: Too Many Requests\n${boundary} 1\n`,
         });
       });
-      expect(yield* read).toEqual(['{"id":1}', "AzureDevOpsCliRateLimitError"]);
+      expect(yield* read).toEqual([
+        '{"id":1}',
+        "AzureDevOpsCliRateLimitError",
+        "AzureDevOpsCliRateLimitError",
+      ]);
       expect(mockRun).toHaveBeenCalledTimes(1);
 
       mockRun.mockReset();
@@ -432,10 +436,7 @@ describe("AzureDevOpsCli.executeAll", () => {
           }),
         ),
       );
-      expect(yield* read).toEqual([
-        "AzureDevOpsCommandFailedError",
-        "AzureDevOpsCommandFailedError",
-      ]);
+      expect(yield* read).toEqual(commands.map(() => "AzureDevOpsCommandFailedError"));
       expect(mockRun).toHaveBeenCalledTimes(1);
     }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(windows)))),
   );

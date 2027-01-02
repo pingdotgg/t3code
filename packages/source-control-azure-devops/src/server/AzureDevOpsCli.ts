@@ -507,8 +507,11 @@ const classifyAzFailure = (stderr: string): VcsProcessExitFailureKind | null => 
   if (normalized.includes("az devops login") || /please run '?az login'?/.test(normalized)) {
     return "authentication";
   }
-  // Azure DevOps reports usage-limit throttling as TF400733, often without an HTTP status.
-  if (normalized.includes("tf400733")) return "rate-limited";
+  // Azure DevOps reports usage-limit throttling as TF400733, often without an HTTP status. The
+  // rest repeats the host's generic rules, which a batched command's stderr never reaches.
+  if (/tf400733|too many requests|http 429|rate limit exceeded/.test(normalized)) {
+    return "rate-limited";
+  }
   return normalized.includes("pull request") &&
     (normalized.includes("not found") || normalized.includes("does not exist"))
     ? "not-found"
