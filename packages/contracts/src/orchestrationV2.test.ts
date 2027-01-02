@@ -64,6 +64,46 @@ describe("orchestration V2 contracts", () => {
     expect(encode(decode(strategy))).toEqual(strategy);
   });
 
+  it("preserves edge whitespace in file change paths on the wire", () => {
+    const item = {
+      id: "tool-item",
+      threadId: "thread",
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "apply_patch",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      type: "file_change",
+      fileName: " moved.ts ",
+      changes: [
+        { operation: "update", path: " moved.ts ", oldPath: " trailing.ts " },
+        { operation: "add", path: " second.ts " },
+      ],
+    };
+    const decoded = decodeOrchestrationV2TurnItemJson(item);
+    expect(decoded).toMatchObject({
+      fileName: " moved.ts ",
+      changes: [
+        { operation: "update", path: " moved.ts ", oldPath: " trailing.ts " },
+        { operation: "add", path: " second.ts " },
+      ],
+    });
+    expect(encodeOrchestrationV2TurnItemJson(decoded)).toMatchObject({
+      fileName: " moved.ts ",
+      changes: [
+        { operation: "update", path: " moved.ts ", oldPath: " trailing.ts " },
+        { operation: "add", path: " second.ts " },
+      ],
+    });
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),

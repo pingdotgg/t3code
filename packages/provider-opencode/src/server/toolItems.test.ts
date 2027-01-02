@@ -292,4 +292,66 @@ describe("openCodeToolTurnItem", () => {
       ],
     });
   });
+
+  it("preserves leading and trailing whitespace in patch and file search paths", () => {
+    const base = {
+      id: TurnItemId.make("ws-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed" as const,
+      title: "tool",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+    };
+    const patch = openCodeToolTurnItem(base, {
+      name: "apply_patch",
+      input: { patchText: "*** Begin Patch" },
+      output: "Success.",
+      completedMetadata: {
+        files: [
+          { filePath: " trailing.ts ", type: "update", movePath: " moved.ts " },
+          { filePath: " second.ts ", type: "add" },
+        ],
+      },
+    });
+    expect(patch).toMatchObject({
+      type: "file_change",
+      fileName: " moved.ts ",
+      changes: [
+        { operation: "update", path: " moved.ts ", oldPath: " trailing.ts " },
+        { operation: "add", path: " second.ts " },
+      ],
+    });
+
+    const glob = openCodeToolTurnItem(base, {
+      name: "glob",
+      input: { path: " trailing.ts " },
+      output: " trailing.ts ",
+      completedMetadata: undefined,
+    });
+    expect(glob).toMatchObject({
+      type: "file_search",
+      pattern: " trailing.ts ",
+      results: [{ fileName: " trailing.ts ", preview: " trailing.ts " }],
+    });
+
+    const grep = openCodeToolTurnItem(base, {
+      name: "grep",
+      input: { path: " trailing.ts " },
+      output: "no structured matches",
+      completedMetadata: undefined,
+    });
+    expect(grep).toMatchObject({
+      type: "file_search",
+      pattern: " trailing.ts ",
+      results: [{ fileName: " trailing.ts ", preview: "no structured matches" }],
+    });
+  });
 });
