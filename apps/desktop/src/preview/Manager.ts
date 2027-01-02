@@ -622,9 +622,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.map((info) => registerSavedArtifact(id, errorContext.artifactPath, info)),
     );
 
-  // Recordings still being written, by artifact id. Each call takes its entry out while it runs, so
-  // overlapping calls for one save fail instead of mixing parts.
+  // Recordings still being written, by artifact id. Calls take turns, so quitting waits for a part
+  // that is being written and then removes its file too.
   const recordingSaves = new Map<string, RecordingSave>();
+  const recordingSaveTurn = yield* Semaphore.make(1);
   const takeRecordingSave = (saveId: string) =>
     Effect.suspend(() => {
       const save = recordingSaves.get(saveId);
@@ -641,7 +642,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.andThen(fileSystem.remove(artifact.path, { force: true })),
       Effect.ignore,
     );
-  yield* Effect.addFinalizer(() => Effect.forEach(recordingSaves.values(), discardRecordingSave));
+  const discardRecordingSaves = recordingSaveTurn.withPermit(
+    Effect.suspend(() => {
+      const saves = Array.from(recordingSaves.values());
+      recordingSaves.clear();
+      return Effect.forEach(saves, discardRecordingSave, { discard: true });
+    }),
+  );
+  yield* Effect.addFinalizer(() => discardRecordingSaves);
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
@@ -3804,7 +3812,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
     recordingSaves.set(id, { artifact, file, scope });
     return id;
-  });
+  }, recordingSaveTurn.withPermit);
 
   const appendRecordingSave = Effect.fn("PreviewManager.appendRecordingSave")(function* (
     saveId: string,
@@ -3816,7 +3824,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.onError(() => discardRecordingSave(save)),
     );
     recordingSaves.set(saveId, save);
-  });
+  }, recordingSaveTurn.withPermit);
 
   const finishRecordingSave = Effect.fn("PreviewManager.finishRecordingSave")(function* (
     saveId: string,
@@ -3831,13 +3839,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
     registerSavedArtifact(saveId, save.artifact.path, info);
     return { ...save.artifact, sizeBytes: Number(info.size) };
-  });
+  }, recordingSaveTurn.withPermit);
 
   const cancelRecordingSave = Effect.fn("PreviewManager.cancelRecordingSave")(function* (
     saveId: string,
   ) {
     yield* discardRecordingSave(yield* takeRecordingSave(saveId));
-  });
+  }, recordingSaveTurn.withPermit);
 
   const saveRecording = Effect.fn("PreviewManager.saveRecording")(function* (
     tabId: string,
@@ -4126,6 +4134,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     appendRecordingSave,
     finishRecordingSave,
     cancelRecordingSave,
+    discardRecordingSaves,
     setAnnotationTheme,
     setAnnotationSendEnabled,
     setAudioMuted,
@@ -4427,6 +4436,8 @@ export class PreviewManager extends Context.Service<
       saveId: string,
     ) => Effect.Effect<DesktopPreviewRecordingArtifact, PreviewManagerError>;
     readonly cancelRecordingSave: (saveId: string) => Effect.Effect<void, PreviewManagerError>;
+    /** Removes the file of every recording that is not finished. */
+    readonly discardRecordingSaves: Effect.Effect<void>;
     readonly subscribeStateChanges: (listener: Listener) => Effect.Effect<void, never, Scope.Scope>;
     readonly subscribePointerEvents: (
       listener: PointerEventListener,
@@ -4591,6 +4602,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     appendRecordingSave: operations.appendRecordingSave,
     finishRecordingSave: operations.finishRecordingSave,
     cancelRecordingSave: operations.cancelRecordingSave,
+    discardRecordingSaves: operations.discardRecordingSaves,
     subscribeStateChanges: operations.subscribeStateChanges,
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,

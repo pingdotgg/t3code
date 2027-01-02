@@ -271,6 +271,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(AppleSpeech.AppleSpeech, {}),
           Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
           Layer.mock(PreviewManager.PreviewManager, {
+            discardRecordingSaves: stub.record("recordings-discarded"),
             isBrowserPartition: () => {
               throw new Error("unexpected browser partition lookup");
             },
@@ -367,6 +368,7 @@ it.effect.each([false])(
       yield* Deferred.succeed(releaseStops, undefined);
       yield* Deferred.await(historyStarted);
       assert.include(events, "serve-retired");
+      assert.include(events, "recordings-discarded");
       assert.isFalse(yield* shutdown.isComplete);
       yield* Deferred.succeed(releaseHistory, undefined);
       const result = yield* Fiber.await(app);

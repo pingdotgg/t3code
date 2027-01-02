@@ -2771,6 +2771,45 @@ describe("PreviewManager", () => {
       ),
     );
 
+    effectIt.effect("removes a recording whose part is still being written on quit", () =>
+      Effect.gen(function* () {
+        const writing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* withArtifactManager(
+          (manager, dir, fs) =>
+            Effect.gen(function* () {
+              const saveId = yield* manager.beginRecordingSave("tab_a", "video/webm");
+              const append = yield* Effect.forkChild(
+                manager.appendRecordingSave(saveId, new Uint8Array([1])),
+              );
+              yield* Deferred.await(writing);
+              const quit = yield* Effect.forkChild(manager.discardRecordingSaves, {
+                startImmediately: true,
+              });
+              yield* Deferred.succeed(release, undefined);
+              yield* Fiber.join(append);
+              yield* Fiber.join(quit);
+              expect(yield* fs.readDirectory(`${dir}/artifacts`)).toEqual([]);
+            }),
+          (fs) => ({
+            ...fs,
+            open: (path, options) =>
+              fs.open(path, options).pipe(
+                Effect.map((file) =>
+                  Object.assign(Object.create(file), {
+                    writeAll: (data: Uint8Array) =>
+                      Deferred.succeed(writing, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                        Effect.andThen(file.writeAll(data)),
+                      ),
+                  }),
+                ),
+              ),
+          }),
+        );
+      }),
+    );
+
     effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
       withArtifactManager((manager, dir, fs) =>
         Effect.gen(function* () {

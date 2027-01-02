@@ -740,7 +740,7 @@ export async function startBrowserRecording(
 }
 
 // One message per part keeps main responsive; a single message also cannot carry 2 GiB.
-const RECORDING_SAVE_PART_BYTES = 1024 * 1024;
+const RECORDING_SAVE_PART_BYTES = 4 * 1024 * 1024;
 
 const saveRecordingBlob = async (
   bridge: NonNullable<typeof previewBridge>,

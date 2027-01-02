@@ -337,7 +337,7 @@ describe("browser recording", () => {
     };
     previewBridge!.recording.saveInParts = parts;
     try {
-      const bytes = new Uint8Array(2.5 * 1024 * 1024).map((_, index) => index % 251);
+      const bytes = new Uint8Array(9.5 * 1024 * 1024).map((_, index) => index % 251);
       const record = async () => {
         await startBrowserRecording("parts-tab");
         FakeMediaRecorder.instances.at(-1)!.record(new Blob([bytes]));
