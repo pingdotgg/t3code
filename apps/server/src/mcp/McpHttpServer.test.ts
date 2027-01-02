@@ -1698,7 +1698,21 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           Layer.succeed(
             Feedback.FeedbackService,
             Feedback.FeedbackService.of({
-              submit: () => Effect.die("unused feedback"),
+              submit: () =>
+                Effect.succeed({
+                  kind: "bug",
+                  subject: "general",
+                  expected: "a",
+                  actual: "b",
+                  workaround: "",
+                  userRequested: false,
+                  id: "feedback-1",
+                  threadId: null,
+                  createdAt: "2026-12-31T00:00:00.000Z",
+                  source: "cli",
+                  sent: true,
+                  trace: null,
+                }),
             }),
           ),
         ),
@@ -1751,7 +1765,10 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           return messages.find((message) => message.id === 2) as {
             readonly result?: {
               readonly tools?: ReadonlyArray<{ readonly name: string }>;
-              readonly structuredContent?: { readonly tools?: ReadonlyArray<{ name: string }> };
+              readonly structuredContent?: {
+                readonly tools?: ReadonlyArray<{ name: string }>;
+                readonly note?: string;
+              };
               readonly content?: ReadonlyArray<{ readonly text: string }>;
             };
             readonly error?: unknown;
@@ -1779,6 +1796,9 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["t3_feedback"]);
       }
+
+      // The CLI gets the same note as an agent: delivery covered kind and subject only.
+      expect((yield* report("cliToken")).result?.structuredContent?.note).toContain("stayed local");
 
       yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
       expect(yield* found).toEqual([]);
