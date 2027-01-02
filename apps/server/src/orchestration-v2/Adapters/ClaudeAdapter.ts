@@ -1279,7 +1279,7 @@ function matchesClaudeWildcard(rulePattern: string, name: string): boolean {
  */
 function claudeRuleToolPatterns(
   rule: string,
-  otherServers: ReadonlySet<string>,
+  mayBeAlias: (server: string) => boolean,
 ): ReadonlyArray<string> {
   if (!rule.startsWith("mcp__")) {
     const wildcardAt = rule.indexOf("*");
@@ -1290,7 +1290,7 @@ function claudeRuleToolPatterns(
   const server = toolAt === -1 ? name : name.slice(0, toolAt);
   const wildcardAt = server.lastIndexOf("*");
   if (wildcardAt === -1) {
-    if (otherServers.has(server)) return [];
+    if (!mayBeAlias(server)) return [];
     // Under an alias, Claude also reads `mcp__alias__a` as covering the tool `a__b`.
     return toolAt === -1 ? ["*"] : [name.slice(toolAt), `${name.slice(toolAt)}__*`];
   }
@@ -1300,7 +1300,7 @@ function claudeRuleToolPatterns(
 /**
  * Whether the rules may cover a tool of this server. Claude matches a tool's full name, then again under
  * server aliases T3 can't list. An alias has no `__` and keeps the tool part, so a rule is ruled out only
- * by its tool part or by naming another listed server. A false match only refuses a card's call, or asks first.
+ * by its tool part or by a server name that can't be an alias. A false match only refuses a card's call, or asks first.
  */
 function claudeRulesMayCoverMcpTool(input: {
   readonly rules: ReadonlyArray<ClaudePermissionRule>;
@@ -1310,21 +1310,27 @@ function claudeRulesMayCoverMcpTool(input: {
 }): (tool: string) => boolean {
   const prefix = claudeMcpToolPrefix(input.server);
   const config = input.statuses.find((status) => status.name === input.server)?.config;
-  // Another server's name can equal an alias: this server's URL host (`mcp_example_com`), or one ending in a hash.
+  // Aliases: the URL host (`mcp_example_com`), a name ending in a hash, a connector's id (a UUID with `-` or
+  // `_`, or `mcpsrv_*`), or a connector's name with or without `claude_ai_`.
   const hostAlias =
     config !== undefined && "url" in config && URL.canParse(config.url)
       ? claudeMcpToolNamePart(new URL(config.url).hostname.replace(/\.$/, ""))
       : undefined;
-  const otherServers = new Set(
-    (config === undefined ? [] : input.statuses)
-      .filter((status) => status.name !== input.server)
-      .map((status) => claudeMcpToolPrefix(status.name).slice("mcp__".length, -"__".length))
-      .filter((name) => name !== hostAlias && !/-[0-9a-f]{8,}$/.test(name)),
-  );
+  const listedPrefixes = new Set(input.statuses.map((status) => claudeMcpToolPrefix(status.name)));
+  const isConnector = prefix.startsWith("mcp__claude_ai_");
+  const mayBeConnectorAlias = (name: string) =>
+    /^(mcpsrv_|[0-9a-f]{8}(_[0-9a-f]{4}){3}_[0-9a-f]{12}$)/.test(name) ||
+    (isConnector ? `mcp__claude_ai_${name}__` === prefix : name.startsWith("claude_ai_"));
+  const mayBeAlias = (name: string) =>
+    config === undefined ||
+    `mcp__${name}__` === prefix ||
+    name === hostAlias ||
+    /-[0-9a-f]{8,}$/.test(name) ||
+    (mayBeConnectorAlias(name) && !listedPrefixes.has(`mcp__${name}__`));
   const rules = input.rules
     .filter((entry) => input.behaviors.includes(entry.behavior) && entry.notInEffect !== true)
     .map((entry) => entry.rule.split("(", 1)[0] ?? entry.rule)
-    .map((name) => ({ name, toolPatterns: claudeRuleToolPatterns(name, otherServers) }));
+    .map((name) => ({ name, toolPatterns: claudeRuleToolPatterns(name, mayBeAlias) }));
   return (tool) => {
     const toolPart = `__${claudeMcpToolNamePart(tool)}`;
     const fullName = claudeMcpToolName(input.server, tool);

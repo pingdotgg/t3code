@@ -6725,9 +6725,38 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         { behavior: "deny", rule: "mcp__probe_server__delete_*" },
         { behavior: "deny", rule: "mcp__*__read_file" },
         { behavior: "deny", rule: "mcp__grafana__*" },
+        { behavior: "deny", rule: "mcp__reports_202601011200__*" },
       ],
       called: true,
       readOnly: true,
+    },
+    {
+      // regression: #70326
+      case: "rules for servers that are not configured",
+      rules: [
+        { behavior: "ask", rule: "mcp__notconfigured" },
+        { behavior: "deny", rule: "mcp__notconfigured__*" },
+      ],
+      called: true,
+      readOnly: true,
+    },
+    ...[
+      "mcp__2cd180e1-ecb6-5156-82c8-41224ae6346e",
+      "mcp__2cd180e1_ecb6_5156_82c8_41224ae6346e",
+      "mcp__mcpsrv_01AbCdEf",
+      "mcp__claude_ai_Probe",
+    ].map((rule) => ({
+      case: `a deny rule that may name the server's connector (${rule})`,
+      rules: [{ behavior: "deny" as const, rule }],
+      called: false,
+      readOnly: false,
+    })),
+    {
+      case: "a deny rule for a claude.ai connector without its claude_ai_ prefix",
+      server: "claude.ai Probe",
+      rules: [{ behavior: "deny", rule: "mcp__Probe" }],
+      called: false,
+      readOnly: false,
     },
     {
       // Recorded from Claude Code 2.1.358: this rule also covers a server at https://probe.example.com.
@@ -6783,6 +6812,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             tools: [PROBE_SERVER_STATUS.tools[1]!],
           },
           { name: "grafana", status: "connected" },
+          { name: "reports_202601011200", status: "connected" },
           { name: "probe_example_com", status: "connected" },
         ]),
         listPermissionRules:
