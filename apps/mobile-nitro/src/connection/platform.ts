@@ -9,6 +9,7 @@ import {
   managedRelayCredentialWakeups,
   managedRelaySessionAtom,
 } from "@t3tools/client-runtime/relay";
+import { e2eeTunnelUrl } from "@t3tools/shared/e2eeTunnel";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,6 +30,7 @@ import {
   onAppStateChange,
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
+import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
@@ -126,6 +128,32 @@ const layerWakeups = Wakeups.layer({
   ),
 });
 
+const openForwarder = Effect.fn("ClientCapabilities.E2eeTunnel.forward")(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly pin: string;
+}) {
+  // The native listener can die in the background; each connect reopens it, and proves the pin
+  // with one handshake first.
+  const opened = yield* Effect.tryPromise({
+    try: () => t3Platform().openE2eeForwarder(e2eeTunnelUrl(input.httpBaseUrl), input.pin),
+    catch: (cause) =>
+      new ClientCapabilities.E2eeTunnelForwardError({
+        reason: "unreachable",
+        detail: String(cause),
+      }),
+  });
+  if (opened.errorCode !== "") {
+    return yield* new ClientCapabilities.E2eeTunnelForwardError({
+      reason: opened.errorCode === "ERR_E2EE_KEY_MISMATCH" ? "key-mismatch" : "unreachable",
+      detail: opened.errorDetail,
+    });
+  }
+  const local = new URL(input.httpBaseUrl);
+  local.protocol = "http:";
+  local.host = `127.0.0.1:${opened.port}`;
+  return local.toString();
+});
+
 const layerCapabilities = Layer.succeedContext(
   Context.make(
     ClientCapabilities.CloudSession,
@@ -194,6 +222,15 @@ const layerCapabilities = Layer.succeedContext(
         },
       }),
     ),
+    Context.add(ClientCapabilities.E2eeTunnel, {
+      forward: Option.some(openForwarder),
+      isForwarding: (input) =>
+        Effect.sync(
+          () =>
+            String(t3Platform().e2eeForwarderPort(e2eeTunnelUrl(input.httpBaseUrl), input.pin)) ===
+            new URL(input.localHttpBaseUrl).port,
+        ),
+    }),
     Context.add(
       ClientCapabilities.SshEnvironmentGateway,
       ClientCapabilities.SshEnvironmentGateway.of({

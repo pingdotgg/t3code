@@ -7,6 +7,7 @@ internal import NitroModules
 internal import os
 internal import Security
 internal import StoreKit
+internal import T3PlatformE2ee
 internal import UIKit
 internal import UserNotifications
 
@@ -45,6 +46,22 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func setNetworkPathListener(listener: (any Callback<(NetworkPath), Void>)?) throws {
     DeviceSignals.shared.networkPathListener = listener
+  }
+
+  func openE2eeForwarder(tunnelUrl: String, pin: String) throws -> any Promise<E2eeForwarderOpened>
+  {
+    return .async {
+      switch await T3E2ee.open(tunnelUrl: tunnelUrl, pin: pin) {
+      case .listening(let port):
+        return E2eeForwarderOpened(port: Double(port), errorCode: "", errorDetail: "")
+      case .failed(let code, let detail):
+        return E2eeForwarderOpened(port: 0, errorCode: code, errorDetail: detail)
+      }
+    }
+  }
+
+  func e2eeForwarderPort(tunnelUrl: String, pin: String) throws -> Double? {
+    T3E2ee.port(tunnelUrl: tunnelUrl, pin: pin).map(Double.init)
   }
 
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"

@@ -1,5 +1,6 @@
+import { confirmTrustHostKey } from "./confirmTrustHostKey";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -22,6 +23,8 @@ import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
+import { environmentCatalog } from "../../connection/catalog";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
@@ -79,6 +82,11 @@ export function ConnectionEnvironmentRow(props: {
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
+  const offeredHostKey = presentation?.connection.offeredHostKey;
+  const trustHostIdentity = useAtomCommand(
+    environmentCatalog.trustHostIdentity,
+    "trust host identity",
+  );
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
   const statusLabel = connectionStatusLabel(props.environment, m);
@@ -238,6 +246,35 @@ export function ConnectionEnvironmentRow(props: {
           />
         </Pressable>
       </View>
+
+      {/* Shown collapsed too: the connection stays blocked until the user decides. */}
+      {offeredHostKey ? (
+        <View className="gap-2 px-4 pb-4">
+          <Text className="text-xs text-foreground-muted">
+            <T>
+              Trust the new key only if <Var>{props.environment.environmentLabel}</Var> shows{" "}
+              <Var>{offeredHostKey.fingerprint}</Var> under Sharing & access.
+            </T>
+          </Text>
+          <Button
+            label={gt`Trust new identity`}
+            tone="secondary"
+            fullWidth
+            onPress={() =>
+              confirmTrustHostKey(
+                props.environment.environmentLabel,
+                offeredHostKey,
+                () =>
+                  void trustHostIdentity({
+                    environmentId: props.environment.environmentId,
+                    pin: offeredHostKey.pin,
+                  }),
+                m,
+              )
+            }
+          />
+        </View>
+      ) : null}
 
       {/* Opens in place without a resize or fade: those animations held the details back for
           about half a second on slower Android phones. */}

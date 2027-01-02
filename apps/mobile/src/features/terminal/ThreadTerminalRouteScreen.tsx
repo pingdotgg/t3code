@@ -938,6 +938,7 @@ function ThreadTerminal(props: {
         >
           {!isEnvironmentReady ? (
             <EnvironmentConnectionNotice
+              environmentId={environment.presentation?.entry.target.environmentId}
               environmentLabel={
                 environment.presentation?.entry.target.label ??
                 selectedEnvironmentConnection?.environmentLabel ??

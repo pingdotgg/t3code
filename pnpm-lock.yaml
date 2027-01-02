@@ -258,6 +258,9 @@ catalogs:
     '@types/react-dom':
       specifier: ~19.3.0
       version: 19.3.0
+    asn1js:
+      specifier: 3.0.10
+      version: 3.0.10
     culori:
       specifier: ^4.0.2
       version: 4.0.2
@@ -1261,6 +1264,9 @@ importers:
       '@t3tools/source-control-tanstack-source':
         specifier: workspace:*
         version: link:../../packages/source-control-tanstack-source
+      asn1js:
+        specifier: 'catalog:'
+        version: 3.0.10
       character-entities:
         specifier: 2.0.2
         version: 2.0.2
@@ -2683,6 +2689,9 @@ importers:
       unified:
         specifier: 'catalog:'
         version: 11.0.5
+      ws:
+        specifier: 8.22.0
+        version: 8.22.0(patch_hash=c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f)
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
@@ -2705,6 +2714,9 @@ importers:
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       hast-util-to-html:
         specifier: ^9.0.5
         version: 9.0.7

@@ -17,6 +17,8 @@ import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+import { tunnelOrigin } from "../e2ee/tunnelConnections.ts";
+
 const SESSION_COOKIE_NAME = "t3_session";
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
@@ -176,8 +178,15 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
 const isLoopbackIpAddress = (address: string): boolean =>
   (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
 
+const requestTunnelOrigin = (request: HttpServerRequest.HttpServerRequest) =>
+  tunnelOrigin((request.source as { readonly socket?: object } | undefined)?.socket);
+
 // A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
-function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
+export function resolveClientIpAddress(
+  request: HttpServerRequest.HttpServerRequest,
+): string | undefined {
+  const tunnelled = requestTunnelOrigin(request);
+  if (tunnelled !== undefined) return tunnelled.clientIpAddress;
   const peer = readRemoteAddressFromSource(request.source);
   if (!peer || !isLoopbackIpAddress(peer)) {
     return peer;
@@ -193,6 +202,9 @@ function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
 }
 
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  // A relay's headers are on the outer upgrade, not on what the tunnel carries.
+  const tunnelled = requestTunnelOrigin(request);
+  if (tunnelled !== undefined) return tunnelled.direct;
   // Cloudflare tunnels can look like loopback even with no forwarded address.
   if (request.headers["cf-ray"] !== undefined) return false;
   const address = resolveClientIpAddress(request);
@@ -209,6 +221,8 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
  * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
  */
 export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const tunnelled = requestTunnelOrigin(request);
+  if (tunnelled !== undefined) return tunnelled.tailscalePeer;
   const peer = readRemoteAddressFromSource(request.source);
   return (
     peer !== undefined &&

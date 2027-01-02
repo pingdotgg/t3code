@@ -496,6 +496,8 @@ export interface PairingLinkSharing {
   readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
   readonly defaultEndpointKey: string | null;
   readonly canEnableNetworkAccess: boolean;
+  /** The environment's tunnel key pin, so a device trusts the key from the link itself. */
+  readonly e2eeTunnelPin: string | undefined;
 }
 
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -552,6 +554,7 @@ function LinkDetails(props: {
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
             defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
             canEnableNetworkAccess={sharing?.canEnableNetworkAccess ?? false}
+            e2eeTunnelPin={sharing?.e2eeTunnelPin}
             revokingPairingLinkId={revokingId}
             onRevoke={(id) => void revoke(id)}
             canRevoke={canWrite && !broadcasting}

@@ -12,6 +12,12 @@ import {
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  guestLinksEncryptionConflict,
+  guestLinksEncryptionPatch,
+} from "@t3tools/client-runtime/guest-links-encryption";
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
+import { GuestLinksEncryptionDialog } from "./GuestLinksEncryptionDialog";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
@@ -385,6 +391,7 @@ function ConnectionsSettingsContent({
     ].filter((environment) => environment.connection.phase !== "unsupported"),
     (environment) => environment.pinned,
   );
+  const [guestLinksConflict, setGuestLinksConflict] = useState(false);
   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<
     string | null
   >(null);
@@ -1153,6 +1160,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     (accessPolicy !== undefined && isManagedSettingPath(accessPolicy, "enablePreviewTunnel")
       ? gt`Managed by ${{ organization: accessPolicy.organization }}.`
       : undefined);
+  const encryptionDenial =
+    accessPolicy !== undefined && isManagedSettingPath(accessPolicy, "requireEncryptedConnections")
+      ? gt`Managed by ${{ organization: accessPolicy.organization }}.`
+      : undefined;
+  const e2eeTunnelPin = accessServerConfig?.environment.e2eeTunnelPin;
   const primarySettings = (
     <>
       {accessEnvironmentId !== null ? (
@@ -1176,6 +1188,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               canEnableNetworkAccess:
                 desktopServerExposureState?.mode === "local-only" &&
                 remoteClientsDenial === undefined,
+              e2eeTunnelPin,
             },
           })}
           {canReadAccess && connectDeviceRequests.length > 0 ? (
@@ -1289,6 +1302,45 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             {isPrimaryAccess && accessEnvironment ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
+            {accessServerConfig && e2eeTunnelPin !== undefined ? (
+              <>
+                <SettingsRow
+                  title={searchableSetting("encryption-key").title}
+                  description={gt`Devices encrypt to this key, so a relay or tunnel cannot read their traffic. If a device says the key changed, compare the fingerprint it shows with this one.`}
+                  control={
+                    <span className="font-mono text-sm tabular-nums">
+                      {e2eeKeyFingerprint(e2eeTunnelPin)}
+                    </span>
+                  }
+                />
+                <SettingsRow
+                  title={searchableSetting("require-encryption").title}
+                  description={
+                    accessServerConfig.settings.requireEncryptedConnections &&
+                    accessServerConfig.settings.guestSharingEnabled
+                      ? gt`Only the desktop and mobile apps, which encrypt end to end, can connect from other networks. Guest links are on and are not encrypted end to end.`
+                      : gt`Only the desktop and mobile apps, which encrypt end to end, can connect from other networks. Browsers then work only on this machine or over Tailscale.`
+                  }
+                  managed={encryptionDenial}
+                  control={
+                    <Switch
+                      checked={accessServerConfig.settings.requireEncryptedConnections}
+                      disabled={!canWriteAccess}
+                      aria-label={gt`Require encryption`}
+                      onCheckedChange={(enabled) =>
+                        enabled &&
+                        guestLinksEncryptionConflict(
+                          "require-encryption",
+                          accessServerConfig.settings,
+                        )
+                          ? setGuestLinksConflict(true)
+                          : void updateAccessSettings({ requireEncryptedConnections: enabled })
+                      }
+                    />
+                  }
+                />
+              </>
+            ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}
@@ -1323,6 +1375,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
+          <GuestLinksEncryptionDialog
+            turningOn={guestLinksConflict ? "require-encryption" : null}
+            onClose={() => setGuestLinksConflict(false)}
+            onChoose={(choice) => {
+              setGuestLinksConflict(false);
+              void updateAccessSettings(guestLinksEncryptionPatch("require-encryption", choice));
+            }}
+          />
           <AlertDialog
             open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
             onOpenChange={(open) => {

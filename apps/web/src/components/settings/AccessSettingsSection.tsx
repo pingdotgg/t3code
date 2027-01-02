@@ -12,6 +12,7 @@ import {
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
+  encryptionNeedsGuestLinksChoice,
   isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
@@ -55,6 +56,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
+import { GuestLinksEncryptionDialog } from "./GuestLinksEncryptionDialog";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { saveEnvironmentSettings } from "../../state/settingsWriter";
@@ -94,6 +96,7 @@ export function useAccessSettingsEnvironment(environmentId: EnvironmentId) {
 
 const SEARCH_IDS = {
   approval: "connect-device-approval",
+  encryption: "require-encryption",
   tunnel: "t3-connect",
   preview: "preview-tunnel",
   activity: "publish-agent-activity",
@@ -113,6 +116,12 @@ export function AccessSettingsSection() {
   const summary = permissionsSummary(environments);
   const descriptions: Record<AccessSettingId, string> = {
     approval: gt`Devices that sign in to your T3 Connect account wait until someone already connected approves them.`,
+    encryption: settings.some(
+      ({ config }) =>
+        config?.settings.requireEncryptedConnections && config.settings.guestSharingEnabled,
+    )
+      ? gt`Only the desktop and mobile apps, which encrypt end to end, can connect from other networks. Guest links are on and are not encrypted end to end.`
+      : gt`Only the desktop and mobile apps, which encrypt end to end, can connect from other networks. Browsers then work only on the same machine or over Tailscale.`,
     tunnel: gt`Makes environments available to your other devices through T3 Connect.`,
     preview: gt`Lets other devices open an environment's local servers. Off: browser tabs stream from it instead.`,
     activity: gt`Sends activity to mobile notifications and Live Activities. Works without T3 Connect.`,
@@ -130,7 +139,7 @@ export function AccessSettingsSection() {
             const { title } = setting(SEARCH_IDS[id]);
             const presence = accessSettingPresence(id, settings);
             if (presence === "hidden") return null;
-            if (id !== "approval" && id !== "preview" && !signedIn) {
+            if (id !== "approval" && id !== "encryption" && id !== "preview" && !signedIn) {
               return id === "tunnel" ? (
                 <SettingsRow
                   key={id}
@@ -284,12 +293,21 @@ function AccessSwitch(props: {
   );
   const saving = isAccessSettingSaving(id, settings);
 
-  const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
+  // Environments waiting for the answer about guest links.
+  const [guestLinksChoice, setGuestLinksChoice] = useState<ReadonlyArray<AccessEnvironment> | null>(
+    null,
+  );
+
+  const save = async (
+    environments: ReadonlyArray<AccessEnvironment>,
+    on: boolean,
+    options?: { readonly turnOffGuestLinks?: boolean },
+  ) => {
     const toastId = `access-setting-failed:${id}`;
     const current = Symbol();
     latestSaves.set(id, current);
     toastManager.close(toastId);
-    const outcome = await saveSwitch(id, environments, on, m);
+    const outcome = await saveSwitch(id, environments, on, m, options);
     const failure = environmentWriteFailure(outcome, m);
     if (failure === null || latestSaves.get(id) !== current) return;
     const unsaved = new Map(
@@ -321,7 +339,7 @@ function AccessSwitch(props: {
           onClick: () => {
             // The toast stays above an open question, which may be about this switch.
             if (isConfirmDialogActive() || latestSaves.get(id) !== current) return;
-            void save([...unsaved.values()], on);
+            void save([...unsaved.values()], on, options);
           },
         },
       }),
@@ -329,6 +347,10 @@ function AccessSwitch(props: {
   };
   const change = async (on: boolean) => {
     const environments = state.writes(on);
+    if (id === "encryption" && on && encryptionNeedsGuestLinksChoice(settings, environments)) {
+      setGuestLinksChoice(environments);
+      return;
+    }
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(
@@ -373,6 +395,18 @@ function AccessSwitch(props: {
               if (!saving) void change(on);
             }}
           />
+          {id === "encryption" ? (
+            <GuestLinksEncryptionDialog
+              turningOn={guestLinksChoice === null ? null : "require-encryption"}
+              onClose={() => setGuestLinksChoice(null)}
+              onChoose={(choice) => {
+                setGuestLinksChoice(null);
+                void save(guestLinksChoice ?? [], true, {
+                  turnOffGuestLinks: choice === "turn-off-other",
+                });
+              }}
+            />
+          ) : null}
         </div>
       }
     />

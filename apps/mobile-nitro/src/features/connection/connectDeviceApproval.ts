@@ -1,3 +1,4 @@
+import { unverifiedApprovalNote } from "@t3tools/client-runtime/connection";
 import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 
@@ -32,12 +33,17 @@ export function connectDeviceApprovalPrompts(input: {
       (left, right) =>
         left.link.createdAt.epochMilliseconds - right.link.createdAt.epochMilliseconds,
     )
-    .map(({ link, verificationCode, client: device }) => ({
+    .map(({ link, verificationCode, hostKeyUnverified, client: device }) => ({
       pairingLinkId: link.id,
       title: m(msg("Approve this device?")),
-      message: m(
-        msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
-      ),
+      message: [
+        m(
+          msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
+        ),
+        unverifiedApprovalNote(hostKeyUnverified ? { hostKeyUnverified } : {}, m),
+      ]
+        .filter((line) => line !== null)
+        .join("\n\n"),
     }));
 }
 

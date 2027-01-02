@@ -14,6 +14,8 @@ let cxxSettings: [CXXSetting] = [
   .disableWarning("nullability-extension"),
 ]
 let swiftSources = ["ios", "\(generated)/apple/swift"]
+// apps/mobile's encrypted tunnel forwarder (modules/t3-preview-tunnel), linked rather than copied.
+let e2eeSources = "e2ee"
 let bridgeSources = ["c++", "T3Platform-Swift-Cxx-Bridge.cpp", "T3PlatformAutolinking.cpp"]
 // Handwritten C++ in cpp/ is shared with Android and compiles with the generated shared C++.
 let userCxxSources = ["cpp"].filter(exists)
@@ -43,7 +45,9 @@ let package = Package(
     .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge"])
   ],
   dependencies: [
-    .package(path: "../nitro-core")
+    .package(path: "../nitro-core"),
+    // The version apps/mobile's podspec pins.
+    .package(url: "https://github.com/krzyzanowskim/OpenSSL-Package", exact: "3.6.5000"),
   ],
   targets: [
     // The zstd stream decoder behind cpp/ZstdFrameDecoder.hpp: zstd 1.5.7's single-file decoder,
@@ -56,6 +60,15 @@ let package = Package(
       publicHeadersPath: "include",
       // Unoptimized, the decoder is several times slower, so Debug builds use -O2 too.
       cSettings: [.unsafeFlags(["-O2"])]
+    ),
+    .target(
+      name: "\(name)E2ee",
+      dependencies: [.product(name: "OpenSSL", package: "OpenSSL-Package")],
+      path: e2eeSources,
+      swiftSettings: [
+        .swiftLanguageMode(.v5),
+        .unsafeFlags(["-strict-concurrency=minimal"]),
+      ]
     ),
     .target(
       name: "\(name)Cxx",
@@ -74,7 +87,8 @@ let package = Package(
     ),
     .target(
       name: name,
-      dependencies: [.target(name: "\(name)AppleCxx")] + nitroDependencies,
+      dependencies: [.target(name: "\(name)AppleCxx"), .target(name: "\(name)E2ee")]
+        + nitroDependencies,
       path: ".",
       exclude: excludes(in: ".", keeping: swiftSources),
       sources: swiftSources,

@@ -20,6 +20,10 @@ equals a shell as the server's OS user, because `terminal:operate` opens a PTY
 and `orchestration:operate` can start a full-access agent. Security here is
 about who can obtain a session, what each session type can reach, and whether
 revocation and ceilings hold, not what a full-scope session can do once issued.
+Desktop and mobile clients reach a remote environment through an encrypted
+tunnel that the environment itself terminates with a key the client pins, so a
+relay or tunnel in between carries only ciphertext. Browsers do not, and an
+environment too old to have a key is still reached without the tunnel.
 
 ## Principals
 
@@ -35,6 +39,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Signed asset URL                                                                                 | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
 | Webhook sender                                                                                   | A task's webhook URL, plus its signing secret when the task requires one | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
 | T3 Connect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
+| Relay or tunnel in the data path (T3 Connect tunnel, Cloudflare, any TLS-terminating proxy)      | Carries the traffic                                                      | For desktop and mobile: sees ciphertext, connection timing and sizes, and the public descriptor. For a browser: reads and changes everything, as any TLS-terminating hop can.                                            |
 | Machine asking to join (host request)                                                            | `t3 connect --for`, proofs signed by its environment key                 | File, poll and cancel its own request. It becomes a linked environment only after someone signed in with the addressed, verified email approves its exact key. It never receives an account credential.                  |
 | Managed policy                                                                                   | Admin-deployed or signed remote file, read at startup                    | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
 | Preview pages, HTML renders, file previews, agent output                                         | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
@@ -68,6 +73,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    origin, the desktop renderer, or with access to preload or IPC.
 9. **Filesystem writes escaping workspace path rules.** Reads are separate:
    `filesystem:read` intentionally covers the whole OS account.
+10. **Tunnel trust.** A client that holds a host key pin sending any byte
+    before the host proves that key, or falling back to plaintext; a desktop or
+    mobile client sending anything but the descriptor read outside the tunnel
+    to an environment it has pinned or that offers a key; a pinned key
+    replaced without a pairing link, a matching approval code, or the user
+    choosing "Trust new identity"; a relay steering the approval codes a device
+    and its environment show into a match.
 
 ## Intended, not vulnerabilities
 
@@ -91,6 +103,27 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   loopback. DPoP protects their credentials there, not the traffic. `t3 serve`
   warns when advertising a non-loopback HTTP address. The iOS app allows
   arbitrary loads so it can reach these addresses.
+- Browsers are not end-to-end encrypted. A page cannot run the tunnel, and
+  whoever serves its JavaScript (us for the hosted app, the hop itself for an
+  environment's web UI loaded through it) could read its keys anyway.
+- A device's first contact without a pairing link or an approval code trusts
+  the key the environment advertises, and a hop could substitute its own then.
+  Pairing links carry the pin and approval codes cover it; a later change
+  blocks the connection until the user acts. A hop can also hide the key of an
+  environment the device has never pinned, which then looks too old to have
+  one and is reached without the tunnel. A later release ends that.
+- "Trust new identity" is the user's decision. The client shows the offered
+  key's fingerprint and the environment shows its own; trusting without
+  comparing them is the user's choice, like accepting a changed SSH host key.
+- The tunnel hides content, not metadata: which environment, when, and how
+  much.
+- "Require encryption" (`requireEncryptedConnections`) keeps browsers and other
+  clients from using an environment over a relay or plain network. It allows
+  the tunnel, this machine and the tailnet, and spots relayed traffic by
+  Cloudflare's headers. A hostile relay can strip those headers, so the switch
+  is a policy for honest clients, not a defence; the tunnel is the defence.
+  It is a finding when a request the switch should refuse reaches a route
+  while the headers are intact.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer
   header, so the wildcard grants nothing a caller without a token lacks.
 - Rendered Markdown loads remote images and media from the host its author
@@ -148,6 +181,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`cloud/CloudMintKeys.ts`](apps/server/src/cloud/CloudMintKeys.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
+- Encrypted tunnel: [`e2ee/E2eeTunnel.ts`](apps/server/src/e2ee/E2eeTunnel.ts), [`e2eeTunnelNode.ts`](packages/shared/src/e2eeTunnelNode.ts), the native forwarders in [`t3-preview-tunnel`](apps/mobile/modules/t3-preview-tunnel), and pin handling in [`connection/e2eeTunnel.ts`](packages/client-runtime/src/connection/e2eeTunnel.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 
 ## How to audit and triage

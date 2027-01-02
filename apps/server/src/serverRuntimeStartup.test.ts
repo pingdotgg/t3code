@@ -36,6 +36,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProviderTurnStartServiceTestkit from "../testkit/ProviderTurnStartFixtures.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as TlsIdentity from "./e2ee/TlsIdentity.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
@@ -388,6 +389,7 @@ const layerStartupDependencies = (options: {
     ),
     layerAuth,
     layerServerEnvironment,
+    Layer.succeed(TlsIdentity.TlsIdentity, { keyPem: "", certPem: "", pin: "test-pin" }),
     ServerLifecycleEvents.layer,
     layerGit,
     layerWorkflow,

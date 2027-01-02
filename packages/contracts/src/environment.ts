@@ -321,6 +321,10 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
    */
   alwaysOn: Schema.optionalKey(Schema.Boolean),
   capabilities: ExecutionEnvironmentCapabilities,
+  /** Pin of the key behind the host's end-to-end encrypted tunnel (`spkiPin`). */
+  e2eeTunnelPin: Schema.optionalKey(Schema.String),
+  /** Set when the host refuses clients outside the encrypted tunnel, such as a browser. */
+  requiresEncryptedConnections: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 

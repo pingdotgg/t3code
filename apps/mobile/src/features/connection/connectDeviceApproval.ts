@@ -1,3 +1,4 @@
+import { unverifiedApprovalNote } from "@t3tools/client-runtime/connection";
 import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
 import { type M, mSource, msg } from "gt-react-native";
 
@@ -33,12 +34,17 @@ export function connectDeviceApprovalPrompts(
       (left, right) =>
         left.link.createdAt.epochMilliseconds - right.link.createdAt.epochMilliseconds,
     )
-    .map(({ link, verificationCode, client: device }) => ({
+    .map(({ link, verificationCode, hostKeyUnverified, client: device }) => ({
       pairingLinkId: link.id,
       title: m(msg("Approve this device?")),
-      message: m(
-        msg`${{ device: describeConnectDevice(device, m) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
-      ),
+      message: [
+        m(
+          msg`${{ device: describeConnectDevice(device, m) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
+        ),
+        unverifiedApprovalNote(hostKeyUnverified ? { hostKeyUnverified } : {}, m),
+      ]
+        .filter((line) => line !== null)
+        .join("\n\n"),
     }));
 }
 

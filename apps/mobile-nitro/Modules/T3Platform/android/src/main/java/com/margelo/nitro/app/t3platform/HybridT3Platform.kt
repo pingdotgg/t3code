@@ -79,6 +79,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import expo.modules.t3previewtunnel.E2eeCheckFailed
+import expo.modules.t3previewtunnel.E2eeForwarders
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -136,6 +138,26 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun takePrefetchedGet(url: String): Promise<PrefetchedHttpResponse?> =
     Promise.async { AndroidStartupPrefetch.take(url) }
+
+  override fun openE2eeForwarder(tunnelUrl: String, pin: String): Promise<E2eeForwarderOpened> =
+    Promise.async {
+      suspendCancellableCoroutine { continuation ->
+        E2eeForwarders.open(tunnelUrl, pin) { result ->
+          continuation.resume(
+            result.fold({ E2eeForwarderOpened(it.toDouble(), "", "") }) { error ->
+              E2eeForwarderOpened(
+                0.0,
+                (error as? E2eeCheckFailed)?.code ?: "ERR_E2EE_UNREACHABLE",
+                error.message ?: "Could not reach the host"
+              )
+            }
+          )
+        }
+      }
+    }
+
+  override fun e2eeForwarderPort(tunnelUrl: String, pin: String): Double? =
+    E2eeForwarders.port(tunnelUrl, pin)?.toDouble()
 
   override fun randomBytes(length: Double): ArrayBuffer {
     val bytes = ByteArray(length.toInt())

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { isSamePairingHost } from "@t3tools/shared/remote";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -59,6 +60,8 @@ export function AddEnvironmentScreen() {
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  // The host key a scanned or pasted link named, valid only while its address is unchanged.
+  const [linkPin, setLinkPin] = useState(() => parsePairingUrl(linkedPairingUrl));
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -73,7 +76,8 @@ export function AddEnvironmentScreen() {
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
   const connectDisabled = connecting || host.trim() === "";
 
-  const fill = (next: { readonly host: string; readonly code: string }) => {
+  const fill = (next: ReturnType<typeof parsePairingUrl>) => {
+    setLinkPin(next);
     setHost(next.host);
     setCode(next.code);
     setFieldsKey((key) => key + 1);
@@ -144,7 +148,11 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    const pairingUrl = buildPairingUrl(host, code);
+    const pairingUrl = buildPairingUrl(
+      host,
+      code,
+      isSamePairingHost(linkPin.host, host) ? linkPin.pin : undefined,
+    );
     const paired =
       routeFor === undefined
         ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl)

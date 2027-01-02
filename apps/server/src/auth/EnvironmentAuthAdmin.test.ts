@@ -107,6 +107,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const sessions = yield* SessionStore.SessionStore;
         const phone = yield* sessions.issue({ subject: "one-time-token" });
         const connect = yield* sessions.issue({ subject: "cloud-connect" });
+        // Nobody is asked about a request until its device shows up, but it could still be approved.
+        yield* (yield* EnvironmentAuth.EnvironmentAuth).issueConnectCredential({
+          proofKeyThumbprint: "waiting-phone",
+          requireApproval: true,
+        });
+        const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
+        assert.lengthOf(yield* pairingLinks.listActive({ includeUnlisted: true }), 1);
 
         yield* EnvironmentAuth.make.pipe(
           Effect.provide(
@@ -124,6 +131,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.include(remaining, phone.sessionId);
         assert.notInclude(remaining, connect.sessionId);
+        assert.lengthOf(yield* pairingLinks.listActive({ includeUnlisted: true }), 0);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 

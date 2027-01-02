@@ -20,6 +20,7 @@ export function OfflineFallback(props: {
   if (presentation === null || presentation.connection.phase === "connected") return props.children;
   return (
     <EnvironmentConnectionNotice
+      environmentId={environmentId}
       environmentLabel={presentation.entry.target.label}
       connection={presentation.connection}
       resource={props.resource}

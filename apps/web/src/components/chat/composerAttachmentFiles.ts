@@ -40,7 +40,7 @@ interface FileUploadLimit {
 
 export function environmentFileUploadLimit(
   config: Pick<ServerConfig, "environment"> | null,
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "addressHttpBaseUrl"> | null,
 ): FileUploadLimit {
   const advertised = config?.environment.capabilities.fileAttachments;
   return {

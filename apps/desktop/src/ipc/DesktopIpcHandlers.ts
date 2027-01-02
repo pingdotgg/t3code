@@ -1,4 +1,5 @@
 import { copyFile, removeStaleCopies } from "./methods/copyFile.ts";
+import { openE2eeTunnel } from "./methods/e2eeTunnel.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
@@ -171,6 +172,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setServerExposureMode);
   yield* ipc.handle(setTailscaleServeEnabled);
   yield* ipc.handle(getAdvertisedEndpoints);
+  yield* ipc.handle(openE2eeTunnel);
 
   yield* ipc.handle(getWslState);
   yield* ipc.handle(setWslBackendEnabled);

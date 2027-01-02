@@ -41,12 +41,7 @@ final class T3SocksListener {
     }
     listener?.cancel()
     listener = nil
-    let parameters = NWParameters.tcp
-    parameters.allowLocalEndpointReuse = true
-    parameters.requiredLocalEndpoint = .hostPort(
-      host: "127.0.0.1", port: port.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any
-    )
-    guard let listener = try? NWListener(using: parameters) else { return onFailed() }
+    guard let listener = makeLoopbackListener(port: port) else { return onFailed() }
     self.listener = listener
     listener.stateUpdateHandler = { [weak self, weak listener] state in
       DispatchQueue.main.async {

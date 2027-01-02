@@ -28,6 +28,7 @@ import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentsWithScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
+import { unverifiedApprovalNote } from "@t3tools/client-runtime/connection";
 import { describeConnectDeviceClient } from "./settings/ConnectionsSettings.logic";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
@@ -302,9 +303,14 @@ function ConnectDeviceRequestToasts({
       const options = stackedThreadToast({
         type: "info",
         title: m(msg`A device wants to connect to ${{ environmentLabel }}`),
-        description: m(
-          msg`${{ device }}. Approve only if it shows code ${{ code: request.verificationCode }}.`,
-        ),
+        description: [
+          m(
+            msg`${{ device }}. Approve only if it shows code ${{ code: request.verificationCode }}.`,
+          ),
+          unverifiedApprovalNote(request, m),
+        ]
+          .filter((line) => line !== null)
+          .join(" "),
         timeout: remainingMs,
         actionProps: {
           children: m(msg("Approve")),

@@ -31,9 +31,10 @@ describe("linkRequestAnswerInput", () => {
     environmentId: EnvironmentId.make("environment-vps"),
     label: "VPS",
     urls: ["https://vps.ts.net", "http://10.0.0.2:3773"],
+    e2eeTunnelPin: "vps-host-key-pin",
   };
 
-  it("answers with the machine picked and every address known for it", () => {
+  it("answers with the machine picked, every address known for it and the key trusted there", () => {
     expect(
       linkRequestAnswerInput(item, {
         type: "link",

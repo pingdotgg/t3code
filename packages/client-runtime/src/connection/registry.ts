@@ -196,6 +196,11 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /** Trusts the host key `pin` for an environment whose key changed, then reconnects it. */
+    readonly trustHostIdentity: (
+      environmentId: EnvironmentId,
+      pin: string,
+    ) => Effect.Effect<void, ConnectionAttemptError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
@@ -1401,6 +1406,13 @@ export const make = Effect.gen(function* () {
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
     );
+  const trustHostIdentity = Effect.fn("EnvironmentRegistry.trustHostIdentity")(function* (
+    environmentId: EnvironmentId,
+    pin: string,
+  ) {
+    yield* credentials.putHostPin(environmentId, pin);
+    yield* retryNow(environmentId);
+  });
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (
     environmentId: EnvironmentId,
     enabled: boolean,
@@ -1590,6 +1602,7 @@ export const make = Effect.gen(function* () {
     unlisted,
     removeRelayEnvironments,
     retryNow,
+    trustHostIdentity,
     setEnabled,
     setPinned,
     setCompatibility,

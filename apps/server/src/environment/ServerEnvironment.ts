@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as TlsIdentity from "../e2ee/TlsIdentity.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
@@ -220,8 +221,10 @@ export const make = Effect.gen(function* () {
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const windowsDrivePaths = yield* opensWindowsDrivePaths();
+  const e2eeTunnelPin = yield* TlsIdentity.loadPin(secrets);
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
+    e2eeTunnelPin,
     serverVersion: packageJson.version,
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
@@ -389,27 +392,33 @@ export const make = Effect.gen(function* () {
 
   // A settings `environmentName` renames this environment live; empty uses the machine's name.
   // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
-  let lastEnvironmentName = "";
-  const environmentName = serverSettings.getSettings.pipe(
+  // `encryptedOnly` lets a browser say why it cannot connect before it sends a code or token.
+  // Until settings are read once they count as encrypted-only, as they do for the gate itself.
+  let lastSettingsFields = { name: "", encryptedOnly: true };
+  const settingsFields = serverSettings.getSettings.pipe(
     Effect.map((settings) => {
-      lastEnvironmentName = settings.environmentName.trim();
-      return lastEnvironmentName;
+      lastSettingsFields = {
+        name: settings.environmentName.trim(),
+        encryptedOnly: settings.requireEncryptedConnections,
+      };
+      return lastSettingsFields;
     }),
     Effect.timeoutOption("1 second"),
-    Effect.map(Option.getOrElse(() => lastEnvironmentName)),
-    Effect.orElseSucceed(() => lastEnvironmentName),
+    Effect.map(Option.getOrElse(() => lastSettingsFields)),
+    Effect.orElseSucceed(() => ({ ...lastSettingsFields, encryptedOnly: true })),
   );
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
+      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, settings] =
+        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, settingsFields], {
           concurrency: "unbounded",
         });
       return {
         ...baseDescriptor,
-        label: name || machineLabel,
+        label: settings.name || machineLabel,
+        ...(settings.encryptedOnly ? { requiresEncryptedConnections: true as const } : {}),
         platform: {
           os: platformOs(hostPlatform),
           arch: platformArch(hostArchitecture),

@@ -215,7 +215,7 @@ const make = Effect.gen(function* () {
     ) {
       return unsupported("version", peer.link.label);
     }
-    const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.url }).pipe(
+    const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.dialUrl }).pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     return yield* api.peerLink

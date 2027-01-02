@@ -4,6 +4,11 @@ import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpClient from "effect/http/HttpClient";
+
 import type * as Undici from "undici";
 
 // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
@@ -37,6 +42,49 @@ export function makeHttp1Dispatcher(
         clientFactory: (origin) => new undici.Pool(origin, { allowH2: false, connect: {} }),
       });
 }
+
+// Literals only, which is what tunnels listen on: a name still goes through the caller's lookup.
+const LOOPBACK_LITERAL = /^(?:127(?:\.\d+){3}|\[::1\])$/;
+
+/**
+ * A fetch that never sends a loopback request to a proxy: `127.0.0.1` can be this machine's end of
+ * an encrypted tunnel to a peer, where the request is still plaintext, and NO_PROXY may not list it.
+ */
+export function makeLoopbackDirectFetch(
+  // oxlint-disable-next-line effecttsgo/global-fetch -- This is the fetch under the HttpClient.
+  other: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init),
+) {
+  const undici = loadUndici();
+  const direct = new undici.Agent({ allowH2: false });
+  const fetch: typeof globalThis.fetch = (input, init) =>
+    LOOPBACK_LITERAL.test(new URL(input instanceof Request ? input.url : input).hostname)
+      ? (undici.fetch(
+          input as Undici.RequestInfo,
+          { ...init, dispatcher: direct } as Undici.RequestInit,
+        ) as unknown as Promise<Response>)
+      : other(input, init);
+  return { fetch, close: () => direct.destroy() };
+}
+
+/** The server's `HttpClient`: fetch, except that loopback never goes through a proxy. */
+export const layerHttpClient = Layer.effect(
+  HttpClient.HttpClient,
+  Effect.gen(function* () {
+    const httpClient = yield* HttpClient.HttpClient;
+    const loopbackDirect = yield* Effect.acquireRelease(
+      Effect.sync(() => makeLoopbackDirectFetch()),
+      (made) => Effect.promise(() => made.close()),
+    );
+    return HttpClient.transform(httpClient, (response) =>
+      Effect.flatMap(FetchHttpClient.Fetch, (current) =>
+        // A caller that brought its own fetch keeps it.
+        current === globalThis.fetch
+          ? Effect.provideService(response, FetchHttpClient.Fetch, loopbackDirect.fetch)
+          : response,
+      ),
+    );
+  }),
+).pipe(Layer.provide(FetchHttpClient.layer));
 
 /** Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY. */
 export function installHttp1FetchDispatcher(): void {

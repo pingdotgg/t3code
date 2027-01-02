@@ -26,6 +26,7 @@ export function WorkspaceFilePreviewError(props: {
     return (
       <View className="flex-1 bg-sheet">
         <EnvironmentConnectionNotice
+          environmentId={environment.presentation?.entry.target.environmentId}
           environmentLabel={
             environment.presentation?.entry.target.label ??
             gt({ context: "fallback environment name" })`Environment`

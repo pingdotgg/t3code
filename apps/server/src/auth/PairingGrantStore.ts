@@ -13,6 +13,7 @@ import {
   type AuthPairingLink,
   type ServerAuthBootstrapMethod,
 } from "@t3tools/contracts/auth";
+import { connectApprovalCode, connectApprovalCommitment } from "@t3tools/shared/e2eeTunnel";
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   isValidDesktopBootstrapToken,
@@ -20,6 +21,7 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
@@ -31,6 +33,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as TlsIdentity from "../e2ee/TlsIdentity.ts";
+import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 
@@ -100,6 +104,16 @@ export class BootstrapCredentialConnectApprovalPendingError extends Schema.Tagge
   }
 }
 
+/** The device's approval commitment or reveal does not match the one this request holds. */
+export class BootstrapCredentialConnectApprovalRefusedError extends Schema.TaggedError<BootstrapCredentialConnectApprovalRefusedError>()(
+  "BootstrapCredentialConnectApprovalRefusedError",
+  {},
+) {
+  override get message(): string {
+    return "The device's approval nonce does not match its commitment.";
+  }
+}
+
 export const BootstrapCredentialInvalidError = Schema.Union([
   UnknownBootstrapCredentialError,
   ExpiredBootstrapCredentialError,
@@ -149,7 +163,7 @@ export class PairingCredentialIssueError extends Schema.TaggedError<PairingCrede
 export class PairingCredentialRandomGenerationError extends Schema.TaggedError<PairingCredentialRandomGenerationError>()(
   "PairingCredentialRandomGenerationError",
   {
-    operation: Schema.Literals(["generate-id", "generate-token"]),
+    operation: Schema.Literals(["generate-id", "generate-token", "generate-nonce"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -263,11 +277,21 @@ export class PairingGrantStore extends Context.Service<
     readonly findPendingConnect: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<Option.Option<IssuedBootstrapCredential>, BootstrapCredentialInternalError>;
-    /** Shows approvers what a waiting device says it is. Only its first description sticks. */
-    readonly recordConnectRequestClient: (
+    /**
+     * Records what a waiting device says: its first description, and its approval commitment and
+     * reveal (first commitment wins). Returns the host nonce once the device has committed.
+     */
+    readonly recordConnectRequest: (
       pairingLinkId: string,
-      client: AuthClientMetadata,
-    ) => Effect.Effect<void, BootstrapCredentialInternalError>;
+      input: {
+        readonly client?: AuthClientMetadata;
+        readonly approvalCommit?: string;
+        readonly approvalReveal?: string;
+      },
+    ) => Effect.Effect<
+      { readonly hostNonce?: string },
+      BootstrapCredentialInternalError | BootstrapCredentialConnectApprovalRefusedError
+    >;
     /** Trusts the device key behind a waiting request. False when it is gone or not a request. */
     readonly approveConnectRequest: (
       pairingLinkId: string,
@@ -289,10 +313,10 @@ export class PairingGrantStore extends Context.Service<
     readonly revokeConnectDevicesExcept: (
       keepProofKeyThumbprint: string | null,
     ) => Effect.Effect<number, BootstrapCredentialInternalError>;
-    readonly listActive: () => Effect.Effect<
-      ReadonlyArray<AuthPairingLink>,
-      BootstrapCredentialInternalError
-    >;
+    /** `includeUnlisted` adds T3 Connect requests nobody is asked about, or that are approved. */
+    readonly listActive: (options?: {
+      readonly includeUnlisted?: boolean;
+    }) => Effect.Effect<ReadonlyArray<AuthPairingLink>, BootstrapCredentialInternalError>;
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly consume: (
@@ -325,7 +349,19 @@ type ConsumeResult =
 
 const DEFAULT_ONE_TIME_TOKEN_TTL_MINUTES = Duration.minutes(5);
 
-const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairingLink => ({
+/**
+ * A T3 Connect request is listed once its device has asked, and a device that committed to an
+ * approval nonce only once it revealed it: until then there is no code both sides can show.
+ */
+const isListedConnectRequest = (row: AuthPairingLinks.AuthPairingLinkRecord) =>
+  row.requiresConnectApproval !== 1 ||
+  (row.requestedClient !== null &&
+    (row.connectApprovalCommitment === null || row.connectApprovalDeviceNonce !== null));
+
+const toPairingLink = (
+  row: AuthPairingLinks.AuthPairingLinkRecord,
+  codeFor: (row: AuthPairingLinks.AuthPairingLinkRecord & { proofKeyThumbprint: string }) => string,
+): AuthPairingLink => ({
   id: row.id,
   scopes: row.scopes,
   subject: row.subject,
@@ -335,7 +371,8 @@ const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairing
   ...(row.requiresConnectApproval === 1 && row.proofKeyThumbprint
     ? {
         connectDeviceRequest: {
-          verificationCode: connectDeviceVerificationCode(row.proofKeyThumbprint),
+          verificationCode: codeFor({ ...row, proofKeyThumbprint: row.proofKeyThumbprint }),
+          ...(row.connectApprovalDeviceNonce === null ? { hostKeyUnverified: true as const } : {}),
           ...(row.requestedClient ? { client: row.requestedClient } : {}),
         },
       }
@@ -356,6 +393,18 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
   const connectDevices = yield* AuthConnectDevices.AuthConnectDeviceRepository;
+  // A device that committed and revealed shows a code over this host's tunnel key and both
+  // nonces; a device that never committed (an older app) shows the device-only code.
+  const hostKeyPin = yield* TlsIdentity.loadPin(yield* ServerSecretStore.ServerSecretStore);
+  const codeFor = (row: AuthPairingLinks.AuthPairingLinkRecord & { proofKeyThumbprint: string }) =>
+    row.connectApprovalHostNonce !== null && row.connectApprovalDeviceNonce !== null
+      ? connectApprovalCode(
+          row.proofKeyThumbprint,
+          hostKeyPin,
+          row.connectApprovalDeviceNonce,
+          row.connectApprovalHostNonce,
+        )
+      : connectDeviceVerificationCode(row.proofKeyThumbprint);
   const seededGrantsRef = yield* Ref.make(new Map<string, StoredBootstrapGrant>());
   const changesPubSub = yield* PubSub.unbounded<BootstrapCredentialChange>();
   const generatePairingToken = Effect.gen(function* () {
@@ -428,13 +477,18 @@ const make = Effect.gen(function* () {
   const listActive: PairingGrantStore["Service"]["listActive"] = Effect.fn(
     "PairingGrantStore.listActive",
   )(
-    function* () {
+    function* (options) {
       const now = yield* DateTime.now;
       const rows = yield* pairingLinks.listActive({ now });
       // An approved request only waits for its device to come back and spend it.
       return rows
-        .filter((row) => !(row.requiresConnectApproval === 1 && row.connectApproved === 1))
-        .map(toPairingLink);
+        .filter(
+          (row) =>
+            options?.includeUnlisted === true ||
+            (!(row.requiresConnectApproval === 1 && row.connectApproved === 1) &&
+              isListedConnectRequest(row)),
+        )
+        .map((row) => toPairingLink(row, codeFor));
     },
     Effect.mapError((cause) => new ActivePairingLinksLoadError({ cause })),
   );
@@ -509,8 +563,12 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    // Purpose-bound codes stay out of the pairing links and QR codes that clients show.
-    if (!subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX)) {
+    // Purpose-bound codes stay out of the pairing links and QR codes that clients show. A
+    // connect request is listed once its device asks; see isListedConnectRequest.
+    if (
+      !subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX) &&
+      !input?.requiresConnectApproval
+    ) {
       yield* emitUpsert({
         id,
         scopes: input?.scopes ?? AuthStandardClientScopes,
@@ -518,13 +576,6 @@ const make = Effect.gen(function* () {
         ...(input?.label ? { label: input.label } : {}),
         createdAt: now,
         expiresAt,
-        ...(input?.requiresConnectApproval && input.proofKeyThumbprint
-          ? {
-              connectDeviceRequest: {
-                verificationCode: connectDeviceVerificationCode(input.proofKeyThumbprint),
-              },
-            }
-          : {}),
       });
     }
     return issued;
@@ -740,22 +791,81 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })),
   );
 
-  const recordConnectRequestClient: PairingGrantStore["Service"]["recordConnectRequestClient"] =
-    Effect.fn("PairingGrantStore.recordConnectRequestClient")(function* (pairingLinkId, client) {
-      const recorded = yield* pairingLinks
-        .recordConnectRequestClient({ id: pairingLinkId, client })
-        .pipe(
-          Effect.mapError(
-            (cause) => new ConnectDevicesError({ operation: "record-request", cause }),
-          ),
-        );
-      if (!recorded) return;
+  const recordConnectRequest: PairingGrantStore["Service"]["recordConnectRequest"] = Effect.fn(
+    "PairingGrantStore.recordConnectRequest",
+  )(function* (pairingLinkId, { client, approvalCommit, approvalReveal }) {
+    const load = Effect.gen(function* () {
       const now = yield* DateTime.now;
-      const row = yield* pairingLinks
+      return yield* pairingLinks
         .getActiveById({ id: pairingLinkId, now })
         .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
-      if (Option.isSome(row)) yield* emitUpsert(toPairingLink(row.value));
     });
+    const before = yield* load;
+    if (Option.isNone(before) || before.value.requiresConnectApproval !== 1) return {};
+    const recordConnectDevice = <A, E>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.mapError((cause) => new ConnectDevicesError({ operation: "record-request", cause })),
+      );
+    let changed =
+      client !== undefined &&
+      (yield* recordConnectDevice(
+        pairingLinks.recordConnectRequestClient({ id: pairingLinkId, client }),
+      ));
+    // Without a tunnel key there is nothing the nonces could bind, so the device-only code stays.
+    if (hostKeyPin !== undefined && approvalCommit !== undefined) {
+      const hostNonce = Base64Url.encode(
+        yield* random
+          .randomBytes(32)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new PairingCredentialRandomGenerationError({ operation: "generate-nonce", cause }),
+            ),
+          ),
+      );
+      if (
+        yield* recordConnectDevice(
+          pairingLinks.commitConnectApproval({
+            id: pairingLinkId,
+            commitment: approvalCommit,
+            hostNonce,
+          }),
+        )
+      ) {
+        changed = true;
+      }
+    }
+    let row = changed ? yield* load : before;
+    if (Option.isNone(row)) return {};
+    const { connectApprovalCommitment: commitment } = row.value;
+    if (hostKeyPin !== undefined && approvalCommit !== undefined && commitment !== approvalCommit) {
+      return yield* new BootstrapCredentialConnectApprovalRefusedError({});
+    }
+    if (hostKeyPin !== undefined && approvalReveal !== undefined) {
+      if (commitment === null || connectApprovalCommitment(approvalReveal) !== commitment) {
+        return yield* new BootstrapCredentialConnectApprovalRefusedError({});
+      }
+      if (
+        yield* recordConnectDevice(
+          pairingLinks.revealConnectApproval({ id: pairingLinkId, deviceNonce: approvalReveal }),
+        )
+      ) {
+        changed = true;
+        row = yield* load;
+        if (Option.isNone(row)) return {};
+      }
+    }
+    if (changed) {
+      if (isListedConnectRequest(row.value)) {
+        yield* emitUpsert(toPairingLink(row.value, codeFor));
+      } else if (isListedConnectRequest(before.value)) {
+        yield* emitRemoved(pairingLinkId);
+      }
+    }
+    return row.value.connectApprovalHostNonce === null || hostKeyPin === undefined
+      ? {}
+      : { hostNonce: row.value.connectApprovalHostNonce };
+  });
 
   const trustConnectDevice: PairingGrantStore["Service"]["trustConnectDevice"] = Effect.fn(
     "PairingGrantStore.trustConnectDevice",
@@ -847,7 +957,7 @@ const make = Effect.gen(function* () {
   return PairingGrantStore.of({
     issueOneTimeToken,
     findPendingConnect,
-    recordConnectRequestClient,
+    recordConnectRequest,
     approveConnectRequest,
     isConnectDeviceTrusted,
     trustConnectDevice,

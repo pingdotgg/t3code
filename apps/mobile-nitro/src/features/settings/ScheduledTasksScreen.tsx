@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-list";
 import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -1551,7 +1552,7 @@ function WebhookScheduleDetails(props: {
   const navigation = useNavigation<Navigation>();
   const [rotating, setRotating] = useState(false);
   const connection = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
+  const httpBaseUrl = connection._tag === "Some" ? hostHttpBaseUrl(connection.value) : null;
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
   const publicUrl = webhook?.url != null;

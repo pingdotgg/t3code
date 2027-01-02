@@ -1,8 +1,11 @@
 import * as Schema from "effect/Schema";
 
+import { E2EE_PIN_LINK_PARAM } from "./e2eeTunnel.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
+/** The host's tunnel key pin rides beside the code, so the device trusts it from the host itself. */
+const PAIRING_PIN_PARAM = E2EE_PIN_LINK_PARAM;
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
@@ -137,13 +140,18 @@ export interface ResolvedRemotePairingTarget {
   readonly credential: string;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
+  readonly e2eeTunnelPin?: string;
 }
 
 export interface HostedPairingRequest {
   readonly host: string;
   readonly token: string;
   readonly label: string;
+  readonly e2eeTunnelPin?: string;
 }
+
+export const getPairingPinFromUrl = (url: URL): string | undefined =>
+  readHashParams(url).get(PAIRING_PIN_PARAM)?.trim() || undefined;
 
 export const getPairingTokenFromUrl = (url: URL): string | null => {
   const hashToken = readHashParams(url).get(PAIRING_TOKEN_PARAM)?.trim() ?? "";
@@ -158,18 +166,21 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
 export const stripPairingTokenFromUrl = (url: URL): URL => {
   const next = new URL(url.toString());
   const hashParams = readHashParams(next);
-  if (hashParams.has(PAIRING_TOKEN_PARAM)) {
+  if (hashParams.has(PAIRING_TOKEN_PARAM) || hashParams.has(PAIRING_PIN_PARAM)) {
     hashParams.delete(PAIRING_TOKEN_PARAM);
+    hashParams.delete(PAIRING_PIN_PARAM);
     next.hash = hashParams.toString();
   }
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
   return next;
 };
 
-export const setPairingTokenOnUrl = (url: URL, credential: string): URL => {
+export const setPairingTokenOnUrl = (url: URL, credential: string, e2eeTunnelPin?: string): URL => {
   const next = new URL(url.toString());
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
-  next.hash = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]).toString();
+  const params = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]);
+  if (e2eeTunnelPin !== undefined) params.set(PAIRING_PIN_PARAM, e2eeTunnelPin);
+  next.hash = params.toString();
   return next;
 };
 
@@ -182,12 +193,18 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
     return null;
   }
 
+  const e2eeTunnelPin = getPairingPinFromUrl(url);
   return {
     host,
     token,
     label,
+    ...(e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin }),
   };
 };
+
+/** Whether a pairing form's address is still the one its link filled in, and so the link's key. */
+export const isSamePairingHost = (left: string, right: string): boolean =>
+  left.trim().replace(/\/+$/, "") === right.trim().replace(/\/+$/, "");
 
 /** Wraps a pairing URL in the `t3code://pair` link that desktop opens and mobile scans. */
 export const buildPairingAppLink = (pairingUrl: string): string =>
@@ -206,6 +223,8 @@ export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
+  /** The pin a pasted pairing link carried, once split into host and code. */
+  readonly e2eeTunnelPin?: string;
 }): ResolvedRemotePairingTarget => {
   const pairingUrl = input.pairingUrl?.trim() ?? "";
   if (pairingUrl.length > 0) {
@@ -230,6 +249,9 @@ export const resolveRemotePairingTarget = (input: {
         credential: hostedPairingRequest.token,
         httpBaseUrl: toHttpBaseUrl(hostedBackendUrl),
         wsBaseUrl: toWsBaseUrl(hostedBackendUrl),
+        ...(hostedPairingRequest.e2eeTunnelPin === undefined
+          ? {}
+          : { e2eeTunnelPin: hostedPairingRequest.e2eeTunnelPin }),
       };
     }
 
@@ -237,10 +259,12 @@ export const resolveRemotePairingTarget = (input: {
     if (!credential) {
       throw new RemotePairingTokenMissingError({ host: url.host });
     }
+    const e2eeTunnelPin = getPairingPinFromUrl(url);
     return {
       credential,
       httpBaseUrl: toHttpBaseUrl(url),
       wsBaseUrl: toWsBaseUrl(url),
+      ...(e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin }),
     };
   }
 
@@ -258,5 +282,6 @@ export const resolveRemotePairingTarget = (input: {
     credential: pairingCode,
     httpBaseUrl: toHttpBaseUrl(normalizedHost),
     wsBaseUrl: toWsBaseUrl(normalizedHost),
+    ...(input.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: input.e2eeTunnelPin }),
   };
 };

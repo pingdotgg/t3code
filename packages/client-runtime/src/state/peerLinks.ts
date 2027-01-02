@@ -11,11 +11,14 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
+import type { PreparedConnection } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   lazyScopedThreadKeySet,
@@ -46,6 +49,43 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
   JSON.stringify({
     environmentId,
     input: { environmentId: input.environmentId, threadId: input.threadId },
+  });
+
+/**
+ * The host key this client trusts for each environment, connected or not, for the environments in
+ * `key` (ids joined by newlines). Linking one of them hands its key along.
+ */
+export const createTrustedHostPinsAtom = <R, E>(
+  runtime: Atom.AtomRuntime<ConnectionCredentialStore.ConnectionCredentialStore | R, E>,
+  preparedConnection: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Option.Option<PreparedConnection>>,
+) =>
+  Atom.family((key: string) => {
+    const environmentIds = key === "" ? [] : (key.split("\n") as EnvironmentId[]);
+    const stored = runtime.atom((get) => {
+      // A connect can save a key.
+      for (const environmentId of environmentIds) get(preparedConnection(environmentId));
+      return Effect.gen(function* () {
+        const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+        return yield* Effect.forEach(environmentIds, (environmentId) =>
+          Effect.map(
+            credentials.getHostPin(environmentId),
+            Option.map((pin) => [environmentId, pin] as const),
+          ),
+        );
+      });
+    });
+    return Atom.make((get) => {
+      const pins = new Map(
+        AsyncResult.getOrElse(get(stored), () => []).flatMap((entry) => Option.toArray(entry)),
+      );
+      for (const environmentId of environmentIds) {
+        const live = Option.getOrUndefined(get(preparedConnection(environmentId)))?.e2eeTunnelPin;
+        if (live !== undefined) pins.set(environmentId, live);
+      }
+      return pins;
+    }).pipe(Atom.withLabel(`peer-links:trusted-pins:${key}`));
   });
 
 export function createPeerLinkEnvironmentAtoms<R, E>(

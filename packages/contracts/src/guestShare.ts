@@ -132,6 +132,8 @@ export const GuestSubmitRequest = Schema.Struct({
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
 export const GUEST_ROUTE_PREFIX = "/api/guest";
+/** The page a guest link opens. It shows one shared thread to a browser with no T3 session. */
+export const GUEST_PAGE_PATH = "/guest";
 /** The guest page and guest routes name the share they mean with this query parameter. */
 export const GUEST_SHARE_PARAM = "share";
 

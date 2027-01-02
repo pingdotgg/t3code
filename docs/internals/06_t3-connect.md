@@ -3,7 +3,8 @@
 [Setup](../operations/02_connect-setup.md) · [Environment authorization](04_environment-auth.md)
 
 The relay brokers access. Clients redeem one-use DPoP-bound grants directly with the host.
-Regular traffic goes through the tunnel. Only [automation webhooks](../../infra/relay/src/hooks/HookForwarder.ts)
+Regular traffic goes through the managed tunnel, which terminates TLS, so native clients send it
+through the host's own [encrypted tunnel](04_environment-auth.md#encrypted-tunnel-and-host-keys) inside. Only [automation webhooks](../../infra/relay/src/hooks/HookForwarder.ts)
 are forwarded. Verify them at the host. Keep bodies and tokens out of traces.
 Offline holding is opt-in and ordered per link.
 
@@ -14,10 +15,15 @@ Offline holding is opt-in and ordered per link.
   Only contact managed allocations, never follow redirects or accept caller-supplied origins.
 - With `requireConnectDeviceApproval` enabled (off by default), new device keys need approval
   from a holder of `access:write`. Revoking a key invalidates its sessions and pending grants.
+- A device with a host key pin [commits to a nonce](../../apps/server/src/persistence/AuthPairingLinks.ts)
+  before it learns the host's, then reveals it. Both sides show a code over the device key, the host
+  key and both nonces. A relay picks the keys each side sees, so a code over keys alone would let it
+  search for a match. List the request only after the reveal, and never change nonces after it. A
+  stripped commitment must read as a fault on the device, never as waiting for approval.
 - [Outage renewal](../../apps/server/src/cloud/ConnectRenewal.ts) is allowed only within a day of
   relay approval. The host must independently confirm relay failure, a connected tunnel,
   the last unrevoked device session with its proof key and a live Clerk token from the same
-  sign-in. Send the plain Clerk token only through the HTTPS tunnel, never via LAN.
+  sign-in. Send the Clerk token only through the encrypted tunnel over Connect, never via LAN.
 - Direct pairing from Connect binds the code to the session key. Remove these routes on
   sign-out or account change. Keep the primary listener loopback. The [private listener](../../apps/server/src/environment/PrivateNetworkListener.ts)
   restricts Linux VMs to tailnet because private networks can include other tenants.

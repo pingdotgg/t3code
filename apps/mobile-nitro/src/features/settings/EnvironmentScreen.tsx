@@ -65,6 +65,7 @@ import {
 import { EnvironmentHeader, toneColor } from "./EnvironmentHeader.tsx";
 import { EnvironmentIconPicker } from "./EnvironmentIconPicker.tsx";
 import { EnvironmentPageContext, useEnvironmentPage } from "./environmentPage.ts";
+import { reviewHostKey } from "./hostKey.ts";
 import { showReason } from "./ProblemRow.tsx";
 import { useEnvironmentUpdate } from "./useEnvironmentUpdate.ts";
 
@@ -317,7 +318,18 @@ function ProblemBlock() {
     );
   }
   if (rows.length === 0) return null;
-  if (entry.enabled && !connected && !unsupported && !outdated) {
+  const { offeredHostKey } = connection;
+  if (entry.enabled && offeredHostKey !== undefined) {
+    rows.push(
+      <GroupedRow
+        key="host-key"
+        icon="key"
+        title={m(msg("Trust new identity"))}
+        chevron
+        onPress={() => void reviewHostKey(environmentId, label, offeredHostKey)}
+      />,
+    );
+  } else if (entry.enabled && !connected && !unsupported && !outdated) {
     rows.push(
       <GroupedRow
         key="retry"

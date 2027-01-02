@@ -204,6 +204,7 @@ import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
 import { ThreadReviewScreen } from "../review/ThreadReviewScreen.tsx";
 import { reconnectEnvironment } from "../settings/environmentActions.ts";
+import { hostKeyProblem, reviewHostKey } from "../settings/hostKey.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
@@ -588,20 +589,35 @@ const selectSync = (() => {
   };
 })();
 
-/** apps/mobile's floating connection status: why the thread is not updating; a tap reconnects. */
+/** apps/mobile's floating connection status: why the thread is not updating; a tap reconnects, or reviews a changed encryption key. */
 function ThreadConnectionPill(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { environmentId, label } = props;
+  const { environmentId } = props;
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const entry = presentation?.entry.enabled ? presentation.entry : null;
+  const environment = entry?.target.label ?? "";
+  const offeredHostKey = entry === null ? undefined : presentation?.connection.offeredHostKey;
+  const keyProblem =
+    entry === null || presentation === null
+      ? null
+      : hostKeyProblem(presentation.connection, environment, m);
+  const label = keyProblem ?? props.label;
   if (label === null) return null;
   return (
-    <View layout={{ alignItems: "center" }}>
+    <View layout={{ alignItems: "center", paddingLeft: 12, paddingRight: 12 }}>
       <Pressable
-        onPress={() => reconnectEnvironment(environmentId)}
-        accessibilityTitle={`${label}. ${m(msg("Reconnect"))}`}
+        onPress={() =>
+          offeredHostKey === undefined
+            ? reconnectEnvironment(environmentId)
+            : void reviewHostKey(environmentId, environment, offeredHostKey)
+        }
+        accessibilityTitle={
+          offeredHostKey === undefined ? `${label}. ${m(msg("Reconnect"))}` : label
+        }
       >
         <GlassSurface
           cornerRadius={22}
@@ -615,8 +631,18 @@ function ThreadConnectionPill(props: {
             paddingRight: 12,
           }}
         >
-          <Icon name="wifi.slash" size={13} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Icon
+            name={keyProblem === null ? "wifi.slash" : "key"}
+            size={13}
+            color={keyProblem === null ? theme.foreground : theme.danger}
+          />
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            layout={{ flexShrink: 1 }}
+          >
             {label}
           </Text>
         </GlassSurface>

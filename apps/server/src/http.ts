@@ -78,6 +78,7 @@ import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
 } from "./auth/http.ts";
+import { tunnelOrigin } from "./e2ee/tunnelConnections.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import {
   browserApiCorsAllowedHeaders,
@@ -1091,7 +1092,12 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    if (config.devUrl && isLoopbackHostname(url.value.hostname)) {
+    if (
+      config.devUrl &&
+      isLoopbackHostname(url.value.hostname) &&
+      // Over the tunnel, loopback is the client's own forwarder, not this machine.
+      tunnelOrigin(NodeHttpServerRequest.toIncomingMessage(request).socket) === undefined
+    ) {
       return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
         status: 302,
       });

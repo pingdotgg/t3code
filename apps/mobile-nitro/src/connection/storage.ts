@@ -13,7 +13,9 @@ import {
   Persistence,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
+  hostPinFromCatalog,
   registerConnectionInCatalog,
+  setHostPinInCatalog,
   removeCatalogValue,
   forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
@@ -282,6 +284,10 @@ export const layer = Layer.effectContext(
             connectionId,
           ),
         })),
+      getHostPin: (environmentId) =>
+        catalog.read.pipe(Effect.map((document) => hostPinFromCatalog(document, environmentId))),
+      putHostPin: (environmentId, pin, options) =>
+        catalog.update((document) => setHostPinInCatalog(document, environmentId, pin, options)),
     });
     const tokenStore = TokenStore.make({
       get: (environmentId) =>

@@ -23,6 +23,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as TlsIdentity from "./e2ee/TlsIdentity.ts";
 import { resolveBaseDir } from "./os-jank.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -278,6 +279,7 @@ describe("headlessServeOutput", () => {
     return Layer.mergeAll(
       layerAuth,
       layerHttpServer,
+      Layer.succeed(TlsIdentity.TlsIdentity, { keyPem: "", certPem: "", pin: "fixture-pin" }),
       NodeServices.layer,
       Layer.succeed(
         DirectEndpoints.DirectEndpoints,
@@ -305,6 +307,7 @@ describe("headlessServeOutput", () => {
     expect(pairingUrl.origin).toBe(expectedOrigin);
     expect(pairingUrl.pathname).toBe("/pair");
     expect(new URLSearchParams(pairingUrl.hash.slice(1)).get("token")).toBe(credential);
+    expect(pairingUrl.hash).toContain("&kp=fixture-pin");
   };
 
   const output = (

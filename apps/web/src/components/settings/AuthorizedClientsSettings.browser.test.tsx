@@ -132,6 +132,7 @@ describe("PairingLinkListRow", () => {
       endpoints={[]}
       defaultEndpointKey={null}
       canEnableNetworkAccess={false}
+      e2eeTunnelPin={undefined}
       pairingLink={pairingLink}
       credential="PAIRCODE"
       defaultShareOpen={options.shareOpen}

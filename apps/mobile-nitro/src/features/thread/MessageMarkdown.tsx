@@ -1,4 +1,5 @@
 import { mayContainNativeAppLink } from "@t3tools/client-runtime/app-links";
+import { hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -427,7 +428,7 @@ function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<
   const connection = appAtomRegistry.get(
     environmentSession.preparedConnectionValueAtom(environmentId),
   );
-  return connection._tag === "Some" ? [connection.value.httpBaseUrl] : [];
+  return connection._tag === "Some" ? [hostHttpBaseUrl(connection.value)] : [];
 }
 
 /**

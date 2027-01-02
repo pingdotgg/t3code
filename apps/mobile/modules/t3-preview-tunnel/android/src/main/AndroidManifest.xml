@@ -1,1 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Runs before Application.onCreate, so no HTTP client starts without the bypass. -->
+    <provider
+      android:name="expo.modules.t3previewtunnel.LoopbackProxyProvider"
+      android:authorities="${applicationId}.loopback-proxy-bypass"
+      android:exported="false"
+      android:initOrder="1000" />
+  </application>
+</manifest>

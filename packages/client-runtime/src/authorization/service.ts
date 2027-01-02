@@ -3,8 +3,10 @@ import { translatableDetail } from "../errors/translatable.ts";
 import { AuthAccessTokenType, connectDeviceVerificationCode } from "@t3tools/contracts/auth";
 import { type ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { EnvironmentConnectApprovalPendingError } from "@t3tools/contracts/environmentHttp";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { connectApprovalCode, connectApprovalCommitment } from "@t3tools/shared/e2eeTunnel";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   directWebSocketUrl,
@@ -31,18 +33,27 @@ import {
   type DirectDpopConnection,
 } from "../connection/model.ts";
 import { isLanAddress } from "../connection/routes.ts";
+import {
+  currentHttpBaseUrl,
+  type Endpoint,
+  makeSecureEndpoint,
+  type SecuredEndpoint,
+} from "../connection/e2eeTunnel.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
-import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import { deriveWsBaseUrl, environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Function from "effect/Function";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
@@ -63,6 +74,9 @@ export interface AuthorizedRemoteEnvironment {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  readonly addressHttpBaseUrl?: string;
+  /** The host key pin this connection's tunnel trusts, when it is tunnelled. */
+  readonly e2eeTunnelPin?: string;
 }
 
 /**
@@ -92,6 +106,8 @@ export interface AuthorizedRemoteHttpEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
+  /** The host's own address, when `httpBaseUrl` is this device's end of its encrypted tunnel. */
+  readonly addressHttpBaseUrl?: string;
   readonly httpAuthorization: Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>;
 }
 
@@ -131,6 +147,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
     readonly authorizeDpopHttp: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly rejectedAccessToken?: string;
+      /** The learned address itself, not the local end of its tunnel. */
       readonly directHttpBaseUrl?: string;
     }) => Effect.Effect<AuthorizedRemoteHttpEnvironment, ConnectionAttemptError>;
     /**
@@ -188,6 +205,17 @@ interface IssuedDpopToken {
   readonly renewedFrom?: TokenStore.RemoteDpopAccessToken;
 }
 
+const endpointAt = (httpBaseUrl: string): Endpoint => ({
+  httpBaseUrl,
+  wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
+});
+
+const securedAddress = (endpoint: SecuredEndpoint) => ({
+  httpBaseUrl: endpoint.httpBaseUrl,
+  addressHttpBaseUrl: endpoint.addressHttpBaseUrl,
+  ...(endpoint.pin === undefined ? {} : { e2eeTunnelPin: endpoint.pin }),
+});
+
 const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
   JSON.stringify([environmentId, directHttpBaseUrl ?? null]);
 
@@ -204,15 +232,36 @@ function mapDpopSocketError(
 const isUndelivered = (error: RemoteEnvironmentAuthError | ConnectionAttemptError) =>
   error._tag === "RemoteEnvironmentAuthTimeoutError" ||
   error._tag === "RemoteEnvironmentAuthFetchError" ||
+  // The encrypted tunnel did not open, so nothing was sent.
+  error._tag === "ConnectionTransientError" ||
   (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" && error.status >= 500);
+
+/**
+ * A T3 Connect approval this device waits on: its nonce and commitment for one credential, and
+ * the first host nonce it got back, which it never trades for another.
+ */
+interface PendingApproval {
+  readonly credential: string;
+  readonly deviceNonce: string;
+  readonly commit: string;
+  hostNonce?: string;
+}
+
+const approvalUnverifiedError = (hostLabel: string) =>
+  new ConnectionBlockedError({
+    reason: "host-key-unverified",
+    ...translatableDetail(
+      msg`${{ host: hostLabel }} did not confirm its encryption key while asking for approval. Something in between may be changing the connection. Do not approve this device until a code shows here.`,
+    ),
+    hop: "tunnel",
+  });
 
 function approvalPendingError(
   hostLabel: string,
-  thumbprint: string,
+  verificationCode: string,
   traceId: string,
   via: "relay" | "direct",
 ) {
-  const verificationCode = connectDeviceVerificationCode(thumbprint);
   return new ConnectionTransientError({
     reason: "approval-pending",
     ...translatableDetail(
@@ -249,6 +298,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const tokenStore = yield* TokenStore.RemoteDpopAccessTokenStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
+  const random = yield* SecureRandom.SecureRandom;
+  const tunnel = yield* ClientCapabilities.E2eeTunnel;
+  const secureEndpoint = yield* makeSecureEndpoint;
   const tokenLock = yield* Semaphore.make(1);
   const startedAt = yield* Clock.monotonicTimeNanos;
   const directTokenLocks = yield* KeyedLock.make<string>();
@@ -260,6 +312,22 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   >();
   // Saved tokens that hosts issued, not the relay.
   const hostIssuedTokens = new Map<EnvironmentId, string>();
+  const pendingApprovals = new Map<EnvironmentId, PendingApproval>();
+  const approvalFor = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    credential: string,
+  ) {
+    const current = pendingApprovals.get(environmentId);
+    if (current?.credential === credential) return current;
+    const deviceNonce = Base64Url.encode(yield* random.randomBytes(32));
+    const approval: PendingApproval = {
+      credential,
+      deviceNonce,
+      commit: connectApprovalCommitment(deviceNonce)!,
+    };
+    pendingApprovals.set(environmentId, approval);
+    return approval;
+  });
   // An unreachable relay must not hold up a mint on a learned direct route.
   const pendingTokens = new Map<
     string,
@@ -329,18 +397,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly connectionMethod: ClientConnectionMethod;
     }) {
       const descriptor = yield* verifyDirectEndpoint(input);
+      const endpoint = yield* secureEndpoint(input, descriptor.environmentId, { descriptor });
       const socket =
         options.directWebSocketHeaders === true
           ? yield* resolveDirectBearerWebSocketConnection({
-              wsBaseUrl: input.wsBaseUrl,
+              wsBaseUrl: endpoint.wsBaseUrl,
               bearerToken: input.bearerToken,
               clientMetadata: presentation.metadata,
               connectionMethod: input.connectionMethod,
             })
           : {
               socketUrl: yield* resolveRemoteWebSocketConnectionUrl({
-                wsBaseUrl: input.wsBaseUrl,
-                httpBaseUrl: input.httpBaseUrl,
+                wsBaseUrl: endpoint.wsBaseUrl,
+                httpBaseUrl: endpoint.httpBaseUrl,
                 bearerToken: input.bearerToken,
                 clientMetadata: presentation.metadata,
                 connectionMethod: input.connectionMethod,
@@ -352,7 +421,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
-        httpBaseUrl: input.httpBaseUrl,
+        ...securedAddress(endpoint),
         ...socket,
         descriptor,
         httpAuthorization: {
@@ -376,17 +445,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
     function* (
       token: TokenStore.RemoteDpopAccessToken,
+      endpoint: Endpoint,
+      connectionMethod: "relay" | "direct",
       timeoutMs?: number,
-      directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
     ) {
-      const endpoint = directEndpoint ?? token.endpoint;
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
         createProof: createSocketProof,
         clientMetadata: presentation.metadata,
-        connectionMethod: directEndpoint === undefined ? "relay" : "direct",
+        connectionMethod,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       });
     },
@@ -537,40 +606,102 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           actual: descriptor.environmentId,
         });
       }
-      const bootstrapProof = yield* signer
-        .createProof({
-          method: "POST",
-          url: environmentEndpointUrl(httpBaseUrl, "/oauth/token"),
-        })
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ConnectionBlockedError({
-                reason: "configuration",
-                ...translatableDetail(msg("Could not create the environment authorization proof.")),
-              }),
-          ),
-        );
+      const endpoint = yield* secureEndpoint(
+        directHttpBaseUrl === undefined ? bootstrap.endpoint : endpointAt(directHttpBaseUrl),
+        environmentId,
+        { descriptor },
+      );
+      // Commit-then-reveal binds the code to the host key, so only a device with a pin commits.
+      const pin = endpoint.pin;
+      const approval =
+        pin === undefined ? undefined : yield* approvalFor(environmentId, bootstrap.credential);
       const signIn =
         descriptor.capabilities.connectSessionRenewal === true
           ? yield* cloudSession.signIn ?? Effect.succeedNone
           : Option.none();
-      yield* assertSession(identity);
-      const access = yield* exchangeRemoteDpopAccessToken({
-        httpBaseUrl,
-        credential: bootstrap.credential,
-        dpopProof: bootstrapProof,
-        clientMetadata: presentation.metadata,
-        ...(Option.isSome(signIn) ? { accountSession: signIn.value.id } : {}),
-      }).pipe(
+      const exchange = Effect.gen(function* () {
+        const proof = yield* signer
+          .createProof({
+            method: "POST",
+            url: environmentEndpointUrl(endpoint.httpBaseUrl, "/oauth/token"),
+          })
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ConnectionBlockedError({
+                  reason: "configuration",
+                  ...translatableDetail(
+                    msg("Could not create the environment authorization proof."),
+                  ),
+                }),
+            ),
+          );
+        yield* assertSession(identity);
+        return yield* exchangeRemoteDpopAccessToken({
+          httpBaseUrl: endpoint.httpBaseUrl,
+          credential: bootstrap.credential,
+          dpopProof: proof,
+          clientMetadata: presentation.metadata,
+          ...(Option.isSome(signIn) ? { accountSession: signIn.value.id } : {}),
+          ...(approval
+            ? {
+                approval: {
+                  commit: approval.commit,
+                  ...(approval.hostNonce === undefined ? {} : { reveal: approval.deviceNonce }),
+                },
+              }
+            : {}),
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      });
+      const pendingError = (pending: EnvironmentConnectApprovalPendingError) => {
+        if (approval === undefined || pin === undefined) {
+          return approvalPendingError(
+            descriptor.label,
+            connectDeviceVerificationCode(thumbprint),
+            pending.traceId,
+            connectionMethod,
+          );
+        }
+        if (pending.hostNonce === undefined || pending.hostNonce !== approval.hostNonce) {
+          // A host keeps one nonce per commitment, so another one is not the host this device
+          // committed to. A missing one was stripped: the host then lists a request whose code
+          // can't show the key was swapped, so this must not read as "waiting for approval".
+          pendingApprovals.delete(environmentId);
+          return approvalUnverifiedError(descriptor.label);
+        }
+        return approvalPendingError(
+          descriptor.label,
+          connectApprovalCode(thumbprint, pin, approval.deviceNonce, approval.hostNonce),
+          pending.traceId,
+          connectionMethod,
+        );
+      };
+      const access = yield* exchange.pipe(
+        // The first host nonce is locked in, then the device reveals at once so the host can
+        // show its code.
+        Effect.catchTags({
+          EnvironmentConnectApprovalPendingError: (pending) => {
+            if (
+              approval === undefined ||
+              approval.hostNonce !== undefined ||
+              pending.hostNonce === undefined
+            ) {
+              return Effect.fail(pending);
+            }
+            approval.hostNonce = pending.hostNonce;
+            return exchange;
+          },
+        }),
         Effect.mapError((error) =>
           error._tag === "EnvironmentConnectApprovalPendingError"
-            ? approvalPendingError(descriptor.label, thumbprint, error.traceId, connectionMethod)
-            : mapRemoteDpopEnvironmentError(error, connectionMethod),
+            ? pendingError(error)
+            : error._tag === "ConnectionBlockedError"
+              ? error
+              : mapRemoteDpopEnvironmentError(error, connectionMethod),
         ),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.accessToken.exchange"),
       );
+      if (approval !== undefined) pendingApprovals.delete(environmentId);
       const issuedAt = yield* Clock.currentTimeMillis;
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
@@ -608,15 +739,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       ) {
         return Option.none();
       }
+      const endpoint = yield* secureEndpoint(approved.endpoint, approved.environmentId, {
+        descriptor,
+      });
       const accountToken = yield* signIn.value.proveLive;
       if (Option.isNone(accountToken)) return Option.none();
       const dpopProof = yield* signer.createProof({
         method: "POST",
-        url: environmentEndpointUrl(httpBaseUrl, "/oauth/token"),
+        url: environmentEndpointUrl(endpoint.httpBaseUrl, "/oauth/token"),
       });
       yield* assertSession(identity);
       const access = yield* exchangeRemoteDpopAccessToken({
-        httpBaseUrl,
+        httpBaseUrl: endpoint.httpBaseUrl,
         credential: approved.accessToken,
         credentialType: AuthAccessTokenType,
         accountToken: accountToken.value,
@@ -882,10 +1016,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ) {
           return current;
         }
+        // A socket outlives its forwarder, whose port any app on the device can take after it.
+        const httpBaseUrl = yield* currentHttpBaseUrl(connection).pipe(
+          Effect.provideService(ClientCapabilities.E2eeTunnel, tunnel),
+          Effect.mapError(
+            (error) =>
+              new ConnectionTransientError({
+                reason: "remote-unavailable",
+                ...translatableDetail(
+                  msg`Could not open the encrypted tunnel: ${{ cause: error.detail }}`,
+                ),
+              }),
+          ),
+        );
         const proof = yield* signer
           .createProof({
             method: "POST",
-            url: environmentEndpointUrl(connection.httpBaseUrl, "/oauth/token"),
+            url: environmentEndpointUrl(httpBaseUrl, "/oauth/token"),
           })
           .pipe(
             Effect.mapError(
@@ -893,7 +1040,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             ),
           );
         const access = yield* exchangeRemoteDpopAccessToken({
-          httpBaseUrl: connection.httpBaseUrl,
+          httpBaseUrl,
           credential: current.accessToken,
           credentialType: AuthAccessTokenType,
           dpopProof: proof,
@@ -956,7 +1103,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         httpBaseUrl: input.httpBaseUrl,
         connectionMethod: "direct",
       });
-      const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
+      const endpoint = yield* secureEndpoint(input, descriptor.environmentId, { descriptor });
+      const connection = { connectionId: input.connectionId, ...securedAddress(endpoint) };
       const minted = yield* directDpopToken(connection);
       const authorized = (
         credential: DpopConnectionCredential,
@@ -964,15 +1112,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       ) => ({
         environmentId: descriptor.environmentId,
         label: descriptor.label,
-        httpBaseUrl: input.httpBaseUrl,
+        ...securedAddress(endpoint),
         ...socket,
         descriptor,
         httpAuthorization: directHttpAuthorization(connection, credential),
       });
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
-          wsBaseUrl: input.wsBaseUrl,
-          httpBaseUrl: input.httpBaseUrl,
+          wsBaseUrl: endpoint.wsBaseUrl,
+          httpBaseUrl: endpoint.httpBaseUrl,
           accessToken: credential.accessToken,
           createProof: createSocketProof,
           clientMetadata: presentation.metadata,
@@ -1000,7 +1148,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         }
         return authorized(credential, { socketUrl: socket.success });
       });
-      const headerSocket = yield* dpopHeaderSocket(input.wsBaseUrl, minted.accessToken);
+      const headerSocket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, minted.accessToken);
       if (Option.isNone(headerSocket)) return yield* withTicket;
       return {
         withHeaders: Effect.map(headerSocket.value, (socket) => authorized(minted, socket)),
@@ -1011,7 +1159,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const httpAuthorization = (
     token: TokenStore.RemoteDpopAccessToken,
-    httpBaseUrl = token.endpoint.httpBaseUrl,
+    { httpBaseUrl }: Endpoint,
   ): AuthorizedRemoteHttpEnvironment => ({
     environmentId: token.environmentId,
     label: token.label,
@@ -1026,38 +1174,87 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const authorizeDpop = Effect.fn("clientRuntime.connection.remote.authorizeDpop")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpop"]>[0],
   ) {
-    const endpoint = input.directEndpoint;
-    const connectionMethod = endpoint === undefined ? "relay" : "direct";
+    const connectionMethod = input.directEndpoint === undefined ? "relay" : "direct";
     const directDescriptor =
-      endpoint === undefined
+      input.directEndpoint === undefined
         ? undefined
         : yield* verifyDirectEndpoint({
             expectedEnvironmentId: input.expectedEnvironmentId,
-            httpBaseUrl: endpoint.httpBaseUrl,
+            httpBaseUrl: input.directEndpoint.httpBaseUrl,
             connectionMethod: "direct",
           });
-    const authorized = (
-      token: TokenStore.RemoteDpopAccessToken,
-      socketUrl: string,
-      descriptor: ExecutionEnvironmentDescriptor,
-    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
+    const directEndpoint =
+      input.directEndpoint === undefined
+        ? undefined
+        : yield* secureEndpoint(input.directEndpoint, input.expectedEnvironmentId, {
+            descriptor: directDescriptor,
+          });
     const request = {
       expectedEnvironmentId: input.expectedEnvironmentId,
-      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
+      ...(input.directEndpoint === undefined
+        ? {}
+        : { directHttpBaseUrl: input.directEndpoint.httpBaseUrl }),
     };
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
-      ReturnType<typeof authorized>,
+      AuthorizedRemoteHttpEnvironment &
+        Pick<
+          AuthorizedRemoteEnvironment,
+          "socketUrl" | "descriptor" | "addressHttpBaseUrl" | "e2eeTunnelPin"
+        >,
       RemoteEnvironmentAuthError | ConnectionAttemptError
     >;
-    let staleRelayDescriptor = false;
+    let staleRelayEndpoint = false;
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
-      staleRelayDescriptor = false;
-      const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
+      staleRelayEndpoint = false;
+      const secured =
+        directEndpoint === undefined
+          ? yield* secureEndpoint(issued.token.endpoint, issued.token.environmentId, {
+              descriptor: issued.descriptor,
+            }).pipe(
+              timeoutMs === undefined
+                ? Function.identity
+                : Effect.timeoutOrElse({
+                    duration: timeoutMs,
+                    orElse: () =>
+                      Effect.fail(
+                        new ConnectionTransientError({
+                          reason: "timeout",
+                          ...translatableDetail(
+                            msg("Timed out opening the encrypted tunnel to the environment."),
+                          ),
+                        }),
+                      ),
+                  }),
+              Effect.result,
+            )
+          : Result.succeed(directEndpoint);
+      if (Result.isFailure(secured)) {
+        // The relay can have given a cached token's address to another machine, which holds another
+        // key. A fresh mint reads the current address, and its descriptor, before this blocks.
+        staleRelayEndpoint =
+          secured.failure._tag === "ConnectionBlockedError" &&
+          secured.failure.reason === "host-key-unverified";
+        return Result.fail(secured.failure);
+      }
+      const endpoint = secured.success;
+      const authorized = (
+        token: TokenStore.RemoteDpopAccessToken,
+        socketUrl: string,
+        descriptor: ExecutionEnvironmentDescriptor,
+      ) => ({
+        ...httpAuthorization(token, endpoint),
+        ...securedAddress(endpoint),
+        socketUrl,
+        descriptor,
+      });
+      const socket = createDpopSocketUrl(issued.token, endpoint, connectionMethod, timeoutMs).pipe(
+        Effect.result,
+      );
       const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined) {
         return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
@@ -1073,7 +1270,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       const descriptor = yield* Fiber.join(reading);
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
-        staleRelayDescriptor = true;
+        staleRelayEndpoint = true;
         return Result.fail(
           environmentMismatchError({
             expected: input.expectedEnvironmentId,
@@ -1092,12 +1289,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           yield* assertSession(selected.identity);
           return cachedSocket.success;
         }
-        if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
+        if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayEndpoint) {
           return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
         }
         // An unreachable direct address says nothing about the token, so keep
         // it for the T3 Connect route rather than forcing a relay round trip.
-        if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
+        if (
+          directEndpoint !== undefined &&
+          cachedSocket.failure._tag !== "EnvironmentAuthInvalidError"
+        ) {
           return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
         }
         yield* assertSession(selected.identity);
@@ -1113,9 +1313,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       const socket = yield* openSocket(selected);
       if (Result.isFailure(socket)) {
-        if (endpoint === undefined && isUndelivered(socket.failure)) {
+        if (directEndpoint === undefined && isUndelivered(socket.failure)) {
           yield* markTunnelFailed(selected.token);
-        } else if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
+        } else if (
+          directEndpoint === undefined ||
+          socket.failure._tag === "ConnectionBlockedError"
+        ) {
           yield* tokenLock.withPermits(1)(
             expireRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
           );
@@ -1127,14 +1330,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
     // Only on a direct address. On a tunnel, the ticket request is what finds a retired
     // tunnel or a refused token before a socket opens, without waiting on the descriptor.
-    if (endpoint === undefined || directDescriptor === undefined) return yield* withTicket;
-    const headerSocket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, minted.token.accessToken);
+    if (directEndpoint === undefined || directDescriptor === undefined) return yield* withTicket;
+    const headerSocket = yield* dpopHeaderSocket(
+      directEndpoint.wsBaseUrl,
+      minted.token.accessToken,
+    );
     if (Option.isNone(headerSocket)) return yield* withTicket;
     const withHeaders = Effect.gen(function* () {
       const socket = yield* headerSocket.value;
       yield* assertSession(minted.identity);
       return {
-        ...httpAuthorization(minted.token, endpoint.httpBaseUrl),
+        ...httpAuthorization(minted.token, directEndpoint),
+        ...securedAddress(directEndpoint),
         ...socket,
         descriptor: minted.descriptor ?? directDescriptor,
       };
@@ -1168,7 +1375,21 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     // The relay tracer must wrap span creation, not just the token request.
     authorizeDpopHttp: Effect.fnUntraced(function* (input) {
       return yield* getDpopToken(input).pipe(
-        Effect.map(({ token }) => httpAuthorization(token, input.directHttpBaseUrl)),
+        // Sent where the token was minted: a learned address, or the T3 Connect endpoint.
+        Effect.flatMap(({ token, descriptor }) =>
+          secureEndpoint(
+            input.directHttpBaseUrl === undefined
+              ? token.endpoint
+              : endpointAt(input.directHttpBaseUrl),
+            token.environmentId,
+            { descriptor, reuseProven: true },
+          ).pipe(
+            Effect.map((endpoint) => ({
+              ...httpAuthorization(token, endpoint),
+              addressHttpBaseUrl: endpoint.addressHttpBaseUrl,
+            })),
+          ),
+        ),
         Effect.withSpan("environment.authorization.http"),
         withRelayClientTracing,
       );

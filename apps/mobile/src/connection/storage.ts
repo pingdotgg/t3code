@@ -2,7 +2,9 @@ import {
   lastConnectedRoutesFromCatalog,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
+  hostPinFromCatalog,
   registerConnectionInCatalog,
+  setHostPinInCatalog,
   forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
@@ -187,6 +189,10 @@ export const layer = Layer.effectContext(
             connectionId,
           ),
         })),
+      getHostPin: (environmentId) =>
+        catalog.read.pipe(Effect.map((document) => hostPinFromCatalog(document, environmentId))),
+      putHostPin: (environmentId, pin, options) =>
+        catalog.update((document) => setHostPinInCatalog(document, environmentId, pin, options)),
     });
     const remoteTokenStore = TokenStore.make({
       get: (environmentId) =>

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The private-network gate guards the node:http server.
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -12,7 +13,7 @@ import {
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildPairingAppLink, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -21,6 +22,8 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as TlsIdentity from "./e2ee/TlsIdentity.ts";
+import { tunnelOrigin } from "./e2ee/tunnelConnections.ts";
 import { hostShellWord } from "./cli/invocation.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import { resolveBaseDir } from "./os-jank.ts";
@@ -29,6 +32,8 @@ export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
   readonly token: string;
   readonly pairingUrl: string;
+  /** The host key's fingerprint: the one place to compare it that no relay sits in front of. */
+  readonly encryptionKey: string;
 }
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
@@ -106,7 +111,8 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   let nextLogAt: bigint | undefined;
   let closedSinceLastLog = 0;
   server.on("connection", (socket) => {
-    if (acceptsPrivateNetworkConnection(socket)) return;
+    // A tunnel connection has no addresses; its WebSocket already passed this check.
+    if (tunnelOrigin(socket) !== undefined || acceptsPrivateNetworkConnection(socket)) return;
     // Read before destroy: Node forgets localAddress once the handle closes.
     const addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
     socket.destroy();
@@ -243,12 +249,14 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (connectionString: string, token: string): string => {
+export const buildPairingUrl = (
+  connectionString: string,
+  token: string,
+  e2eeTunnelPin?: string,
+): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
-  url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
-  return url.toString();
+  return setPairingTokenOnUrl(url, token, e2eeTunnelPin).toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {
@@ -280,6 +288,7 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
+    `Encryption key: ${accessInfo.encryptionKey}`,
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
@@ -342,11 +351,13 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
     (yield* resolveTailscaleServeConnectionString(awaitTailscaleServePublished)) ??
     (yield* resolveServeConnectionString);
   const issued = yield* serverAuth.issueStartupPairingCredential();
+  const tlsIdentity = yield* TlsIdentity.TlsIdentity;
 
   return {
     connectionString,
     token: issued.credential,
-    pairingUrl: buildPairingUrl(connectionString, issued.credential),
+    pairingUrl: buildPairingUrl(connectionString, issued.credential, tlsIdentity.pin),
+    encryptionKey: e2eeKeyFingerprint(tlsIdentity.pin),
   } satisfies HeadlessServeAccessInfo;
 });
 

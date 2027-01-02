@@ -1,3 +1,4 @@
+import { hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -30,11 +31,16 @@ import { UnresolvedChip } from "../contextChipParts";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+const hostAddress = (environmentId: EnvironmentId | null) => {
+  const connection = environmentId ? readPreparedConnection(environmentId) : null;
+  return connection ? hostHttpBaseUrl(connection) : "";
+};
+
 /** Origins whose thread routes show as chips: this page's, the hosted app's, the message's server's. */
 export const threadLinkOrigins = (environmentId: EnvironmentId | null) => [
   window.location.origin,
   configuredHostedAppUrl(),
-  ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
+  hostAddress(environmentId),
 ];
 
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);

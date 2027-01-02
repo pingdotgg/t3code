@@ -64,7 +64,12 @@ import {
   useRetainedRelayEnvironments,
 } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
+import {
+  peerLinkEnvironment,
+  peerLinkListsAtom,
+  usePeerLinkHosts,
+  useTrustedHostPins,
+} from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
@@ -297,11 +302,13 @@ function useFleetGraph() {
   );
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
   const { machines: connect, problem: connectProblem } = useConnectMachines();
+  const trustedPins = useTrustedHostPins(environments);
   const machines = linkableMachines({
     environments,
     threadEnvironmentId: null,
     links: [],
     connect,
+    trustedPins,
   });
   const machineById = new Map(machines.map((machine) => [machine.environmentId, machine]));
   const listByHost = new Map(hosts.map((host, index) => [host.environmentId, lists[index]]));

@@ -6,9 +6,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
+import { textDirection } from "../../textDirection";
 import { useState } from "react";
 
 import { authEnvironment } from "~/state/auth";
+import { unverifiedApprovalNote } from "@t3tools/client-runtime/connection";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -62,6 +64,7 @@ export function ConnectDeviceApprovalSettings({
         const connectRequest = request.connectDeviceRequest;
         if (!connectRequest) return null;
         const busy = busyId === request.id;
+        const unverifiedNote = unverifiedApprovalNote(connectRequest, resolve);
         return (
           <div key={request.id} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -80,6 +83,11 @@ export function ConnectDeviceApprovalSettings({
                     if the device in front of you shows this code.
                   </T>
                 </p>
+                {unverifiedNote ? (
+                  <p className="text-xs text-muted-foreground" dir={textDirection(unverifiedNote)}>
+                    {unverifiedNote}
+                  </p>
+                ) : null}
               </div>
               <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
                 <Button

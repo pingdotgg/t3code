@@ -11,6 +11,7 @@ import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { readAloudController } from "../read-aloud/playback";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
@@ -3909,7 +3910,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
     return parseThreadLinkHref(
       href,
-      Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
+      Option.isSome(connection) ? [hostHttpBaseUrl(connection.value)] : [],
     );
   };
   const resolveLinkedThread = (href: string) => {

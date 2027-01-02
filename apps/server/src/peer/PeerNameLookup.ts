@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as Context from "effect/Context";
 import type * as Undici from "undici";
 
-import { loadUndici, makeHttp1Dispatcher } from "../outboundHttp.ts";
+import { loadUndici, makeHttp1Dispatcher, makeLoopbackDirectFetch } from "../outboundHttp.ts";
 import type { PeerNameLookupReply, PeerNameLookupRequest } from "./peerNameLookupWorker.ts";
 
 /** A lookup that took longer than this marks its name as slow. */
@@ -346,10 +346,13 @@ export const makeFetch = (
 ) => {
   const undici = loadUndici();
   const dispatcher = makeHttp1Dispatcher(undici, { connect: { lookup } }, proxy);
-  const fetch = ((input, init) =>
+  const loopbackDirect = makeLoopbackDirectFetch(((input, init) =>
     undici.fetch(
       input as Undici.RequestInfo,
       { ...init, dispatcher } as Undici.RequestInit,
-    )) as typeof globalThis.fetch;
-  return { fetch, close: () => dispatcher.destroy() };
+    )) as typeof globalThis.fetch);
+  return {
+    fetch: loopbackDirect.fetch,
+    close: () => Promise.all([dispatcher.destroy(), loopbackDirect.close()]),
+  };
 };

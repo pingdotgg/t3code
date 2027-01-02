@@ -14,7 +14,12 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpMethod from "effect/http/HttpMethod";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
+import {
+  hostHttpBaseUrl,
+  type PreparedConnection,
+  type PreparedHttpAuthorization,
+} from "../connection/model.ts";
+import { currentHttpBaseUrl } from "../connection/e2eeTunnel.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -99,6 +104,20 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
   },
 );
 
+/** `currentHttpBaseUrl` for requests whose failures read as failed environment requests. */
+export const forwardedHttpBaseUrl = (
+  prepared: Pick<PreparedConnection, "httpBaseUrl" | "addressHttpBaseUrl" | "e2eeTunnelPin">,
+) =>
+  currentHttpBaseUrl(prepared).pipe(
+    Effect.mapError(
+      (cause) =>
+        new RemoteEnvironmentAuthFetchError({
+          ...translatableMessage(msg("Could not authorize the environment request.")),
+          cause,
+        }),
+    ),
+  );
+
 /**
  * A DPoP request is T3 Connect work, so its span starts an exported trace that
  * the environment continues; its local caller's span would leave that trace
@@ -167,7 +186,12 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 >(input: {
   readonly prepared: Pick<
     PreparedConnection,
-    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+    | "environmentId"
+    | "httpBaseUrl"
+    | "addressHttpBaseUrl"
+    | "e2eeTunnelPin"
+    | "httpAuthorization"
+    | "target"
   >;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<
@@ -232,6 +256,8 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   };
 
   let httpBaseUrl = input.prepared.httpBaseUrl;
+  // What the supervisor knows this origin by, when its tunnel reopened on another port.
+  let supervisedOrigin = httpBaseUrl;
   let requestInFlight = false;
   const requestUrlFor = (baseUrl: string) =>
     input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
@@ -239,6 +265,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     let rejectedAccessToken: string | undefined;
     for (;;) {
       let authorization = input.prepared.httpAuthorization;
+      // A relay-minted token resolves its own address below.
+      if (authorization?._tag !== "Dpop" || authorization.directConnection !== undefined) {
+        httpBaseUrl = yield* forwardedHttpBaseUrl(input.prepared);
+      }
       if (authorization?._tag === "Dpop") {
         const remote = input.remoteAuthorization;
         if (remote === undefined || Option.isNone(remote)) {
@@ -257,7 +287,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         const direct = authorization.directConnection;
         if (direct !== undefined) {
           authorization = yield* remote.value
-            .authorizeDirectDpopHttp(direct, rejectedAccessToken)
+            .authorizeDirectDpopHttp({ ...direct, httpBaseUrl }, rejectedAccessToken)
             .pipe(Effect.mapError(authFetchError));
         } else {
           const current = yield* remote.value
@@ -266,13 +296,15 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
               ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
               ...(input.prepared.target._tag === "RelayConnectionTarget"
                 ? {}
-                : { directHttpBaseUrl: httpBaseUrl }),
+                : { directHttpBaseUrl: hostHttpBaseUrl(input.prepared) }),
             })
             .pipe(Effect.mapError(authFetchError));
-          // A learned direct route keeps its own origin; only the token renews.
-          if (input.prepared.target._tag === "RelayConnectionTarget") {
-            httpBaseUrl = current.httpBaseUrl;
-          }
+          // A learned direct route keeps its own address; its tunnel may have moved ports.
+          httpBaseUrl = current.httpBaseUrl;
+          supervisedOrigin =
+            current.addressHttpBaseUrl === hostHttpBaseUrl(input.prepared)
+              ? input.prepared.httpBaseUrl
+              : httpBaseUrl;
           authorization = current.httpAuthorization;
         }
       }
@@ -311,7 +343,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           continue;
         }
         if (isHttpOriginTransportFailure(result.failure)) {
-          yield* reportHttpOriginTransportFailure(httpBaseUrl);
+          yield* reportHttpOriginTransportFailure(supervisedOrigin);
         }
         return yield* result.failure;
       }
@@ -337,7 +369,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     Effect.timeoutOrElse({
       duration: input.timeoutMs,
       orElse: () =>
-        (requestInFlight ? reportHttpOriginTransportFailure(httpBaseUrl) : Effect.void).pipe(
+        (requestInFlight ? reportHttpOriginTransportFailure(supervisedOrigin) : Effect.void).pipe(
           Effect.andThen(
             Effect.fail(
               new RemoteEnvironmentAuthTimeoutError({

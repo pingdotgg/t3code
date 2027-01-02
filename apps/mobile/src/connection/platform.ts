@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { e2eeTunnelUrl } from "@t3tools/shared/e2eeTunnel";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
@@ -28,6 +29,7 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import { appState } from "./background-activity";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
+import { e2eeForwarderPort, openE2eeForwarder } from "./e2eeForwarder";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
 
@@ -147,6 +149,38 @@ const layerCapabilities = Layer.effectContext(
           metadata: authClientMetadata(Constants.expoConfig?.version),
         }),
       ),
+      Context.add(ClientCapabilities.E2eeTunnel, {
+        forward: Option.some(
+          Effect.fn("ClientCapabilities.E2eeTunnel.forward")(function* (input: {
+            readonly httpBaseUrl: string;
+            readonly pin: string;
+          }) {
+            const port = yield* Effect.tryPromise({
+              // The native listener can die in the background; each connect reopens it, and
+              // proves the pin with one handshake first.
+              try: () => openE2eeForwarder(e2eeTunnelUrl(input.httpBaseUrl), input.pin),
+              catch: (cause) =>
+                new ClientCapabilities.E2eeTunnelForwardError({
+                  reason:
+                    (cause as { readonly code?: unknown } | null)?.code === "ERR_E2EE_KEY_MISMATCH"
+                      ? "key-mismatch"
+                      : "unreachable",
+                  detail: String(cause),
+                }),
+            });
+            const local = new URL(input.httpBaseUrl);
+            local.protocol = "http:";
+            local.host = `127.0.0.1:${port}`;
+            return local.toString();
+          }),
+        ),
+        isForwarding: (input) =>
+          Effect.sync(
+            () =>
+              String(e2eeForwarderPort(e2eeTunnelUrl(input.httpBaseUrl), input.pin)) ===
+              new URL(input.localHttpBaseUrl).port,
+          ),
+      }),
       Context.add(
         ClientCapabilities.SshEnvironmentGateway,
         ClientCapabilities.SshEnvironmentGateway.of({

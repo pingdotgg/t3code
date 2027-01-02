@@ -21,6 +21,8 @@ import {
 import { makePullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
 import {
   ConnectionCatalogDocument,
+  hostPinFromCatalog,
+  setHostPinInCatalog,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   catalogRoutes,
   lastConnectedRoutesFromCatalog,
@@ -71,7 +73,21 @@ const REMOTE_TOKEN = new TokenStore.RemoteDpopAccessToken({
   dpopThumbprint: "thumbprint",
 });
 
+const { hostPins: _, ...olderCatalogFields } = ConnectionCatalogDocument.fields;
+const decodeOlderCatalogDocument = Schema.decodeSync(Schema.Struct(olderCatalogFields));
+
 describe("ConnectionCatalogDocument", () => {
+  // A pin kept as a credential hid every saved machine after a rollback.
+  it("keeps host pins where a build that doesn't know them still reads the catalog", () => {
+    const document = setHostPinInCatalog(
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      BEARER_TARGET.environmentId,
+      "pin",
+    );
+    expect(hostPinFromCatalog(document, BEARER_TARGET.environmentId)).toEqual(Option.some("pin"));
+    expect(decodeOlderCatalogDocument(document)).toEqual(EMPTY_CONNECTION_CATALOG_DOCUMENT);
+  });
+
   it.effect("persists explicit GitHub trust and forgets it when a connection is removed", () =>
     Effect.gen(function* () {
       let document = EMPTY_CONNECTION_CATALOG_DOCUMENT;

@@ -1762,6 +1762,20 @@ const SETTINGS_ROWS = [
     managedTunnelOnly: true,
   },
   {
+    id: "require-encryption",
+    title: msg("Require encryption"),
+    to: "/settings/access",
+    targetId: "access-settings",
+    searchTerms: [msg("end to end e2ee encrypted relay tunnel browser privacy security")],
+  },
+  {
+    id: "encryption-key",
+    title: msg("Encryption key"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("end to end e2ee fingerprint host identity changed trust security")],
+  },
+  {
     id: "hold-webhooks-while-offline",
     localEnvironmentOnly: true,
     title: msg("Hold webhooks while offline"),

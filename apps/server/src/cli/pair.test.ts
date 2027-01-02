@@ -896,7 +896,13 @@ describe("auth pairing create --base-url", () => {
         readonly pairUrl: string;
       };
 
-      assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
+      // The link also carries the host's tunnel key pin, so the device trusts the key it names.
+      assert.match(
+        issued.pairUrl,
+        new RegExp(
+          `^${new URL(baseUrl).origin}/pair#token=${issued.credential}&kp=[A-Za-z0-9_-]{43}$`,
+        ),
+      );
     }),
   );
 });

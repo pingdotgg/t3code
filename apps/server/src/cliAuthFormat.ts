@@ -1,3 +1,4 @@
+import { buildPairingUrl } from "./startupAccess.ts";
 import type {
   AuthClientMetadata,
   AuthClientSession,
@@ -35,16 +36,13 @@ export function formatIssuedPairingCredential(
   options?: {
     readonly json?: boolean;
     readonly baseUrl?: string;
+    /** The host key pin a device should trust; see `buildPairingUrl`. */
+    readonly e2eeTunnelPin?: string;
   },
 ): string {
   const pairUrl =
     options?.baseUrl != null && options.baseUrl.length > 0
-      ? (() => {
-          const url = new URL("/pair", options.baseUrl);
-          url.searchParams.delete("token");
-          url.hash = new URLSearchParams([["token", credential.credential]]).toString();
-          return url.toString();
-        })()
+      ? buildPairingUrl(options.baseUrl, credential.credential, options.e2eeTunnelPin)
       : undefined;
 
   if (options?.json) {
@@ -227,7 +225,8 @@ export function formatConnectDeviceList(
         ? "No devices are waiting for approval."
         : "Waiting for approval:",
       ...devices.waiting.map(
-        (request) => `  ${request.verificationCode}  ${describe(request.client)}`,
+        (request) =>
+          `  ${request.verificationCode}  ${describe(request.client)}${request.hostKeyUnverified ? "  (code can't check the encryption key: a browser or an older app)" : ""}`,
       ),
       "",
       devices.trusted.length === 0 ? "No trusted T3 Connect devices." : "Trusted:",

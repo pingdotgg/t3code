@@ -228,6 +228,9 @@ export const AuthClientPresentationMetadata = Schema.Struct({
 });
 export type AuthClientPresentationMetadata = typeof AuthClientPresentationMetadata.Type;
 
+/** A 32-byte T3 Connect approval nonce or commitment, base64url without padding. */
+export const ConnectApprovalNonce = Schema.String.check(Schema.isPattern(/^[\w-]{43}$/));
+
 export const AuthTokenExchangeRequest = Schema.Struct({
   grant_type: Schema.Literal(AuthTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString,
@@ -242,6 +245,13 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * T3 Connect approval: base64url SHA-256 of the device's nonce, sent before the host's nonce
+   * is known. Without it the host shows the older device-only code.
+   */
+  approval_commit: Schema.optionalKey(ConnectApprovalNonce),
+  /** The nonce behind `approval_commit`, sent only once the device holds the host's nonce. */
+  approval_reveal: Schema.optionalKey(ConnectApprovalNonce),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
 
@@ -366,6 +376,11 @@ export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 /** A T3 Connect device waiting for someone on this environment to approve it. */
 export const AuthConnectDeviceRequest = Schema.Struct({
   verificationCode: TrimmedNonEmptyString,
+  /**
+   * Set when the code covers only the device: a browser, an older app, or a relay that stripped the
+   * device's commitment. Matching it then says nothing about the encryption key.
+   */
+  hostKeyUnverified: Schema.optionalKey(Schema.Literal(true)),
   /** What the device said about itself when it first asked. Absent until it does. */
   client: Schema.optionalKey(AuthClientMetadata),
 });

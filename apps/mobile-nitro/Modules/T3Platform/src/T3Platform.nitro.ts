@@ -52,6 +52,15 @@ export interface IncomingSharePayload {
   readonly sizeBytes: number;
 }
 
+/** How opening an encrypted tunnel to a host went. */
+export interface E2eeForwarderOpened {
+  /** The forwarder's port on 127.0.0.1; 0 when it did not open. */
+  readonly port: number;
+  /** `ERR_E2EE_KEY_MISMATCH` when the host answered with another key; empty when it opened. */
+  readonly errorCode: string;
+  readonly errorDetail: string;
+}
+
 /** Platform services Hermes lacks under Nitro UI: secure randomness, digests, P-256 and secret storage. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
@@ -181,6 +190,16 @@ export declare class T3Platform extends HybridObject {
 
   /** Calls `listener` with each network path change, including interface moves; `undefined` removes it. */
   setNetworkPathListener(listener: ((path: NetworkPath) => void) | undefined): void;
+
+  /**
+   * Starts, or reuses, a listener on 127.0.0.1 whose connections reach `tunnelUrl` through TLS that
+   * only the host key named by `pin` (base64url SHA-256 of its SPKI) can end, after proving that
+   * key with one handshake.
+   */
+  openE2eeForwarder(tunnelUrl: string, pin: string): Promise<E2eeForwarderOpened>;
+
+  /** The port the pair's forwarder is listening on right now. No network round trip. */
+  e2eeForwarderPort(tunnelUrl: string, pin: string): number | undefined;
 
   /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
   openURL(url: string): Promise<boolean>;

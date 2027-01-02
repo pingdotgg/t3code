@@ -8,16 +8,19 @@ import {
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
+  encryptionNeedsGuestLinksChoice,
   isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
 import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
 import { createCloudLinkCommands, requireRelayClient } from "@t3tools/client-runtime/cloud-link";
+import { END_TO_END_ENCRYPTION_DOCS_URL } from "@t3tools/client-runtime/guest-links-encryption";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
 import * as Effect from "effect/Effect";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -37,6 +40,7 @@ import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
 import { SettingsSection } from "../components/SettingsSection";
+import { confirmGuestLinksEncryption } from "../guestLinksEncryptionDialog";
 import { accessEnvironmentsAtom } from "./accessClients";
 import { saveEnvironmentSettings } from "../useSettingsWriter";
 
@@ -76,6 +80,7 @@ const {
 
 const ICONS: Record<AccessSettingId, AppSymbolName> = {
   approval: "checkmark.shield",
+  encryption: "lock",
   tunnel: "globe",
   preview: "desktopcomputer",
   activity: "bell.badge",
@@ -161,8 +166,45 @@ export function AccessSettingsSection(props: {
           />
         ),
       )}
+      <EncryptionKeys settings={settings} />
       {props.children}
     </SettingsSection>
+  );
+}
+
+/** The fingerprints to compare when a device says a host's key changed. */
+function EncryptionKeys(props: { readonly settings: ReadonlyArray<AccessSettingsEnvironment> }) {
+  const gt = useGT();
+  const keys = props.settings.flatMap(({ environment, config }) => {
+    const pin = config?.environment.e2eeTunnelPin;
+    return pin === undefined
+      ? []
+      : [{ label: environment.label, fingerprint: e2eeKeyFingerprint(pin) }];
+  });
+  if (keys.length === 0) return null;
+  const show = () =>
+    Dialog.alert(
+      gt`Encryption keys`,
+      [
+        ...keys.map(({ label, fingerprint }) => `${label}\n${fingerprint}`),
+        gt`If a device says a key changed, compare the one it shows with these.`,
+      ].join("\n\n"),
+      [
+        { text: gt`Close`, style: "cancel" },
+        {
+          text: gt`More info`,
+          onPress: () => void Linking.openURL(END_TO_END_ENCRYPTION_DOCS_URL),
+        },
+      ],
+    );
+  return (
+    <ListRow
+      icon="key"
+      label={gt`Encryption keys`}
+      description={gt`Compare when a key changes`}
+      oneLine
+      onPress={show}
+    />
   );
 }
 
@@ -180,8 +222,12 @@ function AccessSwitch(props: {
   );
   const saving = isAccessSettingSaving(id, settings);
 
-  const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    const outcome = await saveSwitch(id, environments, on, messages);
+  const save = async (
+    environments: ReadonlyArray<AccessEnvironment>,
+    on: boolean,
+    turnOffGuestLinks = false,
+  ) => {
+    const outcome = await saveSwitch(id, environments, on, messages, { turnOffGuestLinks });
     const failure = environmentWriteFailure(outcome, messages);
     if (failure === null) return;
     Dialog.alert(failure.title, failure.message, [
@@ -192,12 +238,19 @@ function AccessSwitch(props: {
           void save(
             outcome.failed.map(({ environment }) => environment),
             on,
+            turnOffGuestLinks,
           ),
       },
     ]);
   };
   const change = (on: boolean) => {
     const environments = state.writes(on);
+    if (id === "encryption" && on && encryptionNeedsGuestLinksChoice(settings, environments)) {
+      return confirmGuestLinksEncryption(
+        (choice) => void save(environments, on, choice === "turn-off-other"),
+        messages,
+      );
+    }
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(

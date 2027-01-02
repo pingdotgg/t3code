@@ -35,6 +35,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { environmentCatalog } from "../../connection/catalog";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -42,7 +43,9 @@ import { peerLinkEnvironment } from "../../state/peerLinks";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import { confirmTrustHostKey } from "../connection/confirmTrustHostKey";
 import { useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
 import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -86,6 +89,10 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
   const showReason = useReasonAlert();
   const runAction = useEnvironmentActions();
   const saveIdentity = useSaveEnvironmentIdentity();
+  const trustHostIdentity = useAtomCommand(
+    environmentCatalog.trustHostIdentity,
+    "trust host identity",
+  );
   const { entry, connection, serverConfig } = presentation;
   const { environmentId, label } = entry.target;
   const outdated = entry.serverUpdateRequired === true;
@@ -229,7 +236,24 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
       />,
     );
   }
-  if (entry.enabled && !connected && !unsupported && !outdated && problemRows.length > 0) {
+  const { offeredHostKey } = connection;
+  if (entry.enabled && offeredHostKey !== undefined) {
+    problemRows.push(
+      <ListRow
+        key="host-key"
+        icon="key"
+        label={gt`Trust new identity`}
+        onPress={() =>
+          confirmTrustHostKey(
+            label,
+            offeredHostKey,
+            () => void trustHostIdentity({ environmentId, pin: offeredHostKey.pin }),
+            m,
+          )
+        }
+      />,
+    );
+  } else if (entry.enabled && !connected && !unsupported && !outdated && problemRows.length > 0) {
     problemRows.push(
       <ListActionRow
         key="retry"

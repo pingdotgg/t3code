@@ -545,12 +545,55 @@ const layerCapabilities = Layer.effectContext(
       }),
     });
 
+    const desktopBridge = window.desktopBridge;
+    // A browser tab has no socket of its own to tunnel through, so only the desktop app encrypts.
+    const e2eeTunnel = {
+      forward:
+        desktopBridge === undefined
+          ? Option.none()
+          : Option.some(
+              Effect.fn("web.connectionPlatform.e2eeTunnel.forward")(
+                (input: { readonly httpBaseUrl: string; readonly pin: string }) =>
+                  Effect.tryPromise({
+                    try: () => desktopBridge.openE2eeTunnel(input),
+                    catch: (cause) =>
+                      new ClientCapabilities.E2eeTunnelForwardError({
+                        reason: "unreachable",
+                        detail: String(cause),
+                      }),
+                  }).pipe(
+                    Effect.flatMap((result) => {
+                      switch (result._tag) {
+                        case "Forwarding":
+                          return Effect.succeed(result.httpBaseUrl);
+                        case "KeyMismatch":
+                          return Effect.fail(
+                            new ClientCapabilities.E2eeTunnelForwardError({
+                              reason: "key-mismatch",
+                              detail: "The host answered with another key.",
+                            }),
+                          );
+                        case "Unreachable":
+                          return Effect.fail(
+                            new ClientCapabilities.E2eeTunnelForwardError({
+                              reason: "unreachable",
+                              detail: result.detail,
+                            }),
+                          );
+                      }
+                    }),
+                  ),
+              ),
+            ),
+    };
+
     return Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(
       Context.add(ClientCapabilities.AnalyticsDevice, analyticsDevice),
       Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
+      Context.add(ClientCapabilities.E2eeTunnel, e2eeTunnel),
     );
   }),
 );

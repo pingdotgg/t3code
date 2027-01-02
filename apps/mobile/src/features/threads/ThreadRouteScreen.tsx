@@ -867,6 +867,7 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -935,6 +936,12 @@ function ThreadRouteContent(
   const routeConnectionError = routeEnvironmentRuntime
     ? runtimeConnectionErrorText(routeEnvironmentRuntime, m)
     : null;
+  const routeConnection = useEnvironmentPresentation(environmentId).presentation?.connection;
+  const routeHostKeyProblem = routeConnection?.offeredHostKey
+    ? ("changed" as const)
+    : routeConnection?.hostKeyUnverified
+      ? ("unverified" as const)
+      : undefined;
   const selectedThreadWithDraftSettings = selectedThread
     ? {
         ...selectedThread,
@@ -1775,6 +1782,13 @@ function ThreadRouteContent(
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}
+        connectionHostKeyProblem={routeHostKeyProblem}
+        onOpenEnvironmentSettings={() => {
+          if (!environmentId) return;
+          const open = () => navigation.navigate("SettingsEnvironmentDetail", { environmentId });
+          if (closeInspectorSheet) closeInspectorSheet(open);
+          else open();
+        }}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}
         onSelectUserInputOption={requests.onSelectUserInputOption}

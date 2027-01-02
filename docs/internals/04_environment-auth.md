@@ -26,6 +26,40 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - Saving project scripts requires both `settings:write` and
   `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
 
+## Encrypted tunnel and host keys
+
+A hop that terminates TLS (Connect's tunnel, Cloudflare, a proxy) would read every token and prompt.
+Native clients and [linked environments](05_remote.md#peer-links) therefore reach a remote host
+through [`/api/e2e/tunnel`](../../apps/server/src/e2ee/E2eeTunnel.ts): each WebSocket carries one TLS
+connection, which the host terminates and hands to its own HTTP listener.
+
+- Tunnel connections, not requests. Wrapping each fetch, image, player and WebView would leak the one
+  that was missed. Clients point their base URL at a loopback [forwarder](../../apps/desktop/src/e2ee/DesktopE2eeTunnel.ts)
+  instead. Anything that sends a credential must use that address, never the host's own.
+- Offer only X25519MLKEM768 and ML-DSA-65. Recorded traffic must stay unreadable if elliptic curves
+  fall, and a later change of key algorithm would show every device a changed key. Platform TLS can't
+  do both, so the mobile apps bundle OpenSSL and Conscrypt.
+- Pin the hash of the host's public key. Ignore chain, name and expiry. Prove the key with a handshake
+  before reading anything from the device or storing a pin.
+- Trust a pairing link's pin (`kp`) first, then the stored one, then the descriptor's on first contact.
+  Keep the pin when an environment is removed, or a hop could get a new key trusted on re-adding.
+- A changed key blocks until the user compares fingerprints and trusts it. A reinstall and a hop in the
+  middle look the same. A host that advertises the known key but answers with another gets no trust action.
+- Roll out in two steps, because clients update before hosts. For now a host that offers no key and was
+  never pinned is reached without the tunnel. Each connect looks for a key again. A relay can strip one
+  it has never seen used, so a later release must refuse hosts without a key.
+- Never downgrade a pinned host. Tunnel even when the descriptor has no key, and block if that fails.
+  One that requires encryption but offers no key was stripped. Refuse it too.
+- The host sees `http://127.0.0.1:<port>`, which DPoP proofs sign. The connection has no addresses.
+  Read [`tunnelOrigin`](../../apps/server/src/e2ee/tunnelConnections.ts) for the client's, or a relayed
+  client looks local.
+- The device's end is plaintext on loopback. Keep proxies off loopback requests (Android and Node's
+  `NODE_USE_ENV_PROXY` would use them). A stopped forwarder frees its port for any app, so check that
+  it still listens before sending a token.
+- Browsers can't run a forwarder. `requireEncryptedConnections` refuses them everywhere but this machine
+  and the tailnet. Local proxies look like this machine, so any forwarding header that names another
+  client counts as remote. Unreadable settings count as on.
+
 ## Non-standard principals
 
 - [Guest shares](../../apps/server/src/guest/GuestShareService.ts) never authorize sessions, RPC,

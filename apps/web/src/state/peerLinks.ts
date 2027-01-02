@@ -8,6 +8,7 @@ import {
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
 import {
   createPeerLinkEnvironmentAtoms,
+  createTrustedHostPinsAtom,
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
@@ -23,10 +24,24 @@ import { useEnvironmentIdentities, useEnvironmentLabel, useEnvironments } from "
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
-import { useEnvironmentsWithScope } from "./session";
+import { environmentSession, useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+const trustedHostPinsAtom = createTrustedHostPinsAtom(
+  connectionAtomRuntime,
+  environmentSession.preparedConnectionValueAtom,
+);
+
+/** The host key this client's connection to each of `environments` trusts, where it has one. */
+export function useTrustedHostPins(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+): ReadonlyMap<EnvironmentId, string> {
+  return useAtomValue(
+    trustedHostPinsAtom(environments.map((environment) => environment.environmentId).join("\n")),
+  );
+}
 
 /** Each environment's link list as the settings list loads it, in the order of the ids. */
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
@@ -138,11 +153,13 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const trustedPins = useTrustedHostPins(environments);
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+    trustedPins,
   });
 }
 
@@ -191,11 +208,13 @@ export function useLinkBackOffers(
   const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  const trustedPins = useTrustedHostPins(environments);
   const source = linkableMachines({
     environments,
     threadEnvironmentId: null,
     links: [],
     connect: discovery.environments,
+    trustedPins,
   }).find((machine) => machine.environmentId === sourceId);
   const wanted = new Set(targetIds);
   const targets = environments.filter((environment) => wanted.has(environment.environmentId));

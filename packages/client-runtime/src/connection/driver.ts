@@ -21,7 +21,7 @@ import type {
   ConnectionTarget,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionTransientError, hostHttpBaseUrl } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as HeaderAddressStore from "./headerAddressStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
@@ -906,7 +906,7 @@ export const make = Effect.gen(function* () {
                 ? { directConnection: prepared.httpAuthorization.directConnection }
                 : prepared.target._tag === "RelayConnectionTarget"
                   ? {}
-                  : { directHttpBaseUrl: prepared.httpBaseUrl }),
+                  : { directHttpBaseUrl: hostHttpBaseUrl(prepared) }),
             })
             .pipe(
               Effect.catch((error) =>

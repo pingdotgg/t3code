@@ -3,9 +3,11 @@ import {
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
+import { hostKeyProblem, reviewHostKey } from "../features/settings/hostKey.ts";
 import { type MessageResolver, useMessages } from "../i18n/messages.ts";
 import { copyText } from "../platform/native.ts";
 import { Icon } from "./Icon.tsx";
@@ -97,6 +99,7 @@ function noticeDetail(
  * offline or unsupported. Tapping the trace ID copies it.
  */
 export function EnvironmentConnectionNotice(props: {
+  readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly connection: EnvironmentConnectionPresentation;
   readonly resource: ConnectionNoticeResource;
@@ -109,6 +112,7 @@ export function EnvironmentConnectionNotice(props: {
   const awaitingApproval = connection.awaitingApproval === true;
   const retrying = connection.phase === "connecting" || connection.phase === "reconnecting";
   const traceId = connection.traceId;
+  const offeredHostKey = connection.offeredHostKey;
   return (
     <View
       layout={{
@@ -138,7 +142,8 @@ export function EnvironmentConnectionNotice(props: {
           textAlign="center"
           numberOfLines={0}
         >
-          {noticeTitle(connection.phase, props.environmentLabel, awaitingApproval, m)}
+          {hostKeyProblem(connection, props.environmentLabel, m) ??
+            noticeTitle(connection.phase, props.environmentLabel, awaitingApproval, m)}
         </Text>
         <Text
           fontSize={14}
@@ -164,7 +169,12 @@ export function EnvironmentConnectionNotice(props: {
         )}
         {connection.phase !== "offline" && connection.phase !== "unsupported" ? (
           <Pressable
-            onPress={props.onRetry}
+            onPress={
+              offeredHostKey === undefined
+                ? props.onRetry
+                : () =>
+                    void reviewHostKey(props.environmentId, props.environmentLabel, offeredHostKey)
+            }
             layout={{
               marginTop: 4,
               minHeight: 40,
@@ -175,7 +185,7 @@ export function EnvironmentConnectionNotice(props: {
             style={{ background: theme.subtle, cornerRadius: 14 }}
           >
             <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
-              {m(msg("Retry now"))}
+              {offeredHostKey === undefined ? m(msg("Retry now")) : m(msg("Trust new identity"))}
             </Text>
           </Pressable>
         ) : null}

@@ -204,6 +204,22 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     source: "https://github.com/square/okhttp",
     noticeText: apacheNotice("Copyright (c) Block, Inc."),
   },
+  {
+    key: "openssl",
+    name: "OpenSSL",
+    version: msg("bundled on iOS"),
+    license: "Apache-2.0",
+    source: "https://github.com/openssl/openssl",
+    noticeText: apacheNotice("Copyright (c) The OpenSSL Project Authors"),
+  },
+  {
+    key: "conscrypt",
+    name: "Conscrypt",
+    version: msg("bundled on Android"),
+    license: "Apache-2.0",
+    source: "https://github.com/google/conscrypt",
+    noticeText: apacheNotice("Copyright (c) The Android Open Source Project"),
+  },
 ];
 
 export function filterNitroLicenses(

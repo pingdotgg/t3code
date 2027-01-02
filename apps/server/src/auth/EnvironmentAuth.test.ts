@@ -2,17 +2,21 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthAdministrativeClientScopes,
+  type AuthClientMetadata,
   connectDeviceVerificationCode,
 } from "@t3tools/contracts/auth";
+import { connectApprovalCode, connectApprovalCommitment } from "@t3tools/shared/e2eeTunnel";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
+import * as TlsIdentity from "../e2ee/TlsIdentity.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -23,7 +27,6 @@ import * as SessionStore from "./SessionStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const TEST_SERVER_PORT = 13_773;
-
 const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   Layer.effect(
     ServerConfig.ServerConfig,
@@ -41,7 +44,7 @@ const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Ser
   EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(SqlitePersistence.layerMemory),
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
   );
@@ -186,6 +189,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           );
           expect(request?.connectDeviceRequest).toEqual({
             verificationCode: connectDeviceVerificationCode(deviceKey),
+            hostKeyUnverified: true,
             client: requestMetadata,
           });
           // A retry through the relay keeps the one request the approver is looking at.
@@ -1152,6 +1156,86 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect("shows a committed device's approval code only once it reveals its nonce", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const hostKeyPin = yield* TlsIdentity.loadPin(yield* ServerSecretStore.ServerSecretStore);
+        const ask = (
+          deviceKey: string,
+          client: AuthClientMetadata,
+          approval?: { readonly approvalCommit?: string; readonly approvalReveal?: string },
+        ) =>
+          Effect.gen(function* () {
+            const { credential } = yield* serverAuth.issueConnectCredential({
+              proofKeyThumbprint: deviceKey,
+              requireApproval: true,
+            });
+            const error = yield* serverAuth
+              .exchangeBootstrapCredentialForAccessToken(credential, undefined, client, {
+                proofKeyThumbprint: deviceKey,
+                ...approval,
+              })
+              .pipe(Effect.flip);
+            return {
+              _tag: error._tag,
+              hostNonce:
+                error._tag === "ServerAuthConnectApprovalPendingError"
+                  ? error.hostNonce
+                  : undefined,
+            };
+          });
+        const shownTo = (os: string) =>
+          serverAuth
+            .listPairingLinks()
+            .pipe(
+              Effect.map(
+                (links) =>
+                  links.find((link) => link.connectDeviceRequest?.client?.os === os)
+                    ?.connectDeviceRequest?.verificationCode,
+              ),
+            );
+        const current = "Kq3vZ8sYbTn0eW1pLr5uXc7dHf9gJm2aQs4tVw6yBzE";
+        const client = { ...requestMetadata, os: "iOS" };
+        const nonce = (byte: number) => Base64Url.encode(new Uint8Array(32).fill(byte));
+        const [firstNonce, deviceNonce, otherNonce] = [nonce(1), nonce(2), nonce(3)];
+        const first = yield* ask(current, client, {
+          approvalCommit: connectApprovalCommitment(firstNonce)!,
+        });
+        expect(first._tag).toBe("ServerAuthConnectApprovalPendingError");
+        expect(first.hostNonce).toBeDefined();
+        expect(yield* shownTo("iOS")).toBeUndefined();
+        // A device that restarted before revealing commits again and gets a fresh host nonce.
+        const approvalCommit = connectApprovalCommitment(deviceNonce)!;
+        const committed = yield* ask(current, client, { approvalCommit });
+        expect(committed.hostNonce).toBeDefined();
+        expect(committed.hostNonce).not.toBe(first.hostNonce);
+        // Only the nonce behind the current commitment unlocks the code.
+        expect(
+          (yield* ask(current, client, { approvalCommit, approvalReveal: firstNonce }))._tag,
+        ).toBe("ServerAuthInvalidCredentialError");
+        expect(yield* shownTo("iOS")).toBeUndefined();
+
+        const revealed = yield* ask(current, client, {
+          approvalCommit,
+          approvalReveal: deviceNonce,
+        });
+        expect(revealed.hostNonce).toBe(committed.hostNonce);
+        expect(yield* shownTo("iOS")).toBe(
+          connectApprovalCode(current, hostKeyPin, deviceNonce, committed.hostNonce!),
+        );
+        // Once revealed, the nonces are final.
+        const otherCommit = connectApprovalCommitment(otherNonce)!;
+        expect((yield* ask(current, client, { approvalCommit: otherCommit }))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+
+        // An older app commits to nothing and computes the device-only code.
+        const older = "Zp1aQ2wS3eD4rF5tG6yH7uJ8iK9oL0pZxCvBnMqWeRt";
+        yield* ask(older, { ...requestMetadata, os: "Linux" });
+        expect(yield* shownTo("Linux")).toBe(connectDeviceVerificationCode(older));
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("rejects a replayed proof on a bound RPC socket ticket", () =>

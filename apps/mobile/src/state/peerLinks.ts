@@ -5,7 +5,10 @@ import {
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
-import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  createPeerLinkEnvironmentAtoms,
+  createTrustedHostPinsAtom,
+} from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -19,6 +22,7 @@ import {
 } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { environmentSession } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -45,6 +49,20 @@ const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pip
   Atom.withLabel("mobile-peer-links:connected:empty"),
 );
 const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
+
+const trustedHostPinsAtom = createTrustedHostPinsAtom(
+  connectionAtomRuntime,
+  environmentSession.preparedConnectionValueAtom,
+);
+
+/** The host key this client's connection to each of `environments` trusts, where it has one. */
+export function useTrustedHostPins(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+): ReadonlyMap<EnvironmentId, string> {
+  return useAtomValue(
+    trustedHostPinsAtom(environments.map((environment) => environment.environmentId).join("\n")),
+  );
+}
 
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
@@ -161,10 +179,12 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const trustedPins = useTrustedHostPins(environments);
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+    trustedPins,
   });
 }

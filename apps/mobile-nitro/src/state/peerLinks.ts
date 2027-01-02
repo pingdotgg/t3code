@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/linked-thread";
 import {
   createPeerLinkEnvironmentAtoms,
+  createTrustedHostPinsAtom,
   createThreadHandoffEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
@@ -30,10 +31,17 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { environmentSession } from "./server.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
+
+// The host key this app's own connection to a machine trusts, for the machine that links to it.
+const trustedHostPinsAtom = createTrustedHostPinsAtom(
+  connectionAtomRuntime,
+  environmentSession.preparedConnectionValueAtom,
+);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 
@@ -65,6 +73,7 @@ export function useLinkableMachines(
   const links = useAtomValue(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : NO_LINKS,
   );
+  const trustedPins = useAtomValue(trustedHostPinsAtom([...presentations.keys()].join("\n")));
   if (!enabled) return [];
   return linkableMachines({
     environments: [...presentations.entries()].map(([id, presentation]) => ({
@@ -74,6 +83,7 @@ export function useLinkableMachines(
     threadEnvironmentId: environmentId,
     links: AsyncResult.getOrElse(links, () => null)?.links ?? [],
     connect: discovery.environments,
+    trustedPins,
   });
 }
 

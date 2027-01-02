@@ -7,7 +7,9 @@ import {
   lastConnectedRoutesFromCatalog,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
+  hostPinFromCatalog,
   registerConnectionInCatalog,
+  setHostPinInCatalog,
   removeCatalogValue,
   forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
@@ -944,6 +946,13 @@ export const layer = Layer.effectContext(
             connectionId,
           ),
         })),
+      // Another window can have saved a key since this one last read.
+      getHostPin: (environmentId) =>
+        catalog.readStored.pipe(
+          Effect.map((document) => hostPinFromCatalog(document, environmentId)),
+        ),
+      putHostPin: (environmentId, pin, options) =>
+        catalog.update((document) => setHostPinInCatalog(document, environmentId, pin, options)),
     });
     const remoteTokenStore = TokenStore.make({
       get: (environmentId) =>

@@ -66,6 +66,7 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 ### Remote, mobile & integrations
 
 - [Remote access, guest links, mobile alerts and moving threads](./remote-access.md)
+- [End-to-end encryption](./end-to-end-encryption.md)
 - [T3 Connect troubleshooting](./t3-connect-troubleshooting.md)
 - [Home Screen widgets](./home-screen-widgets.md)
 - [Connect outside agents over MCP](./outside-agents.md)

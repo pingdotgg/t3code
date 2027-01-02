@@ -41,6 +41,10 @@ export const AuthPairingLinkRecord = Schema.Struct({
   requiresConnectApproval: SqliteFlag,
   connectApproved: SqliteFlag,
   requestedClient: Schema.NullOr(Schema.fromJsonString(AuthClientMetadata)),
+  /** Commit-then-reveal approval: the device's commitment, the host's nonce, the device's. */
+  connectApprovalCommitment: Schema.NullOr(Schema.String),
+  connectApprovalHostNonce: Schema.NullOr(Schema.String),
+  connectApprovalDeviceNonce: Schema.NullOr(Schema.String),
 });
 export type AuthPairingLinkRecord = typeof AuthPairingLinkRecord.Type;
 
@@ -116,6 +120,19 @@ export const RecordConnectRequestClientInput = Schema.Struct({
 });
 export type RecordConnectRequestClientInput = typeof RecordConnectRequestClientInput.Type;
 
+export const CommitConnectApprovalInput = Schema.Struct({
+  id: Schema.String,
+  commitment: Schema.String,
+  hostNonce: Schema.String,
+});
+export type CommitConnectApprovalInput = typeof CommitConnectApprovalInput.Type;
+
+export const RevealConnectApprovalInput = Schema.Struct({
+  id: Schema.String,
+  deviceNonce: Schema.String,
+});
+export type RevealConnectApprovalInput = typeof RevealConnectApprovalInput.Type;
+
 const AuthPairingLinkRawDbRow = Schema.Struct({
   id: Schema.String,
   credential: Schema.Unknown,
@@ -131,6 +148,9 @@ const AuthPairingLinkRawDbRow = Schema.Struct({
   requiresConnectApproval: Schema.Unknown,
   connectApproved: Schema.Unknown,
   requestedClient: Schema.Unknown,
+  connectApprovalCommitment: Schema.Unknown,
+  connectApprovalHostNonce: Schema.Unknown,
+  connectApprovalDeviceNonce: Schema.Unknown,
 });
 
 const decodeAuthPairingLinkDbRow = Schema.decodeUnknownEffect(AuthPairingLinkRecord);
@@ -167,6 +187,17 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    /**
+     * Stores a commitment with a fresh host nonce. A new commitment replaces one that was never
+     * revealed (a device restarted mid-approval); once revealed, the request's nonces are final.
+     */
+    readonly commitConnectApproval: (
+      input: CommitConnectApprovalInput,
+    ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
+    /** Records the device nonce once; the caller has checked it against the commitment. */
+    readonly revealConnectApproval: (
+      input: RevealConnectApprovalInput,
+    ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
   }
 >()("t3/persistence/AuthPairingLinks/AuthPairingLinkRepository") {}
 
@@ -286,7 +317,10 @@ export const make = Effect.gen(function* () {
             SELECT 1 FROM auth_connect_devices
             WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
           ) AS "connectApproved",
-          requested_client_json AS "requestedClient"
+          requested_client_json AS "requestedClient",
+          connect_approval_commitment AS "connectApprovalCommitment",
+          connect_approval_host_nonce AS "connectApprovalHostNonce",
+          connect_approval_device_nonce AS "connectApprovalDeviceNonce"
       `,
   });
 
@@ -312,7 +346,10 @@ export const make = Effect.gen(function* () {
             SELECT 1 FROM auth_connect_devices
             WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
           ) AS "connectApproved",
-          requested_client_json AS "requestedClient"
+          requested_client_json AS "requestedClient",
+          connect_approval_commitment AS "connectApprovalCommitment",
+          connect_approval_host_nonce AS "connectApprovalHostNonce",
+          connect_approval_device_nonce AS "connectApprovalDeviceNonce"
         FROM auth_pairing_links
         WHERE revoked_at IS NULL
           AND consumed_at IS NULL
@@ -364,7 +401,10 @@ export const make = Effect.gen(function* () {
             SELECT 1 FROM auth_connect_devices
             WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
           ) AS "connectApproved",
-          requested_client_json AS "requestedClient"
+          requested_client_json AS "requestedClient",
+          connect_approval_commitment AS "connectApprovalCommitment",
+          connect_approval_host_nonce AS "connectApprovalHostNonce",
+          connect_approval_device_nonce AS "connectApprovalDeviceNonce"
         FROM auth_pairing_links
         WHERE credential = ${credential}
       `,
@@ -388,7 +428,10 @@ export const make = Effect.gen(function* () {
         SELECT 1 FROM auth_connect_devices
         WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
       ) AS "connectApproved",
-      requested_client_json AS "requestedClient"
+      requested_client_json AS "requestedClient",
+      connect_approval_commitment AS "connectApprovalCommitment",
+      connect_approval_host_nonce AS "connectApprovalHostNonce",
+      connect_approval_device_nonce AS "connectApprovalDeviceNonce"
     FROM auth_pairing_links
   `;
 
@@ -436,6 +479,64 @@ export const make = Effect.gen(function* () {
         RETURNING id AS "id"
       `,
   });
+
+  const commitConnectApprovalRow = SqlSchema.findAll({
+    Request: CommitConnectApprovalInput,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ id, commitment, hostNonce }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET connect_approval_commitment = ${commitment},
+          connect_approval_host_nonce = ${hostNonce}
+        WHERE id = ${id}
+          AND requires_connect_approval = 1
+          AND connect_approval_device_nonce IS NULL
+          AND (connect_approval_commitment IS NULL OR connect_approval_commitment != ${commitment})
+        RETURNING id AS "id"
+      `,
+  });
+
+  const revealConnectApprovalRow = SqlSchema.findAll({
+    Request: RevealConnectApprovalInput,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ id, deviceNonce }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET connect_approval_device_nonce = ${deviceNonce}
+        WHERE id = ${id}
+          AND connect_approval_commitment IS NOT NULL
+          AND connect_approval_device_nonce IS NULL
+        RETURNING id AS "id"
+      `,
+  });
+
+  const commitConnectApproval: AuthPairingLinkRepository["Service"]["commitConnectApproval"] = (
+    input,
+  ) =>
+    commitConnectApprovalRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.commitConnectApproval:query",
+          "AuthPairingLinkRepository.commitConnectApproval:decodeRows",
+          { pairingLinkId: input.id },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
+  const revealConnectApproval: AuthPairingLinkRepository["Service"]["revealConnectApproval"] = (
+    input,
+  ) =>
+    revealConnectApprovalRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.revealConnectApproval:query",
+          "AuthPairingLinkRepository.revealConnectApproval:decodeRows",
+          { pairingLinkId: input.id },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
 
   const decodeOptionalRow =
     (operation: string) => (rowOption: Option.Option<typeof AuthPairingLinkRawDbRow.Type>) =>
@@ -633,6 +734,8 @@ export const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    commitConnectApproval,
+    revealConnectApproval,
   } satisfies AuthPairingLinkRepository["Service"];
 });
 

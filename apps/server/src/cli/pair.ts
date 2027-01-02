@@ -1,3 +1,4 @@
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
 import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { PortSchema } from "@t3tools/contracts/baseSchemas";
 import {
@@ -271,6 +272,7 @@ const formatPairOutput = (input: {
   readonly pairingUrl: string;
   readonly token: string;
   readonly expiresAt: DateTime.Utc;
+  readonly encryptionKey: string | undefined;
   readonly notes: ReadonlyArray<string>;
 }): string =>
   [
@@ -282,6 +284,7 @@ const formatPairOutput = (input: {
     `App link: ${buildPairingAppLink(input.pairingUrl)}`,
     `Token: ${input.token}`,
     `Expires: ${DateTime.formatIso(input.expiresAt)}`,
+    ...(input.encryptionKey ? [`Encryption key: ${input.encryptionKey}`] : []),
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
     "",
   ].join("\n");
@@ -689,7 +692,11 @@ export const pairCommand = Command.make("pair", {
         ttl: flags.ttl,
         label: flags.label,
       });
-      const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const pairingUrl = buildPairingUrl(
+        pairingBaseUrl,
+        issued.credential,
+        target.descriptor.e2eeTunnelPin,
+      );
 
       yield* Console.log(
         formatPairOutput({
@@ -698,6 +705,8 @@ export const pairCommand = Command.make("pair", {
           pairingUrl,
           token: issued.credential,
           expiresAt: issued.expiresAt,
+          encryptionKey:
+            target.descriptor.e2eeTunnelPin && e2eeKeyFingerprint(target.descriptor.e2eeTunnelPin),
           notes,
         }),
       );

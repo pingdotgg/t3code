@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
+import { getPairingPinFromUrl, getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { ipcErrorMessage } from "../../lib/ipcError";
@@ -187,9 +187,7 @@ export function parseManualDesktopSshTarget(
   };
 }
 
-export function parsePairingUrlFields(
-  input: string,
-): { readonly host: string; readonly pairingCode: string } | null {
+export function parsePairingUrlFields(input: string): RemotePairingFields | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -204,30 +202,36 @@ export function parsePairingUrlFields(
       return {
         host: hostedPairingRequest.host,
         pairingCode: hostedPairingRequest.token,
+        ...(hostedPairingRequest.e2eeTunnelPin === undefined
+          ? {}
+          : { e2eeTunnelPin: hostedPairingRequest.e2eeTunnelPin }),
       };
     }
 
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
+    const e2eeTunnelPin = getPairingPinFromUrl(url);
     return {
       host: url.origin,
       pairingCode,
+      ...(e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin }),
     };
   } catch {
     return null;
   }
 }
 
-export function parseRemotePairingFields(
-  input: {
-    readonly host: string;
-    readonly pairingCode: string;
-  },
-  resolve: MessageResolver = mSource,
-): {
+export interface RemotePairingFields {
   readonly host: string;
   readonly pairingCode: string;
-} {
+  /** The host key pin from a pasted pairing link. */
+  readonly e2eeTunnelPin?: string;
+}
+
+export function parseRemotePairingFields(
+  input: RemotePairingFields,
+  resolve: MessageResolver = mSource,
+): RemotePairingFields {
   const parsedPairingUrl = parsePairingUrlFields(input.host);
   if (parsedPairingUrl) return parsedPairingUrl;
 
@@ -239,7 +243,11 @@ export function parseRemotePairingFields(
   if (!pairingCode) {
     throw new Error(resolve(msg("Enter a pairing code.")));
   }
-  return { host, pairingCode };
+  return {
+    host,
+    pairingCode,
+    ...(input.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: input.e2eeTunnelPin }),
+  };
 }
 
 export function formatDesktopSshConnectionError(
