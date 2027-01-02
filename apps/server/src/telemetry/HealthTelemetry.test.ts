@@ -196,6 +196,22 @@ it.layer(NodeServices.layer)("HealthTelemetry", (it) => {
     }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-health-" }))),
   );
 
+  it.effect("has marked the run on disk once the service is ready", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const statePath = path.join(config.stateDir, "telemetry-health.json");
+      const analytics = Layer.succeed(AnalyticsService.AnalyticsService, {
+        ...makeTestAnalytics(() => Effect.succeed(true)),
+        status: Effect.succeed({ effectiveTier: "full" as const, configuredTier: "full" as const }),
+      });
+      yield* Layer.build(HealthTelemetry.layer.pipe(Layer.provide(analytics)));
+      const state = JSON.parse(yield* fileSystem.readFileString(statePath));
+      assert.deepEqual(state.running, { full: true });
+    }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-health-" }))),
+  );
+
   it.effect("leaves open streams out of the RPC summary", () =>
     Effect.gen(function* () {
       const rpc = (method: string, duration: Duration.Input) =>

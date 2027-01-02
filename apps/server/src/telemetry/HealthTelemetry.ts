@@ -131,10 +131,13 @@ const make = Effect.gen(function* () {
   );
   const updateState = (change: (state: HealthState) => HealthState) =>
     stateLock.withPermits(1)(
-      readState.pipe(
-        Effect.map(change),
-        Effect.flatMap(encodeState),
-        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: statePath, contents })),
+      Effect.gen(function* () {
+        const state = yield* readState;
+        const next = change(state);
+        if (next === state) return;
+        const contents = yield* encodeState(next);
+        yield* writeFileStringAtomically({ filePath: statePath, contents });
+      }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.ignore,
@@ -167,13 +170,12 @@ const make = Effect.gen(function* () {
       reason: "unclean_exit",
       count: waiting,
     }));
-  // Startup does not wait for the disk sync. Starting at once takes the lock before later updates.
   yield* updateState(({ running: _earlier, ...state }) => ({
     ...state,
     ...(marksRun ? { running: { full } } : {}),
     uncleanExits: reported ? 0 : waiting,
     ...(reported ? { crashReportedAtMs: now } : {}),
-  })).pipe(Effect.forkScoped({ startImmediately: true }));
+  }));
   yield* analytics.statusChanges.pipe(
     Stream.map((status) => sendingTelemetryTier(status) === "full"),
     Stream.changes,
@@ -183,7 +185,7 @@ const make = Effect.gen(function* () {
         windowCrashes = 0;
       }
       return updateState((state) =>
-        state.running === undefined
+        state.running === undefined || state.running.full === isFullNow
           ? state
           : {
               ...state,
