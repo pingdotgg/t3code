@@ -134,7 +134,7 @@ const upsertAnonymousId = Effect.gen(function* () {
 
 /**
  * The install ID is the hash of a random ID in the state directory. Identity never
- * comes from a provider's sign-in files or account. Null disables telemetry.
+ * comes from a provider's sign-in files or account. Null means it could not be read or created.
  */
 export const getTelemetryIdentity = upsertAnonymousId.pipe(
   Effect.map(hashTelemetryId),

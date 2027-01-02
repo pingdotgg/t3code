@@ -229,6 +229,38 @@ it("does not swallow the wheel when the pointer rests on a tooltip over a scroll
   await vi.waitFor(() => expect(list.scrollTop > 0 || label.query() === null).toBe(true));
 });
 
+it("keeps a click-through tooltip open under the pointer and lets the row it covers take the click", async () => {
+  const onPick = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="w-64 p-10">
+        {["docs-site", "web-shop"].map((name) => (
+          <div key={name} data-testid={name} className="h-8" onClick={() => onPick(name)}>
+            <SharedTooltipTrigger label={`On ${name} machine`} clickThrough render={<span />}>
+              {name}
+            </SharedTooltipTrigger>
+          </div>
+        ))}
+      </div>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByText("web-shop", { exact: true }));
+  const label = page.getByText("On web-shop machine");
+  await expect.element(label).toBeVisible();
+  await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+
+  {
+    using _timers = fakeTimers();
+    await userEvent.hover(label, { force: true });
+    expect(screen.getByTestId("docs-site").element().matches(":hover")).toBe(true);
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(label.element().closest("[data-open]")).not.toBeNull();
+  }
+
+  await userEvent.click(label, { force: true });
+  expect(onPick).toHaveBeenCalledExactlyOnceWith("docs-site");
+});
+
 it("keeps a tooltip open while the wheel scrolls its own content", async () => {
   await using screen = await render(
     <SharedTooltipProvider>

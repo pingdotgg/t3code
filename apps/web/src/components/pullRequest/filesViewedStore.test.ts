@@ -90,6 +90,54 @@ describe("createFilesViewedStore", () => {
     release();
   });
 
+  it("refreshes a split Viewed range once and only rolls back failed batches", async () => {
+    using t = setup();
+    const scope = t.store.scope(first);
+    const release = scope.subscribe(() => {});
+    const paths = Array.from({ length: 1001 }, (_, i) => `file-${i}.ts`);
+    for (const path of paths) scope.setViewed(path, true);
+    await vi.advanceTimersByTimeAsync(400);
+
+    const batches = t.send.mock.calls.map(([, files]) => files);
+    expect(batches.map((files) => files.length)).toEqual([500, 500, 1]);
+    expect(batches.flat().map((file) => file.path)).toEqual(paths);
+
+    t.settles[0]?.(AsyncResult.success(undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.refresh).not.toHaveBeenCalled();
+    t.answerFor(first, answer(false));
+    expect(scope.getSnapshot().size).toBe(paths.length);
+
+    t.settles[1]?.(AsyncResult.failure(Cause.fail("nope")));
+    t.settles[2]?.(AsyncResult.failure(Cause.fail("nope")));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.refresh).toHaveBeenCalledTimes(1);
+    expect(t.reportFailure).toHaveBeenCalledTimes(1);
+    expect(scope.getSnapshot().size).toBe(500);
+    expect(scope.getSnapshot().has("file-500.ts")).toBe(false);
+    t.answerFor(first, answer(false));
+    expect(scope.getSnapshot().size).toBe(0);
+    release();
+  });
+
+  it("keeps saved marks a truncated read leaves out until a read lists them", async () => {
+    using t = setup();
+    const scope = t.store.scope(first);
+    const release = scope.subscribe(() => {});
+    for (const path of ["a.ts", "b.ts", "c.ts"]) scope.setViewed(path, true);
+    await vi.advanceTimersByTimeAsync(400);
+    t.settles[0]?.(AsyncResult.success(undefined));
+    await vi.advanceTimersByTimeAsync(0);
+
+    t.answerFor(first, { files: [{ path: "a.ts", state: "dismissed" }], truncated: true });
+    expect([...scope.getSnapshot().keys()]).toEqual(["b.ts", "c.ts"]);
+    t.answerFor(first, { files: [{ path: "b.ts", state: "dismissed" }], truncated: true });
+    expect([...scope.getSnapshot().keys()]).toEqual(["c.ts"]);
+    t.answerFor(first, { files: [], truncated: false });
+    expect(scope.getSnapshot().size).toBe(0);
+    release();
+  });
+
   it("puts a failed press back and reports it", async () => {
     using t = setup();
     const scope = t.store.scope(first);

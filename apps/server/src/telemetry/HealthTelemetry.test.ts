@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -137,6 +138,78 @@ it.layer(NodeServices.layer)("HealthTelemetry", (it) => {
       const quiet = yield* runServer("minimal", {}, ["oom"]);
       assert.isFalse(quiet.events.some(([event]) => event === "app.crashed"));
     }),
+  );
+
+  it.effect("keeps the saved counts when the server dies while it saves them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const statePath = path.join(config.stateDir, "telemetry-health.json");
+      const saved = {
+        uncleanExits: 2,
+        crashReportedAtMs: Number.MAX_SAFE_INTEGER,
+        reportedUpdateId: "update-1",
+      };
+      yield* fileSystem.makeDirectory(config.stateDir, { recursive: true });
+      yield* fileSystem.writeFileString(statePath, JSON.stringify(saved));
+      const died = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method: "write",
+      });
+      // Every write stops halfway, as when the process is killed during it.
+      const dying = FileSystem.make({
+        ...fileSystem,
+        writeFile: (file, data, options) =>
+          fileSystem
+            .writeFile(file, data.subarray(0, data.length / 2), options)
+            .pipe(Effect.andThen(Effect.fail(died))),
+        open: (file, options) =>
+          fileSystem.open(file, options).pipe(
+            // The real handle keeps its methods on its prototype, so it is extended, not spread.
+            Effect.map((handle): FileSystem.File =>
+              Object.create(handle, {
+                writeAll: {
+                  value: (data: Uint8Array) =>
+                    handle
+                      .writeAll(data.subarray(0, data.length / 2))
+                      .pipe(Effect.andThen(Effect.fail(died))),
+                },
+              }),
+            ),
+          ),
+      });
+      const analytics = Layer.succeed(AnalyticsService.AnalyticsService, {
+        ...makeTestAnalytics(() => Effect.succeed(true)),
+        status: Effect.succeed({ effectiveTier: "full" as const, configuredTier: "full" as const }),
+      });
+      yield* Effect.scoped(
+        Layer.build(
+          HealthTelemetry.layer.pipe(
+            Layer.provide(analytics),
+            Layer.provide(Layer.succeed(FileSystem.FileSystem, dying)),
+          ),
+        ),
+      );
+      assert.equal(yield* fileSystem.readFileString(statePath), JSON.stringify(saved));
+    }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-health-" }))),
+  );
+
+  it.effect("has marked the run on disk once the service is ready", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const statePath = path.join(config.stateDir, "telemetry-health.json");
+      const analytics = Layer.succeed(AnalyticsService.AnalyticsService, {
+        ...makeTestAnalytics(() => Effect.succeed(true)),
+        status: Effect.succeed({ effectiveTier: "full" as const, configuredTier: "full" as const }),
+      });
+      yield* Layer.build(HealthTelemetry.layer.pipe(Layer.provide(analytics)));
+      const state = JSON.parse(yield* fileSystem.readFileString(statePath));
+      assert.deepEqual(state.running, { full: true });
+    }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-health-" }))),
   );
 
   it.effect("leaves open streams out of the RPC summary", () =>
