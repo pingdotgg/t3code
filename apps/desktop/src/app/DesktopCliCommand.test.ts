@@ -34,7 +34,7 @@ const environmentFor = (
     baseDir: input.baseDir,
     stateDir: path.join(input.baseDir, "userdata"),
     desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
-    serverRoot: path.join(input.home, "T3 Code"),
+    serverRoot: "/opt/T3 Code/resources/app.asar",
     appImagePath: Option.none(),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -240,132 +240,6 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       // Explicit Install can still take over the remaining link in place.
       expect((yield* first.install).installedPath).toBe(link);
       expect(yield* fs.readLink(link)).toBe(path.join(firstHome, "bin", "t3"));
-    }),
-  );
-
-  it.effect("resolves a relative link from its directory and keeps the launcher home fixed", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const bin = path.join(home, "bin");
-      const link = path.join(bin, "t3");
-      const baseDir = "profile";
-      const root = path.join(home, baseDir);
-      const target = path.join(baseDir, "bin", "t3");
-      const owner = yield* commandIn({ home, baseDir: path.join(bin, baseDir) });
-      yield* fs.makeDirectory(path.join(bin, baseDir, "bin"));
-      yield* fs.writeFileString(path.join(bin, target), DesktopCliShim.MARKER);
-      yield* fs.symlink(target, link);
-
-      const other = yield* commandIn({ home, baseDir: root });
-      expect((yield* other.state).installedPath).toBeNull();
-      yield* other.uninstall;
-      expect((yield* owner.state).installedPath).toBe(link);
-      expect((yield* other.install).installedPath).toBe(link);
-      expect(yield* fs.realPath(link)).toBe(yield* fs.realPath(path.join(root, "bin", "t3")));
-
-      // A terminal in another directory must still use the desktop's profile.
-      const entry = path.join(home, "T3 Code", "apps/server/dist/bin.mjs");
-      yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
-      yield* fs.writeFileString(
-        entry,
-        "console.log(process.env.T3CODE_HOME, process.env.T3CODE_CLI_PATH)",
-      );
-      const output = NodeChildProcess.execFileSync(link, { cwd: home, env: {}, encoding: "utf8" });
-      expect(output.trim()).toBe(`${root} ${path.join(root, "bin", "t3")}`);
-    }),
-  );
-
-  it.effect("leaves a command installed by another home during first launch in place", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const env = { PATH: path.join(home, ".local", "bin") };
-      const second = yield* commandIn({ home, env, baseDir: path.join(home, "second") });
-      const launcher = path.join(home, ".t3", "bin", "t3");
-      const first = yield* commandIn({ home, env }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          // Finish the other install after the initial checks, while writing our launcher.
-          rename: (from, to) =>
-            fs
-              .rename(from, to)
-              .pipe(Effect.tap(() => (to === launcher ? second.install : Effect.void))),
-        }),
-      );
-      yield* first.installOnFirstLaunch;
-      expect((yield* second.state).onPath).toBe(true);
-      expect((yield* first.state).installedPath).toBeNull();
-      expect((yield* first.install).onPath).toBe(true);
-    }),
-  );
-
-  it.effect("leaves a dangling launcher alone when both bin directories are aliases", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const command = yield* commandIn({ home });
-      const bin = path.join(home, ".local", "bin");
-      const launcher = path.join(home, ".t3", "bin", "t3");
-      yield* fs.makeDirectory(bin, { recursive: true });
-      yield* fs.symlink(bin, path.join(home, "bin"));
-      yield* fs.symlink(launcher, path.join(bin, "t3"));
-      expect((yield* command.uninstall).installedPath).toBeNull();
-      expect(yield* fs.readLink(path.join(bin, "t3"))).toBe(launcher);
-    }),
-  );
-
-  it.effect("cannot lose a successful install to another home's pending removal", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const link = path.join(home, ".local", "bin", "t3");
-      const second = yield* commandIn({ home, baseDir: path.join(home, "second") });
-      const overlapping = {
-        home: path.join(home, "alternate"),
-        baseDir: path.join(home, ".local"),
-      };
-      const refresh = DesktopCliShim.install.pipe(
-        Effect.provideService(
-          DesktopEnvironment.DesktopEnvironment,
-          environmentFor(path, overlapping),
-        ),
-      );
-      const alias = path.join(home, "alias");
-      yield* fs.makeDirectory(overlapping.baseDir);
-      yield* fs.symlink(overlapping.baseDir, alias);
-      const viaAlias = yield* commandIn({ home, baseDir: alias });
-      let installed: boolean | undefined;
-      const first = yield* commandIn({ home }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          remove: (file, options) =>
-            Effect.gen(function* () {
-              // Force the takeover after the last ownership check, just before unlink.
-              if (file === link) {
-                installed = yield* Effect.isSuccess(second.install);
-                // A launcher can replace this link even when HOME points elsewhere.
-                expect(yield* refresh).toEqual(Option.none());
-                expect(yield* Effect.isSuccess(viaAlias.install)).toBe(false);
-                expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "t3"));
-              }
-              yield* fs.remove(file, options);
-            }),
-        }),
-      );
-      yield* first.install;
-      yield* first.uninstall;
-      expect(installed).toBe(false);
-      yield* second.install;
-      expect((yield* second.state).installedPath).toBe(link);
-      yield* second.uninstall;
-      expect(yield* refresh).toEqual(Option.some(link));
-      yield* first.uninstall;
-      expect(yield* fs.readFileString(link)).toContain(DesktopCliShim.MARKER);
     }),
   );
 

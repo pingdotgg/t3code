@@ -312,11 +312,6 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const lockLink = (link: string) =>
-    DesktopCliShim.lockDirectory(fs, path.dirname(link), "exclusive").pipe(
-      Effect.mapError(() => fail(`Could not lock ${link} for an update. Try again.`)),
-    );
-
   // PATH can reach the regular launcher directly; removal still requires isOurLink.
   const runsOurLauncher = Effect.fn("DesktopCliCommand.runsOurLauncher")(
     // Another T3 home's link is marked too, so compare where it leads, not the marker alone.
@@ -418,16 +413,11 @@ export const make = Effect.gen(function* () {
   });
 
   /** A link to this home's launcher; another home's link is marked too. */
-  const leadsHere = Effect.fn("DesktopCliCommand.leadsHere")(
-    function* (link: string) {
-      const target = yield* fs.readLink(link);
-      if (path.isAbsolute(target)) return target === launcher;
-      if (path.resolve(path.dirname(link), target) !== launcher) return false;
-      // A symlinked bin directory can change where a relative ".." actually lands.
-      return (yield* fs.realPath(link)) === (yield* fs.realPath(launcher));
-    },
-    Effect.orElseSucceed(() => false),
-  );
+  const leadsHere = (link: string) =>
+    fs.readLink(link).pipe(
+      Effect.map((target) => target === launcher),
+      Effect.orElseSucceed(() => false),
+    );
 
   const installedAt = Effect.gen(function* () {
     if (windows) {
@@ -437,8 +427,7 @@ export const make = Effect.gen(function* () {
         ? Option.some(launcher)
         : Option.none<string>();
     }
-    // Only explicit Install can take over another home's link. Keep it as a fallback
-    // while looking for this home's link in the remaining directories.
+    // Another home's link counts only when this home has none; explicit Install takes it over.
     let otherHome: string | undefined;
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
       const link = path.join(directory, "t3");
@@ -446,7 +435,7 @@ export const make = Effect.gen(function* () {
       if (yield* leadsHere(link)) return Option.some(link);
       otherHome ??= link;
     }
-    return Option.fromNullishOr(otherHome);
+    return Option.fromUndefinedOr(otherHome);
   });
 
   const startupLine = (installedPath: string) => {
@@ -602,7 +591,7 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  function* installCommand(mode: "explicit" | "firstLaunch") {
+  const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {
     if (!environment.isPackaged) return yield* fail("The t3 command needs an installed app.");
     const distro = yield* wslDistro;
     if (Option.isSome(distro)) return yield* runInWsl(distro.value, "install");
@@ -658,11 +647,10 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     const candidates = userCandidates(environment.homeDirectory);
-    let replaced = Option.getOrUndefined(yield* installedAt);
+    const replaced = Option.getOrUndefined(yield* installedAt);
     if (replaced !== undefined) {
-      yield* lockLink(replaced);
-      if (!(yield* isOurLink(replaced))) replaced = undefined;
-      else if (mode === "firstLaunch" || (yield* leadsHere(replaced))) return yield* state;
+      const target = yield* fs.readLink(replaced).pipe(Effect.option);
+      if (Option.getOrUndefined(target) === launcher) return yield* state;
     }
     const shadowedBy = yield* foreignFirstOnPath;
     // Our own link into another T3 home runs first too; it is the one this install updates.
@@ -714,16 +702,7 @@ export const make = Effect.gen(function* () {
     return yield* fail(
       `Another t3 command is already in ~/.local/bin and ~/bin, or neither is writable. Run the launcher directly at ${launcher}.`,
     );
-  }
-  const install = Effect.fn("desktop.cliCommand.install")(installCommand, Effect.scoped);
-
-  const removeLink = Effect.fn("DesktopCliCommand.removeLink")(function* (link: string) {
-    if (!(yield* leadsHere(link))) return;
-    yield* lockLink(link);
-    if ((yield* isOurLink(link)) && (yield* leadsHere(link))) {
-      yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
-    }
-  });
+  }).pipe(Effect.withSpan("desktop.cliCommand.install"));
 
   const uninstall: DesktopCliCommand["Service"]["uninstall"] = Effect.gen(function* () {
     // A first launch put off for the shell PATH must not bring back what the user removed.
@@ -741,7 +720,10 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      yield* Effect.scoped(removeLink(path.join(directory, "t3")));
+      const link = path.join(directory, "t3");
+      if ((yield* isOurLink(link)) && (yield* leadsHere(link))) {
+        yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
+      }
     }
     return yield* state;
   }).pipe(Effect.withSpan("desktop.cliCommand.uninstall"));
@@ -782,8 +764,13 @@ export const make = Effect.gen(function* () {
       }
       // Another T3 home's app owns the existing link; only Install in Settings may take it over.
       const existing = Option.getOrUndefined(yield* installedAt);
-      if (existing !== undefined && !(yield* leadsHere(existing))) {
-        return yield* logInfo("left another T3 Code app's t3 command in place", { existing });
+      if (existing !== undefined) {
+        const target = yield* fs.readLink(existing).pipe(Effect.option);
+        if (Option.getOrUndefined(target) !== launcher) {
+          return yield* logInfo("left another T3 Code app's t3 command in place", {
+            existing,
+          });
+        }
       }
       // A t3 that is not ours in these folders, even off PATH, means the user has one already. On
       // Windows the app never writes there, so any t3 there is someone else's.
@@ -792,13 +779,12 @@ export const make = Effect.gen(function* () {
           const other = path.join(directory, name);
           const present =
             (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));
-          if (present && (windows || !(yield* isOurLink(other)) || !(yield* leadsHere(other)))) {
+          if (present && (windows || !(yield* isOurLink(other)))) {
             return yield* logInfo("left the t3 command to Settings beside another t3", { other });
           }
         }
       }
-      const installed = yield* install("firstLaunch");
-      if (installed.installedPath === null) return;
+      const installed = yield* install;
       yield* logInfo("installed the t3 command on first launch", {
         installedPath: installed.installedPath,
         onPath: installed.onPath,
@@ -814,13 +800,7 @@ export const make = Effect.gen(function* () {
     Effect.withSpan("desktop.cliCommand.installOnFirstLaunch"),
   );
 
-  return DesktopCliCommand.of({
-    state,
-    install: install("explicit"),
-    uninstall,
-    addToPath,
-    installOnFirstLaunch,
-  });
+  return DesktopCliCommand.of({ state, install, uninstall, addToPath, installOnFirstLaunch });
 });
 
 export const layer = Layer.effect(DesktopCliCommand, make);
