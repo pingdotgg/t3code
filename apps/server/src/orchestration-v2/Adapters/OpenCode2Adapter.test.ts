@@ -2897,6 +2897,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "[#70636] answers for an own attachment read its slow history still has to restore",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-own-slow-" });
+        const own = "11111111-1111-4111-8111-111111111111";
+        const path = `${attachmentsDir}/${own}-45678901-1234-1234-1234-123456789abc-csv.csv`;
+        yield* fs.writeFileString(path, "a,b");
+        const reading = yield* Deferred.make<void>();
+        const ask = {
+          id: "per_own",
+          sessionID: SESSION,
+          action: "external_directory",
+          resources: [`${attachmentsDir}/*`],
+          save: [`${attachmentsDir}/*`],
+          source: { type: "tool", messageID: "msg_assistant", id: "call_own" },
+        };
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...msgList(
+              [
+                {
+                  id: "msg_assistant",
+                  time: { created: 2 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [
+                    {
+                      type: "tool",
+                      id: "call_own",
+                      name: "read",
+                      executed: false,
+                      state: { status: "running", input: { path }, metadata: {} },
+                      time: { created: 2, ran: 2 },
+                    },
+                  ],
+                },
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+            ...openRequests([ask]),
+            ...permReply(ask.id),
+            execOk(),
+          ],
+          {
+            supervised: true,
+            attachmentsDir,
+            appThreadId: ThreadId.make(own),
+            processExit: Effect.never,
+            beforeResponse: (requested) =>
+              requested.endsWith("/message")
+                ? Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Effect.sleep("6 seconds")),
+                  )
+                : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("6 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.lengthOf(harness.requests(), 0);
+      }),
+  );
+
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
     Effect.gen(function* () {
       const permissions = [
@@ -3269,11 +3342,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     { status: "failed", server: "still has" },
     { status: "failed", server: "forgot" },
     { status: "failed", server: "first fails to look up" },
+    // The other threads have gone on by then; the row still waits for its tool call.
+    { status: "running", server: "answers its history after 6 seconds" },
   ] as const)(
     "[#70341] shows one $status row for a background command that started while the connection was lost and OpenCode $server",
     ({ status, server }) =>
       Effect.gen(function* () {
         const command = "sleep 1; echo broken; exit 3";
+        const slow = server === "answers its history after 6 seconds";
+        const reading = yield* Deferred.make<void>();
         const assistant = (id: string, content: ReadonlyArray<unknown>) => ({
           id,
           time: { created: 2 },
@@ -3356,10 +3433,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                     ...shellOut("broken\n", 7),
                   ]
                 : []),
+            // The running command is polled while the clock moves.
+            ...(slow ? shellOut("", 0) : []),
           ],
-          { version: "2.2.1" },
+          {
+            version: "2.2.1",
+            beforeResponse: (path) =>
+              slow && path.endsWith("/message")
+                ? Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Effect.sleep("6 seconds")),
+                  )
+                : Effect.void,
+          },
         );
-        yield* thread.turn("hi");
+        if (slow) {
+          const turn = yield* thread.startTurn("hi");
+          yield* Deferred.await(reading);
+          yield* TestClock.adjust("6 seconds");
+          yield* turn.awaitTerminal();
+        } else {
+          yield* thread.turn("hi");
+        }
         if (server === "first fails to look up") {
           yield* TestClock.adjust("2 seconds");
           const late = yield* harness.awaitEventOf(
@@ -5064,8 +5158,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* Effect.promise(() => gate.waitForReached("late-permission"));
           gate.release("late-permission");
         }
-        // The lists are read once the history has been waited on for five seconds.
-        yield* TestClock.adjust(source === "lists" ? "4 seconds" : "2 minutes");
+        // Past five seconds the other threads go on, and a silent stream reconnects.
+        yield* TestClock.adjust("4 seconds");
         assert.equal(harness.requests().length, 0);
         yield* Deferred.succeed(resume, undefined);
         yield* turn.respond({
@@ -5091,7 +5185,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     { history: "answers 500 twice", reads: 3 },
     { history: "takes 6 seconds", reads: 1 },
     { history: "never answers while its run goes on", reads: 1 },
-    { history: "never answers after its run ended", reads: 1 },
+    { history: "takes 6 seconds after a Stop found nothing running", reads: 1 },
   ])(
     "[#70636] ends other threads' turns after a reconnect while one thread's history $history",
     ({ history, reads }) =>
@@ -5120,8 +5214,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           cursor: {},
         });
         const failing = history.startsWith("answers 500");
-        const stopped = history.startsWith("never");
-        const goesOn = history.endsWith("goes on");
+        const never = history.startsWith("never");
+        const stopped = never || history.includes("Stop");
         const asked = yield* Queue.unbounded<void>();
         let subscriptions = 0;
         const harness = yield* openHarness(
@@ -5137,18 +5231,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
             ...activeSeq({
-              ...(goesOn ? { [OTHER]: { type: "running" } } : {}),
+              ...(never ? { [OTHER]: { type: "running" } } : {}),
               [SESSION]: { type: "running" },
             }),
             ...(failing ? [...list(OTHER, failure), ...list(OTHER, failure)] : whole),
             ...list(SESSION, { data: [userMsg(PROMPT_ID, "hi")], cursor: {} }),
-            ...(goesOn ? openRequests([], [], OTHER) : []),
             ...openRequests(),
             textEnded(ASSISTANT, "Hello"),
             execOk(),
             ...(failing ? whole : []),
-            ...(stopped ? interruptSeq(OTHER, goesOn) : []),
-            ...(goesOn ? [execInt(OTHER)] : []),
+            ...(stopped ? interruptSeq(OTHER, never) : []),
+            ...(never ? [execInt(OTHER)] : []),
           ],
           {
             processExit: Effect.never,
@@ -5157,7 +5250,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               if (!path.endsWith(`${OTHER}/message`)) return Effect.void;
               return Queue.offer(asked, undefined).pipe(
                 Effect.andThen(
-                  stopped ? Effect.never : failing ? Effect.void : Effect.sleep("6 seconds"),
+                  never ? Effect.never : failing ? Effect.void : Effect.sleep("6 seconds"),
                 ),
               );
             },
@@ -5182,10 +5275,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* TestClock.adjust(failing ? "3 seconds" : "5 seconds");
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         assert.deepEqual(asstTexts(harness), ["Hello"]);
-        if (stopped) {
+        if (never) {
           yield* unread.interrupt();
           assert.equal((yield* unread.awaitTerminal()).status, "interrupted");
         } else {
+          // Nothing running does not tell a lost run from a finished one, so its history is still read.
+          if (stopped) assert.isTrue(Exit.isFailure(yield* Effect.exit(unread.interrupt())));
           yield* TestClock.adjust("1 second");
           assert.equal((yield* unread.awaitTerminal()).status, "completed");
           assert.deepEqual(asstTexts(harness), ["Hello", "Sent while down.", "Last."]);
@@ -5210,7 +5305,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           out("event.subscribe"),
           ...activeSeq({ [SESSION]: { type: "running" } }),
           ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
-          ...openRequests(),
           ...subagentStart(SESSION, "call-sub", CHILD, "Sleep", false),
           ev("session.inbox.enqueued", {
             inboxID: "msg_child_prompt",
@@ -5236,6 +5330,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           // Announced at once, so its instructions show that the events above are waiting.
           ev("session.created", childCreated(LATER, { parentID: SESSION, title: "Later" })),
           ...instructionsPut(LATER),
+          ...openRequests(),
         ],
         {
           processExit: Effect.never,
@@ -5313,7 +5408,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         out("event.subscribe"),
         ...activeSeq({ [SESSION]: { type: "running" } }),
         ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
-        ...openRequests(),
       ];
       const { harness, thread } = yield* openResumed(
         [
@@ -5324,6 +5418,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ev("session.created", childCreated(LATER, { parentID: SESSION, title: "Later" })),
           ...instructionsPut(LATER),
           ...resubscribed,
+          ...openRequests(),
           execOk(),
         ],
         {

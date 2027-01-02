@@ -2778,16 +2778,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Runs once per reconciled turn and usually finds nothing, so it shares the caller's span.
-    const placeRemainingShells = Effect.fnUntraced(
-      function* (states: ReadonlyArray<ThreadState>) {
-        for (const [id, shell] of shells) {
-          if (shell.unplaced !== true || !states.includes(shell.state)) continue;
-          yield* placeShell(id, shell);
-          yield* syncRosterAncestors(shell.state);
-        }
-      },
-      (effect) => lock.withPermit(effect),
-    );
+    const placeUnplacedShells = Effect.fnUntraced(function* (states: ReadonlyArray<ThreadState>) {
+      for (const [id, shell] of shells) {
+        if (shell.unplaced !== true || !states.includes(shell.state)) continue;
+        yield* placeShell(id, shell);
+        yield* syncRosterAncestors(shell.state);
+      }
+    });
+    const placeRemainingShells = (states: ReadonlyArray<ThreadState>) =>
+      lock.withPermit(placeUnplacedShells(states));
 
     const confirmShell = Effect.fn("OpenCode2Adapter.confirmShell")(function* (
       id: string,
@@ -5219,6 +5218,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       {
         events: Array<OpenCode2Client.OpenCode2StreamEvent>;
         reading: Fiber.Fiber<"read" | "exited" | "failed"> | undefined;
+        /** The reconnect went on without it, so it places its own shells once it settles. */
+        late: boolean;
       }
     >();
     const unreadOf = (sessionId: string) => {
@@ -5263,6 +5264,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const entry = unread.get(root);
       if (entry === undefined) return;
       unread.delete(root);
+      if (entry.late) yield* placeUnplacedShells(sessionsOf(root));
       for (const event of entry.events) yield* consume(event);
     });
     /** Interrupted under the event lock only, so never halfway through applying what it read. */
@@ -5292,6 +5294,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
     const failUnread = Effect.fnUntraced(function* (root: ThreadState) {
+      if (unread.get(root)?.late === true) yield* placeUnplacedShells(sessionsOf(root));
       unread.delete(root);
       const failure = makeProviderFailure({
         message: "OpenCode could not return what this turn did while T3 Code was reconnecting.",
@@ -5739,14 +5742,92 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
       });
-      const recoverRoot = Effect.fnUntraced(function* (root: ThreadState) {
-        for (const [sessionId, state] of running) {
-          if (rootOf(state) !== root) continue;
-          yield* recoverTurn(sessionId, state);
+      // Grouped once: a root reads its own sessions, so one that cannot be read holds up no other.
+      const groups = new Map<
+        ThreadState,
+        {
+          turns: Array<readonly [string, ThreadState]>;
+          sessions: Array<ThreadState>;
+          listed: Array<string>;
         }
-        yield* Effect.forEach(sessionsOf(root), recoverJobs, { discard: true });
-        if (!background.includes(root)) return;
-        yield* lock.withPermit(settleLost(root).pipe(Effect.andThen(emitLost(root))));
+      >();
+      const groupOf = (root: ThreadState) => {
+        const known = groups.get(root);
+        if (known !== undefined) return known;
+        const group = { turns: [], sessions: [root], listed: [] };
+        groups.set(root, group);
+        return group;
+      };
+      for (const turn of running) groupOf(rootOf(turn[1])).turns.push(turn);
+      for (const root of background) groupOf(root);
+      for (const state of threads.values()) {
+        if (state.subagent !== undefined) groups.get(rootOf(state))?.sessions.push(state);
+      }
+      const ungrouped: Array<string> = [];
+      for (const sessionId of Object.keys(active)) {
+        const owner = ownerOf(sessionId);
+        const group = owner === undefined ? undefined : groups.get(rootOf(owner));
+        (group?.listed ?? ungrouped).push(sessionId);
+      }
+      // A request can depend on a tool call only history restores, so a root's lists follow its history.
+      const recoverRequests = Effect.fnUntraced(function* (
+        sessionIds: ReadonlyArray<string>,
+        root?: ThreadState,
+      ) {
+        const listed = new Map<string, Set<string>>();
+        for (const sessionId of sessionIds) {
+          const owner = ownerOf(sessionId);
+          if (owner === undefined || !(sessionId in active)) continue;
+          const turn = requestTurn(sessionId)?.turn;
+          // Replies may settle during these reads; an older snapshot must not ask again.
+          const known = new Set([...pending.values()].map((entry) => entry.native.id));
+          const sessionID = Session.ID.make(sessionId);
+          const [permissions, forms] = yield* Effect.all([
+            client.permission.list({ sessionID }),
+            client.session.form.list({ sessionID }),
+          ]);
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              if (ownerOf(sessionId) !== owner || requestTurn(sessionId)?.turn !== turn) return;
+              listed.set(
+                sessionId,
+                new Set([...permissions, ...forms].map((request) => request.id)),
+              );
+              const shown = new Set([...pending.values()].map((entry) => entry.native.id));
+              for (const request of permissions) {
+                if (!shown.has(request.id) && !known.has(request.id))
+                  yield* onAsked({ type: "permission", request });
+              }
+              for (const form of forms) {
+                if (!shown.has(form.id) && !known.has(form.id))
+                  yield* onAsked({ type: "form", form });
+              }
+            }),
+          );
+        }
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            for (const entry of Array.from(pending.values())) {
+              const owner = ownerOf(entry.sessionId);
+              const group = owner === undefined ? undefined : rootOf(owner);
+              if (root === undefined ? group !== undefined && groups.has(group) : group !== root) {
+                continue;
+              }
+              if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
+                yield* settleRequest(entry, "cancelled");
+              }
+            }
+          }),
+        );
+      });
+      const recoverRoot = Effect.fnUntraced(function* (root: ThreadState) {
+        const group = groupOf(root);
+        for (const [sessionId, state] of group.turns) yield* recoverTurn(sessionId, state);
+        yield* Effect.forEach(group.sessions, recoverJobs, { discard: true });
+        if (background.includes(root)) {
+          yield* lock.withPermit(settleLost(root).pipe(Effect.andThen(emitLost(root))));
+        }
+        yield* recoverRequests(group.listed, root);
       });
       const recoverTurn = Effect.fnUntraced(function* (sessionId: string, state: ThreadState) {
         const turn = state.active;
@@ -5821,8 +5902,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // An owned process's exit bounds each root's read; a server T3 Code did not start gets the
       // attempts a reconnect has.
       const { processExit } = connection;
-      for (const root of new Set([...running.map(([, state]) => rootOf(state)), ...background])) {
-        const entry = unread.get(root) ?? { events: [], reading: undefined };
+      for (const root of groups.keys()) {
+        const entry = unread.get(root) ?? { events: [], reading: undefined, late: false };
         // A retry of this reconcile finds the root still being read.
         if (entry.reading !== undefined) continue;
         const reading = yield* Effect.forkIn(
@@ -5840,6 +5921,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           sessionScope,
         );
         entry.reading = reading;
+        entry.late = false;
         unread.set(root, entry);
         /** True when the server exited: the reconnect to the next process reads this root again. */
         const settle = Effect.fnUntraced(function* (exit: Exit.Exit<"read" | "exited" | "failed">) {
@@ -5863,13 +5945,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           continue;
         }
         // The other threads go on; this root's events wait in `unread` until its history is applied.
+        entry.late = true;
         yield* Fiber.await(reading).pipe(
           Effect.flatMap((exit) => lock.withPermit(settle(exit))),
           Effect.forkIn(sessionScope),
         );
       }
       for (const state of threads.values()) {
-        if (!unread.has(rootOf(state))) yield* recoverJobs(state);
+        if (unread.size === 0 || !unread.has(rootOf(state))) yield* recoverJobs(state);
       }
       yield* lock.withPermit(
         Effect.gen(function* () {
@@ -5879,43 +5962,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }),
       );
-      const listed = new Map<string, Set<string>>();
-      for (const sessionId of Object.keys(active)) {
-        const owner = ownerOf(sessionId);
-        if (owner === undefined) continue;
-        const turn = requestTurn(sessionId)?.turn;
-        // Replies may settle during these reads; an older snapshot must not ask again.
-        const known = new Set([...pending.values()].map((entry) => entry.native.id));
-        const sessionID = Session.ID.make(sessionId);
-        const [permissions, forms] = yield* Effect.all([
-          client.permission.list({ sessionID }),
-          client.session.form.list({ sessionID }),
-        ]);
-        yield* lock.withPermit(
-          Effect.gen(function* () {
-            if (ownerOf(sessionId) !== owner || requestTurn(sessionId)?.turn !== turn) return;
-            listed.set(sessionId, new Set([...permissions, ...forms].map((request) => request.id)));
-            const shown = new Set([...pending.values()].map((entry) => entry.native.id));
-            for (const request of permissions) {
-              if (!shown.has(request.id) && !known.has(request.id))
-                yield* onAsked({ type: "permission", request });
-            }
-            for (const form of forms) {
-              if (!shown.has(form.id) && !known.has(form.id))
-                yield* onAsked({ type: "form", form });
-            }
-          }),
-        );
-      }
-      yield* lock.withPermit(
-        Effect.gen(function* () {
-          for (const entry of Array.from(pending.values())) {
-            if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
-              yield* settleRequest(entry, "cancelled");
-            }
-          }
-        }),
-      );
+      yield* recoverRequests(ungrouped);
     });
 
     const reconnect = Effect.gen(function* () {
@@ -5995,8 +6042,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           { discard: true },
         ),
       );
-      // A turn stopped during recovery is not read, so its shells keep their own rows.
-      yield* placeRemainingShells([...threads.values()]);
+      // A turn stopped during recovery is not read, so its shells keep their own rows. A root still
+      // being read places its own once its history has named the calls that launched them.
+      yield* placeRemainingShells(
+        [...threads.values()].filter((state) => unread.size === 0 || !unread.has(rootOf(state))),
+      );
       return stream;
     }).pipe(
       // Retry and the session failure in follow only see typed errors.
@@ -8186,15 +8236,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }),
             );
           }
-          if (!reply.value.interrupted && waiting) {
-            return yield* lock.withPermit(
-              Effect.gen(function* () {
-                if (state.active !== turn) return;
-                yield* finishLostTurn(state);
-                yield* giveUp;
-              }),
-            );
-          }
           // Stop between steer executions retracts pending steers and skips any run they already started.
           if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {
             const settledHeldEnd = yield* lock.withPermit(
@@ -8225,7 +8266,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   sessionId in active ||
                   state.starts !== starts ||
                   // A reconnect reads what the turn missed before it settles the turn.
-                  streamFailure !== undefined
+                  streamFailure !== undefined ||
+                  unreadOf(sessionId) !== undefined
                 ) {
                   return false;
                 }
