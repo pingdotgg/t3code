@@ -307,6 +307,8 @@ interface Wake {
   readonly shellDirectories: Map<string, string>;
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
   readonly ended: Map<string, EndedShell>;
+  /** Scripts that ended while this wake was held, in case it holds their launch. */
+  readonly endedScripts: Set<string>;
 }
 
 interface OpenBlock {
@@ -1479,6 +1481,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     let replaying: Wake | undefined;
 
+    const endScript = (state: ThreadState, id: string) => {
+      state.scriptJobs.delete(id);
+      state.pendingScriptDiscovery?.add(id);
+      // The root also holds its subagents' launches.
+      for (const wake of rootOf(state).wakes) wake.endedScripts.add(id);
+    };
+
     const owesReport = (state: ThreadState) =>
       state.wakes.length > 0 ||
       // OpenCode can park these reports on interrupt or start a wake to deliver them.
@@ -1904,6 +1913,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(result?.metadata, "jobID");
         if (
           id !== undefined &&
+          replaying?.endedScripts.has(id) !== true &&
           ![...state.reports.values()].some((entry) => entry.childId === id)
         ) {
           state.scriptJobs.add(id);
@@ -1915,8 +1925,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const line of result?.output?.split("\n") ?? []) {
           if (!line.startsWith("Cancelled ") || !line.endsWith(".")) continue;
           const id = line.slice("Cancelled ".length, -1);
-          state.scriptJobs.delete(id);
-          state.pendingScriptDiscovery?.add(id);
+          endScript(state, id);
         }
         yield* syncRosterAncestors(state);
       }
@@ -4362,6 +4371,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         needsUserAction: new Set(),
         shellDirectories: new Map(),
         ended: new Map(),
+        endedScripts: new Set(),
       };
       state.wakes.push(wake);
       yield* Effect.logInfo("OpenCode started a turn on its own; asking for a continuation.", {
@@ -4461,8 +4471,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (stringField(payload.metadata, "source") === "codemode") {
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
-        state.scriptJobs.delete(id);
-        state.pendingScriptDiscovery?.add(id);
+        endScript(state, id);
         state.reports.set(inboxId, {
           inboxId,
           childId: id,
