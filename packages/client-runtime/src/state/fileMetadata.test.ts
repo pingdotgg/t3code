@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthFilesystemReadScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
+import {
+  type FilesystemEntryMetadata,
+  type FilesystemGetMetadataInput,
+  FilesystemMetadataTimeoutError,
 } from "@t3tools/contracts/filesystem";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
@@ -28,7 +29,7 @@ const OTHER_ENVIRONMENT_ID = EnvironmentId.make("metadata-other-environment");
 const makeHarness = Effect.fnUntraced(function* () {
   const batches: string[][] = [];
   const values = new Map<string, FilesystemEntryMetadata | null>();
-  const failure = { denied: false };
+  const failure = { denied: false, timedOut: new Set<string>() };
   const response = { wait: Effect.void as Effect.Effect<void> };
   const makeSession = () =>
     ({
@@ -43,6 +44,11 @@ const makeHarness = Effect.fnUntraced(function* () {
               });
             const entries = input.paths.map((path) => values.get(path) ?? null);
             yield* response.wait;
+            const timedOut = input.paths.flatMap((path, index) =>
+              failure.timedOut.has(path) ? [index] : [],
+            );
+            if (timedOut.length > 0)
+              return yield* new FilesystemMetadataTimeoutError({ entries, timedOut });
             return { entries };
           }),
       },
@@ -150,6 +156,21 @@ describe("file metadata", () => {
       h.values.set("/workspace/a", { kind: "directory" });
       h.registry.refresh(h.atom("/workspace/a"));
       expect(yield* h.read("/workspace/a")).toEqual({ kind: "directory" });
+    }),
+  );
+
+  it.effect("fails only the paths of a batch that timed out", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.values.set("/workspace/healthy", { kind: "directory" });
+      h.failure.timedOut.add("/workspace/stalled");
+      const [healthy, stalled] = yield* Effect.all(
+        [h.read("/workspace/healthy"), h.read("/workspace/stalled").pipe(Effect.flip)],
+        { concurrency: "unbounded" },
+      );
+      expect(h.batches).toHaveLength(1);
+      expect(healthy).toEqual({ kind: "directory" });
+      expect(stalled).toBeInstanceOf(FilesystemMetadataTimeoutError);
     }),
   );
 

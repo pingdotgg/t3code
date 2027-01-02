@@ -186,6 +186,7 @@ import { projectEnvironment } from "../state/projects";
 import { filesystemEnvironment } from "../state/filesystem";
 import {
   findAgentReplyFile,
+  firstConfirmedMetadataFile,
   type AgentDirectoryGroup,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -1225,8 +1226,7 @@ function useChatMarkdownState(
     const literalFile = async (roots: ReadonlyArray<string>) => {
       const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
-      if (metadata._tag !== "Success") return null;
-      return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
+      return firstConfirmedMetadataFile(paths, metadata);
     };
     const findIn = (groups: ReadonlyArray<AgentDirectoryGroup>) =>
       findAgentReplyFile(
@@ -1235,11 +1235,11 @@ function useChatMarkdownState(
         literalFile,
         searchRoot,
       );
-    return (
+    const findBeyondWorkspace = async () =>
       (await findIn(directories.worked)) ??
       caseInsensitiveMatch() ??
-      (directories.git ? findIn([directories.git]) : null)
-    );
+      (directories.git ? findIn([directories.git]) : null);
+    return findBeyondWorkspace().catch(() => null);
   };
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,
