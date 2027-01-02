@@ -105,12 +105,12 @@ export function createSettingsSaveQueue(
         const savedCopy = readSettings(environmentId);
         receive(environmentId, savedCopy);
         if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
-          // A save that changed nothing has no echo to wait for.
-          const unchanged = continued === undefined && Equal.equals(result.value, settings);
+          // A save that changed nothing has no echo to wait for; keep any earlier one pending.
+          const unchanged = Equal.equals(result.value, settings);
           setPending(
             environmentId,
             unchanged
-              ? undefined
+              ? continued
               : {
                   settings: result.value,
                   copy,
