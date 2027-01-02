@@ -2024,6 +2024,7 @@ export const layer: Layer.Layer<
             ),
         );
         // Runs for every provider event, including streamed text updates; avoid a per-event span.
+        // Failure recovery needs the last committed set of open tools and child work.
         const trackChildLifecycle = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
           deliverable: boolean,
@@ -2163,7 +2164,7 @@ export const layer: Layer.Layer<
               });
             }
           }
-        });
+        }, eventSink.afterProviderCommit);
         const agentTurnsSettled = Effect.gen(function* () {
           if (!(yield* Ref.get(rootTerminalSeen))) {
             return false;

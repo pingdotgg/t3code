@@ -685,9 +685,23 @@ describe("EventSinkV2 batching and isolation", () => {
               occurredAt: now,
               payload: { ...attempt, status: "superseded", completedAt: now },
             },
+            {
+              id: EventId.make("step:replacement"),
+              type: "run-attempt.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                ...attempt,
+                id: RunAttemptId.make("attempt:replacement"),
+                rootNodeId: NodeId.make("node:replacement-root"),
+                attemptOrdinal: 2,
+              },
+            },
           ],
         });
         assert.lengthOf(yield* stored, 1);
+        assert.deepEqual((yield* store.getThreadProjection(threadId)).nodes, [node]);
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

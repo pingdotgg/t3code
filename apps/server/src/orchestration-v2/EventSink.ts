@@ -118,6 +118,8 @@ export type RunFieldUpdates = ReadonlyMap<RunId, RunField>;
 export interface EventSinkV2Shape {
   readonly flushProviderEvents: (threadIds?: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly drainProviderEvents: Effect.Effect<void>;
+  /** Discard lifecycle changes with a failed provider transaction or savepoint. */
+  readonly afterProviderCommit: (effect: Effect.Effect<void>) => Effect.Effect<void>;
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
     source: Stream.Stream<A, E, R>,
@@ -2263,6 +2265,8 @@ const layerBase: Layer.Layer<
     return EventSinkV2.of({
       flushProviderEvents: (threadIds) => coordinator.barrier(Effect.void, threadIds, "command"),
       drainProviderEvents: coordinator.drain,
+      afterProviderCommit: (effect) =>
+        Effect.flatMap(inProviderBatch, (batched) => (batched ? sql.afterCommit(effect) : effect)),
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
