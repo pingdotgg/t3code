@@ -26,6 +26,7 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
@@ -656,6 +657,7 @@ function runLinkMenuAction(
   diffRef: ScopedThreadRef,
   openDiff: (turnCount: number, path: string) => void,
   reply: MessageReply | undefined,
+  isDraft: boolean,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
@@ -738,11 +740,14 @@ function runLinkMenuAction(
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
       if (fullPath == null) return;
-      void refreshAssetUrl(threadRef.environmentId, {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
+      const resource = workspaceAssetResource({
+        kind: "media-file",
+        threadId: isDraft ? null : threadRef.threadId,
+        workspaceRoot: directory,
         path: fullPath,
-      })
+      });
+      if (resource === null) return;
+      void refreshAssetUrl(threadRef.environmentId, resource)
         .then(async (url) => {
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
@@ -817,6 +822,8 @@ function openImageInPreview(
 interface MessageMarkdownProps {
   readonly onCite?: ((text: string, start: number, end: number) => void) | undefined;
   readonly threadRef: ScopedThreadRef;
+  /** The thread does not exist yet, so the server reads local files through `directory` instead. */
+  readonly isDraft?: boolean;
   readonly text: string;
   readonly streaming?: boolean;
   readonly directory?: string | null;
@@ -893,6 +900,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   },
 ) {
   const { threadRef, directory = null, mentionTarget, mediaSizes, workspaceRoot } = props;
+  const mediaThreadId = props.isDraft ? undefined : threadRef.threadId;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const windowsDrivePaths = useAtomValue(
@@ -941,11 +949,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
       environmentId: threadRef.environmentId,
-      threadId: threadRef.threadId,
+      threadId: mediaThreadId,
       workspaceRoot,
       directory,
     }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+    [threadRef.environmentId, mediaThreadId, workspaceRoot, directory],
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
@@ -1055,6 +1063,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         diffRef,
         (turnCount, path) => navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
         props.reply,
+        props.isDraft === true,
       );
     },
     [
@@ -1066,6 +1075,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       diffRef,
       navigation,
       props.reply,
+      props.isDraft,
     ],
   );
 
