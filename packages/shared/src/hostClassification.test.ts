@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPublicFaviconHost } from "./hostClassification.ts";
+import { isLocalLoopbackHost, isPublicFaviconHost } from "./hostClassification.ts";
+
+describe("isLocalLoopbackHost", () => {
+  it.each([
+    ["127.1.2.3", true],
+    ["[::1]", true],
+    ["0:0:0:0:0:0:0:1", true],
+    ["::ffff:127.0.0.1", true],
+    ["[::ffff:7f00:1]", true],
+    ["0:0:0:0:0:ffff:127.0.0.1", true],
+    ["::ffff:192.168.1.1", false],
+    ["::7f00:1", false],
+    ["::2", false],
+  ])("%s: %s", (host, loopback) => {
+    expect(isLocalLoopbackHost(host)).toBe(loopback);
+  });
+});
 
 describe("isPublicFaviconHost", () => {
   it("treats public hosts as public", () => {
