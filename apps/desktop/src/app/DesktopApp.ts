@@ -311,7 +311,11 @@ const startLocalBackend = Effect.gen(function* () {
   }
   // Preparing a WSL backend can take minutes, and a quit must not wait for it.
   const shutdown = yield* DesktopShutdown.DesktopShutdown;
-  yield* primaryBackend.start.pipe(Effect.raceFirst(shutdown.awaitRequest));
+  const stopOnQuit = yield* Effect.forkScoped(
+    shutdown.awaitRequest.pipe(Effect.andThen(primaryBackend.stop())),
+  );
+  yield* primaryBackend.start;
+  yield* Fiber.interrupt(stopOnQuit);
   if (yield* Ref.get(state.quitting)) {
     return false;
   }

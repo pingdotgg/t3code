@@ -765,6 +765,45 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("stop ends a restart that is resolving its configuration, and a later start runs", () =>
+    Effect.gen(function* () {
+      const resolving = yield* Deferred.make<void>();
+      const spawned = yield* Deferred.make<void>();
+      let resolves = 0;
+      const instance = yield* makeTestInstance({
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Deferred.succeed(spawned, undefined).pipe(
+              Effect.as(makeProcess({ exitCode: Effect.never })),
+            ),
+          ),
+        ),
+        httpClientLayer: layerHttpClient(() => Effect.never),
+        configResolve: Effect.suspend(() => {
+          resolves += 1;
+          if (resolves === 1) {
+            return Effect.succeed({
+              ...baseConfig,
+              preflightFailure: Option.some({ reason: "not ready", fatal: false }),
+            });
+          }
+          return resolves === 2
+            ? Deferred.succeed(resolving, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed(baseConfig);
+        }),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.minutes(1));
+      yield* Deferred.await(resolving);
+      const before = yield* instance.snapshot;
+      yield* Effect.all([instance.stop(), instance.start], { concurrency: "unbounded" });
+      yield* Deferred.await(spawned);
+      assert.equal(resolves, 3);
+      assert.equal((yield* instance.snapshot).restartAttempt, before.restartAttempt);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("restarts when start is requested during stop teardown", () =>
     Effect.gen(function* () {
       const starts = yield* Queue.unbounded<number>();

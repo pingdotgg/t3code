@@ -96,6 +96,7 @@ interface StubbedDesktop {
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly initializeSnapShot?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
+  readonly stopBackend?: Effect.Effect<void>;
   readonly quitting?: Ref.Ref<boolean>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
@@ -209,6 +210,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
           primary: Effect.succeed({
             start: stub.record("backend").pipe(Effect.andThen(stub.startBackend ?? Effect.void)),
+            stop: () => stub.stopBackend ?? Effect.void,
             currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
           }),
           list: Effect.succeed(stub.backends ?? []),
@@ -381,6 +383,7 @@ it.effect.each([false])(
 it.effect("quits while the backend is still being prepared", () =>
   Effect.gen(function* () {
     const preparing = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
     const quitting = yield* Ref.make(false);
     const events: string[] = [];
     const app = yield* runStubbedDesktop({
@@ -392,7 +395,10 @@ it.effect("quits while the backend is still being prepared", () =>
       windowStarted: yield* Deferred.make<void>(),
       registerLinuxUrlHandler: Effect.void,
       // A WSL preflight can install a runtime for minutes before the backend spawns.
-      startBackend: Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never)),
+      startBackend: Deferred.succeed(preparing, undefined).pipe(
+        Effect.andThen(Deferred.await(stopped)),
+      ),
+      stopBackend: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
     });
     yield* Deferred.await(preparing);
     const shutdown = yield* DesktopShutdown.DesktopShutdown;

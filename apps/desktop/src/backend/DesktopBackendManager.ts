@@ -873,8 +873,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const net = yield* NetService.NetService;
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
-  // A WSL preflight holds the lock for minutes at worst; a stop completes this to end it.
-  const resolvingConfig = yield* Ref.make(Option.none<Deferred.Deferred<void>>());
+  // A WSL preflight holds the lock for minutes at worst, so a stop waiting for it ends it.
+  const waitingStops = yield* SubscriptionRef.make(0);
+  const stopWaiting = SubscriptionRef.changes(waitingStops).pipe(
+    Stream.filter((count) => count > 0),
+    Stream.runHead,
+  );
   const outputTail = yield* Ref.make("");
   const migrationProgress = yield* Ref.make<DatabaseMigrationProgress | null>(null);
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
@@ -940,8 +944,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               latest.ready ? { ...latest, ready: false } : latest,
             );
           }
-          const stopped = yield* Deferred.make<void>();
-          yield* Ref.set(resolvingConfig, Option.some(stopped));
           const config = yield* spec.configResolve.pipe(
             Effect.tapError((error) =>
               logInstanceError("failed to generate desktop backend configuration", {
@@ -949,10 +951,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               }),
             ),
             Effect.option,
-            Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(Option.none()))),
-            Effect.ensuring(Ref.set(resolvingConfig, Option.none())),
+            Effect.raceFirst(stopWaiting.pipe(Effect.as(Option.none()))),
           );
-          if (yield* Deferred.isDone(stopped)) return;
+          if ((yield* SubscriptionRef.get(waitingStops)) > 0) return;
           if (Option.isNone(config)) {
             if (current.desiredRunning) {
               yield* scheduleRestart("failed to generate desktop backend configuration");
@@ -1371,33 +1372,39 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const stop = Effect.fn("desktop.backendInstance.stop")(function* (options?: {
     readonly timeout?: Duration.Duration;
   }) {
-    yield* Option.match(yield* Ref.get(resolvingConfig), {
-      onNone: () => Effect.void,
-      onSome: (stopped) => Deferred.succeed(stopped, undefined),
-    });
-    const { active, restartFiber, notifyShutdown } = yield* mutex.withPermits(1)(
-      Effect.gen(function* () {
-        const result = yield* SubscriptionRef.modify(state, (latest) => {
-          const active = Option.map(latest.active, (run) =>
-            run.exitObserved ? run : { ...run, stopRequested: true },
-          );
-          return [
-            {
-              active,
-              restartFiber: latest.restartFiber,
-              notifyShutdown: latest.ready,
-            },
-            {
-              ...latest,
-              desiredRunning: false,
-              ready: false,
-              active,
-              restartFiber: Option.none<Fiber.Fiber<void, never>>(),
-            },
-          ] as const;
-        });
-        return result;
-      }),
+    const { active, restartFiber, notifyShutdown } = yield* SubscriptionRef.update(
+      waitingStops,
+      (count) => count + 1,
+    ).pipe(
+      Effect.andThen(
+        mutex.withPermits(1)(
+          Effect.gen(function* () {
+            // Before the lock is released, or a start queued behind this stop would be skipped.
+            yield* SubscriptionRef.update(waitingStops, (count) => count - 1);
+            const result = yield* SubscriptionRef.modify(state, (latest) => {
+              const active = Option.map(latest.active, (run) =>
+                run.exitObserved ? run : { ...run, stopRequested: true },
+              );
+              return [
+                {
+                  active,
+                  restartFiber: latest.restartFiber,
+                  notifyShutdown: latest.ready,
+                },
+                {
+                  ...latest,
+                  desiredRunning: false,
+                  ready: false,
+                  active,
+                  restartFiber: Option.none<Fiber.Fiber<void, never>>(),
+                },
+              ] as const;
+            });
+            return result;
+          }),
+        ),
+      ),
+      Effect.uninterruptible,
     );
 
     if (notifyShutdown) {
