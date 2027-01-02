@@ -387,7 +387,7 @@ export function ThreadGroupHeader(props: {
             <View layout={GROUP_PR_LAYOUT}>
               <Icon name="pull-request" size={11} color={mutedColor} />
               <Text fontSize={12} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
-                {pullRequestLabel}
+                {heading.partial ? pullRequestLabel : `+${pullRequestLabel}`}
               </Text>
             </View>
           ) : null}
