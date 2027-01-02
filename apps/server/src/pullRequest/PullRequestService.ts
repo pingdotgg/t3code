@@ -427,6 +427,8 @@ export interface SupportedProject {
   readonly api: PullRequestProviderApi;
   readonly kind: SourceControlProviderKind;
   readonly repository: string;
+  /** `repository`, or its full path where that name reads another of the project's checkouts. */
+  readonly address: string;
   readonly host: string;
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
@@ -1295,6 +1297,7 @@ const make = Effect.gen(function* () {
     const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
+    const firstKeyByName = new Map<string, string>();
     const seen = new Set<string>();
     for (const project of expanded) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
@@ -1347,6 +1350,8 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
+      const nameKey = `${project.id} ${listCursorKey(host, repository)}`;
+      if (api !== null && !firstKeyByName.has(nameKey)) firstKeyByName.set(nameKey, key);
       if (seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
@@ -1355,16 +1360,20 @@ const make = Effect.gen(function* () {
         else counted.projectCount += 1;
         continue;
       }
+      const remoteKey =
+        repositoryKey ??
+        sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`);
+      // A bare name reads the first of a project's same-named repositories, so later ones need more.
+      const path = firstKeyByName.get(nameKey) === key ? null : splitRepositoryKey(remoteKey);
       supported.push({
         cursorKey: key,
         project,
         api: withRateLimitBackoff(api, host, rateLimits),
         kind,
         repository,
+        address: path?.host === host ? path.repository : repository,
         host,
-        remote:
-          repositoryKey ??
-          sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`),
+        remote: remoteKey,
         repositoryKey: canonicalKey,
       });
     }
@@ -1444,11 +1453,13 @@ const make = Effect.gen(function* () {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
-        const match = supported.find(
-          (candidate) =>
-            candidate.repository.toLowerCase() === repository.toLowerCase() &&
-            (host === undefined || host === candidate.host),
-        );
+        const named = (name: "address" | "repository") =>
+          supported.find(
+            (candidate) =>
+              candidate[name].toLowerCase() === repository.toLowerCase() &&
+              (host === undefined || host === candidate.host),
+          );
+        const match = named("address") ?? named("repository");
         if (match !== undefined) return Effect.succeed(match);
         if (host === undefined) {
           if (own === undefined) {
@@ -1504,6 +1515,7 @@ const make = Effect.gen(function* () {
                       api: withRateLimitBackoff(api, host, rateLimits),
                       kind: publicHost.kind,
                       repository,
+                      address: repository,
                       host,
                       remote: sourceControlDefinitions.repositoryKeyFromRemote(
                         `https://${host}/${repository}`,
@@ -1536,6 +1548,7 @@ const make = Effect.gen(function* () {
               : withCredentialScope({
                   ...route,
                   repository,
+                  address: repository,
                   remote: sourceControlDefinitions.repositoryKeyFromRemote(
                     `https://${host}/${repository}`,
                   ),
@@ -1555,7 +1568,7 @@ const make = Effect.gen(function* () {
         ...input,
         projectId: project.project.id,
         host: project.host,
-        repository: project.repository,
+        repository: project.address,
       },
     };
   });
@@ -1807,7 +1820,7 @@ const make = Effect.gen(function* () {
       host: input.project.host,
       projectId: input.project.project.id,
       projectTitle: input.project.project.title,
-      repository: input.project.repository,
+      repository: input.project.address,
       number: input.item.number,
       title: input.item.title,
       url: input.item.url,
@@ -2256,7 +2269,7 @@ const make = Effect.gen(function* () {
               (project) =>
                 project.project.id === entry.projectId &&
                 project.host === entry.host.toLowerCase() &&
-                project.repository.toLowerCase() === entry.repository.toLowerCase(),
+                project.address.toLowerCase() === entry.repository.toLowerCase(),
             )?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
@@ -2285,7 +2298,7 @@ const make = Effect.gen(function* () {
         : {
             ended: selected.flatMap((project) =>
               merged.ended.includes(project.cursorKey)
-                ? [{ host: project.host, repository: project.repository }]
+                ? [{ host: project.host, repository: project.address }]
                 : [],
             ),
           }),
@@ -2391,7 +2404,7 @@ const make = Effect.gen(function* () {
   ): PullRequestSummary => ({
     provider: project.api.kind,
     projectId: project.project.id,
-    repository: project.repository,
+    repository: project.address,
     number: changeRequest.number,
     title: changeRequest.title,
     url: changeRequest.url,
@@ -2528,7 +2541,7 @@ const make = Effect.gen(function* () {
             projectId: project.project.id,
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
-            repository: project.repository,
+            repository: project.address,
             number: changeRequest.number,
             title: changeRequest.title,
             body: changeRequest.body,
@@ -2625,7 +2638,7 @@ const make = Effect.gen(function* () {
             previewFields({
               ...value,
               projectId: project.project.id,
-              repository: project.repository,
+              repository: project.address,
             }),
           ),
         ),
@@ -4743,6 +4756,7 @@ const make = Effect.gen(function* () {
     const project = options?.project;
     const repositoryKey = project?.repositoryKey ?? null;
     const canonicalRepo = repositoryKey === null ? null : splitRepositoryKey(repositoryKey);
+    const selector = project?.repository ?? ref.repository;
     const siblingMatch = yield* lookupCachedSiblingProjectsForRef(ref, project);
     const repositories: Array<PullRequestRefreshRepository> = [];
     const seenRepos = new Set<string>();
@@ -4767,12 +4781,12 @@ const make = Effect.gen(function* () {
         addRepository(ref.host, ref.repository);
       }
       if (canonicalRepo !== null) {
-        addRepository(canonicalRepo.host, ref.repository);
+        addRepository(canonicalRepo.host, selector);
         // Legacy `.visualstudio.com` selector panels cannot resolve bare repo names to `dev.azure.com`
         // without the sibling index; derive the deterministic org host alias up front.
         const legacyHost = azureLegacyHost(canonicalRepo);
         if (legacyHost !== null) {
-          addRepository(legacyHost, ref.repository);
+          addRepository(legacyHost, selector);
         }
       }
       if (options?.inputRef?.host !== undefined) {
@@ -4864,7 +4878,7 @@ const make = Effect.gen(function* () {
     if (reference !== undefined) {
       yield* resolveCanonicalRef(reference).pipe(
         Effect.flatMap(({ project, ref }) =>
-          forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
+          forgetProviderReads({ repository: project.repository, number: ref.number }).pipe(
             Effect.andThen(
               invalidateRefAndEmit(ref, "invalidate", {
                 emit: options?.notifyReaders === true,
@@ -5138,7 +5152,7 @@ const make = Effect.gen(function* () {
       ...input,
       projectId: project.project.id,
       host: project.host,
-      repository: project.repository,
+      repository: project.address,
     };
     // A failure can follow a run that already restarted, so readers refresh either way.
     return yield* rerun({

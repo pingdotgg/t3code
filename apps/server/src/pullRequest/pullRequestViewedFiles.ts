@@ -48,10 +48,11 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
   // Epochs use remote spelling; canonicalize client refs before keying.
   const fileRevisionsKey = (project: SupportedProject, ref: PullRequestRef) =>
     [
-      refEpoch({ ...ref, host: project.host, repository: project.repository }),
-      fileRevisionsEpoch({ ...ref, host: project.host, repository: project.repository }),
+      refEpoch({ ...ref, host: project.host, repository: project.address }),
+      fileRevisionsEpoch({ ...ref, host: project.host, repository: project.address }),
       ref.projectId,
-      project.repository.trim().toLowerCase(),
+      project.host,
+      project.address.trim().toLowerCase(),
       ref.number,
     ].join(" ");
 
