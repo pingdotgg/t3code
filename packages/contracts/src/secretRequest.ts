@@ -19,11 +19,11 @@ export const SecretRequestAnswerInput = Schema.Struct({
   threadId: ThreadId,
   turnItemId: TurnItemId,
   answer: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("save"), secret: TrimmedNonEmptyString }),
+    Schema.Struct({ type: Schema.Literal("save"), secret: Schema.NonEmptyString }),
     /** A request with `fields`: one value per field name; an optional field left empty is omitted. */
     Schema.Struct({
       type: Schema.Literal("save"),
-      values: Schema.Record(Schema.String, TrimmedNonEmptyString),
+      values: Schema.Record(Schema.String, Schema.NonEmptyString),
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
