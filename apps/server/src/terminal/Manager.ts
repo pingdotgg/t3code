@@ -140,6 +140,9 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 // Bounds how late a steady command's silent exit or new child is seen.
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
+// Outlasts the lag between two viewers' answers to one query. A suspended phone stays attached
+// until its socket dies, so a silent owner must not block the others for longer.
+const REPLY_OWNER_IDLE_MS = 10_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
@@ -248,7 +251,8 @@ export class TerminalManager extends Context.Service<
 
     /**
      * Each PTY elects separate owners for resize reports, size queries and other replies.
-     * Detached viewers cannot reply; identity-free writes do not claim ownership.
+     * An idle owner yields to the next viewer that answers. Detached viewers cannot reply;
+     * identity-free writes do not claim ownership.
      */
     readonly write: (
       input: TerminalWriteInput,
@@ -398,9 +402,10 @@ interface TerminalGrid {
 interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
-  answersQueries?: boolean;
-  answersSizeQueries?: boolean;
-  reportsResize?: boolean;
+  /** When its last reply of each kind it owns was accepted. */
+  answersQueries?: number | undefined;
+  answersSizeQueries?: number | undefined;
+  reportsResize?: number | undefined;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -2918,7 +2923,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
 
   // Android batches replies into one write, so each reply in it is elected by its own kind. The first
-  // attached viewer to send a kind keeps answering it until it detaches or falls behind.
+  // attached viewer to send a kind owns it until it detaches, falls behind or goes idle and another
+  // viewer answers.
   const filterQueryReplies = (sessionKey: string, viewerId: string | undefined, data: string) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
@@ -2928,13 +2934,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return { data: accepted, answeredQueries };
     }
     const attached = [...(viewers?.values() ?? [])];
+    const now = clock.currentTimeMillisUnsafe();
     for (const reply of splitTerminalReplies(data)) {
       const owner = replyOwnerKey(reply);
-      if (!viewer?.[owner]) {
-        if (attached.some((other) => other[owner] && other.behindStreams === 0)) continue;
-        for (const other of attached) other[owner] = false;
-        if (viewer) viewer[owner] = true;
+      if (viewer?.[owner] === undefined) {
+        const owned = attached.some((other) => {
+          const answeredAt = other[owner];
+          return (
+            answeredAt !== undefined &&
+            other.behindStreams === 0 &&
+            now - answeredAt < REPLY_OWNER_IDLE_MS
+          );
+        });
+        if (owned) continue;
+        for (const other of attached) other[owner] = undefined;
       }
+      if (viewer) viewer[owner] = now;
       accepted += reply;
       answeredQueries ||= owner === "answersQueries";
     }

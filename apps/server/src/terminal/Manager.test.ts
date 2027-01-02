@@ -875,6 +875,9 @@ it.layer(
       const stopOther = yield* attach("other", "second");
       yield* Effect.addFinalizer(() => Effect.sync(() => (stopSecond(), stopOther())));
       const [shared, other] = ptyAdapter.processes;
+      for (const process of ptyAdapter.processes) {
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      }
       const modeReply = "\x1b[?12;2$y";
       const write = (terminalId: string, viewerId: string, data: string, reply?: boolean) =>
         manager.write(
@@ -889,12 +892,22 @@ it.layer(
       expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
       expect(other!.writes).toEqual([modeReply]);
 
+      // A suspended phone stays attached but silent, so the next viewer to answer takes over.
+      const takeover = "\x1b[?12;1$y";
+      yield* TestClock.adjust("10 seconds");
+      yield* write(DEFAULT_TERMINAL_ID, "second", takeover, true);
+      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
+      expect(shared!.writes.splice(2)).toEqual([takeover]);
+      yield* TestClock.adjust("10 seconds");
+      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
+      expect(shared!.writes.splice(2)).toEqual([modeReply]);
+
       stopFirst();
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
-    }),
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   // Unanswered, PowerShell reads the commands typed later as the answer.
