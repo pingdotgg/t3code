@@ -68,15 +68,9 @@ function canUseVcsRefsCache(input: VcsListRefsInput): boolean {
     input.query === undefined &&
     input.cursor === undefined &&
     input.includeMatchingRemoteRefs === undefined &&
-    (input.refKind === undefined || input.refKind === "local") &&
+    input.refKind === undefined &&
     input.limit === OFFLINE_BRANCH_LIST_LIMIT
   );
-}
-
-/** The cache holds a mixed list, and its cursor cannot page a local-only one. */
-function localVcsRefs(cached: VcsListRefsResult): VcsListRefsResult {
-  const refs = cached.refs.filter((ref) => !ref.isRemote);
-  return { ...cached, refs, nextCursor: null, totalCount: refs.length };
 }
 
 const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(function* (
@@ -142,9 +136,9 @@ const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(funct
 type VcsListRefsFailure = EnvironmentRpcFailure<typeof WS_METHODS.vcsListRefs>;
 
 /**
- * Searched or paginated lists intentionally stay live-only: treating a
+ * Filtered or paginated lists intentionally stay live-only: treating a
  * partial result as a complete offline list would make branch selection
- * misleading. The first local page reads the unfiltered list's cache, but never writes it.
+ * misleading.
  */
 export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChanges")(function* (
   input: VcsListRefsInput,
@@ -158,11 +152,9 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
   const cache = yield* Persistence.EnvironmentCacheStore;
   const environmentId = supervisor.target.environmentId;
   const useCache = canUseVcsRefsCache(input);
-  const persistRefs = useCache && input.refKind === undefined;
   const cached =
     useCache && persistedCacheReadable
       ? yield* cache.loadVcsRefs(environmentId, input.cwd).pipe(
-          Effect.map(Option.map((refs) => (input.refKind === "local" ? localVcsRefs(refs) : refs))),
           Effect.catch((error) =>
             Effect.logWarning("Could not load cached Git refs.").pipe(
               Effect.annotateLogs({
@@ -200,7 +192,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       ),
     );
     if (expectedRevision === undefined || registry === undefined) {
-      if (persistRefs) yield* persist;
+      if (useCache) yield* persist;
       return Option.some(refs);
     }
     const committed = yield* commitVcsRefsRefresh(registry, cache, {
@@ -208,7 +200,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       cwd: input.cwd,
       refs,
       expectedRevision,
-      persist: persistRefs,
+      persist: useCache,
     });
     if (committed && bypassServerSnapshot) registry.set(revisionAtom, expectedRevision);
     return committed ? Option.some(refs) : Option.none<VcsListRefsResult>();

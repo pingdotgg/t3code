@@ -248,38 +248,6 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
     },
   );
 
-  it.effect("shows cached local refs until a local-only list answers", () => {
-    const box = Vcs.box("vcs-local-refs-cached-first");
-    const detail = "Git is busy.";
-    const main = Vcs.CACHED_REFS.refs[0]!;
-    const mixed = {
-      ...Vcs.CACHED_REFS,
-      refs: [main, { ...main, name: "origin/main", isRemote: true }],
-      nextCursor: 100,
-      totalCount: 101,
-    };
-
-    return Story.make({
-      name: "vcs-local-refs-cached-first",
-      hosts: [box],
-      seedStorage: (storage) => {
-        Vcs.seedRefsCache(storage, box, "/repo", mixed);
-      },
-    })(
-      Vcs.open(box, { refsServer: { listRefsFailure: detail } }),
-      Vcs.mountListRefs(box, "local", { cwd: "/repo", refKind: "local", limit: 100 }),
-      Vcs.awaitListRefsFailure(box, "local", {
-        detailContains: detail,
-        previousRefs: { ...mixed, refs: [main], nextCursor: null, totalCount: 1 },
-      }),
-
-      Vcs.configureRefs(box, { listRefsFailure: null }),
-      Story.advance("1 second"),
-      Vcs.awaitListRefsSuccess(box, "local", Vcs.LIVE_REFS),
-      Vcs.expectRefs(box, { cacheEntry: { cwd: "/repo", refs: mixed } }),
-    );
-  });
-
   it.effect(
     "marks unfiltered listRefs loads with refresh:true after invalidation until a refresh commits",
     () => {
