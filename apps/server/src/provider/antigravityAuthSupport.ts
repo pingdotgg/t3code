@@ -22,7 +22,12 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityAgentsSkillsConfigPath,
+  antigravityUserAgentsSkillsDirectory,
   antigravityUserSkillDirectories,
+  encodeProfileSkillsConfig,
+  findAntigravityGeminiSkillNames,
+  isGeneratedProfileSkillsConfig,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
 
@@ -387,15 +392,56 @@ const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
-const ProfileSkillsConfigJson = Schema.fromJsonString(
-  Schema.Struct({
-    inherits: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
-    entries: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
-  }),
+const encodeAgentsSkillsConfig = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      entries: Schema.Array(
+        Schema.Struct({
+          path: Schema.String,
+          exclude: Schema.optional(Schema.Array(Schema.String)),
+        }),
+      ),
+    }),
+  ),
 );
-const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
-const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
+
+/**
+ * agy skips ~/.agents/skills under --gemini-dir, and once listed it beats ~/.gemini in any position,
+ * so this lists it without the names ~/.gemini also has. Returns whether the profile can inherit it.
+ */
+const writeAntigravityAgentsSkillsConfig = Effect.fn("writeAntigravityAgentsSkillsConfig")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+    readonly expandsHome: boolean;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const agentsSkills = antigravityUserAgentsSkillsDirectory(path, input.userHome);
+    const filePath = antigravityAgentsSkillsConfigPath(path, input.profileDirectory);
+    const names = yield* fs
+      .readDirectory(agentsSkills)
+      .pipe(Effect.orElseSucceed((): Array<string> => []));
+    if (names.length === 0) return false;
+    const exclude = yield* findAntigravityGeminiSkillNames({
+      names: names.toSorted(),
+      userHome: input.userHome,
+      expandsHome: input.expandsHome,
+    });
+    if (exclude === undefined) return false;
+    const contents = `${encodeAgentsSkillsConfig({
+      entries: [{ path: agentsSkills, ...(exclude.length > 0 ? { exclude } : {}) }],
+    })}\n`;
+    const current = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+    if (current !== contents) yield* writeFileStringAtomically({ filePath, contents });
+    return true;
+  },
+  Effect.catch((error) =>
+    Effect.logWarning("Antigravity cannot load ~/.agents/skills in this profile.", { error }).pipe(
+      Effect.as(false),
+    ),
+  ),
+);
 
 /**
  * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
@@ -406,6 +452,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly inheritsAgentsSkills: boolean;
   }): Effect.fn.Return<
     "synced" | "profile-owned" | "failed",
     never,
@@ -430,6 +477,9 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         if (yield* isType(directory, "Directory")) entries.push({ path: directory });
       }
       const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
+      if (input.inheritsAgentsSkills) {
+        inherits.push({ path: antigravityAgentsSkillsConfigPath(path, input.profileDirectory) });
+      }
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
@@ -462,25 +512,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             ),
             Effect.orElseSucceed(() => undefined),
           );
-        const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
-        const hasInherits =
-          references?.inherits !== undefined &&
-          references.inherits.length === 1 &&
-          references.inherits[0]?.path === userSkillsJson;
-        const entryPaths = references?.entries?.map((entry) => entry.path);
-        // Entries must be our global roots in our order, with no extras or duplicates.
-        const hasEntries =
-          entryPaths !== undefined &&
-          entryPaths.length > 0 &&
-          entryPaths.join("\0") ===
-            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
-        // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
-        const isGenerated =
-          references !== undefined &&
-          `${encodeProfileSkillsConfig(references)}\n` === current &&
-          (references.inherits === undefined || hasInherits) &&
-          (references.entries === undefined || hasEntries) &&
-          (hasInherits || hasEntries);
+        const isGenerated = isGeneratedProfileSkillsConfig(path, input, current);
         if (!isGenerated && current !== legacyCopy) return "profile-owned" as const;
       }
 
@@ -668,6 +700,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
+  readonly expandsHome?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -720,7 +754,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
-  yield* Effect.gen(function* () {
+  const verifyBrowserSuppression = Effect.gen(function* () {
     const child = yield* spawner
       .spawn(
         ChildProcess.make(
@@ -769,6 +803,19 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ),
   );
 
+  // The suppression check waits on a child process, so a launch rarely waits for the skills as well.
+  const [, inheritsAgentsSkills] = yield* Effect.all(
+    [
+      verifyBrowserSuppression,
+      writeAntigravityAgentsSkillsConfig({
+        profileDirectory: geminiHome,
+        userHome,
+        expandsHome: input.expandsHome ?? false,
+      }),
+    ],
+    { concurrency: 2 },
+  );
+
   for (const directory of [geminiHome, acpDirectory]) {
     yield* fs
       .makeDirectory(directory, { recursive: true, mode: 0o700 })
@@ -797,6 +844,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
     profileDirectory: geminiHome,
     userHome,
+    inheritsAgentsSkills,
   });
   yield* linkAntigravityUserConfig({
     profileDirectory: geminiHome,

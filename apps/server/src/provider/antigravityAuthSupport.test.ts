@@ -13,6 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
+import { discoverAntigravitySkills } from "./Drivers/AntigravitySkills.ts";
 import {
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
@@ -527,6 +528,83 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileSkillsJson)).toBe(customConfig);
       }
+    }),
+  );
+
+  it.effect("loads ~/.agents/skills below ~/.gemini and keeps an owner's filter", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const agentsSkills = path.join(userHome, ".agents", "skills");
+      const configSkills = path.join(userHome, ".gemini", "config", "skills");
+      const userSkillsJson = path.join(userHome, ".gemini", "config", "skills.json");
+      const sharedSkills = path.join(userHome, "shared-skills");
+      const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+      const agentsSkillsJson = path.join(profileDirectory, "t3-agents-skills.json");
+      const readJson = (file: string) => fs.readFileString(file).pipe(Effect.map(decodeJson));
+      const addSkill = Effect.fn("addSkill")(function* (root: string, name: string) {
+        yield* fs.makeDirectory(path.join(root, name), { recursive: true });
+        yield* fs.writeFileString(path.join(root, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+      });
+      const discover = discoverAntigravitySkills({
+        cwd: path.join(temporaryDirectory, "workspace"),
+        userHome,
+        profileDirectory,
+        expandsHome: true,
+      }).pipe(Effect.map((skills) => skills.map((skill) => path.relative(userHome, skill.path))));
+      for (const name of ["agents-only", "filtered", "in-gemini", "in-manifest"]) {
+        yield* addSkill(agentsSkills, name);
+      }
+      yield* addSkill(configSkills, "in-gemini");
+      yield* addSkill(sharedSkills, "in-manifest");
+      yield* addSkill(sharedSkills, "filtered");
+      yield* fs.writeFileString(
+        userSkillsJson,
+        JSON.stringify({ entries: [{ path: "~/shared-skills", exclude: ["filtered"] }] }),
+      );
+      const expected = [
+        path.join(agentsSkills, "agents-only"),
+        path.join(agentsSkills, "filtered"),
+        path.join(configSkills, "in-gemini"),
+        path.join(sharedSkills, "in-manifest"),
+      ].map((directory) => path.relative(userHome, path.join(directory, "SKILL.md")));
+      expect(yield* discover).toEqual(expected);
+
+      yield* prepareAntigravityProfile({ profileDirectory, userHome, expandsHome: true });
+      expect(yield* readJson(profileSkillsJson)).toEqual({
+        inherits: [{ path: userSkillsJson }, { path: agentsSkillsJson }],
+        entries: [{ path: configSkills }],
+      });
+      expect(yield* readJson(agentsSkillsJson)).toEqual({
+        entries: [{ path: agentsSkills, exclude: ["in-gemini", "in-manifest"] }],
+      });
+      expect(yield* discover).toEqual(expected);
+
+      yield* fs.writeFileString(
+        userSkillsJson,
+        JSON.stringify({ entries: [{ path: "~/.agents/skills", include_only: ["filtered"] }] }),
+      );
+      const userFiltered = [expected[1], expected[2]];
+      expect(yield* discover).toEqual(userFiltered);
+      yield* prepareAntigravityProfile({ profileDirectory, userHome, expandsHome: true });
+      expect(yield* readJson(profileSkillsJson)).toEqual({
+        inherits: [{ path: userSkillsJson }],
+        entries: [{ path: configSkills }],
+      });
+      expect(yield* discover).toEqual(userFiltered);
+
+      yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(yield* readJson(agentsSkillsJson)).toEqual({ entries: [{ path: agentsSkills }] });
+
+      const ownConfig = `${JSON.stringify({ entries: [{ path: agentsSkills, exclude: ["agents-only"] }] })}\n`;
+      yield* fs.writeFileString(profileSkillsJson, ownConfig);
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(yield* fs.readFileString(profileSkillsJson)).toBe(ownConfig);
+      expect(yield* discover).not.toContain(expected[0]);
     }),
   );
 
