@@ -1340,6 +1340,21 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       expect(retried.taskId).toBe(delegated.taskId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
 
+      const changed = yield* a.call("delegate_task", {
+        task: "Review the diff instead.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        mode: "async",
+        clientRequestId: "suite-on-box",
+      });
+      expect(changed.isError).toBe(true);
+      expect(JSON.stringify(changed.content)).toContain("different task");
+      // Refused before the launch, so no environment starts the other task.
+      expect(yield* Ref.get(thread.message)).toBe("Run the full suite on the box.");
+
       // Its provider there has not started the turn yet.
       yield* Ref.set(thread.status, "starting");
       const starting = yield* a.call("task_status", { taskId: delegated.taskId });

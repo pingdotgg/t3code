@@ -3633,6 +3633,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         clientRequestId: "delegate-retry",
       };
       const first = yield* service.delegateTask(scope, request);
+      const changed = yield* service
+        .delegateTask(scope, { ...request, task: "Run the tests." })
+        .pipe(Effect.flip);
+      assert.equal(changed.code, "invalid_request");
+      assert.include(changed.message, "different task");
       providers[0] = snapshot("gpt-5.6");
 
       const retried = yield* service.delegateTask(scope, request);
