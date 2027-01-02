@@ -299,6 +299,8 @@ export function IssuesScreen() {
   const [project, setProject] = useState<IssueProjectFilter | null>(null);
   const [sort, setSort] = useState<IssueListSort>("updated");
   const [query, setQuery] = useState("");
+  // Saved views keep the whole text; the server takes only its start.
+  const searchQuery = issueSearchQuery(query);
   const searchField = useSearchField();
   const [pulledKey, setPulledKey] = useState<string | null>(null);
 
@@ -309,7 +311,7 @@ export function IssuesScreen() {
     involvement,
     limit: 50,
     ...(project === null ? {} : { projectId: project.projectId }),
-    ...(query ? { query } : {}),
+    ...(searchQuery ? { query: searchQuery } : {}),
     ...(labels.length > 0 ? { labels } : {}),
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
@@ -418,12 +420,12 @@ export function IssuesScreen() {
         environments,
         projects: scopedProjects,
         project,
-        query,
+        query: searchQuery,
         sort,
         returning,
         resolve: m,
       }),
-    [environments, held, list, m, project, query, returning, scopedProjects, sort],
+    [environments, held, list, m, project, returning, scopedProjects, searchQuery, sort],
   );
 
   const resetPages = () =>
@@ -529,7 +531,7 @@ export function IssuesScreen() {
           setFilters({ labels: view.labels, assignee: view.assignee });
           const viewQuery = view.query.trim();
           searchField.setText(viewQuery);
-          setQuery(issueSearchQuery(viewQuery));
+          setQuery(viewQuery);
           resetPages();
         }}
       />
@@ -672,7 +674,7 @@ export function IssuesScreen() {
             placeholder: m(msg("Search issues")),
             field: searchField,
             onChange: (text) => {
-              setQuery(issueSearchQuery(text));
+              setQuery(text.trim());
               resetPages();
             },
           }}
