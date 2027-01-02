@@ -933,6 +933,111 @@ describe("sidebar thread click", () => {
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
     );
   });
+
+  // regression: #55963 existing thread rows must not expose an unconfirmed hover Discard draft button
+  it("keeps an existing thread's unsent draft visible without a hover discard button while new-chat drafts still discard", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const initialDrafts = useComposerDraftStore.getState();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useComposerDraftStore.setState(initialDrafts, true));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+    useComposerDraftStore.setState({
+      draftsByThreadKey: {},
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    });
+
+    const activeProject = project("active");
+    const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
+    const routeThreadRef = scopeThreadRef(activeProject.environmentId, threads[0]!.id);
+    const draftedThreadRef = scopeThreadRef(activeProject.environmentId, threads[1]!.id);
+    const draftId = DraftId.make("new-chat-draft");
+    stack.defer(() => ThreadUndo.invalidate("discard", draftId));
+
+    const draftStore = useComposerDraftStore.getState();
+    draftStore.setPrompt(draftedThreadRef, "Keep this unsent reply");
+    draftStore.setProjectDraftThreadId(
+      scopeProjectRef(activeProject.environmentId, activeProject.id),
+      draftId,
+      { threadId: ThreadId.make("new-chat-draft-thread") },
+    );
+    draftStore.setPrompt(draftId, "Standalone new chat draft");
+
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useServerConfigEnvironmentIds).mockRestore();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+    const draftedIndicator = screen.getByTestId(`sidebar-draft-indicator-${threads[1]!.id}`);
+    await expect.element(draftedIndicator).toBeVisible();
+    const getDraftedRow = () =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="${scopedThreadKey(draftedThreadRef)}"]`,
+      );
+    await expect.poll(getDraftedRow).not.toBeNull();
+    const draftedRow = getDraftedRow()!;
+    const draftedRowLocator = page.elementLocator(draftedRow);
+    await expect.element(draftedRowLocator).toBeVisible();
+    await userEvent.hover(draftedRowLocator);
+    await expect
+      .element(draftedRowLocator.getByRole("button", { name: "Settle thread", exact: true }))
+      .toBeVisible();
+    expect(draftedRow.querySelector('button[aria-label="Discard draft"]')).toBeNull();
+
+    const newChatRow = screen.getByTestId("sidebar-draft-row");
+    await expect.element(newChatRow).toBeVisible();
+    await userEvent.hover(newChatRow);
+    const newChatDiscardButton = newChatRow.getByRole("button", {
+      name: "Discard draft",
+      exact: true,
+    });
+    await expect.element(newChatDiscardButton).toBeVisible();
+    await userEvent.click(newChatDiscardButton);
+    await expect.element(newChatRow).not.toBeInTheDocument();
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+
+    await userEvent.click(draftedRowLocator);
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(draftedThreadRef)?.prompt).toBe(
+      "Keep this unsent reply",
+    );
+  });
 });
 
 describe("sidebar rename", () => {
