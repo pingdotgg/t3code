@@ -25,6 +25,15 @@ describe("workspaceAssetResource", () => {
     expect(workspaceAssetResource({ ...input, path: "/tmp/a.png" })._tag).toBe("media-file");
   });
 
+  it("serves a thread's absolute path while its workspace is unknown", () => {
+    const path = "/repo/diagram.png";
+    expect(workspaceAssetResource({ threadId, workspaceRoot: null, path })).toEqual({
+      _tag: "media-file",
+      threadId,
+      path,
+    });
+  });
+
   it.each(["docs/index.html", "clip.mp4", "/tmp/shot.png"])(
     "names the workspace for a draft's %s, which the server cannot resolve from a thread",
     (path) => {

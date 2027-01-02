@@ -26,6 +26,7 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
@@ -656,7 +657,7 @@ function runLinkMenuAction(
   diffRef: ScopedThreadRef,
   openDiff: (turnCount: number, path: string) => void,
   reply: MessageReply | undefined,
-  draftCwd: string | null,
+  isDraft: boolean,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
@@ -739,12 +740,14 @@ function runLinkMenuAction(
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
       if (fullPath == null) return;
-      void refreshAssetUrl(
-        threadRef.environmentId,
-        draftCwd === null
-          ? { _tag: "media-file", threadId: threadRef.threadId, path: fullPath }
-          : { _tag: "draft-workspace-file", cwd: draftCwd, path: fullPath },
-      )
+      const resource = workspaceAssetResource({
+        kind: "media-file",
+        threadId: isDraft ? null : threadRef.threadId,
+        workspaceRoot: directory,
+        path: fullPath,
+      });
+      if (resource === null) return;
+      void refreshAssetUrl(threadRef.environmentId, resource)
         .then(async (url) => {
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
@@ -1060,7 +1063,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         diffRef,
         (turnCount, path) => navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
         props.reply,
-        props.isDraft ? directory : null,
+        props.isDraft === true,
       );
     },
     [
