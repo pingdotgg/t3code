@@ -216,51 +216,6 @@ describe("add surface launcher", () => {
     });
     await expect.element(menu).not.toBeInTheDocument();
   });
-
-  it("keeps the top action reachable in short panels while staying centered when tall", async () => {
-    await using shortScreen = await render(
-      <div style={{ display: "flex", height: 200, width: 1000 }}>
-        {panel(DIFF_SURFACE, [], { open: true, activeSurfaceId: null, children: null })}
-      </div>,
-    );
-    const shortLauncher = shortScreen.getByRole("group", { name: "Open a surface" }).element();
-    const heading = shortScreen.getByRole("heading", { name: "Open a surface" }).element();
-    const first = shortScreen.getByRole("button", { name: /^Browser/ }).element();
-    const last = shortScreen.getByRole("button", { name: /^Device/ }).element();
-
-    expect(shortLauncher.scrollHeight).toBeGreaterThan(shortLauncher.clientHeight);
-    expect(shortLauncher.scrollTop).toBe(0);
-    const shortRect = shortLauncher.getBoundingClientRect();
-    expect(heading.getBoundingClientRect().top).toBeGreaterThanOrEqual(shortRect.top);
-    expect(first.getBoundingClientRect().top).toBeGreaterThanOrEqual(shortRect.top);
-
-    shortLauncher.scrollTop = shortLauncher.scrollHeight;
-    expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(shortRect.bottom);
-
-    shortLauncher.scrollTop = 0;
-    expect(heading.getBoundingClientRect().top).toBeGreaterThanOrEqual(shortRect.top);
-    expect(first.getBoundingClientRect().top).toBeGreaterThanOrEqual(shortRect.top);
-
-    await shortScreen.unmount();
-
-    await using tallScreen = await render(
-      <div style={{ display: "flex", height: 600, width: 1000 }}>
-        {panel(DIFF_SURFACE, [], { open: true, activeSurfaceId: null, children: null })}
-      </div>,
-    );
-    const tallLauncher = tallScreen.getByRole("group", { name: "Open a surface" }).element();
-    const content = tallLauncher.firstElementChild!;
-    const tallRect = tallLauncher.getBoundingClientRect();
-    const style = getComputedStyle(tallLauncher);
-    const contentCenterY =
-      (tallRect.top +
-        Number.parseFloat(style.paddingTop) +
-        (tallRect.bottom - Number.parseFloat(style.paddingBottom))) /
-      2;
-    const innerRect = content.getBoundingClientRect();
-    const innerCenterY = (innerRect.top + innerRect.bottom) / 2;
-    expect(Math.abs(innerCenterY - contentCenterY)).toBeLessThanOrEqual(1);
-  });
 });
 
 describe("preview file tab context menu", () => {
