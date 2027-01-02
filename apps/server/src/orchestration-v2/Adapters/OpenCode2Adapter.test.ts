@@ -5312,6 +5312,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         let subscriptions = 0;
         const [opening, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
         const [stopping, imported] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const offered = yield* Deferred.make<void>();
         const both = { [CHILD]: { type: "running" }, [MIDDLE]: { type: "running" } };
         const { thread, session } = yield* openResumed(
           [
@@ -5328,6 +5329,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...interruptSeq(CHILD),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...req("session.update", "<any>"),
+            // Its report is the importing thread's to answer, not a stopped subagent's to drop.
+            subagentReport("msg_report", "Done.", { child: MIDDLE }),
+            execStart(),
           ],
           {
             external: true,
@@ -5344,7 +5348,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 : Effect.void;
             },
           },
-        );
+        ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
         const turn = yield* thread.startTurn("hi");
         yield* Deferred.await(opening);
         yield* turn.interrupt({ requestRuntimeRestart: true });
@@ -5358,6 +5362,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }),
         });
         yield* Deferred.succeed(imported, undefined);
+        yield* Deferred.await(offered);
         // Both subagents are still listed, and are the importing thread's to stop now.
         yield* TestClock.adjust("10 seconds");
       }),
@@ -5419,6 +5424,80 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
       );
       yield* TestClock.adjust("1 second");
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  it.effect("[#70640] leaves a recovered command running once another thread has the session", () =>
+    Effect.gen(function* () {
+      const listed = [
+        ...reqData("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }, [
+          {
+            kind: "shell",
+            shellID: "sh_gap",
+            sessionID: SESSION,
+            command: "sleep 600",
+            status: "running",
+          },
+        ]),
+        ...req("shell.get", { id: "sh_gap" }, dirResp(shellInfo("sh_gap"))),
+      ];
+      const read = shellOut("", 4, 4, { id: "sh_gap", cursor: "4" });
+      let [subscriptions, reads] = [0, 0];
+      const [opening, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const [removing, imported] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const { thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...interruptSeq(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...listed,
+          ...shellOut("gap\n", 4, 4, { id: "sh_gap", cursor: "0" }),
+          ...activeSeq(),
+          ...activeSeq(),
+          ...listed,
+          ...read,
+          // The last read before the removal; the session is imported while it is unanswered.
+          ...read,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...req("session.update", "<any>"),
+          ...read,
+          ...req("shell.remove", { id: "sh_gap" }),
+        ],
+        {
+          version: "2.2.6",
+          external: true,
+          beforeResponse: (path) => {
+            if (path.endsWith("/output") && ++reads === 3) {
+              return Deferred.succeed(removing, undefined).pipe(
+                Effect.andThen(Deferred.await(imported)),
+              );
+            }
+            if (!path.endsWith("/event")) return Effect.void;
+            subscriptions += 1;
+            return subscriptions === 2
+              ? Deferred.succeed(opening, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(opening);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      yield* turn.awaitTerminal();
+      yield* Deferred.succeed(resume, undefined);
+      yield* Deferred.await(removing);
+      const importer = yield* session.resumeThread({
+        providerThread: baseProviderThread(yield* DateTime.now, {
+          id: ProviderThreadId.make("provider-thread:importer"),
+          appThreadId: ThreadId.make("thread:importer"),
+        }),
+      });
+      yield* Deferred.succeed(imported, undefined);
+      // The command is the importing thread's to stop, which waits out the old Stop's attempt.
+      yield* session.stopTask!({ providerThread: importer, taskId: "sh_gap" });
       assert.isFalse(yield* session.hasPendingBackgroundWork!);
     }),
   );

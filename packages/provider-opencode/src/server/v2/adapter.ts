@@ -2745,7 +2745,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(state);
     });
 
-    const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
+    const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (
+      id: string,
+      /** Asked again once the reads below have answered: the session can change hands meanwhile. */
+      owned?: () => boolean,
+    ) {
       const shell = shells.get(id);
       if (shell === undefined || !shell.running) return;
       // OpenCode accepts removal in the wrong directory without stopping the job.
@@ -2754,6 +2758,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const delta = yield* readShellDelta(id, true);
       // Replace when reading from byte 0 or after a >256 KiB settled skip where delta is the whole tail.
       yield* emitShellOutputDelta(id, delta, fromStart || delta.length === shell.output.length);
+      if (owned?.() === false) return;
       shell.stopping = true;
       yield* client.shell
         .remove({
@@ -7084,7 +7089,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const [id, shell] of shells) {
         if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
         stoppedJobs?.add(id);
-        yield* stopJob(stopShell(id));
+        yield* stopJob(stopShell(id, owned));
       }
       if (!owned()) return;
       // OpenCode can still be creating an unnamed call's child, so the marked turn's end stops it.
@@ -7225,11 +7230,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (caller === undefined) loose.push(job.id);
               else if (sessions.includes(caller)) caller.scriptJobs.add(job.id);
             }
-            // No call of a turn tracks these, and their cancellation reports must start no run.
-            for (const childId of unloaded) {
-              const parent = announced.get(childId)?.parentID ?? parents.get(childId);
-              threads.get(parent ?? "")?.stoppedChildren.add(childId);
-            }
             return (
               state.sessionId in active ||
               loaded.length > 0 ||
@@ -7258,6 +7258,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         for (const childId of unloaded) {
           if (!owned()) return false;
+          // No call of a turn tracks it, and its cancellation report must start no run.
+          const parent = announced.get(childId)?.parentID ?? parents.get(childId);
+          threads.get(parent ?? "")?.stoppedChildren.add(childId);
           yield* interrupt(childId);
         }
         // A subagent that woke unseen has neither a running call nor a known run for Stop to end.
