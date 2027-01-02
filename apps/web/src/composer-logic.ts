@@ -10,6 +10,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
@@ -40,9 +41,10 @@ export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "a
 
 /** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
 export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
-  return (
-    trigger !== null && (itemCount > 0 || trigger.kind !== "path" || !/\s/u.test(trigger.query))
-  );
+  if (trigger === null) return false;
+  if (itemCount > 0) return true;
+  // Prose that only might be a reference gets no "searching" or "no match" notice.
+  return trigger.tentative !== true && (trigger.kind !== "path" || !/\s/u.test(trigger.query));
 }
 
 export function isPathSuggestionCurrent(
@@ -271,15 +273,19 @@ export function pastedPathQueryLength(
   lineBefore: string,
   pasted: string,
   pathQueryActive = true,
+  changeRequestSigil?: PullRequestReferenceSigil,
 ): number {
   if (!pathQueryActive) return 0;
-  if (detectComposerTrigger(lineBefore, lineBefore.length)?.kind !== "path") return 0;
+  if (detectComposerTrigger(lineBefore, lineBefore.length, changeRequestSigil)?.kind !== "path") {
+    return 0;
+  }
   return /^\S*/.exec(pasted)![0].length;
 }
 
 export function composerStateAtPromptEnd(
   text: string,
   literalText = false,
+  changeRequestSigil?: PullRequestReferenceSigil,
 ): {
   cursor: number;
   trigger: ComposerTrigger | null;
@@ -287,7 +293,7 @@ export function composerStateAtPromptEnd(
   const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
   return {
     cursor,
-    trigger: literalText ? null : detectComposerTrigger(text, text.length),
+    trigger: literalText ? null : detectComposerTrigger(text, text.length, changeRequestSigil),
   };
 }
 

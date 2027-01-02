@@ -1,3 +1,4 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
@@ -253,6 +254,7 @@ export interface ComposerPromptEditorProps {
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
   isPathQueryActive?: () => boolean;
+  changeRequestSigil?: PullRequestReferenceSigil;
   containerClassName?: string;
   className?: string;
   placeholderClassName?: string;
@@ -1446,6 +1448,7 @@ function ComposerPromptEditorTiptapInner(
     suggestionListId,
     activeSuggestionId,
     isPathQueryActive,
+    changeRequestSigil,
     containerClassName,
     className,
     placeholderClassName,
@@ -1479,6 +1482,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollKeyDown,
     onPageScrollRelease,
     isPathQueryActive,
+    changeRequestSigil,
     importContextFragment,
   }));
 
@@ -1717,7 +1721,12 @@ function ComposerPromptEditorTiptapInner(
       : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
     const literalLength = literalText
       ? 0
-      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+      : pastedPathQueryLength(
+          lineBefore,
+          text,
+          readCallbacks().isPathQueryActive?.(),
+          readCallbacks().changeRequestSigil,
+        );
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;

@@ -1,3 +1,5 @@
+import { changeRequestSigil } from "@t3tools/client-runtime/source-control-clients";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import { updateNewChat } from "../../state/newChat.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
@@ -254,9 +256,15 @@ function triggerAt(
   text: string,
   selection: Selection | null,
   previous: ComposerTriggerSnapshot | null,
+  changeRequestSigil: PullRequestReferenceSigil,
 ): ComposerTrigger | null {
   if (selection === null || selection.start !== selection.end) return null;
-  const trigger = continueComposerTrigger({ previous, text, cursor: selection.end });
+  const trigger = continueComposerTrigger({
+    previous,
+    text,
+    cursor: selection.end,
+    changeRequestSigil,
+  });
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
 }
 
@@ -817,6 +825,7 @@ export const Composer = memo(function Composer(props: {
   const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
+  const sigil = changeRequestSigil(project?.repositoryIdentity?.provider);
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = useMemo(
     () =>
@@ -882,7 +891,7 @@ export const Composer = memo(function Composer(props: {
     if (range) saveDraftSelection(draftKey, text, range);
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
-    const next = triggerAt(text, range, previous);
+    const next = triggerAt(text, range, previous, sigil);
     trackedTrigger.current = {
       draftKey,
       snapshot: { text, cursor: range?.end ?? 0, trigger: next },
@@ -943,6 +952,7 @@ export const Composer = memo(function Composer(props: {
               trackedTrigger.current?.draftKey === draftKey
                 ? trackedTrigger.current.snapshot
                 : null,
+              sigil,
             ),
             menuTrigger,
           ))

@@ -153,6 +153,55 @@ describe("detectComposerTrigger", () => {
     }
   });
 
+  describe("on a host that writes merge requests as `!`", () => {
+    const detect = (text: string) => detectComposerTrigger(text, text.length, "!");
+
+    it("offers a merge request on `!` and a number, and leaves `#` as text", () => {
+      expect(detect("Investigate !640")).toEqual({
+        kind: "pull-request",
+        query: "640",
+        rangeStart: 12,
+        rangeEnd: 16,
+      });
+      expect(detect("(!640")).toMatchObject({ kind: "pull-request", query: "640" });
+      expect(detect("请看，!640")).toMatchObject({ kind: "pull-request", query: "640" });
+      expect(detect("@src，!640")).toMatchObject({ kind: "pull-request", query: "640" });
+      for (const text of ["Investigate #640", "#", "#login", "请看，#640"]) {
+        expect(detect(text)).toBeNull();
+      }
+      expect(detect("@src，#640")).toMatchObject({ kind: "path", query: "src，#640" });
+    });
+
+    it("searches titles on `!word` without claiming the word is a reference", () => {
+      expect(detect("see !login")).toEqual({
+        kind: "pull-request",
+        query: "login",
+        tentative: true,
+        rangeStart: 4,
+        rangeEnd: 10,
+      });
+      expect(detect("!")).toMatchObject({ kind: "pull-request", query: "", tentative: true });
+      expect(detect("!640a")).toMatchObject({ query: "640a", tentative: true });
+    });
+
+    it.each(["if (!enabled", "(!", "Done!", "a != b", "!= b", "!!x", "wow!640"])(
+      "leaves %j to the text",
+      (text) => expect(detect(text)).toBeNull(),
+    );
+  });
+
+  it("keeps `!` as text on hosts that write `#`", () => {
+    for (const text of ["!640", "!login", "see !"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+    expect(detectComposerTrigger("#login", 6)).toEqual({
+      kind: "pull-request",
+      query: "login",
+      rangeStart: 0,
+      rangeEnd: 6,
+    });
+  });
+
   it.each(["$", ":"])("detects %s skill prefixes and their source range", (prefix) => {
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({

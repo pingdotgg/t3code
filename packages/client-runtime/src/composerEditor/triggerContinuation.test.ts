@@ -84,6 +84,32 @@ it("resolves a continued search only while the caret stays at its end", () => {
   expect(resolveActiveComposerTrigger(active, text, 10)).toBeNull();
 });
 
+it("follows the host's change request sigil through edits and caret moves", () => {
+  const text = "@src，!12";
+  const trigger = continueComposerTrigger({
+    previous: null,
+    text,
+    cursor: text.length,
+    changeRequestSigil: "!",
+  });
+  expect(trigger).toMatchObject({ kind: "pull-request", query: "12" });
+  expect(resolveActiveComposerTrigger(trigger, text, text.length, "!")).toEqual(trigger);
+  expect(resolveActiveComposerTrigger(trigger, text, text.length)).toBeNull();
+
+  // `，!` starts a merge request inside a continued file search on that host, where `，#` is part of the name.
+  const active = { kind: "path" as const, query: "my file", rangeStart: 0, rangeEnd: 8 };
+  const continued = (typed: string, changeRequestSigil: "#" | "!") =>
+    continueComposerTrigger({
+      previous: { text: "@my file", cursor: 8, trigger: active },
+      text: `@my file${typed}`,
+      cursor: 8 + typed.length,
+      changeRequestSigil,
+    });
+  expect(continued(" a，!", "!")).toMatchObject({ kind: "pull-request" });
+  expect(continued(" a，#", "!")).toMatchObject({ kind: "path", query: "my file a，#" });
+  expect(continued(" a，#", "#")).toMatchObject({ kind: "pull-request" });
+});
+
 describe("settleComposerSearch", () => {
   const folder = { label: "Foreign Subsidiaries", path: "docs/Foreign Subsidiaries" };
   const fuzzy = { label: "foreignKeys.ts", path: "src/foreignKeys.ts" };

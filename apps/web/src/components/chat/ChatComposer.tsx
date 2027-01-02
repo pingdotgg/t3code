@@ -1,3 +1,4 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import { createStore } from "zustand";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
@@ -624,6 +625,8 @@ export interface ChatComposerProps {
   gitCwd: string | null;
   pullRequestProjectId: ProjectId | null;
   pullRequestRepository: string | null;
+  /** What the project's host writes before a change request's number: GitLab's `!`, else `#`. */
+  changeRequestSigil: PullRequestReferenceSigil;
   threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   onComposerOverlayHeightChange: (height: number) => void;
   /** The new-thread strip names the permissions, so the controls row hides its chip. */
@@ -718,15 +721,17 @@ function ComposerMenuPromptEditor({
   highlight,
   suggestions,
   searchKey,
+  selectsFirst,
   suggestionListId,
   ...editor
 }: Omit<ComposerPromptEditorProps, "activeSuggestionId" | "suggestionListId"> & {
   highlight: ComposerMenuHighlight;
   suggestions: ReadonlyArray<ComposerCommandItem>;
   searchKey: string | null;
+  selectsFirst: boolean;
   suggestionListId: string;
 }) {
-  const activeItemId = useComposerMenuActiveItemId(highlight, suggestions, searchKey);
+  const activeItemId = useComposerMenuActiveItemId(highlight, suggestions, searchKey, selectsFirst);
   return (
     <ComposerPromptEditor
       {...editor}
@@ -864,6 +869,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     gitCwd,
     pullRequestProjectId,
     pullRequestRepository,
+    changeRequestSigil,
     threadPullRequests,
     onComposerOverlayHeightChange,
     promptRef,
@@ -1500,8 +1506,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     settleTrigger: settleComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
-  } = useComposerTriggerState(() =>
-    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+  } = useComposerTriggerState(
+    () =>
+      isLiteralPendingAnswer
+        ? null
+        : detectComposerTrigger(prompt, prompt.length, changeRequestSigil),
+    changeRequestSigil,
   );
   const [composerMenuHighlight] = useState(createComposerMenuHighlight);
   const { clear: clearComposerHighlight } = composerMenuHighlight;
@@ -1683,11 +1693,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerMenuSearchKey = composerTrigger
     ? `${composerSessionKey}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
+  const composerMenuSelectsFirst = composerTrigger?.tentative !== true;
   /** Reads past the last render: a key can follow the highlight before React commits it. */
   const readActiveComposerMenuItemId = () =>
     resolveComposerMenuActiveItemId({
       items: composerMenuItems,
       currentSearchKey: composerMenuSearchKey,
+      selectsFirst: composerMenuSelectsFirst,
       ...composerMenuHighlight.getState(),
     });
 
@@ -1737,7 +1749,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
     const nextCursor = collapseExpandedComposerCursor(nextPrompt, nextPrompt.length);
     setComposerCursor(nextCursor);
-    setComposerTrigger(detectComposerTrigger(nextPrompt, nextPrompt.length));
+    setComposerTrigger(detectComposerTrigger(nextPrompt, nextPrompt.length, changeRequestSigil));
     scheduleComposerFocus();
   };
   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
@@ -1967,12 +1979,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // A handoff can fill an empty draft after the composer mounted and took focus; its caret
     // belongs after that text, not at the start where the empty draft left it.
     if (!answeringPendingQuestion && promptRef.current === "" && prompt !== "") {
-      const { cursor, trigger } = composerStateAtPromptEnd(prompt);
+      const { cursor, trigger } = composerStateAtPromptEnd(prompt, false, changeRequestSigil);
       setComposerCursor(cursor);
       resetComposerTrigger(trigger);
     }
     promptRef.current = prompt;
-  }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
+  }, [
+    answeringPendingQuestion,
+    isLiteralPendingAnswer,
+    prompt,
+    promptRef,
+    resetComposerTrigger,
+    changeRequestSigil,
+  ]);
   if (!activePendingProgress) {
     const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
@@ -2034,7 +2053,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (typeof nextCustomAnswer !== "string") {
       if (lastSyncedPendingInputRef.current !== null) {
         promptRef.current = prompt;
-        const { cursor, trigger } = composerStateAtPromptEnd(prompt);
+        const { cursor, trigger } = composerStateAtPromptEnd(prompt, false, changeRequestSigil);
         setComposerCursor(cursor);
         resetComposerTrigger(trigger);
       }
@@ -2059,7 +2078,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
 
     promptRef.current = nextCustomAnswer;
-    const { cursor, trigger } = composerStateAtPromptEnd(nextCustomAnswer, isLiteralPendingAnswer);
+    const { cursor, trigger } = composerStateAtPromptEnd(
+      nextCustomAnswer,
+      isLiteralPendingAnswer,
+      changeRequestSigil,
+    );
     setComposerCursor(cursor);
     resetComposerTrigger(trigger);
     clearComposerHighlight();
@@ -2072,6 +2095,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptRef,
     resetComposerTrigger,
     clearComposerHighlight,
+    changeRequestSigil,
   ]);
 
   const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
@@ -2083,6 +2107,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const { cursor, trigger } = composerStateAtPromptEnd(
       typeof pendingAnswer === "string" ? pendingAnswer : prompt,
       isLiteralPendingAnswer,
+      changeRequestSigil,
     );
     setComposerCursor(cursor);
     resetComposerTrigger(trigger);
@@ -2400,7 +2425,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     setComposerCursor(nextCursor);
     setComposerTrigger(
-      isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
+      isLiteralPendingAnswer
+        ? null
+        : detectComposerTrigger(next.text, nextExpandedCursor, changeRequestSigil),
     );
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
@@ -4970,6 +4997,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ? detectComposerTrigger(
                 promptForState,
                 expandCollapsedComposerCursor(promptForState, cursor),
+                changeRequestSigil,
               )
             : null,
         );
@@ -5010,7 +5038,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!inserted) return;
         promptRef.current = insertion.prompt;
         setComposerCursor(nextCollapsedCursor);
-        setComposerTrigger(detectComposerTrigger(insertion.prompt, insertion.cursor));
+        setComposerTrigger(
+          detectComposerTrigger(insertion.prompt, insertion.cursor, changeRequestSigil),
+        );
         window.requestAnimationFrame(() => {
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
@@ -5494,6 +5524,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   emptyStateText={composerMenuEmptyState}
                   highlight={composerMenuHighlight}
                   searchKey={composerMenuSearchKey}
+                  selectsFirst={composerMenuSelectsFirst}
                   onSelect={onSelectComposerItemStable}
                   onDismiss={onDismissComposerMenuStable}
                 />
@@ -5533,6 +5564,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     highlight={composerMenuHighlight}
                     suggestions={composerSuggestionsVisible ? composerMenuItems : NO_SUGGESTIONS}
                     searchKey={composerMenuSearchKey}
+                    selectsFirst={composerMenuSelectsFirst}
                     draftKey={composerDraftTargetKey}
                     answeringQuestion={activePendingProgress !== null}
                     // Switching threads lands focus here, so the label names the thread.
@@ -5546,6 +5578,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
+                    changeRequestSigil={changeRequestSigil}
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}

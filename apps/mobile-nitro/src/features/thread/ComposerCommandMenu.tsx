@@ -1,3 +1,4 @@
+import { changeRequestSigilForUrl } from "@t3tools/client-runtime/source-control-clients";
 import {
   composerSearchQuery,
   settleComposerSearch,
@@ -955,7 +956,7 @@ function MenuPopover(props: {
                 state: entry.state,
                 isDraft: entry.isDraft,
               },
-              label: `#${entry.number}`,
+              label: `${changeRequestSigilForUrl(entry.url)}${entry.number}`,
               description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""
@@ -1012,8 +1013,9 @@ function MenuPopover(props: {
   useLayoutEffect(() => {
     if (settledTrigger !== trigger) onSettle(trigger, settledTrigger);
   });
+  // Prose that only might be a reference (`!important`) gets no "no match" notice.
   const pullRequestNotice =
-    trigger.kind !== "pull-request" || items.length > 0
+    trigger.kind !== "pull-request" || items.length > 0 || trigger.tentative === true
       ? null
       : props.projectId === null || props.repository === null
         ? m(msg("Pull requests are unavailable for this project."))

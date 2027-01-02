@@ -1,3 +1,5 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
+
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -9,6 +11,11 @@ export interface ComposerTrigger {
   query: string;
   /** What to search for while no result shows that `query`, typed on across a space, is still a name. */
   searchQuery?: string;
+  /**
+   * The text is as likely prose as a reference (`!important`, a sentence's ` !`): the menu offers
+   * its results, and Enter completes only a row the user moved to.
+   */
+  tentative?: true;
   rangeStart: number;
   rangeEnd: number;
 }
@@ -113,47 +120,70 @@ export function isLineReferenceQuery(query: string): boolean {
 
 const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
 
-// Pull request chips also start right after full-width punctuation, as in `请看，#123`.
-const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#${PULL_REQUEST_QUERY}`,
-  "u",
-);
-
 // In a word that starts with a mention or path, a bracket may belong to the name still being
 // spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
 // the other full-width marks start a pull request there.
 const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
-const SEPARATED_PULL_REQUEST = `#(?<=${MENTION_SEPARATOR}#)`;
-const SEPARATED_PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  `${SEPARATED_PULL_REQUEST}${PULL_REQUEST_QUERY}`,
-  "u",
-);
 
-// An `@` or `#` mention that starts right after full-width punctuation inside a word. Each branch
-// reads its own character first, so long words are scanned quickly.
-const SEPARATED_REFERENCE = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${SEPARATED_PULL_REQUEST}`;
-const SEPARATED_REFERENCE_PATTERN = new RegExp(SEPARATED_REFERENCE, "u");
+/** The patterns for a host that writes `sigil` before a change request's number. */
+function mentionGrammar(sigil: PullRequestReferenceSigil) {
+  const separatedPullRequest = `${sigil}(?<=${MENTION_SEPARATOR}${sigil})`;
+  // An `@` or change request mention that starts right after full-width punctuation inside a
+  // word. Each branch reads its own character first, so long words are scanned quickly.
+  const separatedReference = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${separatedPullRequest}`;
+  const separatedMention = String.raw`${separatedReference}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`;
+  return {
+    // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
+    pullRequest: new RegExp(
+      String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})${sigil}${PULL_REQUEST_QUERY}`,
+      "u",
+    ),
+    separatedPullRequest: new RegExp(`${separatedPullRequest}${PULL_REQUEST_QUERY}`, "u"),
+    separatedReference: new RegExp(separatedReference, "u"),
+    separatedMention: new RegExp(separatedMention, "u"),
+    // File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
+    // so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
+    path: new RegExp(
+      String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${separatedMention})\S)*)$`,
+      "u",
+    ),
+  };
+}
+
+type MentionGrammar = ReturnType<typeof mentionGrammar>;
+
+const MENTION_GRAMMARS: Record<PullRequestReferenceSigil, MentionGrammar> = {
+  "#": mentionGrammar("#"),
+  "!": mentionGrammar("!"),
+};
 
 /**
  * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
  * before it, which does not come back once the new one is finished (`@src，#123。`). A currency
  * sign counts only before a letter, so a price stays in a file name (`@报价，￥100`).
  */
-export const SEPARATED_MENTION_PATTERN = new RegExp(
-  String.raw`${SEPARATED_REFERENCE}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
-  "u",
-);
+export function separatedMentionPattern(changeRequestSigil: PullRequestReferenceSigil = "#") {
+  return MENTION_GRAMMARS[changeRequestSigil].separatedMention;
+}
 
-function detectComposerPullRequestTrigger(token: string, cursor: number) {
-  const pattern = /^[/@\p{Sc}]/u.test(token)
-    ? SEPARATED_PULL_REQUEST_TRIGGER_PATTERN
-    : PULL_REQUEST_TRIGGER_PATTERN;
+function detectComposerPullRequestTrigger(
+  token: string,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+  grammar: MentionGrammar,
+) {
+  const pattern = /^[/@\p{Sc}]/u.test(token) ? grammar.separatedPullRequest : grammar.pullRequest;
   const match = pattern.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
+  // `!` also negates and ends sentences. A number after it is a reference; a word or nothing may
+  // be one only where prose puts it, not after a bracket as in `if (!enabled`.
+  const tentative = sigil === "!" && !/^\p{Nd}+$/u.test(query);
+  if (tentative && /^\p{Ps}/u.test(match[0])) return null;
   return {
     kind: "pull-request" as const,
     query,
+    ...(tentative ? { tentative } : {}),
     rangeStart: cursor - query.length - 1,
     rangeEnd: cursor,
   };
@@ -186,15 +216,13 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
-// so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
-const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERN.source})\S)*)$`,
-  "u",
-);
-
-function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
-  const match = PATH_TRIGGER_PATTERN.exec(token);
+function detectComposerPathTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  grammar: MentionGrammar,
+) {
+  const match = grammar.path.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
@@ -210,19 +238,30 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   };
 }
 
-function detectComposerMentionTrigger(token: string, tokenStart: number, cursor: number) {
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+function detectComposerMentionTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
+  const grammar = MENTION_GRAMMARS[sigil];
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor, sigil, grammar);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return detectComposerPathTrigger(token, tokenStart, cursor, grammar);
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
 
+/**
+ * `changeRequestSigil` is what the project's host writes before a change request's number: `!` on
+ * GitLab, where `#` names an issue and stays text.
+ */
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
+  changeRequestSigil: PullRequestReferenceSigil = "#",
   isWhitespaceChar?: (char: string) => boolean,
 ): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
@@ -245,8 +284,8 @@ export function detectComposerTrigger(
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
     // `/tmp/log，@src` mentions a file right after the path.
-    const mention = SEPARATED_REFERENCE_PATTERN.test(token)
-      ? detectComposerMentionTrigger(token, tokenStart, cursor)
+    const mention = MENTION_GRAMMARS[changeRequestSigil].separatedReference.test(token)
+      ? detectComposerMentionTrigger(token, tokenStart, cursor, changeRequestSigil)
       : null;
     if (mention) return mention;
     if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
@@ -257,7 +296,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  return detectComposerMentionTrigger(token, tokenStart, cursor);
+  return detectComposerMentionTrigger(token, tokenStart, cursor, changeRequestSigil);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */

@@ -302,7 +302,10 @@ export function composerCommandKeyHandler(input: {
         const activeItemId = readActiveComposerMenuItemId();
         const selectedItem =
           currentItems.find((item) => item.id === activeItemId) ?? currentItems[0];
-        if (selectedItem) {
+        // `!important` is sent as typed: Enter takes a row only once the user moved to it.
+        const sendsAsTyped =
+          key === "Enter" && trigger?.tentative === true && activeItemId === null;
+        if (selectedItem && !sendsAsTyped) {
           onSelectComposerItem(selectedItem);
           return true;
         }

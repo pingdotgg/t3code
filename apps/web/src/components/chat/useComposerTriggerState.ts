@@ -4,13 +4,17 @@ import {
   continueComposerTrigger,
   resolveActiveComposerTrigger,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import type { ComposerTrigger } from "../../composer-logic";
 
 const isSameTrigger = (a: ComposerTrigger | null, b: ComposerTrigger | null) =>
   a !== null && b !== null && a.kind === b.kind && a.rangeStart === b.rangeStart;
 
 /** Edits open suggestions unless Escape dismissed the trigger; caret moves only close, resets can open. */
-export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | null) {
+export function useComposerTriggerState(
+  initialTrigger: () => ComposerTrigger | null,
+  changeRequestSigil: PullRequestReferenceSigil,
+) {
   const [trigger, setActiveTrigger] = useState(initialTrigger);
   // Key handlers read this before React commits the state.
   const activeTriggerRef = useRef(trigger);
@@ -53,6 +57,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
                   : null,
             text,
             cursor,
+            changeRequestSigil,
           }),
     );
   };
@@ -62,7 +67,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     lastCaretRef.current = { text, cursor };
     const candidate = suppressed
       ? null
-      : resolveActiveComposerTrigger(activeTriggerRef.current, text, cursor);
+      : resolveActiveComposerTrigger(activeTriggerRef.current, text, cursor, changeRequestSigil);
     if (!isSameTrigger(dismissedTriggerRef.current, candidate)) {
       dismissedTriggerRef.current = null;
     }
@@ -71,7 +76,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
 
   /** The trigger at the caret when its menu is the open one, otherwise null. */
   const resolveTrigger = (text: string, cursor: number) =>
-    resolveActiveComposerTrigger(activeTriggerRef.current, text, cursor);
+    resolveActiveComposerTrigger(activeTriggerRef.current, text, cursor, changeRequestSigil);
 
   /** Replaces the open trigger once its results settled, unless an edit came first. */
   const settleTrigger = (from: ComposerTrigger | null, to: ComposerTrigger | null) => {

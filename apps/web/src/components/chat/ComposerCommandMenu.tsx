@@ -147,13 +147,15 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   emptyStateText?: string;
   highlight: ComposerMenuHighlight;
   searchKey: string | null;
+  /** False while the typed text may be prose: no row is active until the user moves to one. */
+  selectsFirst?: boolean;
   onSelect: (item: ComposerCommandItem) => void;
   onDismiss: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { highlight, searchKey } = props;
-  const activeItemId = useComposerMenuActiveItemId(highlight, props.items, searchKey);
+  const { highlight, searchKey, selectsFirst } = props;
+  const activeItemId = useComposerMenuActiveItemId(highlight, props.items, searchKey, selectsFirst);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
@@ -252,6 +254,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       highlight={highlight}
       items={props.items}
       searchKey={searchKey}
+      selectsFirst={selectsFirst}
       index={index}
       itemCount={props.items.length}
       optionId={composerSuggestionOptionId(props.listId, item.id)}
@@ -359,8 +362,10 @@ function HighlightableMenuItem({
   highlight,
   items,
   searchKey,
+  selectsFirst,
   ...row
 }: Omit<ComponentProps<typeof ComposerCommandMenuItem>, "isActive"> & {
+  selectsFirst: boolean | undefined;
   highlight: ComposerMenuHighlight;
   items: ReadonlyArray<ComposerCommandItem>;
   searchKey: string | null;
@@ -370,8 +375,12 @@ function HighlightableMenuItem({
     (state) =>
       // Only the picked row or the first can be active, so the others skip searching the list.
       (row.index === 0 || state.highlightedItemId === row.item.id) &&
-      resolveComposerMenuActiveItemId({ items, currentSearchKey: searchKey, ...state }) ===
-        row.item.id,
+      resolveComposerMenuActiveItemId({
+        items,
+        currentSearchKey: searchKey,
+        selectsFirst,
+        ...state,
+      }) === row.item.id,
   );
   return <ComposerCommandMenuItem {...row} isActive={isActive} />;
 }

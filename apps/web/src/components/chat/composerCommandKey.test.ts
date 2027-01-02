@@ -231,4 +231,49 @@ describe("composer menu arrows", () => {
       expect(onSelectComposerItem).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("sends a GitLab `!word` as typed unless the user moved to a merge request", () => {
+    const { input, submitComposer } = setup("!important", true);
+    let activeItemId: string | null = null;
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      composerMenuItemsRef: {
+        current: [
+          {
+            id: "mr",
+            type: "pull-request",
+            pullRequest: {
+              number: 7,
+              title: "Mark the banner important",
+              url: "https://gitlab.com/acme/app/-/merge_requests/7",
+              headBranch: "banner",
+              baseBranch: "main",
+              state: "open",
+              isDraft: false,
+            },
+            label: "!7",
+            description: "Mark the banner important",
+          },
+        ],
+      },
+      readActiveComposerMenuItemId: () => activeItemId,
+      resolveActiveComposerTrigger: () => ({
+        trigger: {
+          kind: "pull-request",
+          query: "important",
+          tentative: true,
+          rangeStart: 0,
+          rangeEnd: 10,
+        },
+      }),
+    });
+    expect(onKey("Enter", keyEvent("Enter", false))).toBe(true);
+    expect(input.onSelectComposerItem).not.toHaveBeenCalled();
+    expect(submitComposer).toHaveBeenCalledOnce();
+
+    activeItemId = "mr";
+    expect(onKey("Enter", keyEvent("Enter", false))).toBe(true);
+    expect(input.onSelectComposerItem).toHaveBeenCalledOnce();
+    expect(submitComposer).toHaveBeenCalledOnce();
+  });
 });

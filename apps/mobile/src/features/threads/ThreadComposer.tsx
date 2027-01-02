@@ -1,3 +1,4 @@
+import { changeRequestSigil } from "@t3tools/client-runtime/source-control-clients";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -523,6 +524,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     projectCwd: props.projectCwd,
     pullRequestProjectId: props.serverConfig ? (project?.id ?? null) : null,
     pullRequestRepository: project?.repositoryIdentity?.displayName ?? null,
+    changeRequestSigil: changeRequestSigil(project?.repositoryIdentity?.provider),
     threadPullRequests: props.selectedThread.pullRequests,
     selectedProviderStatus,
     hasThread: !props.isDraft,
@@ -674,7 +676,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !isEditorLocked &&
     composerMenu.trigger !== null &&
     composerMenu.trigger !== undefined &&
-    (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request");
+    (composerMenu.items.length > 0 ||
+      // Prose that only might be a reference (`!important`) gets no "no match" notice.
+      (composerMenu.trigger.kind === "pull-request" && composerMenu.trigger.tentative !== true));
   const dictationError =
     voiceInput.state.phase === "error" &&
     (!showsCommandMenu || voiceInput.state.errorCode !== "no-speech") ? (

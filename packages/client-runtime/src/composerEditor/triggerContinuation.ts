@@ -1,7 +1,8 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
-  SEPARATED_MENTION_PATTERN,
+  separatedMentionPattern,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -39,6 +40,7 @@ export function sameComposerTrigger(
       left.kind === right.kind &&
       left.query === right.query &&
       left.searchQuery === right.searchQuery &&
+      left.tentative === right.tentative &&
       left.rangeStart === right.rangeStart &&
       left.rangeEnd === right.rangeEnd)
   );
@@ -49,10 +51,11 @@ export function resolveActiveComposerTrigger(
   active: ComposerTrigger | null,
   text: string,
   cursor: number,
+  changeRequestSigil?: PullRequestReferenceSigil,
 ): ComposerTrigger | null {
   if (active === null) return null;
   const clampedCursor = clampCursor(text, cursor);
-  const direct = detectComposerTrigger(text, clampedCursor);
+  const direct = detectComposerTrigger(text, clampedCursor, changeRequestSigil);
   if (direct !== null && direct.kind === active.kind && direct.rangeStart === active.rangeStart) {
     return direct;
   }
@@ -72,9 +75,11 @@ export function continueComposerTrigger(input: {
   readonly previous: ComposerTriggerSnapshot | null;
   readonly text: string;
   readonly cursor: number;
+  /** What the project's host writes before a change request's number; `#` when absent. */
+  readonly changeRequestSigil?: PullRequestReferenceSigil;
 }): ComposerTrigger | null {
   const cursor = clampCursor(input.text, input.cursor);
-  const direct = detectComposerTrigger(input.text, cursor);
+  const direct = detectComposerTrigger(input.text, cursor, input.changeRequestSigil);
   if (direct !== null) {
     return direct.kind === "path" && direct.query.includes("\uFFFC") ? null : direct;
   }
@@ -102,7 +107,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     isLineReferenceQuery(query) ||
-    SEPARATED_MENTION_PATTERN.test(query) ||
+    separatedMentionPattern(input.changeRequestSigil).test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;

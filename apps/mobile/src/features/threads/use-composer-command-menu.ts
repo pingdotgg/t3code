@@ -12,6 +12,8 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
+import { changeRequestSigilForUrl } from "@t3tools/client-runtime/source-control-clients";
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
@@ -117,11 +119,12 @@ export function detectComposerMenuTrigger(
   text: string,
   cursor: number,
   previous?: ComposerTriggerSnapshot | null,
+  changeRequestSigil?: PullRequestReferenceSigil,
 ) {
   const trigger =
     previous === undefined
-      ? detectComposerTrigger(text, cursor)
-      : continueComposerTrigger({ previous, text, cursor });
+      ? detectComposerTrigger(text, cursor, changeRequestSigil)
+      : continueComposerTrigger({ previous, text, cursor, changeRequestSigil });
   return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
 }
 
@@ -346,6 +349,7 @@ export function useComposerCommandMenu({
   projectCwd,
   pullRequestProjectId = null,
   pullRequestRepository = null,
+  changeRequestSigil,
   threadPullRequests,
   selectedProviderStatus,
   hasThread,
@@ -376,6 +380,8 @@ export function useComposerCommandMenu({
   readonly projectCwd: string | null;
   readonly pullRequestProjectId?: ProjectId | null;
   readonly pullRequestRepository?: string | null;
+  /** What the project's host writes before a change request's number: GitLab's `!`, else `#`. */
+  readonly changeRequestSigil?: PullRequestReferenceSigil;
   readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly hasThread: boolean;
@@ -464,7 +470,12 @@ export function useComposerCommandMenu({
   const detectedTrigger =
     !enabled || selection.start !== selection.end
       ? null
-      : detectComposerMenuTrigger(draftMessage, triggerCursor, previous?.snapshot ?? null);
+      : detectComposerMenuTrigger(
+          draftMessage,
+          triggerCursor,
+          previous?.snapshot ?? null,
+          changeRequestSigil,
+        );
   const trigger =
     previous !== null && sameComposerTrigger(previous.snapshot.trigger, detectedTrigger)
       ? previous.snapshot.trigger
@@ -521,7 +532,7 @@ export function useComposerCommandMenu({
           state: entry.state,
           isDraft: entry.isDraft,
         },
-        label: `#${entry.number}`,
+        label: `${changeRequestSigilForUrl(entry.url)}${entry.number}`,
         description: `${entry.isDraft ? gt({ context: "pull request state" })`Draft` : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
           entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""
@@ -785,11 +796,16 @@ export function useComposerCommandMenu({
       const end = rangeEnd + offset;
       const extended = /\S/u.test(text[end] ?? "") && text[end] !== draftMessage[rangeEnd];
       if (extended && live.end <= end) return;
-      const mapped = detectComposerMenuTrigger(text, extended ? live.end : end, {
-        text: null,
-        cursor: end,
-        trigger: { ...trigger, rangeStart: rangeStart + offset, rangeEnd: end },
-      });
+      const mapped = detectComposerMenuTrigger(
+        text,
+        extended ? live.end : end,
+        {
+          text: null,
+          cursor: end,
+          trigger: { ...trigger, rangeStart: rangeStart + offset, rangeEnd: end },
+        },
+        changeRequestSigil,
+      );
       if (!mapped || mapped.kind !== trigger.kind || mapped.rangeStart !== rangeStart + offset)
         return;
       active = mapped;
