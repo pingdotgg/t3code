@@ -1543,6 +1543,93 @@ it.live("a thread outside git does not arrive without its files", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("an agent's ask to move is refused outside git, except for a No project folder", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const notes = path.join(root, "notes");
+      const scratch = path.join(root, "laptop-state", "scratch");
+      const scratchFolder = path.join(scratch, "login");
+      yield* fileSystem.makeDirectory(notes);
+      yield* fileSystem.makeDirectory(scratchFolder, { recursive: true });
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(notes, turns, Queue.take(releases), undefined, undefined, [
+        projectAt("project:notes", notes),
+        projectAt("project:scratch", scratch),
+      ]);
+      const askToMove = Effect.fnUntraced(function* (project: string, worktreePath: string | null) {
+        const id = ThreadId.make(`thread:${project}`);
+        yield* a.orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:create:${id}`),
+          threadId: id,
+          projectId: ProjectId.make(project),
+          title: "Findings",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:send:${id}`),
+          threadId: id,
+          messageId: MessageId.make(`message:${id}`),
+          text: "Move this to the box.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(a.orchestrator, id, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+        const refusal = yield* a.handoff
+          .propose(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId: id,
+                providerSessionId: "session",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
+            },
+            { environmentId: box.environmentId },
+          )
+          .pipe(
+            Effect.as(null),
+            Effect.catch((error) => Effect.succeed(error)),
+          );
+        const { turnItems } = yield* a.orchestrator.getThreadProjection(id);
+        yield* Queue.offer(releases, undefined);
+        yield* idle(a.orchestrator, id);
+        return { refusal, cards: turnItems.filter((item) => item.type === "handoff_request") };
+      });
+
+      const outsideGit = yield* askToMove("project:notes", null);
+      expect(outsideGit.refusal).toMatchObject({
+        reason: "refused",
+        message: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+      });
+      expect(outsideGit.cards).toEqual([]);
+
+      const noProject = yield* askToMove("project:scratch", scratchFolder);
+      expect(noProject.refusal).toBeNull();
+      expect(noProject.cards).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 /** A second repository each side's project tracks beside its root, cloned from one origin. */
 const makeLib = (root: string) =>
   Effect.gen(function* () {
@@ -2398,13 +2485,15 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-      // A folder with no commit: the move is refused only once it departs.
+      // Movable when asked and accepted. Its `.git` goes before the turn ends, so departing fails.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
       yield* fileSystem.makeDirectory(boxFolder);
       yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
       yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      yield* git(laptopFolder, ["add", "."]);
+      yield* git(laptopFolder, ["commit", "--quiet", "-m", "start"]);
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
@@ -2424,7 +2513,8 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
         dispatchMode: { type: "start_immediately" },
       });
       yield* until(a.orchestrator, threadId, (projection) =>
-        projection.runs.some((run) => run.status === "running"),
+        // The run is marked running while its baseline checkpoint may still use `.git`.
+        projection.providerTurns.some((turn) => turn.status === "running"),
       );
       yield* a.handoff.propose(
         {
@@ -2458,6 +2548,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
           turnItemId: (yield* card).id,
         })).state,
       ).toBe("pending");
+      yield* fileSystem.remove(path.join(laptopFolder, ".git"), { recursive: true });
       yield* Queue.offer(releases, undefined);
       const failed = yield* until(
         a.orchestrator,
