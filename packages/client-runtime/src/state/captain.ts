@@ -10,7 +10,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
-import { CAPTAIN_ROLE_ITEM_PREFIX, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  CAPTAIN_ROLE_ITEM_PREFIX,
+  htmlRenderFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -359,7 +363,10 @@ function isShownByCaptain({ item }: Row, promotedAtMs: number): boolean {
     case "user_message":
       return item.createdBy === "user";
     case "dynamic_tool":
-      return item.status === "completed" && sentMessageFromToolItem(item) !== undefined;
+      return (
+        item.status === "completed" &&
+        (sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined)
+      );
     case "system_notice":
       // A move that was undone before the captain heard of it leaves a cancelled marker.
       return item.id.startsWith(CAPTAIN_ROLE_ITEM_PREFIX) && item.status !== "cancelled";
@@ -382,7 +389,7 @@ const selected = new WeakMap<
 
 /**
  * The conversation a captain's user sees: everything from before the promotion, then only what the
- * user wrote and what the captain sent with `message_user`.
+ * user wrote and what the captain sent with `message_user` or showed with `html_render`.
  */
 export function selectCaptainConversation(
   rows: ReadonlyArray<Row>,
@@ -400,13 +407,14 @@ export function selectCaptainConversation(
 /**
  * Whether the user's last message still has no answer below it. One from before the promotion
  * was not the captain's to answer, so the marker of a role change ends the search too. Schedules
- * and commands such as /compact want no answer.
+ * and commands such as /compact want no answer. A page alone is none: the server asks for a
+ * `message_user` too.
  */
 function awaitsReply(shown: ReadonlyArray<Row>): boolean {
   const last = shown.findLast(
     ({ item }) =>
       (item.type === "user_message" && awaitsCaptainReply(item)) ||
-      item.type === "dynamic_tool" ||
+      (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) ||
       (item.type === "system_notice" && item.captainThread === undefined),
   );
   return last?.item.type === "user_message";

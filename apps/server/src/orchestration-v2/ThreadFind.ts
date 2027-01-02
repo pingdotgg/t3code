@@ -546,12 +546,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         run_id: FindDocument["runId"];
         toolName: string;
         output: string | null;
-        startedAt: string;
       }>`
         SELECT thread_id, turn_item_id, run_id,
           json_extract(payload_json, '$.toolName') AS toolName,
-          payload_json -> '$.output' AS output,
-          COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) AS startedAt
+          payload_json -> '$.output' AS output
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
           AND type = 'dynamic_tool' AND status = 'completed'
@@ -569,13 +567,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                     ...render,
                     position,
                     visibility: row.visibility,
-                    hidden: hiddenFrom !== null && render.startedAt >= hiddenFrom,
                   },
                 ]
               : [];
           })
         : [];
-      // From its promotion on, a captain's chat shows only what the user wrote and what it sent.
+      // From its promotion on, a captain's chat shows only what the user wrote and what it
+      // sent or rendered.
       const hiddenIds =
         hiddenFrom === null
           ? undefined
@@ -726,7 +724,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               entryId: visual.turn_item_id,
               runId: visual.run_id,
             };
-            const page = visual.hidden ? undefined : htmlRenderFromToolItem(tool);
+            const page = htmlRenderFromToolItem(tool);
             const sent =
               page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
             if (sent !== undefined) {

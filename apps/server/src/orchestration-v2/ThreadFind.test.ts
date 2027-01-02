@@ -497,6 +497,12 @@ describe("V2 thread find", () => {
   it.effect("finds in a captain's chat what that chat shows", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const attachmentId = createAttachmentId(threadId, "html")!;
+      const path = `${config.attachmentsDir}/${attachmentId}.html`;
+      yield* fs.writeFileString(path, "<p>release</p>");
+      yield* fs.writeFileString(extractedTextPath(path), "release");
       const { thread: created } = yield* projection.getThreadRecords(threadId, []);
       yield* commit([
         {
@@ -526,17 +532,39 @@ describe("V2 thread find", () => {
           input: { message: "release" },
           output: { sentMessage: "release" },
         },
+        {
+          ...item("page", 15, ""),
+          ...during(15),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__html_render",
+          input: {},
+          output: { htmlRender: { attachmentId, title: "Report", height: 140 } },
+        },
       ]);
       const found = (skipCaptainWork: boolean) =>
         projection
           .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
           .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
 
-      const shown = ["before", "asked", "sent"];
+      const shown = ["before", "asked", "sent", "page"];
       assert.deepEqual(yield* found(true), shown);
-      assert.deepEqual(yield* found(false), ["before", "asked", "woken", "own text", "sent"]);
+      assert.deepEqual(yield* found(false), [
+        "before",
+        "asked",
+        "woken",
+        "own text",
+        "sent",
+        "page",
+      ]);
       assert.deepEqual(yield* found(true), shown);
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
   );
 
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
