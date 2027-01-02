@@ -45,9 +45,12 @@ Without `--hosts`, `thread` needs `--thread <environment>/<thread>`. Each `resum
 
 In both modes, a run sends no command that changes a thread. Messages the app had queued stay in the queue.
 
+If a run with `--hosts` is killed, its test machines stop on their own. They leave a `t3-hosts-*` folder in the system temp folder. On Android, the `adb reverse` ports also stay until the phone reconnects.
+
 ### Android
 
-- Turn on USB debugging. Install the Android SDK, and JDK 17 if you build on that computer. macOS and Linux both work.
+- Turn on USB debugging. Install the Android SDK. macOS and Linux both work.
+- To build, use JDK 17 or newer. Gradle can download JDK 17 if it needs it.
 - The phone reaches test machines over USB through `adb reverse`.
 - `run` detects 32-bit phones.
 - After a killed run, the next run restores the "stay awake" setting. The next run without `--hosts` also restores the saved original app.
@@ -64,6 +67,8 @@ In both modes, a run sends no command that changes a thread. Messages the app ha
 - Repeat `--device` to use several phones of one platform. Each pair runs on one phone. Phones of the same model share one result.
 - If another experiment holds a phone, the tool waits. Other tools ignore this lock, so reserve shared phones as usual.
 - On a phone with 2 GB of memory, pairing 20 test machines takes minutes. A launch takes about 15 to 25 s, so set `--hold 60`. A system update check can also keep the phone busy.
+- Results on slow phones vary widely. On a 2 GB Android phone, two identical versions differed by up to about ±0.5 s after 8 pairs. To detect a 0.3 s gain, allow more pairs with `--max-pairs`. If differences of that size do not matter to you, raise `--worthwhile`.
+- Turn off automatic system updates on test phones. An update during an experiment can change the phone's speed.
 - Use simulators and emulators only to check that an experiment works. Their times are not evidence of speed.
 
 ## Read the result
@@ -92,6 +97,7 @@ An invalid pair is discarded and repeated. Causes:
 - The app restarted, iOS prewarmed it, or it was off screen or covered.
 - The number of saved machines changed.
 - The phone was throttling or in Low Power Mode.
+- The phone restarted during the experiment, for example for a system update. The experiment continues.
 - The link did not open the thread, no tokens were expired, or there was no connection to drop.
 - The version or config check failed (see below).
 
@@ -100,7 +106,7 @@ The experiment is marked **INVALID** if a warm-up fails, one phone has three inv
 ### Version and config checks
 
 - **Version check:** fails when machines run different T3 versions.
-- **Config check:** fails when more than a third (rounded up) of the checked machines resend their full config. A few machines change their own config from time to time. If the app and the machines come from different commits, nearly all machines resend it, which can hide a real gain.
+- **Config check:** fails when more than a third of the checked machines resend their full config. With one or two machines, a single resend fails it. A few machines change their own config from time to time. If the app and the machines come from different commits, nearly all machines resend it, which can hide a real gain.
 
 `--old-hosts <n>` allows up to n machines on a different version from the majority. The config check skips those machines and still covers the rest. `--allow-skew` disables both checks.
 
