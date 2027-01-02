@@ -39,7 +39,7 @@ On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across sever
 
 ## Link a pull request
 
-Open PRs matching the branch link automatically. Right-click a PR link on web or desktop to link or unlink it. By default, seven idle days or a merged or closed PR can settle a thread. Other open linked PRs prevent PR-based settlement. Active work and pending input block automatic settlement.
+Open PRs matching the branch link automatically. Right-click a PR link on web or desktop to link or unlink it. By default, seven idle days or a merged or closed PR can settle a thread. Other open linked PRs prevent PR-based settlement. Active work, pending input and a scheduled [usage-limit resume](#resume-after-a-usage-limit) block automatic settlement.
 
 Change the rules in **Settings → Threads** or choose the thread title → **Auto-settle behavior → Never**. See [PR watching](./source-control.md#linked-pull-requests-and-watching).
 

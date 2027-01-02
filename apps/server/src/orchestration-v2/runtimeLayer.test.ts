@@ -7879,18 +7879,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           limitRecovery: null,
         });
         if (scenario === "inactivity") {
-          const [thread] =
-            yield* (yield* ProjectionStore.ProjectionStoreV2).getSettlementCandidates(threadId);
-          assert.isDefined(thread);
-          assert.isNotNull(
-            resolveAutoSettlementAt({
-              thread,
-              pullRequest: null,
-              autoSettleOnMerge: false,
-              autoSettleAfterDays: 1,
-              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-            }),
-          );
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          assert.lengthOf(yield* store.getSettlementCandidates(threadId), 1);
         }
         yield* orchestrator.autoArmLimitRecovery(automaticArm);
         const restored = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
