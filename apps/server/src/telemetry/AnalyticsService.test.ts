@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -240,6 +241,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         },
       ]);
     }),
+  );
+
+  it.effect.each(["minimal", "off"] as const)(
+    "an event recorded while the tier drops to %s is never sent at Full",
+    (tier) =>
+      Effect.gen(function* () {
+        const batches = yield* sentBy(
+          (analytics) =>
+            Effect.gen(function* () {
+              // The first event also reads the install ID, so later ones are queued at once.
+              yield* analytics.record("feature.used", { feature: "terminal.open" });
+              yield* analytics.flush;
+              const recording = yield* analytics
+                .record("provider.turn.completed", TURN)
+                .pipe(Effect.andThen(Effect.yieldNow), Effect.forever, Effect.forkChild);
+              // A small budget makes the drop yield to the recorder between its own steps.
+              yield* analytics
+                .setTier({ tier })
+                .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 4));
+              yield* Fiber.interrupt(recording);
+              yield* analytics.setTier({ tier: "minimal", raise: true });
+              yield* analytics.flush;
+            }),
+          { settings: { telemetryTier: "full" } },
+        );
+        assert.notInclude(
+          batches.slice(1).map((batch) => batch.tier),
+          "full",
+        );
+      }),
   );
 
   it.effect("Full sends the Full fields and one error report per fingerprint", () =>
