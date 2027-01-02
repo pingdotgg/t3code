@@ -20945,7 +20945,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 messageRoles: ["user"],
                 messageRunIds: heldRunIds,
               });
-        const controls = { ...read, subagents, messages: [...read.messages, ...messages] };
+        const controls = {
+          ...read,
+          subagents,
+          messages: [...read.messages, ...messages],
+          // A stop can leave a deleted thread's nested work active with nothing left to end it.
+          ...(read.thread.deletedAt === null ? {} : { subagents: [], providerThreads: [] }),
+        };
         return {
           controls,
           limitedRunIds,

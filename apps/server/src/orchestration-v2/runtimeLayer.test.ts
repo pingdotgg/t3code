@@ -5740,6 +5740,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const childThreadId = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!
         .childThreadId!;
+      // The task's own delegate is deleted with it and must not hold its result back.
+      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`${childThreadId}:delegate`),
+        parentThreadId: childThreadId,
+        parentRunId: childRun.id,
+        parentNodeId: childRun.rootNodeId!,
+        task: "Review the tests",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
       // Startup recovery's command prefix skips the reaction that tells the parent, as a stop does.
       yield* orchestrator.dispatch({
         type: "thread.delete",
