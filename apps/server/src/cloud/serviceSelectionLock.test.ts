@@ -1,10 +1,40 @@
+import * as NodeModule from "node:module";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
+
+/** Makes reading the lock folder fail as Windows does while another process deletes it. */
+const refuseLockReads = (refusals: number) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const nodeFs = process.getBuiltinModule("node:fs");
+      const readdirSync = nodeFs.readdirSync;
+      let count = 0;
+      const reads = vi.spyOn(nodeFs, "readdirSync").mockImplementation(((
+        ...args: Parameters<typeof readdirSync>
+      ) => {
+        if (!String(args[0]).endsWith(".selection-lock") || count >= refusals) {
+          return readdirSync(...args);
+        }
+        count += 1;
+        throw Object.assign(new Error(`EPERM: read ${count} refused`), { code: "EPERM" });
+      }) as typeof readdirSync);
+      const nodeOs = process.getBuiltinModule("node:os");
+      const os = vi.spyOn(nodeOs, "platform").mockReturnValue("win32");
+      NodeModule.syncBuiltinESMExports();
+      return () => {
+        reads.mockRestore();
+        os.mockRestore();
+        NodeModule.syncBuiltinESMExports();
+      };
+    }),
+    (restore) => Effect.sync(restore),
+  );
 
 it.layer(NodeServices.layer)("service selection lock", (it) => {
   it.effect("reclaims a lease from an earlier boot even when its PID is live again", () =>
@@ -63,6 +93,60 @@ it.layer(NodeServices.layer)("service selection lock", (it) => {
       assert.isTrue(secondAcquired);
       releaseSecond();
       assert.isFalse(yield* fs.exists(lock));
+    }),
+  );
+
+  it.effect("waits on Windows while the previous holder's lock folder is being deleted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-selection-lock-" });
+      const selectionPath = path.join(root, "service-state.json");
+
+      const releaseFirst = yield* Effect.promise(() => acquireServiceSelectionLock(selectionPath));
+      yield* refuseLockReads(1);
+      let retries = 0;
+      const releaseSecond = yield* Effect.promise(() =>
+        acquireServiceSelectionLock(selectionPath, {
+          waitForRetry: async () => {
+            retries += 1;
+            if (retries === 1) releaseFirst();
+          },
+        }),
+      );
+      assert.equal(retries, 1);
+      releaseSecond();
+      assert.isFalse(yield* fs.exists(`${selectionPath}.selection-lock`));
+    }),
+  );
+
+  it.effect("reports the first refusal when Windows never lets the lock folder be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-selection-lock-" });
+      const selectionPath = path.join(root, "service-state.json");
+
+      const releaseFirst = yield* Effect.promise(() => acquireServiceSelectionLock(selectionPath));
+      yield* refuseLockReads(Number.POSITIVE_INFINITY);
+      let now = 0;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(Date, "now").mockImplementation(() => now)),
+        (clock) => Effect.sync(() => clock.mockRestore()),
+      );
+      const failure = yield* Effect.promise(() =>
+        acquireServiceSelectionLock(selectionPath, {
+          waitForRetry: async () => {
+            now += 10_000;
+          },
+        }).then(
+          () => null,
+          (error: Error) => error,
+        ),
+      );
+      assert.equal(now, 30_000);
+      assert.equal(failure?.message, "EPERM: read 1 refused");
+      releaseFirst();
     }),
   );
 });

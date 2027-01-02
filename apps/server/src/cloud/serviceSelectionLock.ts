@@ -36,6 +36,11 @@ export async function acquireServiceSelectionLock(
         throw error;
     }
   };
+  // Windows refuses access to a folder or file that another process is deleting.
+  const deletePending = (error: unknown) =>
+    windows && ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
+  // The first refusal since the lock was last readable, reported if it never clears.
+  let refused: { readonly error: unknown } | null = null;
   NodeFS.mkdirSync(candidate, { mode: 0o700 });
   try {
     NodeFS.writeFileSync(NodePath.join(candidate, owner), "", { mode: 0o600 });
@@ -59,9 +64,11 @@ export async function acquireServiceSelectionLock(
       let owners: string[] = [];
       try {
         owners = NodeFS.readdirSync(lock);
+        refused = null;
       } catch (error) {
         // A Windows rename can fail with EPERM while no lock exists; keep the deadline and delay.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        if (deletePending(error)) refused ??= { error };
+        else if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
       if (owners.length === 1) {
         const previous = owners[0]!;
@@ -87,15 +94,18 @@ export async function acquireServiceSelectionLock(
           try {
             NodeFS.unlinkSync(NodePath.join(lock, previous));
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            if (deletePending(error)) refused ??= { error };
+            else if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           }
         }
       }
       removeEmptyLock();
-      if (Date.now() >= deadline)
+      if (Date.now() >= deadline) {
+        if (refused !== null) throw refused.error;
         throw new Error(
           `Service selection is locked at ${lock}. Retry when the other operation finishes.`,
         );
+      }
       await waitForRetry();
     }
   } finally {
