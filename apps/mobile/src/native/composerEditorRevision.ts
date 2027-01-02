@@ -26,6 +26,27 @@ export function acknowledgeComposerNativeEvent(
   return incomingEventCount;
 }
 
+// Android rejects text older than its edit count, so a reset has to outrank every edit.
+export const RESET_EVENT_COUNT = 2 ** 31 - 1;
+const DICTATION_ID_RANGE = 2 ** 10;
+
+/**
+ * Android returns the last `dictationId` it received with every edit, so the reset generation
+ * travels in its upper bits. That drops edits from before a reset without a new native build.
+ */
+export function composerEditStamp(resetGeneration: number, dictationId = 0): number {
+  return resetGeneration * DICTATION_ID_RANGE + dictationId;
+}
+
+export function readComposerEditStamp(stamp: number | undefined, currentGeneration: number) {
+  // Android builds from before app dictation do not stamp edits.
+  if (stamp === undefined) return { resetGeneration: currentGeneration, dictationId: undefined };
+  return {
+    resetGeneration: Math.floor(stamp / DICTATION_ID_RANGE),
+    dictationId: stamp % DICTATION_ID_RANGE,
+  };
+}
+
 export function resolveComposerControlledEventCount(
   value: string,
   selection: ComposerEditorSelection | null,

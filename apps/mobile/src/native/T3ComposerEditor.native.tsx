@@ -9,7 +9,15 @@ import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
 import { TextInputWrapper } from "expo-paste-input";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { Platform, StyleSheet } from "react-native";
 
@@ -31,13 +39,17 @@ import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
 import {
   acknowledgeComposerNativeEvent,
   assumeComposerControlledState,
+  composerEditStamp,
   isComposerNativeEcho,
   pruneAcknowledgedComposerNativeEvents,
+  readComposerEditStamp,
+  RESET_EVENT_COUNT,
   resolveComposerControlledEventCount,
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
+const NO_RESET = () => 0;
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
 const EMPTY_SKILLS: NonNullable<ComposerEditorProps["skills"]> = [];
 const EMPTY_MODELS: NonNullable<ComposerEditorProps["models"]> = [];
@@ -130,12 +142,14 @@ export function ComposerEditor({
   onBlur,
   onContentSizeChange,
   onSubmit,
+  readResetGeneration = NO_RESET,
   contentInsetVertical = 0,
   ...props
 }: ComposerEditorProps) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
+  const nativeResetGenerationRef = useRef(0);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
   const [, forceNativeEventRender] = useState(0);
@@ -228,8 +242,10 @@ export function ComposerEditor({
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
+  const resetGeneration = readResetGeneration();
+  const resetPending = resetGeneration > nativeResetGenerationRef.current;
   const controlledEventCount =
-    dictationId !== undefined
+    dictationId !== undefined || resetPending
       ? mostRecentEventCount
       : resolveComposerControlledEventCount(
           props.value,
@@ -245,6 +261,7 @@ export function ComposerEditor({
   );
   /* oxlint-enable react/refs */
   const isNativeEcho =
+    !resetPending &&
     dictationId === undefined &&
     controlledEventCount === mostRecentEventCount &&
     acknowledgesLatestNativeEvent;
@@ -252,8 +269,8 @@ export function ComposerEditor({
     value: props.value,
     selection: isNativeEcho ? null : (selection ?? null),
     tokensJson,
-    mostRecentEventCount: controlledEventCount,
-    dictationId,
+    mostRecentEventCount: resetPending ? RESET_EVENT_COUNT : controlledEventCount,
+    dictationId: composerEditStamp(resetGeneration, dictationId),
     isNativeEcho,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
@@ -283,9 +300,14 @@ export function ComposerEditor({
     nativeEventSnapshotsRef,
   ]);
   const applyNativeChange = <T extends NativeEditorEvent["nativeEvent"]>(
-    event: T,
+    nativeEvent: T,
     selectionOnly = false,
   ) => {
+    const currentGeneration = readResetGeneration();
+    const stamp = readComposerEditStamp(nativeEvent.dictationId, currentGeneration);
+    if (stamp.resetGeneration < currentGeneration) return;
+    nativeResetGenerationRef.current = stamp.resetGeneration;
+    const event = { ...nativeEvent, dictationId: stamp.dictationId };
     const acknowledgedEventCount = acknowledgeComposerNativeEvent(
       mostRecentEventCountRef.current,
       event.eventCount,
@@ -307,6 +329,39 @@ export function ComposerEditor({
     forceNativeEventRender((sequence) => sequence + 1);
     return edit;
   };
+  const confirmReset = useEffectEvent((state: NativeEditorEvent["nativeEvent"]) =>
+    applyNativeChange(state, true),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reset overrides native revisions until the native editor reports that it applied it
+  useEffect(() => {
+    const view = nativeRef.current;
+    if (!resetPending || !view?.readState) return;
+    let frame: number | undefined;
+    let cancelled = false;
+    const check = async () => {
+      const state = await Promise.resolve()
+        .then(() => view.readState?.())
+        .catch(() => undefined);
+      if (cancelled || !state) return;
+      const stamp = readComposerEditStamp(state.dictationId, resetGeneration);
+      // The view command can run before Android mounts the props from this commit.
+      if (stamp.resetGeneration < resetGeneration) {
+        frame = requestAnimationFrame(() => void check());
+        return;
+      }
+      confirmReset(state);
+    };
+    void check();
+    return () => {
+      cancelled = true;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [
+    resetPending,
+    resetGeneration,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A changed payload makes the state being read stale.
+    controlledDocumentJson,
+  ]);
   useImperativeHandle(ref, () => ({
     focus: () => settleViewCommand(nativeRef.current?.focus()),
     blur: () => settleViewCommand(nativeRef.current?.blur()),
