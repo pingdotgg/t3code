@@ -117,8 +117,14 @@ export const McpGatewayServer = Schema.Struct({
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 
-/** With `projectId`, that project's own servers rather than the environment's. */
-export const McpGatewayServersInput = Schema.Struct({ projectId: Schema.optionalKey(ProjectId) });
+/**
+ * With `projectId`, that project's own servers rather than the environment's. With `switchedFor`,
+ * the environment's servers are on or off as that project's threads run them.
+ */
+export const McpGatewayServersInput = Schema.Struct({
+  projectId: Schema.optionalKey(ProjectId),
+  switchedFor: Schema.optionalKey(ProjectId),
+});
 export type McpGatewayServersInput = typeof McpGatewayServersInput.Type;
 
 export const McpGatewayServers = Schema.Struct({
@@ -139,10 +145,14 @@ export const McpServerIcons = Schema.Struct({
 });
 export type McpServerIcons = typeof McpServerIcons.Type;
 
-/** One of the environment's servers, or with `projectId` one of that project's own. */
+/**
+ * One of the environment's servers, or with `projectId` one of that project's own. With
+ * `switchedFor`, an environment server is on or off as that project's threads run it.
+ */
 export const McpGatewayServerInput = Schema.Struct({
   server: McpServerName,
   projectId: Schema.optionalKey(ProjectId),
+  switchedFor: Schema.optionalKey(ProjectId),
 });
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 
