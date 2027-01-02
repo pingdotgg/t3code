@@ -595,7 +595,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 ) : null}
                 <SourceControlWritingSections
                   disabledFor={disabledFor}
-                  lockNote={(...keys) => availability(keys).note}
                   page={settingsPage}
                   onEditInstructions={setInstructions}
                 />
@@ -603,7 +602,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   separated
                   title={gt`Merging`}
                   footer={
-                    mergeMethod.note ??
+                    lockNote("pullRequestMergeMethod") ??
                     gt`Human co-authors stay. Merge queues and stack merges keep the credits.`
                   }
                 >

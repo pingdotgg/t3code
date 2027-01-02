@@ -60,13 +60,12 @@ const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
 /** How commits and pull requests are written, then the review guides an agent adds to them. */
 export function SourceControlWritingSections(props: {
   readonly disabledFor: (key: keyof ServerSettings) => boolean;
-  readonly lockNote: (...keys: ReadonlyArray<string>) => string | undefined;
   readonly page: ScopedSettings;
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { disabledFor, lockNote, page } = props;
-  const { availability, projectSelected } = page;
+  const { disabledFor, page } = props;
+  const { availability, lockNote, projectSelected } = page;
   const mixed = m(msg({ context: "values differ across targets" })`Mixed`);
   const none = m(msg({ context: "no instructions are set" })`None`);
   const style = uniformWritingStyle(availability(["sourceControlWritingStyle"]).targets);

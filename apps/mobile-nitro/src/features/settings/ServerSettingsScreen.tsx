@@ -557,8 +557,9 @@ export function ServerSettingsScreen() {
                 minHeight: 52,
                 paddingLeft: 18,
                 paddingRight: 18,
-                paddingTop: 10,
-                paddingBottom: 10,
+                // Leaves room for the button, so the page doesn't move when it appears.
+                paddingTop: 4,
+                paddingBottom: 4,
               }}
             >
               <Text fontSize={16} color={theme.foreground} numberOfLines={2} layout={{ flex: 1 }}>
@@ -827,16 +828,12 @@ export function ServerSettingsScreen() {
                 disabled={availability(["sourceControlHosts"]).disabled}
               />
             ) : null}
-            <SourceControlWritingSections
-              disabledFor={disabledFor}
-              lockNote={(...keys) => availability(keys).note}
-              page={settingsPage}
-            />
+            <SourceControlWritingSections disabledFor={disabledFor} page={settingsPage} />
             <GroupedSection
               separated
               title={m(msg("Merging"))}
               footer={
-                mergeMethod.note ??
+                lockNote("pullRequestMergeMethod") ??
                 m(msg("Human co-authors stay. Merge queues and stack merges keep the credits."))
               }
             >
