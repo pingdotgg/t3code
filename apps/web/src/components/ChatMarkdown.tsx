@@ -19,7 +19,12 @@ import {
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  isHostPath,
+  isWindowsDrivePath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { AssetWorkspaceAssetNotFoundError } from "@t3tools/contracts/assets";
 import {
@@ -2194,7 +2199,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
                       threadRef,
                       resolvePanelFilePath(
                         threadRef,
-                        relativePath !== undefined ? projectPanelPath(relativePath) : filePath,
+                        relativePath !== undefined && !isAbsolutePath(relativePath)
+                          ? projectPanelPath(relativePath)
+                          : filePath,
                         cwd,
                       ),
                     );

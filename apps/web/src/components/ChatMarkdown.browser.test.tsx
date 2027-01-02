@@ -1094,6 +1094,30 @@ describe("ChatMarkdown workspace file opens", () => {
     await demoButtons.first().click();
     await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe("file:/repo/assets/demo.mp3"));
   });
+
+  it("keeps inline audio host paths absolute when the relative path looks absolute", async () => {
+    setup();
+    const parentThread = { ...threadRef, threadId: ThreadId.make("audio-parent-thread") };
+    const sideThread = { ...threadRef, threadId: ThreadId.make("audio-side-thread") };
+    const parentKey = `${parentThread.environmentId}:${parentThread.threadId}`;
+    threadWorktrees.set(parentThread.threadId, "/parent");
+    threadWorktrees.set(sideThread.threadId, "/side");
+    using _hosted = { [Symbol.dispose]: hostRightPanel(sideThread, parentThread) };
+    onTestFinished(() => {
+      useRightPanelStore.setState({ byThreadKey: {} });
+    });
+    await using screen = await renderText("![drive](/side/C:/demo.mp3)", {
+      cwd: "/side",
+      threadRef: sideThread,
+    });
+
+    await screen.getByRole("button", { name: "Preview demo.mp3" }).click();
+    await vi.waitFor(() =>
+      expect(useRightPanelStore.getState().byThreadKey[parentKey]?.activeSurfaceId).toBe(
+        "file:/side/C:/demo.mp3",
+      ),
+    );
+  });
 });
 
 describe("ChatMarkdown media previews", () => {
