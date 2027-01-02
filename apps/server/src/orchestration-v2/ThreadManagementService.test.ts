@@ -1483,6 +1483,70 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("waitForThread keeps following a task's background wake after a message steers it", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:steered-wake"), now);
+    const first = makeRun(thread.id, RunId.make("first"), now);
+    const wake = makeRun(thread.id, RunId.make("wake"), now, {
+      ordinal: 2,
+      status: "running",
+      completedAt: null,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("run:first", "run.created", first),
+        messageUpdatedEvent(
+          "message:first",
+          makeMessage(thread.id, first.userMessageId, now, { role: "user", runId: first.id }),
+        ),
+        runEvent("run:wake", "run.created", wake),
+        messageUpdatedEvent(
+          "message:wake",
+          makeMessage(thread.id, wake.userMessageId, now, {
+            role: "user",
+            runId: wake.id,
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Background command completed",
+            },
+          }),
+        ),
+        messageUpdatedEvent(
+          "message:steer",
+          makeMessage(thread.id, MessageId.make("steer"), now, { role: "user", runId: wake.id }),
+        ),
+      ],
+    });
+    const wait = threads.waitForThread({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: first.id,
+      untilDelegatedWorkSettled: true,
+      timeoutMs: 1000,
+    });
+    const waiter = yield* wait.pipe(Effect.forkChild);
+    yield* TestClock.adjust(1000);
+    const whileWakeRuns = yield* Fiber.join(waiter);
+    expect(whileWakeRuns.resultRun?.id).toBeUndefined();
+
+    yield* sink.write({
+      events: [
+        runEvent("run:wake-done", "run.updated", {
+          ...wake,
+          status: "completed",
+          completedAt: now,
+        }),
+      ],
+    });
+    expect((yield* wait).resultRun?.id).toBe(wake.id);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect(
   "waitForThread untilOutput returns the result a restart's rerun submitted after a later message",
   () =>

@@ -23,7 +23,7 @@ Choose **Settings → Chat → Follow-up behavior → Queue** for the next turn 
 
 Find queued messages below the conversation or above the mobile composer. **Edit** preserves your draft. **Remove** cancels. **Send now** steers immediately, except for slash commands that must wait. On web and desktop, `Option/Alt+Up` at the start of the draft edits the newest queued message.
 
-After a stop or restart, choose **Resume** in an empty composer to release paused messages. Mobile queues offline and resumes uploads on reconnect.
+When T3 Code resumes a turn after a server restart, queued messages send in order once the turn succeeds. If you stopped the turn or the queue stays paused, choose **Resume** in an empty composer. Mobile queues offline and resumes uploads on reconnect.
 
 ## Prompt stash
 
