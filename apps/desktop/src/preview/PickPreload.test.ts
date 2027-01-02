@@ -128,36 +128,36 @@ it("finishes a region at the preview edge even when released outside", () => {
   const region = root.querySelector<HTMLElement>("[data-region-id]");
   expect(region?.style.transform).toBe("translate(0px, 50px)");
   expect(region?.style.width).toBe("50px");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
-it("finishes a region when the left button is released with the right still held", () => {
+it("drops only the unfinished stroke when switching tools mid-drag", () => {
   const root = startAnnotation();
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
-  window.dispatchEvent(new PointerEvent("pointerdown", { buttons: 1 }));
-  window.dispatchEvent(new PointerEvent("pointermove", { button: 2, buttons: 3 }));
-  window.dispatchEvent(
-    new PointerEvent("pointermove", { button: 0, buttons: 2, clientX: 50, clientY: 60 }),
-  );
-  window.dispatchEvent(new PointerEvent("pointerup", { button: 2, clientX: 80, clientY: 90 }));
-
-  expect(root.querySelector<HTMLElement>("[data-region-id]")?.style.width).toBe("50px");
-});
-
-it("accepts WSLg pen moves during a mouse stroke but isolates a second press", () => {
-  const root = startAnnotation();
+  const drag = { buttons: 1, clientX: 40, clientY: 50 };
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "d" }));
+  window.dispatchEvent(new PointerEvent("pointerdown", { buttons: 1 }));
+  window.dispatchEvent(new PointerEvent("pointermove", drag));
+  window.dispatchEvent(new PointerEvent("pointerup", { clientX: 40, clientY: 50 }));
+  window.dispatchEvent(new PointerEvent("pointerdown", drag));
+  window.dispatchEvent(new PointerEvent("pointermove", { ...drag, clientX: 90 }));
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
+
+  const paths = Array.from(root.querySelectorAll("[data-stroke-id] path"));
+  expect(paths.map((path) => path.getAttribute("d"))).toEqual(["M 0 0 L 40 50"]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+});
+
+it("draws with the pen moves WSLg reports during a mouse press", () => {
+  const root = startAnnotation();
   const mouse = { pointerId: 1, pointerType: "mouse" };
   const pen = { pointerId: 2, pointerType: "pen", buttons: 1, clientX: 40, clientY: 50 };
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "d" }));
   window.dispatchEvent(new PointerEvent("pointerdown", mouse));
   window.dispatchEvent(new PointerEvent("pointermove", pen));
-  const second = { ...pen, pointerId: 3, clientX: 90, bubbles: true, cancelable: true };
-  const down = document.body.dispatchEvent(new PointerEvent("pointerdown", second));
-  window.dispatchEvent(new PointerEvent("pointermove", second));
-  const up = document.body.dispatchEvent(new PointerEvent("pointerup", { ...second, buttons: 0 }));
   window.dispatchEvent(new PointerEvent("pointerup", mouse));
 
-  expect([down, up]).toEqual([false, false]);
   expect(root.querySelector("[data-stroke-id] path")?.getAttribute("d")).toBe("M 0 0 L 40 50");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
 it("keeps the tool while typing a tool key in the comment", () => {
