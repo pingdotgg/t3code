@@ -45,6 +45,8 @@ type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+const FIRST_LAN_RETRY_DELAY = Duration.seconds(10);
+const MAX_LAN_RETRY_DELAY = Duration.minutes(1);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -222,6 +224,7 @@ export const make = Effect.gen(function* () {
     readonly httpsOwnsPort: boolean;
     readonly tailnetIpv4Addresses: ReadonlyArray<string>;
   }>({ servedUrl: Option.none(), httpsOwnsPort: false, tailnetIpv4Addresses: [] });
+  let tailnetOnly = false;
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -230,7 +233,8 @@ export const make = Effect.gen(function* () {
   const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
     host: string | undefined,
   ) {
-    const isCloudVm = isLoopbackHost(host) ? false : yield* onCloudVm;
+    // The check started with the server, so wait first and read addresses that came up meanwhile.
+    if (config.privateNetworkOnly) yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
     const isolatedBridges =
@@ -239,14 +243,17 @@ export const make = Effect.gen(function* () {
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
-    const bound = resolveBoundEndpoints({
+    const input = {
       platform,
       host,
       port: config.port,
       interfaces,
-      onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-    });
+    };
+    const found = resolveBoundEndpoints(input);
+    // Asked once there is a LAN: the answer is kept, and metadata cannot answer before that.
+    tailnetOnly = found.some((endpoint) => endpoint.kind === "lan") && (yield* onCloudVm);
+    const bound = tailnetOnly ? resolveBoundEndpoints({ ...input, onCloudVm: true }) : found;
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     return latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
       ? latestBoundCapture.endpoints
@@ -265,15 +272,46 @@ export const make = Effect.gen(function* () {
     );
     return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
   }).pipe(connectLock.withPermits(1));
+  let announced: string | null = "";
+  const announce = (endpoints: ReadonlyArray<ServerDirectEndpoint>) =>
+    Effect.suspend(() => {
+      const current = endpoints.map((endpoint) => endpoint.httpBaseUrl).join("\n");
+      if (current === announced) return Effect.void;
+      announced = current;
+      return PubSub.publish(changes, undefined);
+    });
+
+  // The network can come up after this service, and with the relay down no client gets in to ask
+  // for the addresses. Once one is open, clients that connect keep the list current.
+  const openOnceNetworkIsUp = Effect.gen(function* () {
+    let delay = FIRST_LAN_RETRY_DELAY;
+    while (true) {
+      const endpoints = yield* resolveConnectOnly.pipe(
+        Effect.tap(announce),
+        // Reading the interfaces throws when the system is out of file descriptors.
+        Effect.catchDefect((cause) =>
+          Effect.logWarning("Could not look for direct connection addresses", { cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      );
+      if (tailnetOnly || endpoints.some((endpoint) => endpoint.kind === "lan")) return;
+      yield* Effect.sleep(delay);
+      delay = Duration.min(Duration.times(delay, 2), MAX_LAN_RETRY_DELAY);
+    }
+  });
   if (config.loopbackByDefault) {
     yield* endpointRuntime.tunnelWanted.pipe(
-      Stream.runForEach((wanted) => {
-        const changed = tunnelWanted !== wanted;
-        tunnelWanted = wanted;
-        return resolveConnectOnly.pipe(
-          Effect.andThen(changed ? PubSub.publish(changes, undefined) : Effect.void),
-        );
-      }),
+      Stream.switchMap((wanted) =>
+        Stream.fromEffectDrain(
+          Effect.gen(function* () {
+            if (tunnelWanted !== wanted) announced = null;
+            tunnelWanted = wanted;
+            yield* wanted ? openOnceNetworkIsUp : resolveConnectOnly.pipe(Effect.tap(announce));
+          }),
+        ),
+      ),
+      Stream.runDrain,
       Effect.forkScoped,
     );
   }

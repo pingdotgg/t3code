@@ -10,11 +10,13 @@ import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -477,12 +479,32 @@ describe("DirectEndpoints Tailscale Serve", () => {
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
+  // Replaces the real 169.254.169.254 probe so cloud VMs match other hosts.
+  const mockMetadata = (answers: () => boolean) =>
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+          this: NodeNet.Socket,
+        ) {
+          if (!answers()) return this.destroy();
+          queueMicrotask(() => this.emit("data", Buffer.from("HTTP/1.0 200 OK")));
+          return this;
+        }),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
+    options?: {
+      readonly getInterfaces?: () => ReturnType<typeof NodeOS.networkInterfaces>;
+      readonly canListen?: (address: string) => boolean;
+    },
   ) {
     const tunnelWanted = yield* Queue.unbounded<boolean>();
     const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
+    const canListen = options?.canListen ?? ((address: string) => address !== "100.101.102.103");
     const service = yield* DirectEndpoints.make.pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -501,12 +523,13 @@ describe("DirectEndpoints over T3 Connect", () => {
           }),
           // Another process holds the port on the tailnet address.
           layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
-            Queue.offer(listened, addresses).pipe(
-              Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
-            ),
+            Queue.offer(listened, addresses).pipe(Effect.as(new Set(addresses.filter(canListen)))),
           ),
           Layer.succeed(HostProcess.Platform, platform),
-          Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+          Layer.succeed(
+            HostProcess.NetworkInterfaces,
+            options?.getInterfaces ?? (() => INTERFACES),
+          ),
           FileSystem.layerNoop({
             exists: () => Effect.succeed(false),
             readFileString: (path) => Effect.succeed(files[path] ?? ""),
@@ -524,17 +547,7 @@ describe("DirectEndpoints over T3 Connect", () => {
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
     Effect.gen(function* () {
-      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-            this: NodeNet.Socket,
-          ) {
-            return this.destroy();
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
+      yield* mockMetadata(() => false);
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
@@ -560,6 +573,68 @@ describe("DirectEndpoints over T3 Connect", () => {
       yield* Queue.offer(tunnelWanted, false);
       expect(yield* Queue.take(listened)).toEqual([]);
       expect(yield* Queue.take(seen)).toEqual([]);
+    }),
+  );
+
+  effectIt.effect("[#67351] opens the LAN listener when the network comes up after startup", () =>
+    Effect.gen(function* () {
+      yield* mockMetadata(() => false);
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo0: INTERFACES.lo0 };
+      let readable = true;
+      let portFree = false;
+      const { service, tunnelWanted, listened } = yield* makeLinked("darwin", undefined, {
+        getInterfaces: () => {
+          if (!readable) throw new Error("EMFILE");
+          return interfaces;
+        },
+        canListen: () => portFree,
+      });
+      const changes = yield* service.subscribeChanges;
+      const announced = yield* Queue.unbounded<void>();
+      yield* changes.pipe(
+        Stream.runForEach(() => Queue.offer(announced, undefined)),
+        Effect.forkScoped,
+      );
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
+      readable = false;
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.poll(listened)).toEqual(Option.none());
+
+      readable = true;
+      interfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
+
+      // The port was taken, so it tries again, and stops once the address is open.
+      portFree = true;
+      yield* TestClock.adjust("40 seconds");
+      expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
+      yield* Queue.take(announced);
+
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.poll(listened)).toEqual(Option.none());
+    }),
+  );
+
+  effectIt.effect("stays off a cloud LAN that comes up after startup", () =>
+    Effect.gen(function* () {
+      let online = false;
+      yield* mockMetadata(() => online);
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
+        lo0: INTERFACES.lo0,
+      };
+      const { tunnelWanted, listened } = yield* makeLinked("darwin", undefined, {
+        getInterfaces: () => interfaces,
+        canListen: () => true,
+      });
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
+
+      online = true;
+      interfaces = INTERFACES;
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
     }),
   );
 
