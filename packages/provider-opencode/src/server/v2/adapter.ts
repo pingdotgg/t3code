@@ -2823,7 +2823,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
-      function* (state: ThreadState) {
+      /** `below`: sessions T3 has not loaded that are known to descend from the thread. */
+      function* (state: ThreadState, below?: ReadonlySet<string>) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
@@ -2854,7 +2855,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ? undefined
               : (threads.get(sessionId) ??
                 ownerOf(sessionId) ??
-                (jobs?._tag === "Some" ? state : undefined));
+                (jobs?._tag === "Some" || below?.has(sessionId) === true ? state : undefined));
           if (owner === undefined || !sessionsOf(state).includes(owner)) continue;
           if (!shells.has(info.id)) {
             if (state.active === undefined && !hasBackground(state)) {
@@ -2955,7 +2956,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       },
-      (effect, state) =>
+      (effect, state, _below?: ReadonlySet<string>) =>
         lock.withPermit(
           effect.pipe(
             Effect.timeout(INVENTORY_TIMEOUT),
@@ -6985,16 +6986,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     // Stop strays serially outside lock; an unresponsive child must not block all events.
-    const stopStrays = (thread: ThreadState) =>
+    const stopStrays = (thread: ThreadState, owned: () => boolean = () => true) =>
       Effect.forEach(
         [...strays].flatMap(([childId, caller]) => (rootOf(caller) === thread ? [childId] : [])),
         (childId) =>
-          client.session.interrupt({ sessionID: Session.ID.make(childId) }).pipe(
-            Effect.asVoid,
-            Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
-            Effect.timeout(INTERRUPT_TIMEOUT),
-            Effect.tap(() => Effect.sync(() => strays.delete(childId))),
-            Effect.ignore({ log: true }),
+          Effect.suspend(() =>
+            owned()
+              ? client.session.interrupt({ sessionID: Session.ID.make(childId) }).pipe(
+                  Effect.asVoid,
+                  Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+                  Effect.timeout(INTERRUPT_TIMEOUT),
+                  Effect.tap(() => Effect.sync(() => strays.delete(childId))),
+                  Effect.ignore({ log: true }),
+                )
+              : Effect.void,
           ),
         { discard: true },
       );
@@ -7142,7 +7147,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }),
       );
-      if (owned()) yield* stopStrays(state);
+      yield* stopStrays(state, owned);
     });
 
     // Stop reaches only the work known when it is pressed, and a lost stream hides launches. This
@@ -7159,6 +7164,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (state.active === undefined || (state.active === sweep.turn && state.active.interrupted));
       const below = new Map<string, boolean>();
       const parents = new Map<string, string | undefined>();
+      /** Unloaded sessions found below the thread; their shells are the thread's to stop. */
+      const descendants = new Set<string>();
       const cancelled = new Set<string>();
       /** Whether a session T3 has not loaded descends from the stopped thread. */
       const isBelow = Effect.fnUntraced(function* (sessionId: string) {
@@ -7195,9 +7202,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (session !== state && sessionsOf(state).includes(session)) loaded.push(session);
           } else if (yield* isBelow(sessionId)) {
             unloaded.push(sessionId);
+            descendants.add(sessionId);
           }
         }
-        yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+        yield* recoverShells(state, descendants).pipe(Effect.ignore({ log: true }));
         yield* placeRemainingShells([state]);
         const scripts =
           compareSemverVersions(connection.version, "2.3.1") < 0
@@ -7217,12 +7225,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (caller === undefined) loose.push(job.id);
               else if (sessions.includes(caller)) caller.scriptJobs.add(job.id);
             }
-            // Stopped as strays: no call of a turn tracks them, and their reports must start no run.
+            // No call of a turn tracks these, and their cancellation reports must start no run.
             for (const childId of unloaded) {
               const parent = announced.get(childId)?.parentID ?? parents.get(childId);
-              announced.delete(childId);
-              childOwners.delete(childId);
-              strays.set(childId, state);
               threads.get(parent ?? "")?.stoppedChildren.add(childId);
             }
             return (
@@ -7235,11 +7240,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
         if (!found) return true;
+        // Ownership is checked again before each request: every one of them waits on OpenCode.
+        const interrupt = (sessionId: string) =>
+          client.session
+            .interrupt({ sessionID: Session.ID.make(sessionId) })
+            .pipe(
+              Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+              Effect.timeout(INTERRUPT_TIMEOUT),
+              Effect.ignore({ log: true }),
+            );
         for (const id of loose) {
+          if (!owned()) return false;
           cancelled.add(id);
           yield* connection
             .cancelScript(id)
             .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
+        }
+        for (const childId of unloaded) {
+          if (!owned()) return false;
+          yield* interrupt(childId);
         }
         // A subagent that woke unseen has neither a running call nor a known run for Stop to end.
         for (const session of loaded) {
@@ -7250,13 +7269,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             isOrchestrationV2WorkActive(session.subagent.call.status)
           )
             continue;
-          yield* client.session
-            .interrupt({ sessionID: Session.ID.make(session.sessionId) })
-            .pipe(
-              Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
-              Effect.timeout(INTERRUPT_TIMEOUT),
-              Effect.ignore({ log: true }),
-            );
+          yield* interrupt(session.sessionId);
         }
         if (owned()) yield* stopBackground(state, sweep.owner, state.active?.stoppedJobs);
         return false;

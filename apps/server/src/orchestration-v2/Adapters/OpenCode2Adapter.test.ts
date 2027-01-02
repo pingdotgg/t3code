@@ -5182,9 +5182,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
             ...reqData("session.get", { sessionID: "ses_other" }, sessionInfo({ id: "ses_other" })),
             ...(stage === "stream"
-              ? [...listed, ...shellOut("", 4, 4, { id: "sh_gap", cursor: "4" }), ...removed]
-              : reqData("job.list", shells, [])),
-            ...interruptSeq(CHILD),
+              ? [
+                  ...listed,
+                  ...shellOut("", 4, 4, { id: "sh_gap", cursor: "4" }),
+                  ...interruptSeq(CHILD),
+                  ...removed,
+                ]
+              : [...reqData("job.list", shells, []), ...interruptSeq(CHILD)]),
             ...activeSeq({ ses_other: { type: "running" } }),
             ...reqData("job.list", shells, []),
             ...stoppedWake,
@@ -5307,20 +5311,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         let subscriptions = 0;
         const [opening, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-        const swept = yield* Deferred.make<void>();
+        const [stopping, imported] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const both = { [CHILD]: { type: "running" }, [MIDDLE]: { type: "running" } };
         const { thread, session } = yield* openResumed(
           [
             ...promptSeq(),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
             ...interruptSeq(),
-            ...activeSeq({ [CHILD]: { type: "running" } }),
-            ...activeSeq({ [CHILD]: { type: "running" } }),
-            ...reqData(
-              "session.get",
-              { sessionID: CHILD },
-              sessionInfo({ id: CHILD, parentID: SESSION }),
+            ...activeSeq(both),
+            ...activeSeq(both),
+            ...[CHILD, MIDDLE].flatMap((id) =>
+              reqData("session.get", { sessionID: id }, sessionInfo({ id, parentID: SESSION })),
             ),
+            // The second subagent is the importing thread's by the time the first has answered.
             ...interruptSeq(CHILD),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...req("session.update", "<any>"),
@@ -5328,7 +5332,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {
             external: true,
             beforeResponse: (path) => {
-              if (path.endsWith(`${CHILD}/interrupt`)) return Deferred.succeed(swept, undefined);
+              if (path.endsWith(`${CHILD}/interrupt`)) {
+                return Deferred.succeed(stopping, undefined).pipe(
+                  Effect.andThen(Deferred.await(imported)),
+                );
+              }
               if (!path.endsWith("/event")) return Effect.void;
               subscriptions += 1;
               return subscriptions === 2
@@ -5342,16 +5350,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* turn.interrupt({ requestRuntimeRestart: true });
         yield* turn.awaitTerminal();
         yield* Deferred.succeed(resume, undefined);
-        yield* Deferred.await(swept);
+        yield* Deferred.await(stopping);
         yield* session.resumeThread({
           providerThread: baseProviderThread(yield* DateTime.now, {
             id: ProviderThreadId.make("provider-thread:importer"),
             appThreadId: ThreadId.make("thread:importer"),
           }),
         });
-        // The subagent is still listed, and is the importing thread's to stop now.
+        yield* Deferred.succeed(imported, undefined);
+        // Both subagents are still listed, and are the importing thread's to stop now.
         yield* TestClock.adjust("10 seconds");
       }),
+  );
+
+  it.effect("[#70640] stops an unseen subagent's command that only the shell list names", () =>
+    Effect.gen(function* () {
+      const listed = req(
+        "shell.list",
+        "<any>",
+        dirResp([shellInfo("sh_child", { metadata: { sessionID: CHILD } })]),
+      );
+      const goal = req("rpc.call", "<any>", { output: null });
+      let subscriptions = 0;
+      const [opening, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...interruptSeq(),
+          ...goal,
+          ...listed,
+          ...activeSeq({ [CHILD]: { type: "running" } }),
+          ...activeSeq({ [CHILD]: { type: "running" } }),
+          ...reqData(
+            "session.get",
+            { sessionID: CHILD },
+            sessionInfo({ id: CHILD, parentID: SESSION }),
+          ),
+          ...listed,
+          ...req("shell.get", { id: "sh_child" }, dirResp(shellInfo("sh_child"))),
+          ...shellOut("gap\n", 4, 4, { id: "sh_child", cursor: "0" }),
+          ...interruptSeq(CHILD),
+          ...shellOut("", 4, 4, { id: "sh_child", cursor: "4" }),
+          ...req("shell.remove", { id: "sh_child" }),
+          ...activeSeq(),
+          ...emptyShells,
+        ],
+        {
+          version: "2.2.5",
+          external: true,
+          beforeResponse: (path) => {
+            if (!path.endsWith("/event")) return Effect.void;
+            subscriptions += 1;
+            return subscriptions === 2
+              ? Deferred.succeed(opening, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(opening);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      yield* turn.awaitTerminal();
+      yield* Deferred.succeed(resume, undefined);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+      );
+      yield* TestClock.adjust("1 second");
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
   );
 
   it.effect.each([
