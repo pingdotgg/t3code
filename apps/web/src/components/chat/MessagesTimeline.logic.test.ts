@@ -3280,6 +3280,62 @@ it.each([false, true])(
   },
 );
 
+it("drops the empty reply of a PR watch wake but keeps an empty reply to the user", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const wake = (run: string, second: number) => ({
+    kind: "work" as const,
+    id: `wake-${run}`,
+    createdAt: time(second),
+    entry: {
+      id: `wake-${run}`,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: "#42: new comments",
+      tone: "info" as const,
+      itemType: "notification" as const,
+      projectedItem: {
+        item: { type: "notification", source: { kind: "monitor" }, outcome: "updated" },
+      } as never,
+    },
+  });
+  const message = (id: string, run: string, second: number, text: string, role = "assistant") => ({
+    kind: "message" as const,
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: role as "assistant",
+      text,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      wake("quiet", 10),
+      message("blank-quiet", "quiet", 12, ""),
+      wake("steered", 20),
+      message("steer", "steered", 21, "Anything?", "user"),
+      message("blank-steered", "steered", 24, ""),
+    ],
+    latestRun: {
+      runId: RunId.make("steered"),
+      status: "completed",
+      startedAt: time(20),
+      completedAt: time(24),
+    },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const ids = rows.map((row) => row.id);
+  expect(ids).toEqual(expect.arrayContaining(["wake-quiet", "wake-steered", "blank-steered"]));
+  expect(ids).not.toContain("blank-quiet");
+});
+
 it.each([
   ["before", 2],
   ["after", 10],
