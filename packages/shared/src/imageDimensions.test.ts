@@ -35,8 +35,14 @@ describe("readImageDimensions", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAAGmVYSWZJSSoACAAAAAEAEgEDAAEAAAAGAAAAAAAAALdIESkAAAALSURBVHicY2CAAgAACQAB+1K4qQAAAABJRU5ErkJggg==",
       "base64",
     );
+    const pngAfterIdat = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAAC0lEQVR4nGNggAIAAAkAAftSuKkAAAAaZVhJZklJKgAIAAAAAQASAQMAAQAAAAYAAAAAAAAAt0gRKQAAAABJRU5ErkJggg==",
+      "base64",
+    );
     expect(readImageDimensions(png)).toEqual({ width: 3, height: 2 });
     expect(readImageDimensions(png.subarray(0, 70))).toEqual({ width: 2, height: 3 });
+    expect(readImageDimensions(pngAfterIdat)).toEqual({ width: 3, height: 2 });
+    expect(readImageDimensions(pngAfterIdat.subarray(0, 90))).toEqual({ width: 2, height: 3 });
   });
 
   it("reads a GIF logical screen", () => {
