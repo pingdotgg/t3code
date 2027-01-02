@@ -53,6 +53,7 @@ class DelegateQuotaExceeded extends Schema.TaggedError<DelegateQuotaExceeded>()(
 ) {}
 
 export interface DelegateQuotaBlock {
+  readonly reportedOnly?: true;
   readonly resetAt: string;
   /** The launch queue holds a start until this reset. A longer block is refused. */
   readonly queues: boolean;
@@ -436,6 +437,7 @@ export class DelegateLaunches extends Context.Service<
     readonly quotaFor: (
       provider: ServerProvider,
       cwd: Effect.Effect<string | undefined>,
+      recheckModel?: string,
     ) => Effect.Effect<((model?: string) => DelegateQuotaBlock | undefined) | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -816,10 +818,12 @@ const make = Effect.gen(function* () {
   const rechecks = new Map<string, { at: number; done: Deferred.Deferred<void> }>();
   // Before refusing a start on an old hold, read the account's usage once for every start
   // that arrives meanwhile. True when a read may have lifted the hold.
-  const recheck = Effect.fn("DelegateLaunches.recheck")(function* (job: Job) {
+  const recheck = Effect.fn("DelegateLaunches.recheck")(function* (
+    key: string,
+    model: string | undefined,
+  ) {
     if (!providers) return false;
-    const { key } = yield* accountKey(job.instanceId, undefined, job.slot.cwd);
-    const pool = launchKey(key, job.model);
+    const pool = launchKey(key, model);
     const { sources, latest } = yield* accountSnapshots(yield* providers.getProviders);
     const now = yield* Clock.currentTimeMillis;
     const account = accounts.get(pool);
@@ -829,7 +833,7 @@ const make = Effect.gen(function* () {
       yield* Deferred.await(last.done).pipe(Effect.timeoutOption(RECHECK_WAIT_MS));
       return true;
     }
-    const holds = [account.quota, ...modelHolds(account, job.model)].filter(
+    const holds = [account.quota, ...modelHolds(account, model)].filter(
       (hold): hold is QuotaHold => hold !== undefined && hold.reset > now,
     );
     if (!holds.length) return true;
@@ -1047,9 +1051,9 @@ const make = Effect.gen(function* () {
       }
       return blocked;
     }),
-    quotaFor: Effect.fn("DelegateLaunches.quotaFor")(function* (snapshot, cwd) {
+    quotaFor: Effect.fn("DelegateLaunches.quotaFor")(function* (snapshot, cwd, recheckModel) {
       const { instanceId, driver } = snapshot;
-      const now = yield* Clock.currentTimeMillis;
+      let now = yield* Clock.currentTimeMillis;
       const prefixes = [
         `binding:\0${driver}\0`,
         `instance:\0${instanceId}`,
@@ -1062,23 +1066,35 @@ const make = Effect.gen(function* () {
             ((account.quota?.reset ?? 0) > now || account.modelResets.size > 0) &&
             prefixes.some((prefix) => key.startsWith(prefix)),
         );
-      if (!held) return undefined;
+      const weeklyReset = (provider: ServerProvider | undefined) => {
+        if (
+          recheckModel === undefined ||
+          !provider?.usageLimits ||
+          provider.usageLimits.unavailable ||
+          !(Date.parse(provider.usageLimits.checkedAt) > now - RECHECK_AFTER_MS)
+        )
+          return;
+        const window = exhaustedUsageWindow(provider, now, recheckModel);
+        if (window?.kind === "weekly" && window.resetsAt && Date.parse(window.resetsAt) > now)
+          return window.resetsAt;
+      };
+      if (!held && !weeklyReset(snapshot)) return undefined;
       const instance = yield* instances.getInstance(instanceId);
       const directory = instance?.usageLimitKeyForCwd ? yield* cwd : undefined;
       if (instance?.usageLimitKeyForCwd && directory === undefined) return undefined;
-      const scope = yield* accountKey(
+      const lookup = accountKey(
         instanceId,
         snapshot,
         directory === undefined ? undefined : Effect.succeed(directory),
-      );
-      yield* refreshWorkspaceQuota(scope);
-      const { key } = scope;
-      return (requested?: string) => {
-        const model =
-          requested !== undefined && driver === "antigravity"
-            ? resolveModelAlias(snapshot, requested)
-            : requested;
-        const account = accounts.get(launchKey(key, model));
+      ).pipe(Effect.tap(refreshWorkspaceQuota));
+      let accountScope = yield* lookup;
+      const metered = (requested?: string) =>
+        requested !== undefined && driver === "antigravity"
+          ? resolveModelAlias(snapshot, requested)
+          : requested;
+      const quota = (requested?: string) => {
+        const model = metered(requested);
+        const account = accounts.get(launchKey(accountScope.key, model));
         if (account === undefined) return;
         const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, model));
         if (reset <= now) return;
@@ -1087,6 +1103,22 @@ const make = Effect.gen(function* () {
           queues: reset <= now + MAX_QUOTA_WAIT_MS,
         };
       };
+      if (
+        recheckModel !== undefined &&
+        quota(recheckModel)?.queues === false &&
+        (yield* recheck(accountScope.key, metered(recheckModel)))
+      ) {
+        accountScope = yield* lookup;
+        now = yield* Clock.currentTimeMillis;
+        return quota;
+      }
+      const resetAt = weeklyReset(accountScope.provider);
+      if (!resetAt) return quota;
+      return (model) =>
+        quota(model) ??
+        (model === recheckModel
+          ? { resetAt, queues: false, reportedOnly: true as const }
+          : undefined);
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, requestedModel, checkout) {
@@ -1135,7 +1167,7 @@ const make = Effect.gen(function* () {
           yield* slot.release;
           yield* signal;
           let reset = yield* Deferred.await(job.ready);
-          if (reset !== undefined && (yield* recheck(job))) {
+          if (reset !== undefined && (yield* recheck((yield* lookup).key, model))) {
             const { key } = yield* lookup;
             job.account = accountFor(launchKey(key, model));
             job.ready = Deferred.makeUnsafe<number | undefined>();

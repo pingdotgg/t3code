@@ -692,12 +692,17 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
 export const delegateQuotaRefusals = Effect.fn("delegateQuotaRefusals")(function* (
   provider: ServerProvider,
   cwd: Effect.Effect<string | undefined>,
+  recheckModel?: string,
 ) {
-  const quotaFor = yield* (yield* DelegateLaunches.DelegateLaunches).quotaFor(provider, cwd);
+  const quotaFor = yield* (yield* DelegateLaunches.DelegateLaunches).quotaFor(
+    provider,
+    cwd,
+    recheckModel,
+  );
   if (quotaFor === undefined) return undefined;
   return (model?: string) => {
     const quota = quotaFor(model);
-    return quota === undefined || quota.queues ? undefined : quota.resetAt;
+    return quota === undefined || quota.queues || quota.reportedOnly ? undefined : quota.resetAt;
   };
 });
 
@@ -2553,8 +2558,21 @@ const make = Effect.gen(function* () {
       yield* requireAdvertisedModel(provider, model);
     }
     if (input.delegateQuotaCwd !== undefined) {
-      const resetAt = (yield* refusedUntil(provider, input.delegateQuotaCwd))?.(model);
-      if (resetAt !== undefined) return yield* quotaExhausted({ instanceId, model }, resetAt);
+      const limit = (yield* delegateLaunches.quotaFor(provider, input.delegateQuotaCwd, model))?.(
+        model,
+      );
+      if (
+        limit &&
+        !limit.queues &&
+        (!limit.reportedOnly ||
+          (yield* serverSettings.getSettings.pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read server settings."),
+            ),
+          )).fallbackModelSelection)
+      ) {
+        return yield* quotaExhausted({ instanceId, model }, limit.resetAt);
+      }
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
@@ -3998,7 +4016,7 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const cwd = otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent));
-      const target = yield* resolveTargetRechecking({
+      const request = {
         parent,
         projectId: otherProject?.id,
         target: input.target,
@@ -4011,7 +4029,24 @@ const make = Effect.gen(function* () {
             Effect.succeed(input.isolation === "worktree" ? undefined : cwd),
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
         skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
-      });
+      };
+      const target = yield* resolveTargetRechecking(request).pipe(
+        Effect.catchIf(
+          (error) => error.code === "quota_exhausted",
+          Effect.fnUntraced(function* (error: OrchestratorMcpFailure) {
+            const { fallbackModelSelection: fallback } = yield* serverSettings.getSettings.pipe(
+              Effect.mapError(() => error),
+            );
+            if (!fallback || !(yield* enabledForProject(request, fallback.instanceId))) {
+              return yield* error;
+            }
+            return yield* resolveTargetRechecking({
+              ...request,
+              target: { providerInstanceId: fallback.instanceId, model: fallback.model },
+            }).pipe(Effect.mapError(() => error));
+          }),
+        ),
+      );
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

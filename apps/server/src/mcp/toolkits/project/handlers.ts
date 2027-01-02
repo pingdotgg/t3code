@@ -638,6 +638,7 @@ const launchesThread = McpToolAccess.startsThreads(
           (yield* OrchestrationMcp.delegateQuotaRefusals(
             provider,
             Effect.succeed(strategy?.type === "worktree" ? undefined : cwd),
+            modelSelection.model,
           ))?.(modelSelection.model);
         if (resetAt !== undefined)
           return yield* OrchestrationMcp.quotaExhausted(modelSelection, resetAt);

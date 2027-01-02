@@ -4701,6 +4701,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       Effect.gen(function* () {
         const peerId = ProviderInstanceId.make("codex-subscription-2");
         const antigravityId = ProviderInstanceId.make("antigravity");
+        const claudeId = ProviderInstanceId.make("claude-weekly");
+        const now = yield* DateTime.now;
+        const weeklyReset = DateTime.formatIso(DateTime.add(now, { days: 3 }));
         const driver = ProviderDriverKind.make("codex");
         const inherited = {
           instanceId: codexInstanceId,
@@ -4847,6 +4850,45 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               },
             },
             target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
+          {
+            name: "a reported Claude weekly limit routes the first pinned task to Gemini",
+            settings: {
+              fallbackModelSelection: { instanceId: antigravityId, model: "gemini-4-neon" },
+            },
+            target: { providerInstanceId: claudeId, model: "claude-opus-5-5" },
+            expected: { instanceId: antigravityId, model: "gemini-4-neon" },
+          },
+          {
+            name: "a weekly limit on the inherited default sends a new task to the saved fallback",
+            settings: {
+              defaultModelSelection: inherited,
+              fallbackModelSelection: { instanceId: antigravityId, model: "gemini-4-neon" },
+            },
+            spent: true,
+            target: {},
+            expected: { instanceId: antigravityId, model: "gemini-4-neon" },
+          },
+          {
+            name: "a pinned model at its weekly limit uses the fallback's own options",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [{ id: "thought_level", value: "high" }],
+              },
+            },
+            spent: true,
+            target: {
+              providerInstanceId: codexInstanceId,
+              model: inherited.model,
+              options: override,
+            },
             expected: {
               instanceId: antigravityId,
               model: "gemini-4-neon",
@@ -5069,6 +5111,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           },
           {
+            ...providerSnapshot({
+              instanceId: claudeId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              model: "claude-opus-5-5",
+            }),
+            usageLimits: {
+              checkedAt: DateTime.formatIso(now),
+              windows: [
+                {
+                  id: "seven_day",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 100,
+                  resetsAt: weeklyReset,
+                },
+              ],
+            },
+          },
+          {
             ...providerSnapshot({ instanceId: peerId, driver, model: inherited.model }),
             models: [inherited.model, "peer-second", "peer-third"].map((model) => ({
               slug: model,
@@ -5123,6 +5184,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;
+          let fallbackSpent = true;
           const task = makeSubagent({
             id: taskId,
             threadId: parentThreadId,
@@ -5149,7 +5211,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               ],
               testCase.name,
             );
-            yield* service.delegateTask(scope, {
+            const input = {
               task: "Review the change.",
               target: yield* decodeTarget({
                 ...testCase.target,
@@ -5159,7 +5221,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               }),
               mode: "async",
               clientRequestId: testCase.name,
-            });
+            } as const;
+            if ("spent" in testCase) {
+              const error = yield* Effect.flip(
+                service.delegateTask(scope, {
+                  ...input,
+                  target: { providerInstanceId: codexInstanceId, model: inherited.model },
+                  clientRequestId: testCase.name + "-both",
+                }),
+              );
+              assert.equal(error.code, "quota_exhausted");
+              assert.lengthOf(commands, 0);
+              fallbackSpent = false;
+            }
+            yield* service.delegateTask(scope, input);
             assert.deepEqual(
               (commands[0] as { modelSelection: unknown }).modelSelection,
               testCase.expected,
@@ -5170,11 +5245,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               layerOrchestratorMcp({
                 settings: "settings" in testCase ? testCase.settings : {},
                 providers,
-                adapterInstanceIds: [codexInstanceId, peerId, antigravityId],
+                ...("spent" in testCase
+                  ? {
+                      quotaFor: (provider: ServerProvider) =>
+                        provider.instanceId === codexInstanceId || fallbackSpent
+                          ? { resetAt: weeklyReset, queues: false }
+                          : undefined,
+                    }
+                  : {}),
+                adapterInstanceIds: [codexInstanceId, peerId, antigravityId, claudeId],
                 wrapThreads: (real) =>
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
                     hasReceipt: () => Effect.succeed("retry" in testCase),
+                    isProviderInstanceEnabledForProject: () => Effect.succeed(true),
                     assertProviderInstanceEnabled: () => Effect.void,
                     getThreadRecords: (threadId) =>
                       Effect.succeed(

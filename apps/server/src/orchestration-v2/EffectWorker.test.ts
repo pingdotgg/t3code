@@ -402,6 +402,29 @@ it.effect("a spent Antigravity pool blocks its own models and leaves the other p
         },
       } as const;
       assert.isUndefined((yield* launches.quotaFor(spent, Effect.undefined))?.("claude-opus-5-5"));
+      const weekly = {
+        ...provider,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: resetAt,
+            },
+          ],
+        },
+      } as const;
+      const reported = yield* launches.quotaFor(weekly, Effect.undefined, "claude-opus-5-5");
+      assert.deepEqual(reported?.("claude-opus-5-5"), {
+        resetAt,
+        queues: false,
+        reportedOnly: true,
+      });
+      assert.isUndefined(reported?.("gemini-4-neon"));
+      assert.isUndefined(yield* launches.quotaFor(weekly, Effect.undefined));
       yield* launches.observe(
         instanceId,
         {
@@ -1313,6 +1336,8 @@ it.effect("a delegate rereads an old confirmed limit before it is refused", () =
           checkedAt: DateTime.formatIso(yield* DateTime.now),
         })!,
       });
+      const limit = yield* launches.quotaFor(yield* Ref.get(current), Effect.undefined, "gpt-test");
+      assert.isUndefined(limit?.("gpt-test"));
       const grant = yield* acquire("refilled");
       assert.isTrue(yield* grant.valid);
       assert.equal(reads, 2);
