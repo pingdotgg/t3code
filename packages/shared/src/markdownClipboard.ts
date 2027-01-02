@@ -283,12 +283,14 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
 function summaryText(node: Node | null, isRoot = false): string | undefined {
   if (node?.nodeType !== Node.ELEMENT_NODE) return node?.textContent ?? undefined;
   const element = node as Element;
-  const markdownCopy = element.getAttribute("data-markdown-copy");
-  if (markdownCopy !== null) {
-    return element.hasAttribute("data-markdown-math") ? markdownCopy.trim() : markdownCopy;
+  if (element.hasAttribute("data-markdown-math")) {
+    return protectVerbatim(element.getAttribute("data-markdown-copy")?.trim() ?? "");
   }
   // A details summary renders as its toggle button, yet its text is what the block shows.
-  if (!isRoot && isSkippedElement(element)) return "";
+  // File and context chips carry data-markdown-copy on a button too; keep their visible label.
+  if (!isRoot && !element.hasAttribute("data-markdown-copy") && isSkippedElement(element)) {
+    return "";
+  }
   // Marked here and written as <br> after escaping, so "Logs<br>12 files" is not "Logs12 files".
   if (element.tagName === "BR") return CELL_LINE_BREAK;
   const text = [...element.childNodes].map((child) => summaryText(child) ?? "").join("");

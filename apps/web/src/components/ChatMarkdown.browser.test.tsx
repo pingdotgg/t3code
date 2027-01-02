@@ -2158,7 +2158,24 @@ describe("ChatMarkdown copy of a details block", () => {
     );
   });
 
-  it("skips hidden chrome and svg titles while preserving file-link chips in its summary", async () => {
+  it("keeps display math formulas with leading dashes in its summary", async () => {
+    setup();
+    settingsOverrides.mathRenderingEnabled = true;
+    await using screen = await renderText(
+      "<details>\n<summary>\n\n$$\n- x\n$$\n\n</summary>\n\nBody\n\n</details>",
+    );
+    expect(screen.container.querySelector("[data-markdown-math='display']")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>\\[\n- x\n\\]</summary>",
+    );
+  });
+
+  it("skips hidden chrome and svg titles while keeping file-link chip labels in its summary", async () => {
     setup();
     await using screen = await renderText(
       "<details><summary>Check</summary>\n\nHidden body\n\n</details>",
@@ -2192,7 +2209,7 @@ describe("ChatMarkdown copy of a details block", () => {
     window.getSelection()?.addRange(range);
 
     expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
-      "<summary>Check [app.ts](/repo/app.ts)</summary>",
+      "<summary>Check app.ts</summary>",
     );
   });
 
