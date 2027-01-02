@@ -1,3 +1,4 @@
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProgressBuffer from "./ProgressBuffer.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -6,6 +7,7 @@ import {
   type ProviderThreadId,
   type RunAttemptId,
   type RunId,
+  type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
@@ -615,6 +617,40 @@ export const make = Effect.gen(function* () {
         restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
           Effect.mapError(readFailed),
         );
+      const scheduledResendLimited = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        // Recovery omits ended runs. Match the queue's execution order without counting this unsent start.
+        const [previous] = yield* sql<{ run_id: RunId; status: string }>`
+          SELECT run_id, status FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${run.threadId} AND provider_instance_id = ${run.providerInstanceId}
+            AND run_id <> ${run.id} AND status <> 'queued'
+            AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+          ORDER BY (completed_at IS NULL) DESC, completed_at DESC, ordinal DESC, run_id DESC
+          LIMIT 1
+        `;
+        if (previous?.status !== "failed") return false;
+        const { runs, turnItems } = yield* projections.getThreadRecords(
+          run.threadId,
+          ["runs", "turnItems"],
+          {
+            runIds: [previous.run_id],
+            turnItemRunId: previous.run_id,
+            turnItemTypes: ["error"],
+            turnItemStatuses: ["failed"],
+          },
+        );
+        const failure = latestRootProviderFailure(runs[0] ?? null, turnItems);
+        return (
+          failure?.class === "usage_limit" &&
+          failure.resetAt != null &&
+          Date.parse(failure.resetAt) > DateTime.toEpochMillis(now)
+        );
+      });
+      const isRecurringTask = (taskId: ScheduledTaskId) =>
+        sql`
+          SELECT 1 FROM scheduled_tasks
+          WHERE task_id = ${taskId}
+            AND json_extract(schedule_json, '$.type') IN ('interval', 'fixed_time')
+        `.pipe(Effect.map((rows) => rows.length > 0));
       const resendCandidates = continueAfterRestart
         ? [...unstartedRuns, ...preparingRuns].filter((run) => {
             if (run.status === "preparing") return systemMessageIds.has(run.userMessageId);
@@ -683,6 +719,21 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (systemMessageIds.has(run.userMessageId) && !(yield* belongsToStep(run))) continue;
+        // The limit can reset while the server is down, so only startup decides. ScheduledTaskService
+        // ends a Run now message ID in ":manual"; that explicit request is always sent again.
+        const scheduledTaskId =
+          trigger === "startup" && !run.userMessageId.endsWith(":manual")
+            ? queuedMessages.find((message) => message.id === run.userMessageId)?.scheduledTaskId
+            : undefined;
+        if (
+          scheduledTaskId !== undefined &&
+          (yield* scheduledResendLimited(run).pipe(Effect.mapError(readFailed)))
+        ) {
+          // A held occurrence stops its recurring task until someone resumes it, so skip it instead.
+          if (!(yield* isRecurringTask(scheduledTaskId).pipe(Effect.mapError(readFailed))))
+            retryableMessageIds.add(run.userMessageId);
+          continue;
+        }
         resentRuns.push(run);
         // While a step's setup runs again, this start does nothing and only counts the restart.
         if (run.status === "preparing" && trigger === "shutdown") continue;

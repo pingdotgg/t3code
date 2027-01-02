@@ -54,6 +54,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
@@ -4822,6 +4823,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         status: "completed" | "failed",
         revision = "",
         patch: Partial<OrchestrationV2Run> = {},
+        failure: Partial<OrchestrationV2ProviderFailure> = {},
       ) =>
         Effect.gen(function* () {
           const run = yield* runFor(key);
@@ -4860,6 +4862,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                           message: "Provider failed.",
                           code: "provider_failed",
                           retryable: null,
+                          ...failure,
                         },
                       },
                     },
@@ -5467,6 +5470,79 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         [],
       );
     }),
+  );
+
+  it.effect.each([
+    { fire: "recurring", limit: "active", resends: 0, status: "cancelled" },
+    { fire: "one-time", limit: "active", resends: 0, status: "queued" },
+    { fire: "one-time", limit: "reset while down", resends: 1, status: "starting" },
+    { fire: "Run now", limit: "active", resends: 1, status: "starting" },
+  ] as const)(
+    "[#44755] a restart leaves a $fire scheduled prompt $status when the usage limit is $limit",
+    ({ fire, limit, resends, status }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make(`restart-limited-${fire}-${status}`);
+        const taskId = ScheduledTaskId.make(`${threadId}:task`);
+        const messageId = MessageId.make(
+          `scheduled-task-message:${taskId}:0:${fire === "Run now" ? "manual" : "scheduled"}`,
+        );
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: taskId,
+          title: "task",
+          prompt: "scheduled",
+          enabled: 1,
+          schedule_json: JSON.stringify({ type: fire === "one-time" ? "once" : "interval" }),
+          project_id: `${threadId}:project`,
+          thread_id: threadId,
+          workspace_strategy_json: '{"type":"root"}',
+          model_selection_json: JSON.stringify(modelSelection),
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: now,
+          updated_at: now,
+          last_run_status: "succeeded",
+          run_count: 1,
+        })}`;
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("limited", "user", true);
+        const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+        yield* thread.end("limited", "failed", "", {}, { class: "usage_limit", resetAt });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "server",
+          commandId: CommandId.make(`${threadId}:scheduled`),
+          threadId,
+          messageId,
+          scheduledTaskId: taskId,
+          text: "scheduled",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust(limit === "active" ? "1 second" : "2 hours");
+        yield* recovery.recover;
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
+        assert.equal(run.status, status);
+        assert.equal(run.queueHeld === true, status === "queued");
+        const sent = yield* outbox.listByCommandId(
+          CommandId.make(`command:restart-resend:${run.id}`),
+        );
+        assert.lengthOf(
+          sent.filter((effect) => effect.status === "pending"),
+          resends,
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("[#69369] stops resuming a limited thread whose resume keeps crashing the server", () =>
