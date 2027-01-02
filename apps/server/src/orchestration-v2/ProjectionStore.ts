@@ -8291,12 +8291,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND julianday(${resetAt}) > (
               SELECT julianday(ended.completed_at)
               FROM orchestration_v2_projection_runs ended
+                INDEXED BY orchestration_v2_projection_runs_last_executed_idx
               WHERE ended.thread_id = failure.thread_id AND ended.status <> 'queued'
                 AND NOT (
                   ended.status = 'cancelled'
-                  AND CASE WHEN json_valid(ended.payload_json) THEN
-                    json_extract(ended.payload_json, '$.startedAt') IS NULL
-                    ELSE 0 END
+                  AND json_extract(ended.payload_json, '$.startedAt') IS NULL
                 )
               ORDER BY ended.completed_at IS NULL DESC, ended.completed_at DESC,
                 ended.ordinal DESC, ended.run_id DESC
