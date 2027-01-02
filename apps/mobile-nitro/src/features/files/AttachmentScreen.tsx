@@ -29,7 +29,7 @@ import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages
 import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useShownAssetUrl } from "../../state/assets.ts";
-import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import { threadPendingMessageAtom, threadPendingRepliesAtom } from "../../state/threadOutbox.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -123,7 +123,11 @@ function PendingRecording(
   const theme = useTheme();
   const { environmentId, threadId, attachment } = props;
   const threadRef = { environmentId, threadId };
-  const pending = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const firstMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const reply = useAtomValue(threadPendingRepliesAtom(scopedThreadKey(threadRef)), (replies) =>
+    replies.find(({ reply }) => reply.messageId === attachment.messageId),
+  );
+  const pending = reply?.reply ?? firstMessage;
   const deleted = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "deleted";
   const error = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const delivered = useAtomValue(
@@ -382,7 +386,7 @@ function AttachmentText(props: {
       {content === null ? (
         result._tag === "Failure" ? (
           isFilePreviewDecodeError(readError) ? (
-            <SystemFilePreview url={url} name={props.name} />
+            <SystemFilePreview url={props.url} name={props.name} />
           ) : (
             <ExternalFilePreview
               url={props.url}

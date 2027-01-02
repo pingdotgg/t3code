@@ -6,6 +6,7 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
+import { toAsciiDecimal } from "../asciiDigits.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadRunSummary } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -56,7 +57,7 @@ export function hasQueuedTurnStart(
     return true;
   }
   if (shell.latestUserMessageAt == null) return false;
-  if (shell.session?.status === "error") return false;
+  if (shell.session?.status === "error" || shell.runtime?.status === "failed") return false;
   const messageAt = Date.parse(shell.latestUserMessageAt);
   if (Number.isNaN(messageAt)) return false;
   const nowMs = Date.parse(options.now);
@@ -237,6 +238,27 @@ function snoozeTimeOfDayLabel(date: Date): string {
   return timeOfDayFormat.format(date);
 }
 
+const isSameLocalDay = (a: Date, b: Date) =>
+  a.getDate() === b.getDate() &&
+  a.getMonth() === b.getMonth() &&
+  a.getFullYear() === b.getFullYear();
+
+const snoozeDayFormats = new Map<string, Intl.DateTimeFormat>();
+/** Reuses its formatters, like the time above. In UTC, so that they outlive a time zone change. */
+function snoozeDayLabel(
+  date: Date,
+  locale: string | undefined,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const key = `${locale}:${Object.keys(options).join()}`;
+  let format = snoozeDayFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+    snoozeDayFormats.set(key, format);
+  }
+  return format.format(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+}
+
 // Build the local date and time in one constructor call: advancing a Date that sits
 // in a DST gap (setDate, then setHours) can carry the skipped hour into the next day.
 function snoozeDateAt(base: Date, daysAhead: number, hour: number, minute: number): Date {
@@ -376,15 +398,15 @@ export function resolveSnoozePreset(
       : {
           month: "short",
           day: "numeric",
-          year: wake.getFullYear() === now.getFullYear() ? undefined : "numeric",
+          ...(wake.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
         };
   return {
     id: snoozePresetId(setting),
     label,
     whenLabel:
-      labelNamesDay || wake.toDateString() === now.toDateString()
+      labelNamesDay || isSameLocalDay(wake, now)
         ? time
-        : `${wake.toLocaleDateString(locale, day)} ${time}`,
+        : `${snoozeDayLabel(wake, locale, day)} ${time}`,
     snoozedUntil: wake.toISOString(),
   };
 }
@@ -507,8 +529,7 @@ export type CustomSnoozeInput =
 export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string | null {
   let wake: Date;
   if (input.mode === "duration") {
-    // Accept a decimal comma ("1,5") from free-text input, like the other typed number fields.
-    const amount = Number(input.amount.trim().replace(",", "."));
+    const amount = Number(toAsciiDecimal(input.amount));
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const unitMs = { minutes: 60_000, hours: HOUR_MS, days: 24 * HOUR_MS }[input.unit];
     wake = new Date(now.getTime() + amount * unitMs);

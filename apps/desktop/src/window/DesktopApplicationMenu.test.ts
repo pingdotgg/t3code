@@ -4,7 +4,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
@@ -26,7 +28,10 @@ import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
-import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
+import {
+  createInitialDesktopUpdateState,
+  reduceDesktopUpdateStateOnInstallFailure,
+} from "../updates/updateMachine.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
 const environmentInput = {
@@ -91,6 +96,7 @@ const layerDesktopUpdates = ({ updates }: MenuServices) =>
     setChannel: () => Effect.die("unexpected setChannel"),
     check: () => Effect.die("unexpected check"),
     download: Effect.die("unexpected download"),
+    downloadAccepted: () => Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
     ...updates,
@@ -108,11 +114,13 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     handleBackendNotReady: Effect.void,
     flushMainWindowBounds: Effect.void,
     prepareCaptureReveal: Effect.void,
+    activateForCapture: Effect.void,
     dispatchMenuAction: (action) => Deferred.succeed(selectedAction, action).pipe(Effect.asVoid),
     dispatchSnapShotEvent: () => Effect.void,
     allowThreadPopout: () => Effect.void,
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
+    workingThreadPopout: Effect.succeedNone,
     zoomMain: (direction) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(Effect.asVoid),
     runMainContentsCommand: (command) =>
@@ -407,6 +415,52 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
+  it.effect.each(["returned", "emitted during install", "emitted after install"] as const)(
+    "shows one error after Restart when the failure is %s",
+    (timing) =>
+      Effect.gen(function* () {
+        const state = updateState({ status: "downloaded", downloadedVersion: "0.1.7" });
+        const failure = reduceDesktopUpdateStateOnInstallFailure(state, "Installer refused");
+        const changes = yield* PubSub.unbounded<DesktopUpdateState>();
+        const shown = yield* Queue.unbounded<Electron.MessageBoxOptions>();
+        const click = yield* checkForUpdatesMenuItem({
+          showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(0)),
+          updates: {
+            getState: Effect.succeed(state),
+            check: () => Effect.succeed({ checked: true, feedFailed: false, state }),
+            subscribe: PubSub.subscribe(changes).pipe(
+              Effect.map((sub) => ({ latest: state, changes: Stream.fromSubscription(sub) })),
+            ),
+            installPrepared: () =>
+              Effect.gen(function* () {
+                const failed = timing === "returned";
+                if (timing !== "emitted after install") yield* PubSub.publish(changes, failure);
+                return {
+                  accepted: true,
+                  completed: false,
+                  failed,
+                  state: failed ? failure : state,
+                };
+              }),
+          },
+        });
+
+        click();
+        yield* TestClock.adjust(0);
+        if (timing === "emitted after install") {
+          assert.equal(yield* Queue.size(shown), 1);
+          yield* PubSub.publish(changes, state);
+          yield* PubSub.publish(changes, failure);
+          yield* TestClock.adjust(0);
+        }
+        assert.equal(yield* Queue.size(shown), 2);
+        assert.equal((yield* Queue.take(shown)).title, "Update ready");
+        assert.include(yield* Queue.take(shown), { type: "error", message: "Installer refused" });
+        yield* PubSub.publish(changes, failure);
+        assert.equal(yield* PubSub.size(changes), 0);
+      }),
+  );
+
   it.effect("answers repeated clicks once a running check ends, and again during a download", () =>
     Effect.gen(function* () {
       const shown = yield* Queue.unbounded<Electron.MessageBoxOptions>();
@@ -416,7 +470,7 @@ describe("DesktopApplicationMenu", () => {
         showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(0)),
         updates: {
           getState: Effect.sync(() => state),
-          check: () => Effect.sync(() => ({ checked: false, state })),
+          check: () => Effect.sync(() => ({ checked: false, feedFailed: false, state })),
           download: Effect.suspend(() => {
             state = updateState({ status: "downloading", availableVersion: "0.1.7" });
             return Deferred.succeed(downloadStarted, undefined).pipe(Effect.andThen(Effect.never));

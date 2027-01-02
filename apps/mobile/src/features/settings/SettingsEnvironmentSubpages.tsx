@@ -20,7 +20,7 @@ import { linkDraftAtom } from "../../state/linkDraft";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
-import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
+import { LinkedEnvironmentsList } from "../connection/LinkedEnvironmentsList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -70,21 +70,24 @@ export function SettingsLinkedEnvironmentsRouteScreen({ route }: EnvironmentProp
     },
     useMessages(),
   );
-  return (
-    <Page title={gt`Linked environments`}>
-      {presentation !== null && unavailable === null ? (
-        <LinkedEnvironmentsSection
-          environmentId={environmentId}
-          environmentLabel={presentation.entry.target.label}
-          onLink={(draft) => {
-            if (draft !== null) appAtomRegistry.set(linkDraftAtom(environmentId), draft);
-            navigation.navigate("SettingsLinkEnvironment", { environmentId });
-          }}
-        />
-      ) : (
+  if (presentation === null || unavailable !== null) {
+    return (
+      <Page title={gt`Linked environments`}>
         <Text className="px-2 text-base text-foreground-muted">{unavailable}</Text>
-      )}
-    </Page>
+      </Page>
+    );
+  }
+  return (
+    <SettingsScreen title={gt`Linked environments`}>
+      <LinkedEnvironmentsList
+        environmentId={environmentId}
+        environmentLabel={presentation.entry.target.label}
+        onLink={(draft) => {
+          if (draft !== null) appAtomRegistry.set(linkDraftAtom(environmentId), draft);
+          navigation.navigate("SettingsLinkEnvironment", { environmentId });
+        }}
+      />
+    </SettingsScreen>
   );
 }
 

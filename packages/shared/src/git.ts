@@ -186,8 +186,14 @@ export function canonicalScpRepositoryPath(host: string, path: string): string {
 /** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
+// Git decodes %2F before opening an ssh:// or git:// path. SCP-style paths keep it literal.
+export function decodeGitRemotePathSeparators(remote: string): string {
+  const prefix = /^(?:ssh|git):\/\/[^/]+/i.exec(remote)?.[0];
+  return prefix ? prefix + remote.slice(prefix.length).replace(/(?:%2f|\/)+/gi, "/") : remote;
+}
+
 function normalizeRemoteForParsing(value: string): string {
-  const remote = value.trim().replace(/\/+$/g, "").toLowerCase();
+  const remote = decodeGitRemotePathSeparators(value.trim()).replace(/\/+$/g, "").toLowerCase();
   // Git sends a literal # in ssh:// and git:// paths. URL would discard the rest of the name.
   return remote.startsWith("ssh://") || remote.startsWith("git://")
     ? remote.replaceAll("#", "%23")
@@ -271,7 +277,8 @@ export function normalizeGitRemoteUrl(value: string): string {
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = normalizeRemoteForParsing(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return stripGitSuffix(remote);
+  // Git opens a local path as written, so whitespace at its edges is part of the name.
+  if (url === null) return stripGitSuffix(value.replace(/\/+$/, "").toLowerCase());
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
@@ -305,14 +312,15 @@ function* gitConfigLines(configText: string) {
 }
 
 // Mirrors Git's parse_value: unquoted whitespace is dropped at the edges and written as one
-// space per character between other characters, which includes `""` and escapes.
+// space per character between other characters, which includes `""` and escapes. Git does not
+// count vertical tabs and form feeds as whitespace here, so they stay in the value.
 function parseGitConfigValue(raw: string): string {
   let out = "";
   let pendingSpaces = 0;
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
-    if (!quoted && GIT_WHITESPACE.has(char)) {
+    if (!quoted && /[ \t\r]/.test(char)) {
       if (out.length > 0) pendingSpaces += 1;
       continue;
     }
@@ -511,6 +519,7 @@ function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
       ? { sourceControlProvider: status.sourceControlProvider }
       : {}),
     hasPrimaryRemote: status.hasPrimaryRemote,
+    ...(status.hasOnlyOriginRemote ? { hasOnlyOriginRemote: true } : {}),
     isDefaultRef: status.isDefaultRef,
     refName: status.refName,
     ...(status.headSha ? { headSha: status.headSha } : {}),

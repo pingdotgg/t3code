@@ -1,4 +1,5 @@
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
+import { pauseUpdateGroups } from "@t3tools/client-runtime/state/grouped-updates";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
@@ -13,10 +14,12 @@ import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
+import * as ZstdDecoder from "../platform/zstdDecoder.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
 import * as ConnectionPlatform from "./platform.ts";
 import * as Relay from "./relay.ts";
@@ -140,6 +143,7 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
 
 const layerHost = Layer.mergeAll(
   NitroWebSocket.layer,
+  ZstdDecoder.layer,
   layerRemoteHttpClient(traceStartupFetch),
   Crypto.layer,
   ConnectionStorage.layer,
@@ -175,7 +179,8 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      // Android stops the timers that a route race needs while the app is closed.
+      routeOrder: Platform.OS === "android" ? "responsive-in-foreground" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
@@ -186,6 +191,12 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(Layer.mergeAll(layerHostWithRelay, BackgroundActivity.layerObserver)),
 );
+
+if (Platform.OS === "android") {
+  // Android stops JS timers in the background, where a queued message still waits to be sent.
+  pauseUpdateGroups(currentAppState() === "background");
+  onAppStateChange((state) => pauseUpdateGroups(state === "background"));
+}
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);
 

@@ -18,6 +18,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -254,7 +255,7 @@ export const gtAccountArgs = (repository: Pick<ForgejoRepository, "login" | "bas
 export function parseForgejoRemote(value: string) {
   if (/^(?:https?|ssh):\/\//i.test(value)) {
     try {
-      const url = new URL(value);
+      const url = new URL(decodeGitRemotePathSeparators(value));
       return {
         host: url.host.toLowerCase(),
         hostname: url.hostname.toLowerCase(),
@@ -560,7 +561,11 @@ export const make = Effect.gen(function* () {
               stream: response.stream,
               maxBytes: 8 * 1024 * 1024,
             });
-      if (body.truncated || body.invalidUtf8)
+      // A diff holds its files' raw bytes, so one Latin-1 file makes the whole reply invalid UTF-8.
+      const isDiff =
+        status === 200 &&
+        /^repos\/[^/]+\/[^/]+\/(?:pulls|git\/commits)\/[^/]+\.diff$/.test(input.path);
+      if (body.truncated || (body.invalidUtf8 && !isDiff))
         return yield* new ForgejoCliError({
           command: "fj",
           cwd: input.cwd,
