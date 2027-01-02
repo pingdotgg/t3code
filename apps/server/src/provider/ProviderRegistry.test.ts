@@ -1432,6 +1432,61 @@ it.layer(
       assert.deepStrictEqual(mergedEmptyCatalog.skills, previousProvider.skills);
     });
 
+    it("drops reasoning levels OpenCode no longer lists, and keeps them when a refresh fails", () => {
+      const withVariants = {
+        instanceId: ProviderInstanceId.make("opencode"),
+        driver: ProviderDriverKind.make("opencode"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2027-01-02T00:00:00.000Z",
+        version: "2.7.0",
+        models: [
+          {
+            slug: "custom/model",
+            name: "Model",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "variant",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const withoutVariants = {
+        ...withVariants,
+        checkedAt: "2027-01-02T00:01:00.000Z",
+        models: [
+          {
+            ...withVariants.models[0],
+            capabilities: createModelCapabilities({ optionDescriptors: [] }),
+          },
+        ],
+      } satisfies ServerProvider;
+      const levelsAfter = (refreshed: ServerProvider) =>
+        ProviderRegistry.mergeProviderSnapshot(
+          withVariants,
+          refreshed,
+        ).models[0]?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
+          descriptor.type === "select" ? descriptor.options.map((option) => option.id) : [],
+        );
+
+      assert.deepStrictEqual(levelsAfter(withoutVariants), []);
+      assert.deepStrictEqual(levelsAfter({ ...withoutVariants, status: "error" }), ["low", "high"]);
+    });
+
     describe("Pi model inventories", () => {
       const defaultModel = {
         slug: "default",
