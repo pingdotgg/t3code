@@ -126,9 +126,8 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
         val segHeight = ((seg.value / maxTotal) * height.toDouble()).toFloat()
         if (segHeight <= 0f) continue
         val top = max(0f, bottom - segHeight)
-        val baseAlpha = Color.alpha(seg.color)
         barPaint.color = seg.color
-        barPaint.alpha = if (dimmed) (baseAlpha * 90) / 255 else baseAlpha
+        if (dimmed) barPaint.alpha = (barPaint.alpha * 90) / 255
         rect.set(left, top, right, bottom)
         if (segIndex == bucket.segments.lastIndex) {
           canvas.drawRoundRect(rect, radius, radius, barPaint)
