@@ -305,13 +305,16 @@ export const threadCanChangeProject = (
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 
-/** Whether the host accepts moving a thread whose folder is missing to No project. */
+/**
+ * Whether the host accepts moving a thread whose folder is missing to No project.
+ * Side chats got this without a capability of their own. `delegationClaims` came just after, so
+ * every release that accepts the move has it and 0.1.18, which refuses, does not.
+ */
 export const threadCanRecoverToScratch = (
   thread: Pick<EnvironmentThreadShell, "lineage">,
   config: Pick<ServerConfig, "environment"> | null | undefined,
 ): boolean =>
-  thread.lineage.sideChat !== true ||
-  config?.environment.capabilities.sideChatScratchRecovery === true;
+  thread.lineage.sideChat !== true || config?.environment.capabilities.delegationClaims === true;
 
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (

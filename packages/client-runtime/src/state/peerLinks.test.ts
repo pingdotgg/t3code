@@ -208,13 +208,13 @@ describe("linkThroughRoutes", () => {
   });
 });
 
-// regression: #71690 servers before sideChatScratchRecovery refuse the move for every side chat
+// regression: #71690 server 0.1.18 refuses the move for every side chat
 it("offers a side chat the move to No project only where the server accepts it", () => {
   const config = (capabilities: ServerConfig["environment"]["capabilities"]) => ({
     environment: { capabilities } as ServerConfig["environment"],
   });
   const older = config({ repositoryIdentity: true, threadWorkspaceMoves: true });
-  const current = config({ ...older.environment.capabilities, sideChatScratchRecovery: true });
+  const current = config({ ...older.environment.capabilities, delegationClaims: true });
   const thread = { lineage: v2Projection.thread.lineage };
   const sideChat = { lineage: { ...thread.lineage, sideChat: true as const } };
   expect(threadCanRecoverToScratch(sideChat, older)).toBe(false);
