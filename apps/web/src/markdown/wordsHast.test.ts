@@ -90,6 +90,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
+    '"C:\\My Files\\clip 1.mp4" and "C:\\My Files\\.t3\\shot.png"',
+    '<p dir="ltr">"<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="file:///C:/My%20Files/clip%201.mp4" data-bare-drive-path="">C:\\My Files\\clip 1.mp4</a>"</span> and "C:\\My Files.t3\\shot.png"</p>',
+  ],
+  [
     '```ts title="a.ts"\nconst a = 1;\n```',
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],

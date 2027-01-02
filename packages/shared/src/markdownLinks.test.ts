@@ -418,6 +418,14 @@ describe("absoluteFilePathMatches", () => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
 
+  it.each([
+    ['see "C:\\Users\\me\\v1.2 beta\\a.txt" now', ["C:\\Users\\me\\v1.2 beta\\a.txt"]],
+    ["see “/Users/me/Application Support/a.json”", ["/Users/me/Application Support/a.json"]],
+    ['"C:\\a.txt is out of date"', ["C:\\a.txt"]],
+  ])("takes a quoted path with spaces whole in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+
   it.each([":42", "#L42"])("links an extensionless script at %s in prose", (position) => {
     const path = `/repo/me/project/scripts/deploy${position}`;
     expect(absoluteFilePathMatches(`See ${path} now`).map((match) => match.path)).toEqual([path]);

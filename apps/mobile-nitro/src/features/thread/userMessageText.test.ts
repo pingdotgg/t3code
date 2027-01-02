@@ -52,6 +52,8 @@ describe("userMessageMarkdown", () => {
   it("renders links, bare URLs and file code spans as markdown", () => {
     expect(markdown("see https://example.com/a")).toBe("see https://example.com/a");
     expect(markdown("open `src/app.ts`")).toBe("open `src/app.ts`");
+    const quotedPath = "see “/Users/me/Application Support/a.json”";
+    expect(markdown(quotedPath)).toBe(quotedPath);
     expect(markdown("[docs](https://example.com)")).toBe("[docs](https://example.com)");
   });
 
