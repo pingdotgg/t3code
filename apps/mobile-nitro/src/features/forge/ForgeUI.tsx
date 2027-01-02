@@ -148,6 +148,8 @@ export function CommentComposer(props: {
   // `setText` waits for a composing word to end; the input then reports its old text once more.
   const replacing = useRef(false);
   const [sendStarted, setSending] = useState(false);
+  // A second tap can arrive before the first one's render.
+  const sendRunning = useRef(false);
   const sending = sendStarted || props.posting === true;
   const [sendError, setError] = useState<string | null>(null);
   const error = sendError ?? props.draftError ?? null;
@@ -171,11 +173,13 @@ export function CommentComposer(props: {
   }, [props.savedDraft]);
 
   const send = () => {
-    if (!canSend) return;
+    if (!canSend || sendRunning.current) return;
     const body = draft;
+    sendRunning.current = true;
     setSending(true);
     setError(null);
     void props.onSend(body).then((failure) => {
+      sendRunning.current = false;
       setSending(false);
       if (failure !== null) {
         setError(failure);

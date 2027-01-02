@@ -25,7 +25,7 @@ import type {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -101,6 +101,10 @@ clearWhenEnvironmentRemoved((environmentId) =>
   clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId),
 );
 
+// What was typed since a post began, by the draft it posts, which takes no edits until it settles.
+// Kept here because the page can close and open again before then.
+const typedWhilePosting = new WeakMap<object, string>();
+
 /** Reads the unsent comment here, so typing does not redraw the issue's rows. */
 function IssueCommentComposer(props: {
   readonly environmentId: EnvironmentId;
@@ -110,29 +114,28 @@ function IssueCommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const draftAtom = issueCommentDraftAtom(props.environmentId, props.issueUrl);
-  const { body: draft, posting } = useAtomValue(draftAtom);
-  const typed = useRef(draft);
+  const draft = useAtomValue(draftAtom);
   return (
     <CommentComposer
       placeholder={props.placeholder}
       bottomInset={props.bottomInset}
-      savedDraft={draft}
-      posting={posting}
+      savedDraft={typedWhilePosting.get(draft) ?? draft.body}
+      posting={draft.posting}
       onDraftChange={(body) => {
-        typed.current = body;
-        editIssueCommentDraft(appAtomRegistry, draftAtom, { body });
+        const current = appAtomRegistry.get(draftAtom);
+        if (current.posting) typedWhilePosting.set(current, body);
+        else editIssueCommentDraft(appAtomRegistry, draftAtom, { body });
       }}
       onSend={async (body) => {
-        typed.current = body;
         const pending = beginIssueCommentPost(appAtomRegistry, draftAtom, body);
         if (pending === null) return null;
         const failure = await props.onSend(body);
+        // The environment was removed, and its drafts with it.
+        if (appAtomRegistry.get(draftAtom) !== pending) return failure;
+        const typed = typedWhilePosting.get(pending) ?? body;
         Atom.batch(() => {
           finishIssueCommentPost(appAtomRegistry, draftAtom, pending, failure === null);
-          // The saved draft takes no edits during a post, so what was typed meanwhile goes in now.
-          if (typed.current !== body) {
-            editIssueCommentDraft(appAtomRegistry, draftAtom, { body: typed.current });
-          }
+          if (typed !== body) editIssueCommentDraft(appAtomRegistry, draftAtom, { body: typed });
         });
         return failure;
       }}
