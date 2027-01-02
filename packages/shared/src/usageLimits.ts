@@ -92,13 +92,16 @@ export function exhaustedUsageWindow(
           ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
         );
       }
-      case "cursor":
+      case "cursor": {
+        const spend = limits.find(({ id }) => id === "spendLimit");
+        if (spend) return spend;
         if (
           !windows.some(({ id }) => id === "apiPercentUsed") ||
           !windows.some(({ id }) => id === "autoPercentUsed")
         )
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
+      }
       case "antigravity": {
         const requiredPools =
           windows.some(({ id }) => id.startsWith("gemini-")) &&

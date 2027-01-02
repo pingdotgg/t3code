@@ -198,6 +198,16 @@ describe("new thread model fallback", () => {
         now,
       ),
     ).toEqual(exhausted);
+    const spend = (usedPercent: number) =>
+      provider({
+        driver: ProviderDriverKind.make("cursor"),
+        usageLimits: {
+          checkedAt: limited.checkedAt,
+          windows: [{ ...exhausted, id: "spendLimit", usedPercent }],
+        },
+      });
+    expect(exhaustedUsageWindow(spend(100), now, null)?.id).toBe("spendLimit");
+    expect(exhaustedUsageWindow(spend(99), now, null)).toBeUndefined();
   });
   it.each([
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
