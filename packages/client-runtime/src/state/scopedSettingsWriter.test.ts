@@ -479,6 +479,37 @@ describe("scoped settings writer", () => {
       expect(shown()).toEqual(model);
     });
 
+    it("keeps showing a second save when the first one is reported after it", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const replies: ServerSettings[] = [];
+      const { registry, write } = writer({
+        update: async ({ input }) => {
+          replies.push(applyServerSettingsPatch(replies.at(-1) ?? copy, input.patch));
+          return replies.at(-1)!;
+        },
+        copy: () => copy,
+      });
+      const all = settingsFilterScope([server], null);
+      const edit = (patch: ServerSettingsPatch) =>
+        write([environment("Server", copy)], (current) =>
+          planScopedSettingsPatch(all, current, patch),
+        );
+      const shown = () => {
+        const { settings } = applyPendingScopedWrites(
+          [environment("Server", copy)],
+          registry.get(pendingScopedWritesAtom),
+        )[0]!.serverConfig;
+        return [settings.enableAgentBrowserAccess, settings.defaultAutoPull];
+      };
+      await edit({ enableAgentBrowserAccess: false });
+      await edit({ defaultAutoPull: true });
+      copy = { ...replies[0]! };
+      expect(shown()).toEqual([false, true]);
+      // Another device turns it off again.
+      copy = { ...replies[1]!, defaultAutoPull: false };
+      expect(shown()).toEqual([false, false]);
+    });
+
     it("follows the environment when no newer settings come after a save", async () => {
       vi.useFakeTimers();
       onTestFinished(() => void vi.useRealTimers());
