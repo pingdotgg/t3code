@@ -113,7 +113,10 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      expectedBranch: created.refName,
+    });
   }, [
     canCreateFeatureBranch,
     confirmAction,
