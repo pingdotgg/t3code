@@ -436,8 +436,10 @@ function noLog(detail: string): Omit<ProviderCheckLog, "name" | "url"> {
   return { log: null, truncated: false, detail };
 }
 
-/** Bitbucket answers a log request that carries no credential with 404, as if the log were gone. */
-function logNeedsCredential(error: BitbucketApi.BitbucketApiError): BitbucketApi.BitbucketApiError {
+/** Bitbucket answers 404 for private content when the request carries no credential. */
+export function anonymousNotFoundNeedsCredential<E extends BitbucketPullRequestApiError>(
+  error: E,
+): E | BitbucketApi.BitbucketAuthenticationError {
   return error._tag === "BitbucketResponseError" &&
     error.status === 404 &&
     error.credentialed === false
@@ -750,7 +752,7 @@ export const make = Effect.gen(function* () {
             url: `${steps}/${encodeURIComponent(step.uuid)}/log`,
             maxBytes: CHECK_LOG_MAX_BYTES,
           })
-          .pipe(Effect.mapError(logNeedsCredential)),
+          .pipe(Effect.mapError(anonymousNotFoundNeedsCredential)),
         { denied: PIPELINES_READ_DENIED, notFound: NO_STEP_LOG },
       );
       if (!Result.isSuccess(read) || read.success.body === "") {

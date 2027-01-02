@@ -178,14 +178,16 @@ export const make = Effect.gen(function* () {
   const servesHost = yield* BitbucketApi.BitbucketServesHost.pipe(Effect.orDie);
 
   const fail =
-    (operation: string) => (error: BitbucketPullRequestApi.BitbucketPullRequestApiError) =>
-      new PullRequestProviderError({
+    (operation: string) => (cause: BitbucketPullRequestApi.BitbucketPullRequestApiError) => {
+      const error = BitbucketPullRequestApi.anonymousNotFoundNeedsCredential(cause);
+      return new PullRequestProviderError({
         provider: SourceControlProviderKind.make("bitbucket"),
         operation,
         ...bitbucketProviderFailure(error),
         detail: error._tag === "SettingsSecretUnresolvedError" ? error.message : error.detail,
         cause: error,
       });
+    };
 
   const recoverRead = <A>(
     read: Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
