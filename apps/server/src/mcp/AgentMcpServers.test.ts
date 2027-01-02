@@ -179,7 +179,13 @@ it.effect("reads each enabled provider instance's own home, not the default one"
     yield* fs.makeDirectory(path.join(home, ".claude_personal"));
     yield* fs.writeFileString(
       path.join(home, ".claude_personal", ".claude.json"),
-      JSON.stringify({ mcpServers: { "server-b": server("b") } }),
+      JSON.stringify({
+        mcpServers: { "server-b": server("b") },
+        projects: {
+          "/repo": { mcpServers: { here: server("b"), off: { ...server("b"), disabled: true } } },
+          "/other": { mcpServers: { elsewhere: server("b") } },
+        },
+      }),
     );
     yield* fs.makeDirectory(path.join(home, ".codex"));
     yield* fs.writeFileString(
@@ -198,8 +204,21 @@ it.effect("reads each enabled provider instance's own home, not the default one"
     );
     assert.deepStrictEqual(servers.map(({ name }) => name).toSorted(), [
       "codex-native",
+      "elsewhere",
+      "here",
+      "off",
       "server-b",
     ]);
+    const names = yield* agentServers
+      .namesByInstance("/repo")
+      .pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+    assert.deepStrictEqual(
+      Object.fromEntries([...names].map(([id, servers]) => [id, [...servers]])),
+      { claude_personal: ["server-b", "here"], codex: ["codex-native"] },
+    );
   }).pipe(
     Effect.scoped,
     Effect.provide(

@@ -39,6 +39,7 @@ import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
+import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as LaunchNotices from "../src/mcp/LaunchNotices.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -109,6 +110,7 @@ const layerFoundation = Layer.mergeAll(
   ThreadImportService.layer,
   SecretResolver.layer,
   Scheduler.layer,
+  AgentMcpServers.layer,
 );
 
 const layerVcsBase = Layer.mergeAll(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(

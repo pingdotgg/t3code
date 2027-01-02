@@ -33,6 +33,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as AgentMcpServers from "../mcp/AgentMcpServers.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -201,6 +202,7 @@ const layerSecrets = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerBase));
 
 const layerIdentityAndStores = Layer.mergeAll(
+  AgentMcpServers.layer,
   ServerEnvironment.layer,
   AssetSigner.layer,
   AnalyticsService.layer,

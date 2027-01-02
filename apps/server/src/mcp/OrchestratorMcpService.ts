@@ -184,6 +184,8 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import * as AgentMcpServers from "./AgentMcpServers.ts";
+import { resolveAgentTools } from "./resolveAgentTools.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -1938,6 +1940,7 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const sql = yield* SqlClient.SqlClient;
 
@@ -3731,6 +3734,14 @@ const make = Effect.gen(function* () {
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
+      const agentTools = resolveAgentTools(settings, parent?.thread.projectId ?? null);
+      const agentServerNames = yield* agentMcpServers.namesByInstance(cwd);
+      const mcpServersOf = (instanceId: ServerProvider["instanceId"]) => {
+        const own = [...(agentServerNames.get(instanceId) ?? [])].filter(
+          (name) => !agentTools.disabledAgentMcpServers?.includes(name),
+        );
+        return [...new Set([...agentTools.servers.map(({ name }) => name), ...own])].toSorted();
+      };
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3766,6 +3777,7 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
+          const mcpServers = mcpServersOf(provider.instanceId);
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3803,6 +3815,7 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
+            ...(mcpServers.length === 0 ? {} : { mcpServers }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
@@ -5316,6 +5329,7 @@ export const layer: Layer.Layer<
   | ProjectService.ProjectService
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
+  | AgentMcpServers.AgentMcpServers
   | RemoteDelegation.RemoteDelegation
   | SqlClient.SqlClient
 > = Layer.effect(OrchestratorMcpService, make);
