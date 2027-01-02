@@ -15,9 +15,16 @@ export interface ComposerTriggerSnapshot {
   readonly trigger: ComposerTrigger | null;
 }
 
-// A continued `@` search stays on one line and ends at a tab, chip placeholder, or another `@`.
+// A continued `@` search stays on one line and ends at a tab, chip placeholder, or a newly added `@`.
 // A space right after the `@` is prose, as in `meet @ 5pm`.
-const PATH_CONTINUATION_BOUNDARY = /^\s|[\n\r\t\uFFFC@]/u;
+const PATH_CONTINUATION_BOUNDARY = /^\s|[\n\r\t\uFFFC]/u;
+
+function commonPrefixLength(left: string, right: string): number {
+  const limit = Math.min(left.length, right.length);
+  let index = 0;
+  while (index < limit && left[index] === right[index]) index += 1;
+  return index;
+}
 
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
@@ -99,8 +106,10 @@ export function continueComposerTrigger(input: {
   if (!prefixIntact || cursor <= active.rangeStart) return null;
 
   const query = input.text.slice(active.rangeStart + 1, cursor);
+  const unchangedLength = commonPrefixLength(active.query, query);
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
+    query.includes("@", unchangedLength) ||
     isLineReferenceQuery(query) ||
     SEPARATED_MENTION_PATTERN.test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
