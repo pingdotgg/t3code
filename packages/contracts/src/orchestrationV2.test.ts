@@ -830,3 +830,64 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
   });
 });
+
+describe("file_change paths", () => {
+  const itemJsonCodec = Schema.fromJsonString(OrchestrationV2TurnItemJson);
+  const decodeItemJson = Schema.decodeUnknownSync(itemJsonCodec);
+  const encodeItemJson = Schema.encodeSync(itemJsonCodec);
+  const decodeItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
+  const encodeItem = Schema.encodeSync(OrchestrationV2TurnItem);
+  const baseItem = {
+    id: TurnItemId.make("item-1"),
+    type: "file_change" as const,
+    threadId: ThreadId.make("thread-1"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: now,
+  };
+
+  it("keeps edge whitespace across stored JSON and wire codecs", () => {
+    const fileName = " trailing.ts ";
+    const changes = [{ operation: "move", path: " new.ts ", oldPath: " old.ts " }];
+    const item = { ...baseItem, fileName, changes };
+
+    const stored = decodeItemJson(encodeItemJson(item));
+    expect(stored).toMatchObject({ fileName, changes });
+
+    const wired = decodeItem(encodeItem(item));
+    expect(wired).toMatchObject({ fileName, changes });
+  });
+
+  it("rejects blank file_change paths", () => {
+    const jsonBase = { ...baseItem, updatedAt: DateTime.formatIso(now) };
+    expect(() => decodeItemJson(JSON.stringify({ ...jsonBase, fileName: " " }))).toThrow();
+    expect(() =>
+      decodeItemJson(
+        JSON.stringify({
+          ...jsonBase,
+          fileName: "trailing.ts",
+          changes: [{ operation: "edit", path: "\t" }],
+        }),
+      ),
+    ).toThrow();
+    expect(() =>
+      decodeItemJson(
+        JSON.stringify({
+          ...jsonBase,
+          fileName: "trailing.ts",
+          changes: [{ operation: "move", path: "new.ts", oldPath: " " }],
+        }),
+      ),
+    ).toThrow();
+    expect(() => encodeItemJson({ ...baseItem, fileName: " " })).toThrow();
+  });
+});
