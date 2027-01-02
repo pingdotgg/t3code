@@ -180,6 +180,7 @@ import {
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
+  mcpElicitationRoute,
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
@@ -7998,12 +7999,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
+            const described = describeMcpElicitation(payload);
+            // T3 saves project approvals locally and sends a one-time answer to Codex.
+            const route = mcpElicitationRoute(
+              payload,
+              acceptance,
+              described.options.filter(
+                ({ decision }) =>
+                  decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(payload.serverName),
+              ),
+            );
             // An approval cannot fill this form, so the person answers it, in Full access too.
             const form =
-              acceptance.action === "accept" || payload.mode === "url"
+              route !== "form" || payload.mode === "url"
                 ? undefined
                 : parseElicitationForm(payload.requestedSchema, payload.message);
-            if (acceptance.action !== "accept" && !form?.questions.length) {
+            if (route === "form" && !form?.questions.length) {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -8068,7 +8079,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
-              context.input.runtimePolicy.runtimeMode === "full-access"
+              context.input.runtimePolicy.runtimeMode === "full-access" &&
+              acceptance.action === "accept" &&
+              route === "auto"
             ) {
               return acceptance;
             }
@@ -8077,7 +8090,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.mode === "url"
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
-            const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
             const projectApproval: CodexMcpToolApproval | undefined =
@@ -8159,6 +8171,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
+            if (!artifacts.turnItem.options?.some((option) => option.decision === resolved)) {
+              return { action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
             if (resolved === "acceptAlways" && projectApproval !== undefined) {
               yield* serverSettings
                 .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
