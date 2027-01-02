@@ -49,8 +49,9 @@ final class ShareViewController: UIViewController {
         )
         continue
       }
-      for (index, provider) in providers.enumerated() {
-        if let record = await Self.extractPayload(from: provider, batchId: batchId, index: index) {
+      for provider in providers {
+        // Copies are named by index, so it counts across every item of the share.
+        if let record = await Self.extractPayload(from: provider, batchId: batchId, index: payloads.count) {
           payloads.append(record)
         }
       }
@@ -140,13 +141,11 @@ final class ShareViewController: UIViewController {
 
     // 4. File URLs (PDFs, documents, archives, etc.)
     if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-      return await copyFilePayload(
-        provider: provider,
-        typeIdentifier: UTType.fileURL.identifier,
-        shareType: "file",
-        batchId: batchId,
-        index: index
-      )
+      // A file representation of public.file-url holds the serialized URL, not the file it names.
+      guard let url = await loadURL(from: provider, typeIdentifier: UTType.fileURL.identifier) else {
+        return unreadablePayload(name: provider.suggestedName, batchId: batchId, index: index)
+      }
+      return copyExistingFile(url: url, shareType: "file", batchId: batchId, index: index, suggestedName: provider.suggestedName)
     }
 
     // 5. Web URLs
@@ -361,12 +360,14 @@ final class ShareViewController: UIViewController {
       rawUrlName.isEmpty ? (suggestedName ?? "") : rawUrlName,
       fallback: "shared-\(shareType)-\(index + 1)"
     )
+    let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? url.hasDirectoryPath
+    guard !isDirectory else { return unreadablePayload(name: originalName, batchId: batchId, index: index) }
     let dest = dir.appendingPathComponent("\(index)-\(originalName)")
     try? FileManager.default.removeItem(at: dest)
     do {
       try FileManager.default.copyItem(at: url, to: dest)
     } catch {
-      return nil
+      return unreadablePayload(name: originalName, batchId: batchId, index: index)
     }
     let ut = UTType(filenameExtension: dest.pathExtension)
     let mimeType = ut?.preferredMIMEType ?? (shareType == "image" ? "image/png" : "application/octet-stream")
@@ -378,6 +379,19 @@ final class ShareViewController: UIViewController {
       mimeType: mimeType,
       originalName: originalName,
       sizeBytes: size
+    )
+  }
+
+  /// Names a file that was never written, so the app's import reports it as unreadable.
+  private static func unreadablePayload(name: String?, batchId: String, index: Int) -> SharePayloadRecord? {
+    let name = sanitizedFileName(name ?? "", fallback: "shared-file-\(index + 1)")
+    guard let missing = shareBatchDirectory(batchId: batchId)?.appendingPathComponent("missing/\(name)") else { return nil }
+    return SharePayloadRecord(
+      shareType: "file",
+      value: missing.absoluteString,
+      mimeType: "application/octet-stream",
+      originalName: name,
+      sizeBytes: -1
     )
   }
 
@@ -395,7 +409,7 @@ final class ShareViewController: UIViewController {
     do {
       try data.write(to: dest, options: .atomic)
     } catch {
-      return nil
+      return unreadablePayload(name: cleanName, batchId: batchId, index: index)
     }
     return SharePayloadRecord(
       shareType: shareType,
