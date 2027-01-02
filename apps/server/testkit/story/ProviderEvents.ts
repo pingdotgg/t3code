@@ -1199,6 +1199,8 @@ export const ProviderEvents = {
       readonly from: string;
       readonly to: string;
       readonly instanceId?: ProviderInstanceId;
+      /** The model the change describes, for an option each model has its own values for. */
+      readonly model?: string;
     },
   ) =>
     builder(threadId, `option ${input.id}: ${input.from} → ${input.to}`, (turn) =>
@@ -1210,6 +1212,9 @@ export const ProviderEvents = {
             threadId: turn.threadId,
             instanceId: input.instanceId ?? turn.instanceId,
             changes: [{ id: input.id, from: input.from, to: input.to }],
+            ...(input.model === undefined
+              ? {}
+              : { modelOptions: { model: input.model, ids: [input.id] } }),
           },
         ],
         ingested: (event) =>

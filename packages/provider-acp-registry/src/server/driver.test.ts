@@ -1177,6 +1177,10 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
         return `${model.slug}:${levels.join("+")}`;
       })
       .join();
+  const effortValue = (snapshot: ServerProvider, slug: string) =>
+    snapshot.models
+      .find((model) => model.slug === slug)
+      ?.capabilities?.optionDescriptors?.find(({ id }) => id === "effort")?.currentValue;
   const refreshUntilEffortLevels = (
     instance: Effect.Success<ReturnType<typeof createRegistryInstance>>,
     expected: string,
@@ -1263,6 +1267,37 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
     }),
   );
 
+  it.effect("still reads a model's default effort after a session ran it first", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acpRegistry_live_first");
+      const agent = yield* makePerModelEffortAgent({
+        default: ["medium", "high"],
+        other: ["low", "high"],
+      });
+      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const reported = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => effortLevels(snapshot).includes("other:high+low")),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* coordinator.publishLiveConfiguration(
+        instanceId,
+        liveSession(["default", "other"], "other", ["high", "low"]),
+      );
+      yield* Fiber.join(reported);
+      expect(yield* agent.modelSwitches).toEqual([]);
+      const known = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => effortValue(snapshot, "other") === "low"),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* instance.snapshot.refresh;
+      yield* Fiber.join(known);
+      expect(yield* agent.modelSwitches).toEqual(["other", "default"]);
+    }),
+  );
+
   it.effect("keeps the agent's default effort when a session runs another one", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acpRegistry_defaults");
@@ -1297,10 +1332,7 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
       }
       const snapshot = Option.getOrThrow(yield* Fiber.join(live));
       expect(
-        snapshot.models.map(
-          (model) =>
-            model.capabilities?.optionDescriptors?.find(({ id }) => id === "effort")?.currentValue,
-        ),
+        models.map((slug) => effortValue(snapshot, slug)),
         // Nothing has read the hidden model's default, so it names none.
       ).toEqual(["medium", "low", undefined]);
     }),

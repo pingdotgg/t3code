@@ -187,6 +187,10 @@ export const ProviderAdapterEvent = Schema.Union([
     changes: Schema.Array(
       Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String }),
     ),
+    /** Changes to these options say nothing about another model the thread has moved to. */
+    modelOptions: Schema.optional(
+      Schema.Struct({ model: Schema.String, ids: Schema.Array(Schema.String) }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("provider_turn.updated"),

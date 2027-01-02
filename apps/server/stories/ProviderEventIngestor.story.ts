@@ -553,6 +553,17 @@ describe("Regressions: Provider Event Ingestion", () => {
             ],
           }),
         ),
+        // The reporting turn ran another model, so its effort says nothing about this one's.
+        Story.emit(
+          Provider.noWait(
+            Provider.optionChanged(t1, {
+              id: "effort",
+              from: "high",
+              to: "low",
+              model: "test-model",
+            }),
+          ),
+        ),
         // A stale report and one from another instance change nothing.
         Story.emit(
           Provider.noWait(Provider.optionChanged(t1, { id: "mode", from: "plan", to: "default" })),
@@ -568,10 +579,21 @@ describe("Regressions: Provider Event Ingestion", () => {
           ),
         ),
         Story.projection(t1, (p) =>
-          assert.deepEqual(
-            p.thread.modelSelection.options?.find((option) => option.id === "mode")?.value,
-            "default",
-          ),
+          assert.deepEqual(p.thread.modelSelection.options, [
+            { id: "effort", value: "high" },
+            { id: "mode", value: "default" },
+          ]),
+        ),
+        Story.emit(
+          Provider.optionChanged(t1, {
+            id: "effort",
+            from: "high",
+            to: "low",
+            model: "gpt-6.1-sol",
+          }),
+        ),
+        Story.projection(t1, (p) =>
+          assert.deepEqual(p.thread.modelSelection.options?.[0], { id: "effort", value: "low" }),
         ),
         Story.emit(Provider.turnCompleted(t1)),
       );

@@ -1826,6 +1826,40 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("replaces a refused effort while the turn still runs", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-refused-effort");
+      const stored: ModelSelection = {
+        instanceId,
+        model: "default",
+        options: [{ id: "effort", value: "max" }],
+      };
+      const finish = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: stored,
+        runtime: {
+          configOptions: [
+            selectOpt("effort", "Effort", "thought_level", "high", [
+              ["high", "High"],
+              ["max", "Max"],
+            ]),
+          ],
+          onSetConfigOption: () =>
+            Effect.fail(EffectAcpErrors.AcpRequestError.invalidParams("Unsupported effort")),
+          onPrompt: () => Deferred.await(finish).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("first", { modelSelection: stored });
+      const corrected = yield* acp.harness.awaitEventOf("thread_model_selection.updated");
+      assert.deepStrictEqual(corrected.changes, [{ id: "effort", from: "max", to: "high" }]);
+      assert.deepStrictEqual(corrected.modelOptions, { model: "default", ids: ["effort"] });
+      yield* Deferred.succeed(finish, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(acp.eventsOf("thread_model_selection.updated"), 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("reports an option the agent changes while its turn runs", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-live-option");

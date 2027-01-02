@@ -11456,15 +11456,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         // Re-applying the thread's mode would undo a deliberate exit, such as leaving plan mode once
         // the plan was approved. Report it instead, so picking the old mode again is a real change.
-        // Likewise a model or option value the agent kept after declining the pick, so it is not
-        // proposed again.
-        const reportAgentSelectionChanges = Effect.fnUntraced(function* (threadId: ThreadId) {
+        // Likewise a model or option value the agent kept after declining the pick. At the start of a
+        // turn only refused options are known; a model can still be confirmed late.
+        const reportAgentSelectionChanges = Effect.fnUntraced(function* (
+          threadId: ThreadId,
+          phase: "start" | "end",
+        ) {
+          if (phase === "start" && refusedOptionIds.size === 0) return;
           const selection = yield* Ref.get(activeSelection);
           if (selection === null) return;
+          const configOptions = yield* runtime.getConfigOptions;
           // Only a model the agent offers was proposed; unadvertised "default"/"auto" stay agent-controlled.
           const modelOption =
-            flavor.applyModelSelection === undefined
-              ? findModelConfigOption(yield* runtime.getConfigOptions)
+            phase === "end" && flavor.applyModelSelection === undefined
+              ? findModelConfigOption(configOptions)
               : undefined;
           const modelChange =
             modelOption !== undefined &&
@@ -11498,6 +11503,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(options === undefined ? {} : { options }),
           });
           yield* Ref.set(configuredChoices, live);
+          const modelOptionIds = changes.flatMap(({ id }) =>
+            id === ACP_SESSION_MODE_OPTION_ID ||
+            configOptions.some(
+              (option) =>
+                option.id === id &&
+                (option.category === "mode" || option.category === "collaboration_mode"),
+            )
+              ? []
+              : [id],
+          );
           yield* emitProviderEvent({
             type: "thread_model_selection.updated",
             driver,
@@ -11505,6 +11520,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             instanceId: selection.instanceId,
             ...(modelChange === undefined ? {} : { modelChange }),
             changes,
+            ...(modelOptionIds.length === 0
+              ? {}
+              : { modelOptions: { model: selection.model, ids: modelOptionIds } }),
           });
         });
 
@@ -11716,7 +11734,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
             });
           }
-          yield* reportAgentSelectionChanges(context.input.threadId);
+          yield* reportAgentSelectionChanges(context.input.threadId, "end");
           if (context.nativeThreadId === (yield* Ref.get(activeSessionId))) {
             const metadata = yield* withSessionOptions(context.nativeMetadata);
             if (metadata !== null && metadata !== context.nativeMetadata) {
@@ -13576,6 +13594,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               driver,
               providerThread: activeProviderThread,
             });
+            yield* reportAgentSelectionChanges(turnInput.threadId, "start");
             yield* rememberSnapshotMessage({
               createdBy: turnInput.message.createdBy,
               creationSource: turnInput.message.creationSource,

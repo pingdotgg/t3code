@@ -874,6 +874,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
       Effect.flatMap(withLiveRuntimeState),
     );
+    const discoveredModelIds = new Set<string>();
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
     ) {
@@ -885,6 +886,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         provider,
         settings: settings.value,
         learned: yield* learnedModelOptions.get,
+        discovered: discoveredModelIds,
       });
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
@@ -912,6 +914,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               ),
             onDiscovered: (configuration) => {
               const discovered = acpRegistryCurrentModelOptions(configuration);
+              if (discovered !== undefined) discoveredModelIds.add(discovered.modelId);
               return discovered === undefined
                 ? Effect.void
                 : learnedModelOptions.learn(discovered.modelId, discovered.options, "discovered");

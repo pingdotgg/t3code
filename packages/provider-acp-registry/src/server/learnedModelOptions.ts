@@ -50,9 +50,37 @@ interface LearnedState {
     | undefined;
 }
 
+/** The value `known` has for `option`, when `option` still offers it. */
+function offeredValue(
+  option: ProviderOptionDescriptor,
+  known: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): string | boolean | undefined {
+  const value = known?.find(({ id }) => id === option.id)?.currentValue;
+  return option.type === "boolean"
+    ? typeof value === "boolean"
+      ? value
+      : undefined
+    : option.options.some((choice) => choice.id === value)
+      ? value
+      : undefined;
+}
+
+function withOptionValue(
+  option: ProviderOptionDescriptor,
+  value: string | boolean | undefined,
+): ProviderOptionDescriptor {
+  if (option.type === "boolean") {
+    const { currentValue: _previous, ...rest } = option;
+    return typeof value === "boolean" ? { ...rest, currentValue: value } : rest;
+  }
+  const { currentValue: _previous, ...rest } = option;
+  return typeof value === "string" ? { ...rest, currentValue: value } : rest;
+}
+
 /**
  * Per-model options kept on disk, trusted only for the agent version they were read from.
- * Live sessions replace an entry; discovery only fills models nothing has reported yet.
+ * Live sessions replace an entry; discovery only fills models nothing has reported yet, and
+ * the defaults a live session could not name.
  */
 export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
   "makeAcpRegistryLearnedModelOptionsStore",
@@ -131,13 +159,16 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     ) =>
       update((current) => {
         const existing = current.models.get(modelId);
-        if (
-          existing !== undefined &&
-          (source === "discovered" || Equal.equals(existing, options))
-        ) {
-          return current;
-        }
-        return { ...current, models: new Map(current.models).set(modelId, options) };
+        const next =
+          source === "discovered" && existing !== undefined
+            ? existing.map((option) =>
+                option.currentValue === undefined
+                  ? withOptionValue(option, offeredValue(option, options))
+                  : option,
+              )
+            : options;
+        if (existing !== undefined && Equal.equals(existing, next)) return current;
+        return { ...current, models: new Map(current.models).set(modelId, next) };
       }),
     clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
   };
@@ -174,34 +205,29 @@ export function withAcpRegistryDefaultOptionValues(
 ): AcpRegistryLiveConfiguration {
   const { currentModelId } = configuration;
   const modelOptionIds = new Set(configuration.modelOptionIds ?? []);
-  const own = [
-    ...(currentModelId === null ? [] : (learned.get(currentModelId) ?? [])),
-    ...models
-      .filter((model) =>
-        currentModelId === null ? model.isDefault === true : model.slug === currentModelId,
-      )
-      .flatMap((model) => model.capabilities?.optionDescriptors ?? []),
-  ];
-  const all = [...own, ...models.flatMap((model) => model.capabilities?.optionDescriptors ?? [])];
+  const learnedOptions = currentModelId === null ? undefined : learned.get(currentModelId);
+  const isCurrent = (model: ServerProviderModel) =>
+    currentModelId === null ? model.isDefault === true : model.slug === currentModelId;
+  const defaultValue = (option: ProviderOptionDescriptor) => {
+    const learnedValue = offeredValue(option, learnedOptions);
+    if (learnedValue !== undefined) return learnedValue;
+    const valueFrom = (matches: (model: ServerProviderModel) => boolean) => {
+      for (const model of models) {
+        if (!matches(model)) continue;
+        const value = offeredValue(option, model.capabilities?.optionDescriptors);
+        if (value !== undefined) return value;
+      }
+      return undefined;
+    };
+    return (
+      valueFrom(isCurrent) ?? (modelOptionIds.has(option.id) ? undefined : valueFrom(() => true))
+    );
+  };
   return {
     ...configuration,
-    configOptions: configuration.configOptions.map((option): ProviderOptionDescriptor => {
-      const known = modelOptionIds.has(option.id) ? own : all;
-      if (option.type === "boolean") {
-        const { currentValue: _session, ...rest } = option;
-        const value = known.find(
-          (candidate) => candidate.id === option.id && typeof candidate.currentValue === "boolean",
-        )?.currentValue;
-        return typeof value === "boolean" ? { ...rest, currentValue: value } : rest;
-      }
-      const { currentValue: _session, ...rest } = option;
-      const value = known.find(
-        (candidate) =>
-          candidate.id === option.id &&
-          option.options.some((choice) => choice.id === candidate.currentValue),
-      )?.currentValue;
-      return typeof value === "string" ? { ...rest, currentValue: value } : rest;
-    }),
+    configOptions: configuration.configOptions.map((option) =>
+      withOptionValue(option, defaultValue(option)),
+    ),
   };
 }
 
@@ -229,15 +255,17 @@ export function withAcpRegistryLearnedModelOptions(
 }
 
 /**
- * Visible models whose options no session has reported yet: favorites first, then the
+ * Visible models whose options or their defaults are not known yet: favorites first, then the
  * user's model order, then the agent's. Models that advertise their levels are skipped.
  */
 export function acpRegistryModelsToDiscover(input: {
   readonly provider: Pick<ServerProvider, "instanceId" | "models">;
   readonly settings: Pick<ServerSettings, "favorites" | "providerModelPreferences">;
   readonly learned: AcpRegistryLearnedModelOptions;
+  /** Models already read this run. One whose agent names no default is not read again. */
+  readonly discovered: ReadonlySet<string>;
 }): ReadonlyArray<string> {
-  const { provider, settings, learned } = input;
+  const { provider, settings, learned, discovered } = input;
   const preferences = settings.providerModelPreferences?.[provider.instanceId];
   const hidden = new Set(preferences?.hiddenModels ?? []);
   const rank = (slugs: ReadonlyArray<string>) =>
@@ -257,10 +285,12 @@ export function acpRegistryModelsToDiscover(input: {
         !model.isCustom &&
         model.isDefault !== true &&
         !hidden.has(model.slug) &&
-        !learned.has(model.slug) &&
-        !(model.capabilities?.optionDescriptors ?? []).some(
-          (option) => option.type === "select" && option.role === "reasoning",
-        ),
+        (learned.has(model.slug)
+          ? !discovered.has(model.slug) &&
+            learned.get(model.slug)!.some((option) => option.currentValue === undefined)
+          : !(model.capabilities?.optionDescriptors ?? []).some(
+              (option) => option.type === "select" && option.role === "reasoning",
+            )),
     )
     .map((model) => model.slug)
     .toSorted(

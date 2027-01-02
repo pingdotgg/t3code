@@ -739,7 +739,7 @@ export const layer: Layer.Layer<
               ];
             }
             case "thread_model_selection.updated": {
-              const { instanceId, modelChange, changes } = input.event;
+              const { instanceId, modelChange, changes, modelOptions } = input.event;
               const thread = yield* projections.getThread(input.event.threadId).pipe(
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
@@ -753,7 +753,14 @@ export const layer: Layer.Layer<
                 const change = changes.find(
                   (candidate) => candidate.id === option.id && candidate.from === option.value,
                 );
-                if (change === undefined) return option;
+                if (
+                  change === undefined ||
+                  (modelOptions !== undefined &&
+                    modelOptions.model !== current.model &&
+                    modelOptions.ids.includes(option.id))
+                ) {
+                  return option;
+                }
                 changed = true;
                 return { ...option, value: change.to };
               });
