@@ -2403,6 +2403,18 @@ internal class MarkdownImageSpan(
     textPaint.textSize = 12f * density
   }
 
+  private fun inlineTop(baseline: Int, paint: Paint): Float =
+    baseline + (paint.ascent() + paint.descent() - inlineSizePx) / 2f
+
+  fun containsPoint(layout: Layout, offset: Int, x: Float, y: Float): Boolean {
+    if (!rect.isEmpty) return rect.contains(x, y)
+    // A table can rebind between touch events, before its new inline images have drawn.
+    val width = displayWidth()
+    val left = layout.getPrimaryHorizontal(offset) - if (layout.isRtlCharAt(offset)) width.roundToInt() else 0
+    val top = inlineTop(layout.getLineBaseline(layout.getLineForOffset(offset)), layout.paint)
+    return x >= left && x < left + width && y >= top && y < top + inlineSizePx
+  }
+
   private fun loaded(): Bitmap? = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
 
   private fun lineWidth(): Float {
@@ -2457,7 +2469,7 @@ internal class MarkdownImageSpan(
     val width = displayWidth()
     val height = displayHeight(width)
     // An icon is centred on its line's text; a block image stands on the baseline.
-    val drawTop = if (block) y - height else y + (paint.ascent() + paint.descent() - height) / 2f
+    val drawTop = if (block) y - height else inlineTop(y, paint)
     rect.set(x, drawTop, x + width, drawTop + height)
     val bmp = loaded()
     if (bmp != null) {
