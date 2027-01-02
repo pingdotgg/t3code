@@ -4210,35 +4210,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         const previous = input.resumeFromSession;
-        const unanswered = [
+        type PermissionKey = { readonly sessionId: string; readonly toolCallId: string };
+        const unanswered: PermissionKey[] = [
           ...(providerSubagentsMaySurviveRestart &&
           previous?.driver === driver &&
           previous.providerInstanceId === options.instanceId &&
           previous.unansweredAcpApprovals?.sessionId === input.initialNativeThreadId
-            ? (previous.unansweredAcpApprovals?.toolCallIds ?? [])
+            ? (previous.unansweredAcpApprovals?.permissions ?? [])
             : []),
         ];
-        const consumeOne = (keys: string[], key: string) => {
-          const index = keys.indexOf(key);
+        const indexOfPermission = (keys: ReadonlyArray<PermissionKey>, key: PermissionKey) =>
+          keys.findIndex(
+            (candidate) =>
+              candidate.toolCallId === key.toolCallId && candidate.sessionId === key.sessionId,
+          );
+        const consumeOne = (keys: PermissionKey[], key: PermissionKey) => {
+          const index = indexOfPermission(keys, key);
           if (index < 0) return false;
           keys.splice(index, 1);
           return true;
         };
         // Match each replay once. Two identical commands can have separate approval cards.
-        let notReissued: string[] = [];
-        type Permission = {
-          readonly sessionId: unknown;
-          readonly toolCallId: string;
+        let notReissued: PermissionKey[] = [];
+        type Permission = PermissionKey & {
           /** An error reply decides nothing, so the agent can still repeat the request. */
           decided?: true;
         };
         type AgentRequests = Map<string, Permission | null>;
         let quittingSessionId: string | null = null;
         const rememberPermission = (permission: Permission | null) => {
-          if (quittingSessionId !== null && permission?.sessionId === quittingSessionId) {
-            if (!consumeOne(notReissued, permission.toolCallId))
-              unanswered.push(permission.toolCallId);
-          }
+          if (permission === null || consumeOne(notReissued, permission)) return;
+          const { sessionId, toolCallId } = permission;
+          unanswered.push({ sessionId, toolCallId });
         };
         let openAgentRequests: AgentRequests = new Map();
         // Where a continuation's usage starts, for sessions whose last turn left work running.
@@ -4500,7 +4503,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }
                     const request = unknownRecord(payload);
                     const permission: Permission = {
-                      sessionId: request?.sessionId,
+                      sessionId: String(request?.sessionId),
                       toolCallId: permissionIdentity(request),
                     };
                     agentRequests.set(requestId, permission);
@@ -4530,8 +4533,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (
                 agentRequests === openAgentRequests &&
                 permission?.decided === true &&
-                permission.sessionId === (quittingSessionId ?? input.initialNativeThreadId) &&
-                consumeOne(unanswered, permission.toolCallId) &&
+                consumeOne(unanswered, permission) &&
                 !serverShuttingDown
               ) {
                 yield* emitProviderEvent({
@@ -10099,11 +10101,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
               const reissued =
-                params.sessionId === input.initialNativeThreadId &&
-                unanswered.includes(
-                  openAgentRequests.get(transportRequestId)?.toolCallId ??
-                    params.toolCall.toolCallId,
-                );
+                indexOfPermission(
+                  unanswered,
+                  openAgentRequests.get(transportRequestId) ?? {
+                    sessionId: params.sessionId,
+                    toolCallId: params.toolCall.toolCallId,
+                  },
+                ) >= 0;
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
@@ -11261,7 +11265,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return sessionId != null && unanswered.length > 0
             ? {
                 ...providerSession,
-                unansweredAcpApprovals: { sessionId, toolCallIds: [...unanswered] },
+                unansweredAcpApprovals: { sessionId, permissions: [...unanswered] },
               }
             : providerSession;
         };

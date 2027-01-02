@@ -300,13 +300,24 @@ const makeStrictNdJsonRpcParser = (options: AcpPatchedProtocolOptions) => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
-  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> =>
-    codec.decode(line).map((message) => ({
+  // The codec sends one frame for a whole batch. Its request ids are kept from the way in, so an
+  // ordinary reply needs no parsing.
+  const batches = new Map<AcpError.AcpRequestId, ReadonlyArray<AcpError.AcpRequestId>>();
+  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> => {
+    const decoded = codec.decode(line).map((message) => ({
       message: normalizeAcpJsonRpcError(
         message as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
       ),
       lineLength: line.length,
     }));
+    if (decoded.length > 1) {
+      const ids = decoded.flatMap(({ message }) =>
+        message._tag === "Request" && message.id !== "" ? [message.id] : [],
+      );
+      for (const id of ids) batches.set(id, ids);
+    }
+    return decoded;
+  };
   return {
     // Every message in a batch line is charged the whole line.
     decode: (bytes: Uint8Array | string): ReadonlyArray<AcpDecodedWireMessage> => {
@@ -331,11 +342,17 @@ const makeStrictNdJsonRpcParser = (options: AcpPatchedProtocolOptions) => {
         return [];
       }
     },
-    encode: (response: Parameters<typeof codec.encode>[0]) => {
+    encode: (response: RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded) => {
       const encoded = codec.encode(response);
       if (encoded === undefined) return undefined;
       const json = typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded);
-      if (!json.startsWith("[") && !json.includes('"_tag":"Cause"')) return `${json}\n`;
+      const batch = response._tag === "Exit" ? batches.get(response.requestId) : undefined;
+      for (const id of batch ?? []) batches.delete(id);
+      if (!json.includes('"_tag":"Cause"')) {
+        return batch === undefined
+          ? `${json}\n`
+          : { payload: `${json}\n`, ids: batch.map(acpRequestIdentity) };
+      }
       const frame = normalizeOutgoingFrame(JSON.parse(json), options);
       if (frame === undefined) return undefined;
       const payload = `${JSON.stringify(frame)}\n`;

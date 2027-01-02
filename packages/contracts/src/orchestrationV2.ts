@@ -1400,8 +1400,11 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
   // Transport request ids change on reconnect. Keep native tool ids or a digest for idless permissions.
   unansweredAcpApprovals: Schema.optionalKey(
     Schema.Struct({
+      /** The root session. Tool ids are unique only within the session that asked. */
       sessionId: Schema.String,
-      toolCallIds: Schema.Array(Schema.String),
+      permissions: Schema.Array(
+        Schema.Struct({ sessionId: Schema.String, toolCallId: Schema.String }),
+      ),
     }),
   ),
   id: ProviderSessionId,

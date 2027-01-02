@@ -482,12 +482,11 @@ export const make = Effect.gen(function* () {
       const recordCancelledBackgroundWork = (
         providerThreadId: ProviderThreadId | null | undefined,
         work: OrchestrationV2RestartCancelledBackgroundWork,
+        providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] | undefined,
       ) => {
         if (providerThreadId == null) return;
         const mayStillRun =
-          work.kind === "subagent" &&
-          projection.providerThreads?.find((thread) => thread.id === providerThreadId)
-            ?.providerSubagentsMaySurviveRestart === true;
+          work.kind === "subagent" && providerThread?.providerSubagentsMaySurviveRestart === true;
         const lost = mayStillRun ? { ...work, mayStillRun } : work;
         const existing = cancelledBackgroundWork.get(providerThreadId);
         if (existing === undefined) cancelledBackgroundWork.set(providerThreadId, [lost]);
@@ -510,13 +509,12 @@ export const make = Effect.gen(function* () {
         );
         if (work === undefined) return;
         const nativeId = item.nativeItemRef?.nativeId;
-        // The roster can list this work too: record it once, keeping its wait.
-        const rosterTask = rosterTaskOfItem(
-          item,
-          projection.providerThreads?.find((candidate) => candidate.id === awaitingId)
-            ?.pendingBackgroundTasks ?? [],
+        const awaitingThread = projection.providerThreads?.find(
+          (candidate) => candidate.id === awaitingId,
         );
-        recordCancelledBackgroundWork(awaitingId, withRosterTask(work, rosterTask));
+        // The roster can list this work too: record it once, keeping its wait.
+        const rosterTask = rosterTaskOfItem(item, awaitingThread?.pendingBackgroundTasks ?? []);
+        recordCancelledBackgroundWork(awaitingId, withRosterTask(work, rosterTask), awaitingThread);
         if (nativeId != null) {
           cancelledBackgroundNativeIds.add(nativeId);
         }
@@ -1336,7 +1334,11 @@ export const make = Effect.gen(function* () {
             )
               continue;
             cancelledBackgroundNativeIds.add(task.taskId);
-            recordCancelledBackgroundWork(providerThread.id, cancelledRosterTaskWork(task));
+            recordCancelledBackgroundWork(
+              providerThread.id,
+              cancelledRosterTaskWork(task),
+              providerThread,
+            );
           }
         }
         events.push({

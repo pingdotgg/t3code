@@ -3809,14 +3809,17 @@ describe("AcpAdapter", () => {
       assert.isFalse(closed);
       const saved = acp.harness.session.providerSession.unansweredAcpApprovals;
       assert.equal(saved?.sessionId, SESSION_ID);
-      assert.deepEqual(saved?.toolCallIds.slice(0, 2), ["approval", "during-quit"]);
-      assert.lengthOf(saved!.toolCallIds, 3);
+      assert.deepEqual(
+        saved?.permissions.slice(0, 2).map((permission) => permission.toolCallId),
+        ["approval", "during-quit"],
+      );
+      assert.lengthOf(saved!.permissions, 3);
       assert.isTrue(transport.withholdInterruptedReply!("during-quit"));
       assert.isFalse(transport.withholdInterruptedReply!("another-request"));
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["before", "between-turns", "before-v2"] as const)(
+  it.effect.each(["before", "between-turns", "before-v2", "child"] as const)(
     "holds an approval reissued in full access (%s)",
     (timing) =>
       Effect.gen(function* () {
@@ -3825,6 +3828,7 @@ describe("AcpAdapter", () => {
           onPrompt: () => Effect.never,
         };
         let resumedPrompts = 0;
+        const askingSession = timing === "child" ? "child-session" : SESSION_ID;
         const ask = (agent: FakeAcpRuntimeController, toolCallId: string, sessionId = SESSION_ID) =>
           agent.requestPermission({
             sessionId,
@@ -3839,7 +3843,7 @@ describe("AcpAdapter", () => {
           Effect.provideService(Scope.Scope, scope),
         );
         const first = yield* original.thread.startTurn("build");
-        yield* ask(original.controller(), "reissued").pipe(Effect.forkScoped);
+        yield* ask(original.controller(), "reissued", askingSession).pipe(Effect.forkScoped);
         yield* first.awaitRequest();
         yield* original.harness.session.leaveApprovalsOpen!;
         yield* Scope.close(scope, Exit.void);
@@ -3871,13 +3875,15 @@ describe("AcpAdapter", () => {
           yield* (yield* acp.thread.startTurn("status")).awaitTerminal();
           assert.deepEqual(acp.harness.session.providerSession.unansweredAcpApprovals, {
             sessionId: SESSION_ID,
-            toolCallIds: ["reissued"],
+            permissions: [{ sessionId: SESSION_ID, toolCallId: "reissued" }],
           });
         }
-        const reply = yield* ask(acp.controller(), "reissued").pipe(
+        const repeat = ask(acp.controller(), "reissued", askingSession).pipe(
           Effect.forkScoped({ startImmediately: true }),
         );
+        const early = timing === "child" ? undefined : yield* repeat;
         const turn = yield* acp.thread.startTurn("continue");
+        const reply = early ?? (yield* repeat);
         const request = yield* turn
           .awaitRequest()
           .pipe(
