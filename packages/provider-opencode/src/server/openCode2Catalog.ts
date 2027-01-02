@@ -1,8 +1,9 @@
 import type { OpenCodeClient } from "@opencode/client/effect";
+import { ServiceUnavailableError } from "@opencode/protocol/errors";
 import * as Effect from "effect/Effect";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { openCodePrice, type OpenCode2Model } from "./status.ts";
+import { isActivatingPlugins, openCodePrice, type OpenCode2Model } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
@@ -88,3 +89,43 @@ export const loadOpenCode2DirectoryCatalog = Effect.fn(
 )((client: OpenCodeClient, directory: string | undefined) =>
   readCatalog(client, directory, listProviders(client, directory)),
 );
+
+/**
+ * Until its plugins activate, a location can list models the user's config removes. Some OpenCode 2
+ * versions refuse model reads until then; the others only show it by listing no plugins, not even
+ * built-ins. Both fail alike here. A server that cannot answer is trusted.
+ */
+export const requireOpenCode2Plugins = (client: OpenCodeClient, directory: string | undefined) =>
+  client.plugin.list(locationOf(directory)).pipe(
+    Effect.catchIf(
+      (error) => !isActivatingPlugins(error),
+      () => Effect.undefined,
+    ),
+    Effect.flatMap((plugins) =>
+      plugins?.data.length === 0
+        ? Effect.fail(
+            new ServiceUnavailableError({
+              message: "Location plugins are still activating",
+              service: "plugin",
+            }),
+          )
+        : Effect.void,
+    ),
+    Effect.mapError(
+      (cause) =>
+        new OpenCodeRuntime.OpenCodeRuntimeError({
+          operation: "plugin.list",
+          detail: "The OpenCode server is still activating its plugins.",
+          cause,
+        }),
+    ),
+  );
+
+/** One read that can be published alone: asked together, models could predate the plugins' reply. */
+export const loadActiveOpenCode2DirectoryCatalog = (
+  client: OpenCodeClient,
+  directory: string | undefined,
+) =>
+  requireOpenCode2Plugins(client, directory).pipe(
+    Effect.andThen(loadOpenCode2DirectoryCatalog(client, directory)),
+  );

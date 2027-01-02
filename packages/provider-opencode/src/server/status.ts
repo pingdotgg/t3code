@@ -567,7 +567,7 @@ const catalogFingerprint = (models: ReadonlyArray<OpenCode2Model>) =>
 // A cold OpenCode 2.2.5 503s model reads for about a minute while its location plugins activate.
 const PLUGIN_ACTIVATION_DEADLINE = "2 minutes";
 
-const isActivatingPlugins = (error: unknown): boolean =>
+export const isActivatingPlugins = (error: unknown): boolean =>
   OpenCodeRuntime.isOpenCodeRuntimeError(error)
     ? isActivatingPlugins(error.cause)
     : Predicate.isObject(error) &&
@@ -599,6 +599,7 @@ const OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS = 5_000;
 export const makeOpenCode2ModelLoader = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
   environment?: NodeJS.ProcessEnv,
+  active: Effect.Effect<void, E> = Effect.void,
 ) =>
   Effect.sync(() => {
     let lastLoaded: ReadonlyArray<OpenCode2Model> = [];
@@ -613,7 +614,9 @@ export const makeOpenCode2ModelLoader = <E>(
       );
       // The first read can include a cold server start, so only settling shares the budget.
       // Each retry borrows the managed server, so retries well inside its idle TTL keep it alive.
-      return tracked.pipe(
+      // Any read can end up published, so none may start before the plugins are active.
+      return active.pipe(
+        Effect.andThen(tracked),
         Effect.retry({ while: isActivatingPlugins, schedule: Schedule.spaced("1 second") }),
         Effect.timeoutOption(PLUGIN_ACTIVATION_DEADLINE),
         Effect.flatMap((first) =>
@@ -642,12 +645,18 @@ export const makeOpenCode2ModelLoader = <E>(
     });
   });
 
-/** None when the reads fail or never agree, so a partial catalog never passes for a settled one. */
+/**
+ * None when the reads fail or never agree, so a partial catalog never passes for a settled one.
+ * `active` runs beside the first read, which is only compared: a later one is returned.
+ */
 export const readSettledOpenCode2Catalog = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
   environment?: NodeJS.ProcessEnv,
+  active: Effect.Effect<void, E> = Effect.void,
 ) =>
-  settleOpenCode2Catalog(list).pipe(
+  Effect.all([list, active], { concurrency: "unbounded" }).pipe(
+    Effect.flatMap(([first]) => settleOpenCode2Catalog(list, first)),
+    Effect.retry({ while: isActivatingPlugins, schedule: Schedule.spaced("250 millis") }),
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("opencode", OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS, environment),
     ),
