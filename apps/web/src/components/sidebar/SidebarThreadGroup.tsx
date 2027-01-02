@@ -244,6 +244,7 @@ export function useSidebarOutlines(input: {
 
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  inCaptains: boolean;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -378,7 +379,11 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          props.inCaptains
+            ? "shelf:captains"
+            : section === "active" || section === "pinned"
+              ? undefined
+              : `shelf:${section}`
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}

@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import { adjacentGroupMembers, captainsFirst, placePinnedGroups } from "./threadGroups.ts";
 import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
@@ -65,7 +65,7 @@ export type OrderRow = Pick<
 > &
   // A group member's move is dated, so it does not drag members created before it.
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
-  Partial<Pick<EnvironmentThreadShell, "group">>;
+  Partial<Pick<EnvironmentThreadShell, "group" | "captain">>;
 
 /**
  * The list keeps a group's members together at its first member's place, so
@@ -151,12 +151,54 @@ function sortKeys(
     : new Map(rows.map((row) => [row, storedKey(row, section)]));
 }
 
-export function createThreadMovePlanner(input: {
+/** Captains keep Active order keys, but a move can only displace a row on the same shelf. */
+export function activeThreadMoveOrder(
+  ordered: readonly EnvironmentThreadShell[],
+  separate: boolean,
+) {
+  if (!separate) return { ordered, captainCount: 0 };
+  const { captainThreads, activeThreads } = captainsFirst(ordered, true, true);
+  return {
+    ordered: captainThreads.length > 0 ? [...captainThreads, ...activeThreads] : activeThreads,
+    captainCount: captainThreads.length,
+  };
+}
+
+interface ThreadMoveInput {
   readonly ordered: readonly OrderRow[];
+  readonly captainCount?: number;
   readonly allThreads?: readonly OrderRow[];
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
-}) {
+}
+
+export function createThreadMovePlanner(input: ThreadMoveInput) {
+  if (input.section !== "active" || !input.captainCount) return createShelfMovePlanner(input);
+  const captains = input.ordered.slice(0, input.captainCount);
+  const active = input.ordered.slice(input.captainCount);
+  const captainIds = new Set(captains.map(rowId));
+  // Also route a returning captain (unpin, wake or reopen) to its own shelf.
+  for (const row of input.allThreads ?? []) {
+    if (row.captain) captainIds.add(rowId(row));
+  }
+  for (const row of active) if (row.captain) captainIds.delete(rowId(row));
+  const planCaptains = createShelfMovePlanner({ ...input, ordered: captains });
+  const planActive = createShelfMovePlanner({ ...input, ordered: active });
+  return (movedId: string, direction: ThreadMoveDestination) => {
+    if (!captainIds.has(movedId)) return planActive(movedId, direction);
+    // The Captains header targets its first row. A drop with no target row is on empty Active.
+    if (
+      typeof direction === "object" &&
+      direction.targetId === null &&
+      active.length === 0 &&
+      captains.some((row) => rowId(row) === movedId)
+    )
+      return null;
+    return planCaptains(movedId, direction);
+  };
+}
+
+function createShelfMovePlanner(input: ThreadMoveInput) {
   const orderedIds = input.ordered.map(rowId);
   // Hidden rows keep their stored key: only stored keys can collide with a write.
   const keysById = new Map([
@@ -199,15 +241,26 @@ export interface ThreadMoveAvailability {
 }
 
 /** Compute per section; per-card planner probes make minute ticks quadratic. */
-export function computeThreadMoveAvailability(input: {
-  readonly ordered: readonly OrderRow[];
-  readonly allThreads?: readonly OrderRow[];
-  readonly section: PendingThreadOrder["section"];
-  readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly pendingOrder?: PendingThreadOrder | null;
-}): Map<string, ThreadMoveAvailability> {
+export function computeThreadMoveAvailability(
+  input: ThreadMoveInput & {
+    readonly pendingOrder?: PendingThreadOrder | null;
+  },
+): Map<string, ThreadMoveAvailability> {
   const result = new Map<string, ThreadMoveAvailability>();
   if (input.pendingOrder != null) return result;
+  if (input.section === "active" && input.captainCount) {
+    const shared = { ...input, captainCount: 0 };
+    return new Map([
+      ...computeThreadMoveAvailability({
+        ...shared,
+        ordered: input.ordered.slice(0, input.captainCount),
+      }),
+      ...computeThreadMoveAvailability({
+        ...shared,
+        ordered: input.ordered.slice(input.captainCount),
+      }),
+    ]);
+  }
   const rows = input.ordered;
   if (rows.length < 2) {
     for (const row of rows) result.set(rowId(row), { canMoveUp: false, canMoveDown: false });
@@ -326,6 +379,67 @@ function orderPinsAfterMove<T extends OrderRow>(
   );
 }
 
+export interface ThreadArrangementRow {
+  readonly key: string;
+  readonly section: ThreadDragSection;
+  readonly thread?: EnvironmentThreadShell;
+  readonly more?: true;
+  readonly offset: number;
+  readonly height: number;
+  readonly headerCount?: number;
+  readonly firstId?: string;
+}
+
+export function threadArrangementRows(input: {
+  readonly sections: {
+    readonly pinned: readonly EnvironmentThreadShell[];
+    readonly active: readonly EnvironmentThreadShell[];
+    readonly captainCount: number;
+    readonly snoozed: readonly EnvironmentThreadShell[];
+  };
+  readonly expanded: { readonly snoozed: boolean; readonly settled: boolean };
+  readonly visibleSettled: readonly EnvironmentThreadShell[];
+  readonly settledCount: number;
+  readonly rowHeight: number;
+  readonly headerHeight: number;
+}) {
+  const { sections, expanded, visibleSettled, settledCount, headerHeight, rowHeight } = input;
+  const rows: ThreadArrangementRow[] = [];
+  let offset = 0;
+  const add = (key: ThreadDragSection | "captains", threads: readonly EnvironmentThreadShell[]) => {
+    const section = key === "captains" ? "active" : key;
+    rows.push({
+      key,
+      section,
+      offset,
+      height: headerHeight,
+      headerCount: section === "settled" ? settledCount : threads.length,
+      // Both headers target Active. Name the first row to keep drops in the right partition.
+      ...(section === "active" && sections.captainCount && threads[0]
+        ? { firstId: rowId(threads[0]) }
+        : {}),
+    });
+    offset += headerHeight;
+    if ((section === "snoozed" || section === "settled") && !expanded[section]) return;
+    for (const thread of threads) {
+      rows.push({ key: rowId(thread), section, thread, offset, height: rowHeight });
+      offset += rowHeight;
+    }
+  };
+  add("pinned", sections.pinned);
+  if (sections.captainCount > 0) add("captains", sections.active.slice(0, sections.captainCount));
+  add(
+    "active",
+    sections.captainCount > 0 ? sections.active.slice(sections.captainCount) : sections.active,
+  );
+  if (sections.snoozed.length > 0) add("snoozed", sections.snoozed);
+  add("settled", visibleSettled);
+  if (expanded.settled && settledCount > visibleSettled.length) {
+    rows.push({ key: "settled-more", section: "settled", more: true, offset, height: rowHeight });
+  }
+  return rows;
+}
+
 export function threadArrangementPreviewTops(input: {
   readonly sections: {
     readonly arrangeablePinned: readonly EnvironmentThreadShell[];
@@ -338,6 +452,7 @@ export function threadArrangementPreviewTops(input: {
   readonly keys: ReadonlyMap<string, string>;
   readonly now: string;
   readonly boringSidebarEnabled: boolean;
+  readonly captainsShelfEnabled?: boolean;
   readonly workingShelfEnabled: boolean;
   readonly returnedAt: (thread: EnvironmentThreadShell) => number | undefined;
   readonly headerHeight: number;
@@ -372,7 +487,6 @@ export function threadArrangementPreviewTops(input: {
   if (reorderingPins) return tops;
 
   const activeTop = headerHeight + pinned.length * rowHeight;
-  tops.set("active", activeTop);
   let sorted: readonly EnvironmentThreadShell[] = active;
   if (section !== "pinned") {
     const remaining = active.map((thread) => {
@@ -396,7 +510,19 @@ export function threadArrangementPreviewTops(input: {
         ? sortInboxThreadsByReturn(remaining, input.returnedAt, context)
         : adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true);
   }
-  sorted.forEach((thread, i) => tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight));
+  const { ordered: displayed, captainCount } = activeThreadMoveOrder(
+    sorted,
+    input.captainsShelfEnabled === true && !input.boringSidebarEnabled,
+  );
+  const extraHeader = captainCount > 0 ? headerHeight : 0;
+  if (captainCount > 0) tops.set("captains", activeTop);
+  tops.set("active", activeTop + extraHeader + captainCount * rowHeight);
+  displayed.forEach((thread, i) =>
+    tops.set(
+      rowId(thread),
+      activeTop + headerHeight + i * rowHeight + (i < captainCount ? 0 : extraHeader),
+    ),
+  );
   return tops;
 }
 

@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
@@ -81,6 +81,7 @@ export interface AppBarSearch {
 
 export interface AppBarProps {
   readonly title: string;
+  readonly titleIcon?: ReactElement | undefined;
   readonly titleMenu?: {
     readonly items: ReadonlyArray<AppBarMenuItem>;
     readonly paneWidth: number;

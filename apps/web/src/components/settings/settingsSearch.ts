@@ -104,6 +104,7 @@ export interface SettingsSearchAvailability {
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasPhoneAlertHoldEnvironment?: boolean;
   readonly hiddenSettingsVisible?: boolean;
+  readonly captainsShelfEnabled?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -445,6 +446,13 @@ const SETTINGS_ROWS = [
         "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),
     ],
+  },
+  {
+    id: "captains-shelf",
+    title: msg("Captains section"),
+    to: "/settings/appearance",
+    hiddenOnly: true,
+    searchTerms: [msg("show hide fold captain threads sidebar shelf")],
   },
   {
     id: "effort-display",
@@ -2005,6 +2013,7 @@ const SETTINGS_SUBSECTIONS = {
       "html-preview-width",
       "thread-details-items",
       "sidebar-row-layout",
+      "captains-shelf",
       "effort-display",
       "math-rendering",
       "panel-animations",
@@ -2257,7 +2266,9 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.phoneAlertHoldOnly || availability.hasPhoneAlertHoldEnvironment === true) &&
-      (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
+      (!item.hiddenOnly ||
+        availability.hiddenSettingsVisible === true ||
+        (item.id === "captains-shelf" && availability.captainsShelfEnabled === true)) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),

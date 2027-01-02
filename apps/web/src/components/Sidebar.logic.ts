@@ -216,6 +216,8 @@ export type SidebarListMarker =
   | "active-placeholder"
   | "settled-placeholder"
   | "pinned-divider"
+  | "captains-header"
+  | "idle-header"
   | "working-header"
   | "snoozed-header"
   | "settled-header";
@@ -268,6 +270,8 @@ type SidebarDropTarget = {
   readonly activeOrder: readonly string[];
   /** The headings and threads of the target section, in the order the drop gives them. */
   readonly rows: readonly string[];
+  /** A display-only boundary within Active, including any group headings. */
+  readonly captainRows?: ReadonlySet<string>;
   /** The group the dropped thread ends in. */
   readonly group: string | null;
   /**
@@ -337,10 +341,14 @@ export function resolveSidebarDropTarget(
   const pinnedRows: string[] = [];
   const activeRows: string[] = [];
   const captainGroups = new Set<string>();
+  let captainRows: Set<string> | undefined;
+  let inCaptains = false;
   let needsBounds = active.kind === "group" || active.group !== undefined;
   let currentSection: SidebarSection = "pinned";
   for (const item of moved) {
     if (item.kind === "marker") {
+      if (item.marker === "captains-header") captainRows = new Set();
+      inCaptains = item.marker === "captains-header";
       if (item.marker === "pinned-divider") currentSection = "active";
       else if (
         item.marker === "working-header" ||
@@ -350,6 +358,7 @@ export function resolveSidebarDropTarget(
         break;
       continue;
     }
+    if (inCaptains) captainRows?.add(item.key);
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
     if (item.kind === "thread") {
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
@@ -372,6 +381,14 @@ export function resolveSidebarDropTarget(
             (inGroup(after, before.group) || before.group === own)
           ? before.group
           : null;
+  if (section === "active" && captainRows) {
+    // Reordering cannot turn a thread into a captain. A captain can still join a mixed group.
+    if (after?.kind === "marker" && after.marker === "captains-header") return null;
+    const inShelf = captainRows.has(active.key);
+    const allCaptains = block.every((item) => item.kind !== "thread" || item.captain);
+    if (inShelf ? !allCaptains : allCaptains && (active.kind === "group" || group === null))
+      return null;
+  }
   const loose = (item: SidebarListItem | undefined) =>
     item?.kind === "thread" && item.group === undefined;
   const below = moved
@@ -434,6 +451,7 @@ export function resolveSidebarDropTarget(
     section,
     pinnedOrder,
     activeOrder,
+    ...(captainRows ? { captainRows } : {}),
     rows: section === "pinned" ? pinnedRows : section === "active" ? activeRows : [],
     group,
     ...(needsBounds && section !== "settled"

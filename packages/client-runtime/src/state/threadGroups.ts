@@ -56,6 +56,36 @@ export function adjacentGroupMembers<T extends Grouped>(
   return result;
 }
 
+/** Mixed groups stay together at the front of Active, even when captains get their own shelf. */
+export const captainsFirst = <T extends Pick<EnvironmentThreadShell, "group" | "captain">>(
+  threads: readonly T[],
+  showsGroups: boolean,
+  separate: boolean,
+) => {
+  const captains = threads.filter((thread) => thread.captain);
+  if (captains.length === 0) return { captainThreads: captains, activeThreads: threads };
+  const groupIds = new Set(showsGroups ? captains.flatMap(({ group }) => group?.id ?? []) : []);
+  const mixedGroups = new Set<string>();
+  if (separate && groupIds.size > 0) {
+    for (const { group, captain } of threads) {
+      if (!captain && group && groupIds.has(group.id)) mixedGroups.add(group.id);
+    }
+  }
+  const captainThreads: T[] = [];
+  const leading: T[] = [];
+  const remaining: T[] = [];
+  for (const thread of threads) {
+    if (separate && thread.captain && !(thread.group && mixedGroups.has(thread.group.id))) {
+      captainThreads.push(thread);
+    } else if (thread.captain || (thread.group && groupIds.has(thread.group.id))) {
+      leading.push(thread);
+    } else {
+      remaining.push(thread);
+    }
+  }
+  return { captainThreads, activeThreads: leading.concat(remaining) };
+};
+
 // A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
 // those decisions stay per thread.
 export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {

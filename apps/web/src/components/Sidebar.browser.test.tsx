@@ -34,7 +34,11 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsPatch,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
@@ -355,6 +359,77 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+it("navigates the Captains section and keeps only the open captain visible when collapsed", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  const key = "t3code:sidebar:captains-expanded";
+  localStorage.removeItem(key);
+  stack.defer(() => localStorage.removeItem(key));
+  const activeProject = project("active");
+  const captain = { promotedAt: "2026-01-01T00:00:00.000Z" };
+  const open = { ...threadShell(activeProject.id, 0), captain, activeOrderKey: "a" };
+  const other: EnvironmentThreadShell = {
+    ...threadShell(activeProject.id, 1),
+    captain: { ...captain, avatarAttachmentId: "offline-avatar", status: "Reviewed changes" },
+    activeOrderKey: "b",
+    lastVisitedAt: captain.promotedAt,
+    latestRun: {
+      runId: RunId.make("finished"),
+      status: "completed",
+      requestedAt: captain.promotedAt,
+      startedAt: captain.promotedAt,
+      completedAt: "2026-01-01T00:01:00.000Z",
+      assistantMessageId: null,
+    },
+  };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 2), open, other]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(open.environmentId, open.id),
+  });
+  stack.defer(() => vi.mocked(useProjects).mockReset());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockReset());
+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarCaptainsShelfEnabled: true });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const header = screen.getByTestId("sidebar-captains-shelf-toggle");
+  await expect.element(header).toHaveAccessibleName(/Captains\s*2/);
+  // An unavailable avatar must leave the unread indicator and status accessible.
+  await expect.element(screen.getByRole("img", { name: "Done" })).toBeInTheDocument();
+  await expect.element(screen.getByText("Reviewed changes")).toBeVisible();
+  expect(screen.getByTestId("sidebar-idle-header").element().textContent).toMatch(/Idle\s*1/);
+  await userEvent.click(header);
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("Thread 1", { exact: true })).not.toBeInTheDocument();
+  expect(screen.container.querySelectorAll('[data-sidebar-parent="shelf:captains"]')).toHaveLength(
+    1,
+  );
+  expect(
+    screen.container
+      .querySelector('[data-sidebar-parent="shelf:captains"]')
+      ?.getAttribute("aria-current"),
+  ).toBe("page");
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+  expect(document.activeElement?.getAttribute("data-sidebar-parent")).toBe("shelf:captains");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(header).toHaveFocus();
+  await act(() =>
+    persistClientSettingsPatch({ sidebarWorkingShelfEnabled: false }, async () => {}),
+  );
+  expect(screen.getByTestId("sidebar-idle-header").element().textContent).toMatch(/Active\s*1/);
+  await act(() =>
+    persistClientSettingsPatch({ sidebarCaptainsShelfEnabled: false }, async () => {}),
+  );
+  await expect.element(header).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1", { exact: true })).toBeInTheDocument();
+});
 
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads

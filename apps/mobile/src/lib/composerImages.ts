@@ -12,6 +12,7 @@ import {
   type PastedTextAttachmentSource,
   type UploadChatImageAttachment,
 } from "@t3tools/contracts/chatAttachment";
+import { CAPTAIN_AVATAR_SIZE } from "@t3tools/contracts/orchestrationV2";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
 import type { ImagePickerResult } from "expo-image-picker";
@@ -485,6 +486,32 @@ async function loadImagePicker() {
     throw new Error((await getMessages())(msg("The photo library is unavailable right now.")), {
       cause: error,
     });
+  }
+}
+
+/** Cancellation is distinct from removing the existing avatar. */
+export async function pickCaptainAvatar(): Promise<string | undefined> {
+  const endHandoff = beginForegroundHandoff();
+  try {
+    const picker = await loadImagePicker();
+    const result = await picker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      base64: false,
+      quality: 1,
+      shouldDownloadFromNetwork: true,
+    });
+    const photo = result.assets?.[0];
+    if (!photo) return undefined;
+    try {
+      const format = photo.mimeType === "image/png" ? "png" : "jpeg";
+      const rendered = await renderPhoto(photo.uri, format, { maxEdge: CAPTAIN_AVATAR_SIZE });
+      await removePhotoRender(rendered.uri);
+      return `data:image/${format};base64,${rendered.base64}`;
+    } finally {
+      await removePickerCacheFiles([photo.uri]);
+    }
+  } finally {
+    endHandoff();
   }
 }
 

@@ -14,7 +14,7 @@ interface AnchorSnapshot<ItemT extends ScrollAnchorItem> {
   readonly projectKey: string | null;
 }
 
-/** `next` only adds unpinned active rows to `prev`, above any shelf, and keeps the rest as is. */
+/** `next` only adds unpinned active rows to `prev`, above the bottom shelves. */
 export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
   prev: ReadonlyArray<ItemT>,
   next: ReadonlyArray<ItemT>,
@@ -61,6 +61,8 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         item.type !== "list-thread" &&
         item.type !== "list-group" &&
         item.type !== "list-pending" &&
+        item.type !== "list-captains-shelf" &&
+        item.type !== "list-active-header" &&
         item.type !== "list-project-folder" &&
         item.type !== "list-project-folder-more"
       ) {

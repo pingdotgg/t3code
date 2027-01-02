@@ -1,7 +1,11 @@
-import { captainMoveMenu, type ListedCaptain } from "@t3tools/client-runtime/state/captain";
+import {
+  captainAvatarMenu,
+  captainMoveMenu,
+  type ListedCaptain,
+} from "@t3tools/client-runtime/state/captain";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadCaptain, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -26,6 +30,8 @@ export type ThreadActionMenuId =
   | GroupMenuId
   | "make-captain"
   | "end-captain"
+  | "set-captain-avatar"
+  | "clear-captain-avatar"
   | CaptainMoveMenuId
   | "rename"
   | "regenerate-title"
@@ -121,8 +127,8 @@ export interface ThreadActionMenuState {
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
-  /** Whether the thread is a captain. Omitted where it can neither become nor stop being one. */
-  readonly captain?: boolean | undefined;
+  /** The current captain, null to offer promotion, undefined to omit both actions. */
+  readonly captain?: ThreadCaptain | null | undefined;
   /** The captains this thread can move to. */
   readonly captains?: ReadonlyArray<ListedCaptain>;
   /** A captain runs this thread and can give it back. */
@@ -256,6 +262,11 @@ function captainMenuItems(
           },
         ]
       : []),
+    ...captainAvatarMenu(state.captain, resolve).map(({ id, title }) => ({
+      id,
+      label: title,
+      icon: "image",
+    })),
     ...(state.captain === undefined
       ? []
       : [

@@ -286,6 +286,7 @@ const Preferences = Schema.Struct({
   pullRequestNewestFirst: Schema.Boolean,
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
+  captainsShelfEnabled: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   foldBackgroundUpdates: Schema.Boolean,
@@ -303,6 +304,7 @@ const Preferences = Schema.Struct({
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
   threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
+  threadListCaptainsShelfExpanded: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
@@ -370,6 +372,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestNewestFirst: true,
   pullRequestSavedViews: [],
   issueSavedViews: [],
+  captainsShelfEnabled: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   foldBackgroundUpdates: false,
@@ -384,6 +387,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayout: {},
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
+  threadListCaptainsShelfExpanded: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
   threadListToggledGroups: [],
@@ -562,6 +566,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.issueSavedViews) && record.issueSavedViews.length > 0
         ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
         : DEFAULT_PREFERENCES.issueSavedViews,
+    captainsShelfEnabled: boolOr(
+      record.captainsShelfEnabled,
+      DEFAULT_PREFERENCES.captainsShelfEnabled,
+    ),
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
@@ -608,6 +616,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     connectionTracesEnabled: boolOr(
       record.connectionTracesEnabled,
       DEFAULT_PREFERENCES.connectionTracesEnabled,
+    ),
+    threadListCaptainsShelfExpanded: boolOr(
+      record.threadListCaptainsShelfExpanded,
+      DEFAULT_PREFERENCES.threadListCaptainsShelfExpanded,
     ),
     threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,

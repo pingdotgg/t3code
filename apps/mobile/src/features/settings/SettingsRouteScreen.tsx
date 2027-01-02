@@ -30,7 +30,10 @@ import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSe
 import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import {
+  useCaptainsShelfSetting,
+  useSettingsEnvironmentFilter,
+} from "./settings-environment-filter";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -243,6 +246,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const showCaptainsShelf = useCaptainsShelfSetting() !== null;
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -273,7 +277,12 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       rows: [
         page("SettingsOrganization", "gearshape", gt`General`),
-        page("SettingsAppearance", "paintbrush", gt`Appearance`),
+        {
+          ...page("SettingsAppearance", "paintbrush", gt`Appearance`),
+          terms: showCaptainsShelf
+            ? [msg({ context: "settings search keyword" })`captains section`]
+            : [],
+        },
         page("SettingsThreadRows", "text.alignleft", gt`Thread rows`),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),
         page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),

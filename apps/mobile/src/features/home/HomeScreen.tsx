@@ -98,6 +98,8 @@ import {
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
+  ThreadListCaptainsShelfHeader,
+  ThreadListActiveHeader,
   ThreadListWorkingShelfHeader,
 } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
@@ -491,6 +493,8 @@ export function HomeScreen(props: HomeScreenProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
+    captainsShelfEnabled,
+    captainsShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
@@ -499,6 +503,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
+    toggleCaptainsShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
@@ -580,6 +585,8 @@ export function HomeScreen(props: HomeScreenProps) {
     now,
     pendingOrder,
     shelfPreferencesLoaded,
+    captainsShelfEnabled,
+    captainsShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
@@ -799,6 +806,26 @@ export function HomeScreen(props: HomeScreenProps) {
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
+    }
+    if (item.type === "list-active-header") {
+      return (
+        <ThreadListActiveHeader
+          count={item.count}
+          idle={item.idle}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
+    }
+    if (item.type === "list-captains-shelf") {
+      return (
+        <ThreadListCaptainsShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleCaptainsShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
     }
     if (item.type === "list-working-shelf") {
       return (

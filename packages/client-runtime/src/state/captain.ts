@@ -54,6 +54,22 @@ export const captainMenuState = (
       ? false
       : undefined;
 
+export function captainAvatarMenu(captain: ThreadCaptain | null | undefined, resolve: M) {
+  if (!captain) return [];
+  const change = {
+    id: "set-captain-avatar" as const,
+    title: captain.avatarAttachmentId
+      ? resolve(msg("Change captain avatar"))
+      : resolve(msg("Set captain avatar")),
+  };
+  return captain.avatarAttachmentId
+    ? [
+        change,
+        { id: "clear-captain-avatar" as const, title: resolve(msg("Remove captain avatar")) },
+      ]
+    : [change];
+}
+
 export type ListedCaptain = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">;
 
 type MovableThread = Pick<

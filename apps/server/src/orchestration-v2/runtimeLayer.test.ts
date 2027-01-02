@@ -771,6 +771,104 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }),
   );
 
+  it.effect("keeps only the current captain avatar on disk and its id on shells", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const threadId = ThreadId.make("avatar");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("avatar-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("avatar-project"),
+        title: "Release",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const set = (key: string, avatar: string | null) =>
+        orchestrator.dispatch({
+          type: "thread.captain-avatar.set",
+          commandId: CommandId.make(key),
+          threadId,
+          avatar,
+        });
+      const image =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+      assert.instanceOf(
+        yield* set("ordinary", image).pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const now = yield* DateTime.now;
+      const captain = { promotedAt: DateTime.formatIso(now), status: "Reviewing" };
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("avatar-promote"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, captain },
+          },
+        ],
+      });
+      const first = yield* set("first", image);
+      assert.notInclude(JSON.stringify(first.storedEvents), "base64");
+      const read = () =>
+        orchestrator.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.captain));
+      const original = (yield* read())!.avatarAttachmentId!;
+      const exists = (id: string) => fs.exists(path.join(attachmentsDir, id + ".png"));
+      assert.isTrue(yield* exists(original));
+      assert.instanceOf(
+        yield* set("wrong-type", image.replace("png", "jpeg")).pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      assert.instanceOf(
+        yield* set("truncated", image.slice(0, "data:image/png;base64,".length + 32)).pipe(
+          Effect.flip,
+        ),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      const corrupt = Buffer.from(image.split(",")[1]!, "base64");
+      corrupt[43] = corrupt[43]! ^ 1;
+      assert.instanceOf(
+        yield* set("corrupt", "data:image/png;base64," + corrupt.toString("base64")).pipe(
+          Effect.flip,
+        ),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      assert.isTrue((yield* set("first", image)).replayed);
+      assert.deepEqual(yield* read(), { ...captain, avatarAttachmentId: original });
+      yield* set("replace", image);
+      yield* worker.drain();
+      const replacement = (yield* read())!.avatarAttachmentId!;
+      assert.isFalse(yield* exists(original));
+      assert.isTrue(yield* exists(replacement));
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId,
+        commandId: CommandId.make("stop-avatar"),
+      });
+      assert.deepEqual(yield* read(), {
+        promotedAt: captain.promotedAt,
+        avatarAttachmentId: replacement,
+      });
+      yield* set("clear", null);
+      yield* worker.drain();
+      assert.isFalse(yield* exists(replacement));
+      assert.deepEqual(yield* read(), { promotedAt: captain.promotedAt });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each(["no fork", "a live fork"] as const)(
     "a queued edit's cleanup keeps a file earlier history still shows, with %s",
     (fork) =>

@@ -15,6 +15,8 @@ const T3_CHAT_DARK = getThemeColorsForAppearance(T3_CHAT_THEME, "dark")!;
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
+    expect(DEFAULT_PREFERENCES.captainsShelfEnabled).toBe(false);
+    expect(DEFAULT_PREFERENCES.threadListCaptainsShelfExpanded).toBe(true);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
@@ -111,6 +113,7 @@ describe("decodePreferences", () => {
           projectEnvironmentId: EnvironmentId.make("env-1"),
         },
       ],
+      captainsShelfEnabled: true,
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
       foldBackgroundUpdates: true,
@@ -135,6 +138,7 @@ describe("decodePreferences", () => {
       },
       threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
       connectionTracesEnabled: false,
+      threadListCaptainsShelfExpanded: false,
       threadListWorkingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
       threadListToggledGroups: ["group-1", "settled:group-2"],

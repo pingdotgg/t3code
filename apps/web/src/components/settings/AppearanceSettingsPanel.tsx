@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -24,6 +25,7 @@ import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useHiddenSettingsState } from "./useHiddenSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -111,6 +113,8 @@ export function AppearanceSettingsPanel() {
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
+  const showCaptainsSetting =
+    hiddenSettingsVisible(useHiddenSettingsState()) || settings.sidebarCaptainsShelfEnabled;
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
@@ -367,6 +371,35 @@ export function AppearanceSettingsPanel() {
         />
         <ThreadDetailsItemsRow />
         <SidebarRowLayoutRow />
+        {showCaptainsSetting ? (
+          <SettingsRow
+            {...searchableSetting("captains-shelf")}
+            description={gt`Show captains in a separate section above other active threads. The boring sidebar keeps them in project folders.`}
+            resetAction={
+              settings.sidebarCaptainsShelfEnabled !==
+              DEFAULT_UNIFIED_SETTINGS.sidebarCaptainsShelfEnabled ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset captains section to default`}
+                  onClick={() =>
+                    updateSettings({
+                      sidebarCaptainsShelfEnabled:
+                        DEFAULT_UNIFIED_SETTINGS.sidebarCaptainsShelfEnabled,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.sidebarCaptainsShelfEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ sidebarCaptainsShelfEnabled: Boolean(checked) })
+                }
+                aria-label={gt`Captains section`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...searchableSetting("effort-display")}
           description={gt`Show reasoning effort in the composer as its name, such as High, or as bars.`}

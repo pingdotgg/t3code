@@ -156,6 +156,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
+import { CaptainAvatar } from "../CaptainAvatar";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -1136,6 +1137,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const isCaptain = !!thread.captain;
   const isCaptainCard = isCaptain && variant === "card";
+  const avatarId = thread.captain?.avatarAttachmentId;
+  const avatarCard = isCaptainCard && avatarId !== undefined;
   const layout = isCaptainCard ? CAPTAIN_CARD_LAYOUT : props.layout;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
@@ -1830,7 +1833,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
-  ) : topStatus ? (
+  ) : avatarCard && workingSince ? (
+    <WorkingDuration environmentId={thread.environmentId} startedAt={workingSince} />
+  ) : !avatarCard && topStatus ? (
     <ThreadTopStatusLabel
       topStatus={topStatus}
       status={status}
@@ -2033,7 +2038,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
   // Read from the layout: agents folded in from another line join after it.
   const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;
-  const timeInStatusSlot = slotTime !== undefined;
+  const timeInStatusSlot = avatarCard || slotTime !== undefined;
   // A hidden time leaves the status in the corner, so a status never goes missing.
   const statusInSlot = timeInStatusSlot || layout.hidden.some((token) => token.id === "time");
   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
@@ -2051,11 +2056,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
       )}
     >
-      {renderLine("bottom", tokensFor("bottom"))}
+      {avatarCard ? (
+        <>
+          <span className="min-w-0 flex-1 truncate" dir="auto">
+            {captainLine?.text ?? props.projectDisplayName ?? gt`Captain`}
+          </span>
+          {subagentsBadge}
+          {prBadge}
+        </>
+      ) : (
+        renderLine("bottom", tokensFor("bottom"))
+      )}
     </div>
   );
   const captainLineNode =
-    captainLine === null ? null : (
+    avatarCard || captainLine === null ? null : (
       <div
         className="mt-0.5 h-4 truncate text-sidebar-foreground/75 text-xs leading-4"
         dir={textDirection(captainLine.text)}
@@ -2073,7 +2088,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     bottomFolds,
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
-    captainLine: captainLine !== null,
+    captainLine: captainLineNode !== null,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !layout.hidden.some((token) => token.id === id);
 
@@ -2186,7 +2201,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder || !shows("projectIcon") ? null : (
+            {avatarId ? (
+              <CaptainAvatar
+                environmentId={thread.environmentId}
+                attachmentId={avatarId}
+                className="size-4"
+              />
+            ) : inFolder || !shows("projectIcon") ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -2203,7 +2224,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline && !avatarId && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (
@@ -2434,10 +2455,38 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         <div
           className={cn(
             "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            avatarCard && "grid grid-cols-[2.375rem_minmax(0,1fr)] gap-x-2",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
+          {avatarCard ? (
+            <span className="relative row-span-2">
+              <CaptainAvatar
+                environmentId={thread.environmentId}
+                attachmentId={avatarId}
+                className="size-9.5 rounded-lg"
+              />
+              {topStatus ? (
+                <SharedTooltipTrigger
+                  render={
+                    <span
+                      role="img"
+                      aria-label={topStatus.label}
+                      className={cn(
+                        "absolute -right-1 -bottom-1 rounded-full bg-sidebar p-px",
+                        topStatus.className,
+                      )}
+                    />
+                  }
+                  side="top"
+                  label={topStatus.label}
+                >
+                  <TopStatusIcon icon={topStatus.icon} className="block translate-y-0" />
+                </SharedTooltipTrigger>
+              ) : null}
+            </span>
+          ) : null}
           <div
             className={cn(
               "flex min-w-0 gap-1.5",
@@ -2484,11 +2533,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
-                  {statusInSlot && statusNode !== null ? (
-                    statusNode
-                  ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                  ) : null}
+                  {statusInSlot && statusNode !== null
+                    ? statusNode
+                    : timeInStatusSlot
+                      ? activityTime
+                      : null}
                 </span>
                 {hasStatusSlotControls ? (
                   <span
@@ -2757,7 +2806,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {props.project ? (
+        {thread.captain?.avatarAttachmentId ? (
+          <CaptainAvatar
+            environmentId={thread.environmentId}
+            attachmentId={thread.captain.avatarAttachmentId}
+            className="size-8"
+          />
+        ) : props.project ? (
           <ProjectFavicon
             project={props.project}
             fallbackProjects={projectIconFallbacks}

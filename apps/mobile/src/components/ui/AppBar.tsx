@@ -189,7 +189,7 @@ export function AppBar(props: AppBarProps) {
       ? iosThreadMenuTitle(
           props.title,
           props.subtitle ?? "",
-          props.titleMenu.paneWidth,
+          props.titleMenu.paneWidth - (props.titleIcon ? 40 : 0),
           actions.length + visibleMenus.length,
         )
       : props;
@@ -276,7 +276,7 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle ? (
+      ) : rootBack || splitBack || sidebarToggle || props.titleIcon ? (
         <Toolbar placement="left">
           {rootBack ? (
             <ScreenHeaderButton
@@ -296,6 +296,7 @@ export function AppBar(props: AppBarProps) {
               separateBackground={splitBack ? splitBack.separateBackground : true}
             />
           ) : null}
+          {props.titleIcon ? <Toolbar.Custom>{props.titleIcon}</Toolbar.Custom> : null}
         </Toolbar>
       ) : null}
       {actions.length ||

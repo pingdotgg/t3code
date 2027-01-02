@@ -1003,6 +1003,17 @@ export const setThreadCaptain = Effect.fn("EnvironmentCommands.setThreadCaptain"
   });
 });
 
+export const setThreadCaptainAvatar = Effect.fn("EnvironmentCommands.setThreadCaptainAvatar")(
+  function* (input: ThreadCommandInput & { readonly avatar: string | null }) {
+    return yield* dispatch({
+      type: "thread.captain-avatar.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      avatar: input.avatar,
+    });
+  },
+);
+
 export const assignThreadCaptain = Effect.fn("EnvironmentCommands.assignThreadCaptain")(function* (
   input: AssignThreadCaptainInput,
 ) {

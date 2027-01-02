@@ -151,6 +151,7 @@ vi.mock("./useMoveToCaptain", () => ({
   readCaptainsFor: () => [],
   useMoveToCaptain: () => vi.fn(),
 }));
+vi.mock("./useSetCaptainAvatar", () => ({ useSetCaptainAvatar: () => vi.fn() }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
   useThreadActions: () =>

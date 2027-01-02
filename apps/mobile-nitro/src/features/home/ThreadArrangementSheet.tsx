@@ -14,8 +14,11 @@ import {
   threadListInboxReturns,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
+  activeThreadMoveOrder,
   createThreadMovePlanner,
   threadArrangementPreviewTops,
+  threadArrangementRows,
+  type ThreadArrangementRow as Row,
   threadDragAction,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
@@ -48,6 +51,7 @@ import {
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf.ts";
+import { queuedThreadKeysAtom } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
   steadyNavigationThreadShellsAtom,
@@ -72,15 +76,6 @@ const keyOf = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thr
 type Section = "pinned" | "active" | "snoozed" | "settled";
 type Destination = Exclude<ThreadMoveDestination, string>;
 
-type Row = {
-  readonly key: string;
-  readonly section: Section;
-  readonly thread?: EnvironmentThreadShell;
-  readonly more?: true;
-  readonly offset: number;
-  readonly height: number;
-};
-
 type Drag = {
   readonly orderVersion: string;
   readonly sourceSection: Section;
@@ -91,6 +86,7 @@ type Drag = {
 };
 
 const SECTION_LABELS = {
+  captains: msg({ context: "thread list section" })`Captains`,
   pinned: msg({ context: "thread list section" })`Pinned`,
   active: msg({ context: "thread list section" })`Active`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
@@ -221,6 +217,8 @@ export function ThreadArrangementSheet() {
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
+  const captainsShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.captainsShelfEnabled);
+  const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const now = useThreadListNow(threads);
@@ -241,31 +239,45 @@ export function ThreadArrangementSheet() {
     const shared = {
       threads,
       now,
+      queuedThreadKeys,
       pendingOrder,
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
     // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
-    const followers = partitionThreadList({ threads, now }).pinnedThreads.filter(
+    const followers = partitionThreadList({ threads, now, queuedThreadKeys }).pinnedThreads.filter(
       (thread) => thread.pinnedAt == null,
     );
     const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
-    return {
-      pinned: adjacentGroupMembers([...pinned, ...followers]),
-      arrangeablePinned: pinned,
-      followers,
-      active: boringSidebarEnabled
+    const moveOrder = activeThreadMoveOrder(
+      boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
+      captainsShelfEnabled && !boringSidebarEnabled,
+    );
+    return {
+      pinned: adjacentGroupMembers([...pinned, ...followers]),
+      arrangeablePinned: pinned,
+      followers,
+      active: moveOrder.ordered,
+      captainCount: moveOrder.captainCount,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [
+    threads,
+    now,
+    queuedThreadKeys,
+    pendingOrder,
+    captainsShelfEnabled,
+    workingShelfEnabled,
+    boringSidebarEnabled,
+  ]);
 
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
   const listedSettled = useMemo(
@@ -287,6 +299,7 @@ export function ThreadArrangementSheet() {
             : listEnvironments.activeReorderEnvironmentIds;
       return createThreadMovePlanner({
         ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
+        captainCount: sections.captainCount,
         allThreads: threads,
         section,
         reorderableEnvironmentIds: new Set(
@@ -297,26 +310,18 @@ export function ThreadArrangementSheet() {
     return { pinned: planner("pinned"), active: planner("active") };
   }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
 
-  const rows = useMemo(() => {
-    const result: Row[] = [];
-    let offset = 0;
-    for (const section of ["pinned", "active", "snoozed", "settled"] as const) {
-      if (section === "snoozed" && sections[section].length === 0) continue;
-      result.push({ key: section, section, offset, height: HEADER_HEIGHT });
-      offset += HEADER_HEIGHT;
-      if ((section === "snoozed" || section === "settled") && !expanded[section]) continue;
-      for (const thread of section === "settled" ? visibleSettled : sections[section]) {
-        result.push({ key: keyOf(thread), section, thread, offset, height: ROW_HEIGHT });
-        offset += ROW_HEIGHT;
-      }
-      if (section === "settled" && settledCount > visibleSettled.length) {
-        result.push({ key: "settled-more", section, more: true, offset, height: ROW_HEIGHT });
-        offset += ROW_HEIGHT;
-      }
-    }
-    return result;
-  }, [sections, expanded, visibleSettled, settledCount]);
-
+  const rows = useMemo(
+    () =>
+      threadArrangementRows({
+        sections,
+        expanded,
+        visibleSettled,
+        settledCount,
+        rowHeight: ROW_HEIGHT,
+        headerHeight: HEADER_HEIGHT,
+      }),
+    [sections, expanded, visibleSettled, settledCount],
+  );
   const containerRef = useRef<ViewRef | null>(null);
   const contentRef = useRef<ScrollViewContentRef | null>(null);
   const previewRef = useRef<ViewRef | null>(null);
@@ -382,7 +387,7 @@ export function ThreadArrangementSheet() {
         ? { section: "pinned", targetId: anchor.key, placement: "after" }
         : {
             section: target.section,
-            targetId: target.thread ? target.key : null,
+            targetId: target.thread ? target.key : (target.firstId ?? null),
             placement:
               !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
           };
@@ -463,6 +468,7 @@ export function ThreadArrangementSheet() {
           keys: visiblePreview?.orderKeys ?? new Map(),
           now,
           boringSidebarEnabled,
+          captainsShelfEnabled,
           workingShelfEnabled,
           returnedAt: threadListInboxReturns.returnedAt,
           headerHeight: HEADER_HEIGHT,
@@ -677,11 +683,8 @@ export function ThreadArrangementSheet() {
                     >
                       <Text fontSize={14} fontWeight="semibold" color={theme.muted}>
                         {m(
-                          msg`${{ section: m(SECTION_LABELS[item.section]) }} (${{
-                            count:
-                              item.section === "settled"
-                                ? settledCount
-                                : sections[item.section].length,
+                          msg`${{ section: m(SECTION_LABELS[item.key === "captains" ? "captains" : item.section]) }} (${{
+                            count: item.headerCount ?? 0,
                           }})`,
                         )}
                       </Text>

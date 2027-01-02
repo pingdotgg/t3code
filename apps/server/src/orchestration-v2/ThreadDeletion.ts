@@ -290,7 +290,10 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     threadId: command.threadId,
     request: { type: "preview.cleanup" },
   });
-  const attachmentIds = Array.from(new Set(input.attachmentIds));
+  const avatar = projection.thread.captain?.avatarAttachmentId;
+  const attachmentIds = Array.from(
+    new Set(avatar ? [...input.attachmentIds, avatar] : input.attachmentIds),
+  );
   if (attachmentIds.length > 0) {
     effects.push({
       id: `effect:${command.commandId}:attachment.cleanup`,

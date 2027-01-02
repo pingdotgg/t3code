@@ -15,6 +15,9 @@ export function useThreadListShelfPreferences() {
     loaded && preferencesResult.value.threadListSnoozedShelfExpanded === true;
   const settledShelfExpanded =
     loaded && preferencesResult.value.threadListSettledShelfExpanded === true;
+  const captainsShelfEnabled = loaded && preferencesResult.value.captainsShelfEnabled === true;
+  const captainsShelfExpanded =
+    loaded && preferencesResult.value.threadListCaptainsShelfExpanded !== false;
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
@@ -43,6 +46,14 @@ export function useThreadListShelfPreferences() {
     void savePreferences({
       transform: (current) => ({
         threadListSettledShelfExpanded: current.threadListSettledShelfExpanded !== true,
+      }),
+    });
+  };
+  const toggleCaptainsShelf = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListCaptainsShelfExpanded: current.threadListCaptainsShelfExpanded === false,
       }),
     });
   };
@@ -82,6 +93,8 @@ export function useThreadListShelfPreferences() {
     loaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
+    captainsShelfEnabled,
+    captainsShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
@@ -90,6 +103,7 @@ export function useThreadListShelfPreferences() {
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
+    toggleCaptainsShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
   } as const;

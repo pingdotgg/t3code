@@ -16,7 +16,9 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { threadArrangementRows } from "@t3tools/client-runtime/state/thread-order";
 import {
+  computeThreadMoveAvailability,
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadOrderAfterMove,
@@ -46,6 +48,7 @@ import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  getThreadListMoveOrder,
   layoutThreadListRowMenuActions,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
@@ -921,6 +924,105 @@ describe("pending mobile thread moves", () => {
       expect(layout(current, null)).toEqual(desired);
     },
   );
+
+  it("moves across an interleaved regular thread within Captains and keeps jump targets in sync", () => {
+    const threads = fixture().rows.map((thread) =>
+      thread.id === "b" ? thread : { ...thread, captain: { promotedAt: NOW } },
+    );
+    const input = {
+      section: "active" as const,
+      ...getThreadListMoveOrder({
+        threads,
+        section: "active",
+        now: NOW,
+        captainsShelfEnabled: true,
+      }),
+      allThreads: threads,
+      reorderableEnvironmentIds: new Set([environmentId]),
+    };
+    const movedId = `${environmentId}:a`;
+    const arrangement = threadArrangementRows({
+      sections: {
+        pinned: [],
+        active: input.ordered,
+        captainCount: input.captainCount,
+        snoozed: [],
+      },
+      expanded: { snoozed: false, settled: false },
+      visibleSettled: [],
+      settledCount: 0,
+      rowHeight: 60,
+      headerHeight: 44,
+    });
+    expect(arrangement.map((row) => row.thread?.id ?? row.key)).toEqual([
+      "pinned",
+      "captains",
+      "a",
+      "c",
+      "active",
+      "b",
+      "settled",
+    ]);
+    expect(arrangement[4]).toMatchObject({ firstId: `${environmentId}:b`, headerCount: 1 });
+    const onlyCaptains = input.ordered.slice(0, input.captainCount);
+    const planCaptains = createThreadMovePlanner({ ...input, ordered: onlyCaptains });
+    expect(
+      planCaptains(`${environmentId}:c`, {
+        section: "active",
+        targetId: null,
+        placement: "before",
+      }),
+    ).toBeNull();
+    const plan = createThreadMovePlanner(input);
+    const assignments = plan(movedId, "down")!;
+    const pending = createPendingThreadOrder({ ...input, movedId, direction: "down", assignments });
+    const items = (captainsShelfExpanded: boolean) =>
+      buildThreadListRowItems<PendingNewTask>({
+        ...buildThreadListItems({
+          threads,
+          now: NOW,
+          environmentId,
+          searchQuery: "",
+          captainsShelfEnabled: true,
+          captainsShelfExpanded,
+          pendingOrder: pending,
+        }),
+        captainsShelfExpanded,
+        pendingTasks: [],
+      });
+    const expanded = items(true);
+    const collapsed = items(false);
+    expect(expanded[0]).toMatchObject({ type: "list-captains-shelf", count: 2, expanded: true });
+    expect(collapsed[1]).toMatchObject({ type: "list-active-header", idle: false, count: 1 });
+    expect(threadListRowsAreEqual(expanded[0]!, collapsed[0]!)).toBe(false);
+    expect(threadJumpTarget(expanded, "thread.jump.1")).toMatchObject({
+      item: { thread: { id: "c" } },
+    });
+    expect(threadJumpTarget(collapsed, "thread.jump.1")).toMatchObject({
+      item: { thread: { id: "b" } },
+    });
+    expect(computeThreadMoveAvailability(input).get(`${environmentId}:b`)).toEqual({
+      canMoveUp: false,
+      canMoveDown: false,
+    });
+    expect(plan(`${environmentId}:c`, "down")).toBeNull();
+    expect(
+      plan(movedId, { section: "active", targetId: `${environmentId}:b`, placement: "after" }),
+    ).toBeNull();
+    const saved = threads.map((thread) => {
+      const move = assignments.find(({ id }) => id === `${environmentId}:${thread.id}`);
+      return move ? { ...thread, activeOrderKey: move.orderKey, activeOrderAt: NOW } : thread;
+    });
+    expect(
+      buildThreadListItems({
+        threads: saved,
+        now: NOW,
+        environmentId,
+        searchQuery: "",
+        captainsShelfEnabled: true,
+      }).items.map((item) => item.thread.id),
+    ).toEqual(["c", "a", "b"]);
+  });
 
   it("releases for real section membership and foreign key changes", () => {
     const { rows, pending } = fixture();

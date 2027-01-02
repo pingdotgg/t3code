@@ -51,6 +51,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
+import { CaptainAvatar } from "../CaptainAvatar";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -58,6 +59,7 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  captainAvatarId?: string | undefined;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -90,6 +92,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
+  captainAvatarId,
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
@@ -406,6 +409,13 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+          {captainAvatarId ? (
+            <CaptainAvatar
+              environmentId={activeThreadEnvironmentId}
+              attachmentId={captainAvatarId}
+              className="mr-1.5 size-5"
+            />
+          ) : null}
           {renamingTitle !== null ? (
             <input
               autoFocus

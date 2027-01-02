@@ -3,6 +3,7 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
+import { CAPTAIN_AVATAR_SIZE, CAPTAIN_AVATAR_MAX_BYTES } from "@t3tools/contracts/orchestrationV2";
 import { isHeicImage } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
@@ -386,6 +387,25 @@ async function encodeWithinBudget(
     }
   }
   return null;
+}
+
+export const CAPTAIN_AVATAR_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+export async function readCaptainAvatar(file: File): Promise<string | null> {
+  if (!CAPTAIN_AVATAR_MIME_TYPES.includes(file.type) || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES)
+    return null;
+  const bitmap = await createImageBitmap(file);
+  try {
+    const encoded = await encodeWithinBudget(
+      bitmap,
+      "srgb",
+      CAPTAIN_AVATAR_SIZE,
+      Math.floor(CAPTAIN_AVATAR_MAX_BYTES / 3) * 4,
+    );
+    return encoded ? readFileAsDataUrl(encoded.blob) : null;
+  } finally {
+    bitmap.close();
+  }
 }
 
 type ReencodeResult =

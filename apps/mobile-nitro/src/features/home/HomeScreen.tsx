@@ -10,7 +10,7 @@ import {
   buildThreadListItems,
   canLeadThreadList,
   buildThreadListRowItems,
-  getThreadListOrderedSection,
+  getThreadListMoveOrder,
   resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -215,7 +215,7 @@ import {
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = keyof typeof SHELF_PREFERENCE;
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -256,6 +256,11 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
+  activeHeader: {
+    readonly count: number;
+    readonly idle: boolean;
+    readonly sidebarPane: boolean;
+  };
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
@@ -275,9 +280,17 @@ type Rows = {
 const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
+  captains: "threadListCaptainsShelfExpanded",
   working: "threadListWorkingShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
+} as const;
+
+const SHELF_KIND = {
+  "list-captains-shelf": "captains",
+  "list-working-shelf": "working",
+  "list-snoozed-shelf": "snoozed",
+  "list-settled-shelf": "settled",
 } as const;
 
 const chatRenderers: ListRenderers<Rows> = {
@@ -303,6 +316,13 @@ const chatRenderers: ListRenderers<Rows> = {
     return <ProjectFolderHeader {...headerProps} />;
   },
   projectFolderMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
+  activeHeader: ({ item }) => (
+    <ShelfHeader
+      kind={item.data.idle ? "idle" : "active"}
+      count={item.data.count}
+      sidebarPane={item.data.sidebarPane}
+    />
+  ),
   shelf: ({ item }) => (
     <ShelfHeader
       kind={item.data.kind}
@@ -380,6 +400,7 @@ function measureChatRows(
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
+    activeHeader: measured("activeHeader"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
   };
@@ -441,6 +462,10 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  activeHeader: (left, right) =>
+    left.data.count === right.data.count &&
+    left.data.idle === right.data.idle &&
     left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
@@ -964,9 +989,10 @@ function ChatsContent() {
           reorderableEnvironmentIds:
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
-          ordered: getThreadListOrderedSection({
+          ...getThreadListMoveOrder({
             threads,
             section,
+            captainsShelfEnabled: preferences.captainsShelfEnabled,
             pendingOrder,
             now: layoutTime,
             queuedThreadKeys,
@@ -976,6 +1002,7 @@ function ChatsContent() {
     );
   }, [
     activeReorderDisabled,
+    preferences.captainsShelfEnabled,
     threads,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -984,6 +1011,8 @@ function ChatsContent() {
     queuedThreadKeys,
   ]);
   const {
+    captainsShelfEnabled,
+    threadListCaptainsShelfExpanded: captainsShelfExpanded,
     threadListWorkingShelfExpanded: workingShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
@@ -1041,6 +1070,8 @@ function ChatsContent() {
           : { environmentLabelById: searchEnvironmentLabelById }),
         settledLimit: settledVisibleCount,
         now: layoutTime,
+        captainsShelfEnabled,
+        captainsShelfExpanded,
         workingShelfEnabled,
         workingShelfExpanded,
         projectFolders,
@@ -1066,6 +1097,8 @@ function ChatsContent() {
       selectedThreadKey,
       settledVisibleCount,
       layoutTime,
+      captainsShelfEnabled,
+      captainsShelfExpanded,
       workingShelfEnabled,
       workingShelfExpanded,
       projectFolders,
@@ -1099,28 +1132,22 @@ function ChatsContent() {
   const items = useMemo(
     () =>
       buildThreadListRowItems({
-        items: layout.items,
+        ...layout,
         queuedThreadKeys,
         pendingTasks,
-        projectFolders: layout.projectFolders,
-        workingCount: layout.workingCount,
+        captainsShelfExpanded,
         workingShelfExpanded,
-        workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-        snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
-        snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
-        settledCount: layout.settledCount,
         settledShelfExpanded,
-        settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         snoozeLabelNow,
         moveAvailability,
-        groupHeadings: layout.groupHeadings,
         resolve: m,
       }),
     [
       layout,
       queuedThreadKeys,
       pendingTasks,
+      captainsShelfExpanded,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1633,13 +1660,14 @@ function ChatsContent() {
             onPress: () => toggleProjectFolderShowAll(entry.folderKey),
           },
         });
+      } else if (entry.type === "list-active-header") {
+        listRows.push({
+          type: "activeHeader",
+          key: entry.key,
+          data: { count: entry.count, idle: entry.idle, sidebarPane: inSidebar },
+        });
       } else {
-        const kind: ShelfKind =
-          entry.type === "list-working-shelf"
-            ? "working"
-            : entry.type === "list-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+        const kind = SHELF_KIND[entry.type];
         listRows.push({
           type: "shelf",
           key: entry.key,
@@ -1673,7 +1701,9 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      const firstShelf = next.findIndex(
+        (row) => row.type === "shelf" && row.data.kind !== "captains",
+      );
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }

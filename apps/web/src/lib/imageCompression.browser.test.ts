@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
+import {
+  createComposerImageThumbnail,
+  prepareImageForAttachment,
+  readCaptainAvatar,
+} from "./imageCompression";
 
 async function makeImage(
   colorSpace: PredefinedColorSpace,
@@ -37,6 +41,18 @@ function expectNear(actual: number[], expected: number[]) {
     expect(Math.abs(actual[index]! - channel)).toBeLessThanOrEqual(2),
   );
 }
+
+it.each(["image/png", "image/jpeg", "image/webp"])(
+  "shrinks a %s captain avatar before sending it",
+  async (type) => {
+    const image = await makeImage("srgb", "#0af", type);
+    const avatar = await readCaptainAvatar(image);
+    if (!avatar) throw new Error("Avatar encoding failed");
+    const bitmap = await createImageBitmap(await (await fetch(avatar)).blob());
+    expect([bitmap.width, bitmap.height]).toEqual([192, 128]);
+    bitmap.close();
+  },
+);
 
 describe("prepareImageForAttachment encoding", () => {
   // Main-thread canvas encodes are idle tasks and Blob reads wait behind busy frames.

@@ -32,6 +32,7 @@ import {
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
+  pickCaptainAvatar,
   pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -54,6 +55,9 @@ const {
   uploadCacheFile,
   importAttachmentFiles,
   pickDocuments,
+  pickMedia,
+  readCacheFileBytes,
+  removeCacheFiles,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -62,11 +66,14 @@ const {
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
+  pickMedia: vi.fn(),
+  readCacheFileBytes: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return { importAttachmentFiles, pickDocuments };
+    return { importAttachmentFiles, pickDocuments, pickMedia };
   }),
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -78,11 +85,12 @@ vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
+    readCacheFileBytes,
     writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -128,6 +136,32 @@ function environment<Phase extends string, Config>(name: string, phase: Phase, c
   configAtoms.set(environmentId, configAtom);
   return { environmentId, phaseAtom, configAtom };
 }
+
+it("picks one bounded captain photo and discards both cached files without creating a draft", async () => {
+  const photo = {
+    path: "captain.jpg",
+    thumbnailPath: "captain-thumb.jpg",
+    kind: "image",
+    mimeType: "image/jpeg",
+    sizeBytes: 4,
+  };
+  pickMedia.mockResolvedValueOnce({ attachments: [photo], failedNames: [] });
+  readCacheFileBytes.mockResolvedValueOnce(new Uint8Array([255, 216, 255, 217]).buffer);
+  expect(await pickCaptainAvatar()).toBe("data:image/jpeg;base64,/9j/2Q==");
+  expect(pickMedia).toHaveBeenCalledWith(
+    expect.objectContaining({
+      selectionLimit: 1,
+      includeVideos: false,
+      maxImageEdge: 192,
+      maxImageBytes: 256 * 1024,
+    }),
+  );
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
+
+  pickMedia.mockResolvedValueOnce({ attachments: [], failedNames: [] });
+  expect(await pickCaptainAvatar()).toBeUndefined();
+});
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {
   const serverConfig = { environment: { capabilities: {} } };

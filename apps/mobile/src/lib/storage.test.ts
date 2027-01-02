@@ -117,7 +117,12 @@ describe("mobile connection storage", () => {
     "reads stored preferences once at launch and saves a settled toggle with one write",
     () =>
       Effect.gen(function* () {
-        mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+        const stored = {
+          baseFontSize: 17,
+          captainsShelfEnabled: true,
+          threadListCaptainsShelfExpanded: false,
+        };
+        mocks.setPreferencesJson(JSON.stringify(stored), 10);
         yield* setSecureItem("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
 
         const launch = yield* Effect.all(
@@ -126,14 +131,14 @@ describe("mobile connection storage", () => {
             concurrency: "unbounded",
           },
         );
-        expect(launch).toEqual(Array.from({ length: 5 }, () => ({ baseFontSize: 17 })));
+        expect(launch).toEqual(Array.from({ length: 5 }, () => stored));
         yield* savePreferencesPatch({ threadListSettledShelfExpanded: true });
 
         expect(
           preferenceIoCalls(),
           "launch and a settled toggle redo preference reads or fallback deletes",
         ).toEqual({ selects: 1, upserts: 1, secureStore: 1 });
-        const expected = { baseFontSize: 17, threadListSettledShelfExpanded: true };
+        const expected = { ...stored, threadListSettledShelfExpanded: true };
         expect(yield* loadPreferences).toEqual(expected);
         expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
       }).pipe(Effect.provide(PreferencesLayer)),

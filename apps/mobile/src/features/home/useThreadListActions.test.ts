@@ -84,6 +84,10 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
+vi.mock("../../state/preferences", async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return { mobilePreferencesAtom: Atom.make(AsyncResult.success({ captainsShelfEnabled: false })) };
+});
 vi.mock("../../state/startup-shells", () => ({
   startupListSettingsAtom: "startup-list-settings",
 }));

@@ -42,6 +42,9 @@ import {
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
+  idle: msg({ context: "thread list section" })`Idle`,
+  active: msg({ context: "thread list section" })`Active`,
+  captains: msg({ context: "thread list section" })`Captains`,
   working: msg({ context: "thread list section" })`Working`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
   settled: msg({ context: "thread list section" })`Settled`,
@@ -55,26 +58,24 @@ export const SHELF_MIN_HEIGHT = 32;
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
   readonly count: number;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
+  readonly expanded?: boolean;
+  readonly onToggle?: () => void;
   /** On the split view's drawer surface, where apps/mobile uses the drawer's own roles. */
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
-  return (
-    <Pressable
-      onPress={props.onToggle}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        minHeight: SHELF_MIN_HEIGHT,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-      }}
-    >
+  const layout = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: SHELF_MIN_HEIGHT,
+    paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+    paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+  } as const;
+  const label = (
+    <>
       <Text
         fontSize={13}
         fontWeight="medium"
@@ -88,6 +89,12 @@ export function ShelfHeader(props: {
       <Text fontSize={13} color={color}>
         {String(props.count)}
       </Text>
+    </>
+  );
+  if (!props.onToggle) return <View layout={layout}>{label}</View>;
+  return (
+    <Pressable onPress={props.onToggle} layout={layout}>
+      {label}
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
     </Pressable>
   );

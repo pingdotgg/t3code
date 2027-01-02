@@ -1,4 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useAtomValue } from "@effect/atom-react";
+import { captainsShelfSetting } from "@t3tools/client-runtime/state/thread-list";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
@@ -17,6 +20,7 @@ import {
 import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { useProjects } from "../../state/entities";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useWithPendingSettings } from "./useSettingsWriter";
 
@@ -42,6 +46,16 @@ function connectedSettingsTargets(environments: readonly EnvironmentPresentation
     targetsCache.set(environments, targets);
   }
   return targets;
+}
+
+export function useCaptainsShelfSetting() {
+  const { environments } = useEnvironments();
+  const enabled = useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences) ? preferences.value.captainsShelfEnabled === true : null,
+  );
+  return enabled === null
+    ? null
+    : captainsShelfSetting(enabled, connectedSettingsTargets(environments));
 }
 
 function settingsProjectGroups(

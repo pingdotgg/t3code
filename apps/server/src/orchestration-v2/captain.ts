@@ -1,3 +1,5 @@
+import * as NodeZlib from "node:zlib";
+
 import {
   type EnvironmentId,
   EventId,
@@ -7,6 +9,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  CAPTAIN_AVATAR_MAX_BYTES,
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
@@ -22,17 +25,68 @@ import {
   sentMessageFromToolItem,
   USER_STATUS_UPDATE_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
+import { extractPng } from "@t3tools/shared/png";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
+import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
+import { matchesImageSignature } from "../guest/guestAttachments.ts";
+import { inferImageExtension, parseBase64DataUrl } from "../imageMime.ts";
 import * as ServerConfig from "../config.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { delegatedTaskAwaitsWork } from "./RestartBackgroundNote.ts";
 import { isSlashCommandMessage, quoteStoredText } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+
+// A header alone has dimensions. Reject truncated replacements before retiring the previous file.
+function completeAvatar(mimeType: string, bytes: Buffer) {
+  if (!matchesImageSignature(mimeType, bytes)) return false;
+  switch (mimeType) {
+    case "image/png":
+      return extractPng(bytes, NodeZlib.crc32)?.length === bytes.length;
+    case "image/jpeg":
+      return bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
+    case "image/webp":
+      return bytes.readUInt32LE(4) + 8 === bytes.length;
+    default:
+      return false;
+  }
+}
+
+export const makeStoreCaptainAvatar = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  return Effect.fn("Captain.storeAvatar")(function* (threadId: ThreadId, dataUrl: string) {
+    const image = parseBase64DataUrl(dataUrl);
+    if (!image) {
+      return yield* Effect.fail("Expected a PNG, JPEG or WebP image.");
+    }
+    const bytes = Buffer.from(image.base64, "base64");
+    const size = readImageDimensions(bytes);
+    if (!size || !completeAvatar(image.mimeType, bytes)) {
+      return yield* Effect.fail("Invalid captain avatar.");
+    }
+    if (bytes.length > CAPTAIN_AVATAR_MAX_BYTES || Math.max(size.width, size.height) > 512) {
+      return yield* Effect.fail("Captain avatars must fit within 512 × 512 pixels and 256 KiB.");
+    }
+    // Every replacement gets its own immutable image URL, including on connected clients.
+    const id = createAttachmentId(threadId);
+    const path =
+      id &&
+      resolveAttachmentRelativePath({
+        attachmentsDir,
+        relativePath: id + inferImageExtension(image),
+      });
+    if (!id || !path) return yield* Effect.fail("Invalid captain thread id.");
+    yield* fileSystem.writeFile(path, bytes, { flag: "wx" });
+    return id;
+  });
+});
 
 type CaptainCommand = Extract<OrchestrationV2Command, { readonly type: "thread.captain.set" }>;
 type MessageCommand = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
