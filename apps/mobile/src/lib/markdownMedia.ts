@@ -1,3 +1,4 @@
+import { officeDocumentMimeType } from "@t3tools/client-runtime/file-preview";
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
@@ -25,23 +26,6 @@ const DOCUMENT_MIME_TYPES: Readonly<Record<string, string>> = {
   ".pdf": "application/pdf",
   ".csv": "text/csv",
   ".tsv": "text/tab-separated-values",
-  ".doc": "application/msword",
-  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ".docm": "application/vnd.ms-word.document.macroenabled.12",
-  ".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
-  ".dotm": "application/vnd.ms-word.template.macroenabled.12",
-  ".xls": "application/vnd.ms-excel",
-  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".xlsm": "application/vnd.ms-excel.sheet.macroenabled.12",
-  ".xltx": "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
-  ".xltm": "application/vnd.ms-excel.template.macroenabled.12",
-  ".ppt": "application/vnd.ms-powerpoint",
-  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".pptm": "application/vnd.ms-powerpoint.presentation.macroenabled.12",
-  ".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-  ".ppsm": "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
-  ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
-  ".potm": "application/vnd.ms-powerpoint.template.macroenabled.12",
 };
 
 export function resolveMarkdownMediaPreview(
@@ -71,12 +55,14 @@ export function resolveMarkdownMediaPreview(
         : mediaFileReference(path, input.workspaceRoot);
     const name = reference && mediaReferenceFileName(reference);
     const extension = name?.slice(name.lastIndexOf(".")).toLowerCase() ?? "";
+    const officeMime = officeDocumentMimeType(extension);
     const isFile = classified._tag === "WorkspaceFile" || /^\.[a-z0-9]+$/i.test(extension);
     if (
       name &&
       isFile &&
       mediaMimeTypeFromExtension(extension) === null &&
       (classified._tag !== "Direct" ||
+        officeMime !== null ||
         Object.hasOwn(DOCUMENT_MIME_TYPES, extension) ||
         audioMimeTypeFromExtension(extension) !== null)
     ) {
@@ -85,11 +71,12 @@ export function resolveMarkdownMediaPreview(
         ? "audio"
         : extension === ".pdf"
           ? "pdf"
-          : classified._tag === "WorkspaceFile"
+          : classified._tag === "WorkspaceFile" && !officeMime
             ? "file"
             : "document";
       const mimeType =
         audioMimeType ??
+        officeMime ??
         (kind === "file" ? "text/plain" : DOCUMENT_MIME_TYPES[extension]) ??
         "application/octet-stream";
       const common = {
@@ -115,10 +102,11 @@ export function resolveMarkdownMediaPreview(
         };
       }
       if (input.captured) return null;
+      const download = officeMime ? { disposition: "attachment" as const } : {};
       const resource = input.threadId
-        ? { _tag: "media-file" as const, threadId: input.threadId, path }
+        ? { _tag: "media-file" as const, threadId: input.threadId, path, ...download }
         : input.workspaceRoot
-          ? { _tag: "draft-workspace-file" as const, cwd: input.workspaceRoot, path }
+          ? { _tag: "draft-workspace-file" as const, cwd: input.workspaceRoot, path, ...download }
           : null;
       if (!resource) return null;
       return {

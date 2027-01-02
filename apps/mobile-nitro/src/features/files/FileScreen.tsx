@@ -1,7 +1,9 @@
+import { officeDocumentMimeType } from "@t3tools/client-runtime/file-preview";
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { useAtomValue } from "@effect/atom-react";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
@@ -67,7 +69,7 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { FittedImage, SystemFilePreview, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesBrowser, ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -85,7 +87,7 @@ import { isZipFile } from "./zipFile.ts";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
-type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip";
+type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip" | "system";
 type TextView = "text" | "markdown" | "svg" | "html";
 type FileView = AssetViewKind | TextView;
 
@@ -93,6 +95,7 @@ const IDLE_FILE_ATOM = Atom.make(AsyncResult.initial());
 
 function fileView(path: string): FileView {
   if (/\.svg$/i.test(path)) return "svg";
+  if (officeDocumentMimeType(path)) return "system";
   if (isZipFile({ name: path })) return "zip";
   const kind = filePreviewKind({ name: path });
   if (isWorkspaceImagePreviewPath(path)) return "image";
@@ -109,6 +112,24 @@ function isAssetView(view: FileView): view is AssetViewKind {
   return view !== "text" && view !== "markdown" && view !== "svg" && view !== "html";
 }
 
+/** The host signs an Office file only as a download: it has no inline preview. */
+function fileAssetResource(input: {
+  readonly threadId: ScopedThreadRef["threadId"] | null;
+  readonly workspaceRoot: string;
+  readonly path: string;
+}): AssetResource {
+  const { threadId, workspaceRoot, path } = input;
+  if (!officeDocumentMimeType(path)) return workspaceAssetResource(input);
+  return threadId === null
+    ? { _tag: "draft-workspace-file", cwd: workspaceRoot, path, disposition: "attachment" }
+    : {
+        _tag: "media-file",
+        threadId,
+        path: resolveWorkspaceFilePath(path, workspaceRoot),
+        disposition: "attachment",
+      };
+}
+
 /**
  * Whether `path` is a folder, which a link does not say. The viewer's own read tells, so opening a
  * file asks nothing more; media and HTML previews are read only once the host refuses their URL.
@@ -123,7 +144,7 @@ function useIsFolder(
   const view = fileView(path);
   const resource =
     cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
-      ? workspaceAssetResource({
+      ? fileAssetResource({
           threadId: isDraft ? null : threadRef.threadId,
           workspaceRoot: cwd,
           path,
@@ -301,7 +322,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
-  const resource = workspaceAssetResource({
+  const resource = fileAssetResource({
     threadId: props.isDraft ? null : props.threadRef.threadId,
     workspaceRoot: props.cwd,
     path: props.path,
@@ -347,6 +368,8 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
             <VideoFilePreview playerRef={setPlayer} url={url} media={{ name: props.title }} />
           ) : props.view === "audio" ? (
             <AudioFilePreview url={url} />
+          ) : props.view === "system" ? (
+            <SystemFilePreview url={url} name={props.title} canChange />
           ) : props.view === "epub" ? (
             <EpubFilePreview url={url} name={props.title} />
           ) : (
