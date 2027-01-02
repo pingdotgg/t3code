@@ -227,6 +227,18 @@ export function resolveAddressBarInput(
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+    const hostname = host.split(/[\\:]/, 1)[0] ?? "";
+    // URL parsing accepts parentheses in a host, but DNS cannot resolve it ("Promise.all()").
+    // Names under .localhost still open: desktop previews tunnel them without DNS.
+    // Text before an "@" may be credentials, so that input is not searched here.
+    if (
+      !protocolRelative &&
+      !authority.includes("@") &&
+      /[()]/.test(hostname) &&
+      !/\.localhost\.?$/i.test(hostname)
+    ) {
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+    }
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {

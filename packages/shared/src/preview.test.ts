@@ -58,6 +58,7 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("127.0.0.1:3000/path")).toBe("http://127.0.0.1:3000/path");
     expect(resolveAddressBarInput("my-box.tailnet.ts.net")).toBe("https://my-box.tailnet.ts.net/");
     expect(resolveAddressBarInput("cnn.com")).toBe("https://cnn.com/");
+    expect(resolveAddressBarInput("example.com/docs(v2)")).toBe("https://example.com/docs(v2)");
     expect(resolveAddressBarInput("devbox:8080")).toBe("https://devbox:8080/");
     expect(resolveAddressBarInput(" https://example.com/a b ")).toBe("https://example.com/a%20b");
     expect(resolveAddressBarInput("localhost:3000?q=a b")).toBe("http://localhost:3000/?q=a%20b");
@@ -75,6 +76,9 @@ describe("resolveAddressBarInput", () => {
       "http://app.localhost/hello%20world",
     );
     expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
+    expect(resolveAddressBarInput("foo(bar).localhost.:3000/reset?token=EXAMPLE")).toBe(
+      "http://foo(bar).localhost.:3000/reset?token=EXAMPLE",
+    );
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5")).toBe("https://192.168.1.5/");
@@ -116,6 +120,9 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("alice@10.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@10.0.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
+    expect(resolveAddressBarInput("1:secret@foo(bar).example.com")).toBe(
+      "https://1:secret@foo(bar).example.com/",
+    );
   });
 
   it.each(["alice@example.com", "first.last+tag@mail.example.co.uk", "alice@127.1.example.com"])(
@@ -176,6 +183,10 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("what is 10:30")).toBe(
       "https://duckduckgo.com/?q=what%20is%2010%3A30",
+    );
+    expect(resolveAddressBarInput("Promise.all()")).toBe("https://duckduckgo.com/?q=Promise.all()");
+    expect(resolveAddressBarInput('axios.get("/users")')).toBe(
+      "https://duckduckgo.com/?q=axios.get(%22%2Fusers%22)",
     );
     expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
