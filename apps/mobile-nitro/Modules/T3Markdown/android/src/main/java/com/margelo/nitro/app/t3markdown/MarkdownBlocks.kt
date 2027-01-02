@@ -807,7 +807,6 @@ private class TableGridView(context: Context) : View(context) {
       MotionEvent.ACTION_UP -> {
         val tap = activeTap ?: return false
         activeTap = null
-        if (tap != tapAt(event.x, event.y)) return false
         val click = if (tap.isImage) callbacks?.onImageClick else callbacks?.onLinkClick
         click?.invoke(tap.url)
         return true
