@@ -237,6 +237,7 @@ const make = Effect.gen(function* () {
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
   const resultLocks = yield* KeyedLock.make<string>();
+  const delegateLocks = yield* KeyedLock.make<string>();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -551,6 +552,14 @@ const make = Effect.gen(function* () {
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
       return { taskId };
     },
+    // Overlapping calls with one key would all pass the replay check before any task is recorded.
+    (effect, scope, input) =>
+      input.clientRequestId === undefined
+        ? effect
+        : delegateLocks.withLock(
+            canonicalJsonDigest([scope.requestNamespace, input.clientRequestId]),
+            effect,
+          ),
   );
 
   const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
