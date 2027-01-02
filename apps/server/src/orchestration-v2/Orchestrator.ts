@@ -210,6 +210,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import { quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import { idleCompactionWindow, isStaleReturnCompaction } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
@@ -1420,7 +1421,8 @@ function fromSameAgent(
     : message.linkedSender === undefined && message.senderThreadId === sender.senderThreadId;
 }
 
-function delegatedCompletionWakeDetail(
+// agy runs a slash command found anywhere in a prompt, so a child titled or answering with `/goal` would arm a goal on its parent.
+export function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): string {
@@ -1430,13 +1432,16 @@ function delegatedCompletionWakeDetail(
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
       const thread = task?.childThreadId == null ? "" : ` in child thread ${task.childThreadId}`;
-      const title = task?.title?.replace(/\s+/g, " ").trim();
+      // Quoted on its own: inside the label a leading command follows a quote mark, which the
+      // quoter does not treat as a command boundary.
+      const title = quoteSlashCommands(task?.title?.replace(/\s+/g, " ").trim() ?? "");
       const label =
         task === undefined
           ? `Delegated task ${taskId} reached a terminal state`
           : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}]${thread} (…${taskId.slice(-4)})`;
       if (task?.result != null) {
-        const detail = `${label}:\n${task.result}`;
+        // Quoted before measuring: quoting adds bytes to every command.
+        const detail = `${label}:\n${quoteSlashCommands(task.result)}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
