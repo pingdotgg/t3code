@@ -25,6 +25,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   finishThreadMessageJump,
+  highlightJumpedCitation,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
   threadMessageJumpStep,
@@ -166,6 +167,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   confirm,
   copyText,
+  dismissKeyboard,
   isListScrolling,
   showAlert,
   waitForScrollIdle,
@@ -2094,6 +2096,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           sourceId: jumpId,
           lastUserMessageKey: lastUserMessage?.key,
         }));
+        // The keyboard would cover the passage a quote's jump just highlighted.
+        if (highlightJumpedCitation(threadKey)) dismissKeyboard();
         finishThreadMessageJump(threadKey);
       } else if (step._tag === "unfold") {
         foldExpansion.toggle(step.fold.runId, step.fold.deferredWorkItemIds);

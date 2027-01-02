@@ -266,6 +266,14 @@ import {
   parseReviewCommentMessageSegments,
   reviewCommentChipLabel,
 } from "../review/reviewCommentSelection";
+import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+import { splitMessageQuoteBlocks } from "@t3tools/shared/messageQuoteBlocks";
+import { MessageQuoteCard } from "./MessageQuoteCard";
+import {
+  highlightedCitation,
+  subscribeThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
+import { highlightAssistantCitation } from "@t3tools/shared/assistantCitationHighlight";
 import {
   ReviewCommentCard,
   useReviewCommentColors,
@@ -491,6 +499,8 @@ export interface ThreadFeedHistoryControls {
   readonly hasDeferredTurnWork: boolean;
 }
 
+export type CiteAssistantText = (citation: AssistantCitation) => boolean;
+
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly activeAgentCount?: number;
@@ -545,7 +555,7 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly canCiteInThread?: boolean;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => boolean;
+  readonly onCiteAssistantText?: CiteAssistantText;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
@@ -1500,7 +1510,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCopyThought?: () => void;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onCiteAssistantText?: CiteAssistantText;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
@@ -1516,11 +1526,25 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const gt = useGT();
   const locale = useFormattingLocale();
   const liveMarkdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
+  const citationSource = props.citationSource;
+  const highlightCitation = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    citationSource ? highlightedCitation(citationSource) : null,
+  );
+  const highlightedMarkdown = highlightCitation
+    ? highlightAssistantCitation(liveMarkdown, highlightCitation)
+    : null;
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
   } | null>(null);
-  if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
+  // iOS can't present the comment sheet Cite opens while this picker is still closing.
+  const [chosenQuote, setChosenQuote] = useState<
+    ReturnType<typeof collectMobileAssistantTextSelectors>[number] | null
+  >(null);
+  if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) {
+    setQuoteSelection(null);
+    setChosenQuote(null);
+  }
   const quoteChoices = quoteSelection?.selectors ?? [];
   const cite = ({ selector }: (typeof quoteChoices)[number]) => {
     if (!props.citationSource || !props.onCiteAssistantText) return;
@@ -1551,7 +1575,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   return (
     <>
       <AssistantMarkdownBlocks
-        markdown={liveMarkdown}
+        markdown={highlightedMarkdown ?? liveMarkdown}
+        highlight={highlightedMarkdown !== null}
         onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
@@ -1594,7 +1619,15 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         }
       />
       {quoteChoices.length > 0 && props.onCiteAssistantText ? (
-        <Sheet title={gt`Choose quote source`} onClose={() => setQuoteSelection(null)}>
+        <Sheet
+          title={gt`Choose quote source`}
+          open={chosenQuote === null}
+          onClose={() => {
+            setQuoteSelection(null);
+            setChosenQuote(null);
+            if (chosenQuote) cite(chosenQuote);
+          }}
+        >
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{ padding: 20 }}
@@ -1607,7 +1640,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   key={choice.selector.start}
                   label={gt`Occurrence ${{ index: choice.index + 1 }} of ${{ count: choice.count }}`}
                   description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
-                  onPress={() => cite(choice)}
+                  onPress={() => setChosenQuote(choice)}
                 />
               ))}
             </ListSection>
@@ -1621,6 +1654,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly highlight?: boolean;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
@@ -1651,11 +1685,15 @@ function AssistantMarkdownBlocks(props: {
       definitions: props.definitions ?? (whole ? [] : markdownReferenceDefinitions(props.markdown)),
     };
   }, [m, props.markdown, props.definitions]);
+  // A fold keeps its open state through a quote's highlight, whose marks shift source offsets.
+  const foldKeys = new Map<string, number>();
   return blocks.map((block, blockIndex) => {
     if (block.kind === "details") {
+      const seen = foldKeys.get(block.summary) ?? 0;
+      foldKeys.set(block.summary, seen + 1);
       return (
         <MarkdownDetailsFold
-          key={`details:${block.sourceOffset}`}
+          key={`details:${block.summary}:${seen}`}
           summary={block.summary}
           initiallyOpen={block.open}
         >
@@ -1687,6 +1725,7 @@ function AssistantMarkdownBlocks(props: {
         skills: props.skills,
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
+        highlight: props.highlight,
         onCopyThought: props.onCopyThought,
         onCiteText: props.onCiteText
           ? (text: string) =>
@@ -2206,7 +2245,7 @@ type AssistantMessageRowProps = {
   readonly markdownLinkHandlers: MarkdownLinkHandlers;
   readonly renderMarkdownImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onCiteAssistantText?: CiteAssistantText;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
@@ -3451,9 +3490,17 @@ function UserMessageContent(props: UserMessageContentProps) {
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
   const text = props.text;
   const models = useModelMentions(props.environmentId, text);
+  const gt = useGT();
   const messages = useMessages();
-  const segments = parseReviewCommentMessageSegments(text, messages);
-  const hasReviewComment = segments.some((segment) => segment.kind === "review-comment");
+  const segments = parseReviewCommentMessageSegments(text, messages).map((segment) =>
+    segment.kind === "review-comment"
+      ? segment
+      : { ...segment, blocks: splitMessageQuoteBlocks(segment.text, props.context?.records) },
+  );
+  const hasCardBlocks = segments.some(
+    (segment) =>
+      segment.kind === "review-comment" || segment.blocks.some((block) => block.kind !== "text"),
+  );
   const contextClipboardFragment = props.context
     ? (encodeComposerContextFragment({
         version: 1,
@@ -3462,7 +3509,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
       }) ?? undefined)
     : undefined;
   if (!text) return null;
-  if (!hasReviewComment) {
+  if (!hasCardBlocks) {
     return (
       <SelectableMarkdownText
         markdown={withLiteralBareMarkers(text, true)}
@@ -3491,25 +3538,45 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           );
         }
 
-        const text = segment.text.trim();
-        if (text.length === 0) {
-          return null;
-        }
-
-        return (
-          <SelectableMarkdownText
-            key={segment.id}
-            markdown={withLiteralBareMarkers(text, true)}
-            userMessage
-            contextClipboardFragment={contextClipboardFragment}
-            skills={props.skills}
-            models={models}
-            textStyle={props.markdownStyles.nativeTextStyle}
-            preserveSoftBreaks
-            {...props.linkHandlers}
-            renderImage={props.renderImage}
-          />
-        );
+        return segment.blocks.map((block, index) => {
+          const key = `${segment.id}:${index}`;
+          if (block.kind === "quote") {
+            return (
+              <MessageQuoteCard
+                key={key}
+                citation={block.citation}
+                threadRef={props.linkHandlers.threadRef}
+                accessibilityLabel={gt`Go to quoted response: ${{ quote: assistantCitationLabel(block.citation) }}`}
+              />
+            );
+          }
+          if (block.kind === "reply") {
+            return (
+              <MessageQuoteCard
+                key={key}
+                citation={block.record.citation}
+                threadRef={props.linkHandlers.threadRef}
+                opening
+                title={block.record.subagents?.map((subagent) => subagent.title).join(", ")}
+                accessibilityLabel={gt`Go to the response this replies to: ${{ label: block.record.label }}`}
+              />
+            );
+          }
+          return (
+            <SelectableMarkdownText
+              key={key}
+              markdown={withLiteralBareMarkers(block.markdown, true)}
+              userMessage
+              contextClipboardFragment={contextClipboardFragment}
+              skills={props.skills}
+              models={models}
+              textStyle={props.markdownStyles.nativeTextStyle}
+              preserveSoftBreaks
+              {...props.linkHandlers}
+              renderImage={props.renderImage}
+            />
+          );
+        });
       })}
     </View>
   );
@@ -4787,18 +4854,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const positioning =
       index === -1
         ? undefined
-        : list.scrollToIndex(
-            jumpsToOpenAnchor
-              ? {
-                  index,
-                  viewPosition: 0,
-                  // A native content inset already clears the bars.
-                  viewOffset:
-                    (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
-                  animated: false,
-                }
-              : { index, viewPosition: 0.2, animated: false },
-          );
+        : list.scrollToIndex({
+            index,
+            // Placing it lower depends on its height, which is a guess until the row is drawn.
+            viewPosition: 0,
+            // A native content inset already clears the bars.
+            viewOffset: (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
+            animated: false,
+          });
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
       if (jumpsToOpenAnchor) {

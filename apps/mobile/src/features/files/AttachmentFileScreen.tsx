@@ -19,11 +19,8 @@ import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import {
-  insertComposerCitation,
-  removeComposerDraftAttachment,
-  useComposerDraft,
-} from "../../state/use-composer-drafts";
+import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
+import { citeInDraft } from "../threads/freshCitation";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
@@ -297,7 +294,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
                   params.citeItemId!,
                   text,
                 );
-                const inserted = insertComposerCitation(citeDraft, citation);
+                const inserted = citeInDraft(citeDraft, citation);
                 if (inserted) handleBack();
                 else
                   Dialog.alert(

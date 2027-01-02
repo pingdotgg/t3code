@@ -72,7 +72,6 @@ import {
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
@@ -174,13 +173,23 @@ import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
   getComposerDraftSnapshot,
+  rememberComposerDraftSelection,
+  setComposerDraftText,
   setFreshSessionPending,
-  insertComposerCitation,
   updateComposerDraftSettings,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
+import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
+import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
+import {
+  citeInDraft,
+  freshCitationAtom,
+  freshCitationSource,
+  freshCitationStart,
+  type FreshCitation,
+} from "./freshCitation";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -197,6 +206,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
+  highlightJumpedCitation,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
 } from "@t3tools/client-runtime/thread-message-jump";
@@ -277,7 +287,7 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
-import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { ThreadFeed, type CiteAssistantText, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -1837,6 +1847,11 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
+  const bodyIsFocused = useIsFocused();
+  const latestCitation = useAtomValue(freshCitationAtom);
+  // A full-screen preview cites before it closes, and a sheet can only open on the screen in front.
+  const freshCitation =
+    bodyIsFocused && latestCitation?.draftKey === props.composerDraftKey ? latestCitation : null;
   const canCiteInThread =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1844,18 +1859,42 @@ function ThreadDetailBody(
     !props.draftMode?.interactionLocked;
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
-  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return false;
-    if (!insertComposerCitation(props.composerDraftKey, citation)) {
+  const handleCiteAssistantText = useStableCallback<Parameters<CiteAssistantText>, boolean>(
+    (citation) => {
+      if (!canCiteAssistantText || props.composerDraftKey === null) return false;
+      if (citeInDraft(props.composerDraftKey, citation)) return true;
       Dialog.alert(
         gt`Could not add quote`,
         gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
       );
       return false;
+    },
+  );
+
+  // Rewrites the just-cited chip in place, unless the draft changed under it.
+  const replaceFreshCitation = (fresh: FreshCitation, next: string) => {
+    const { text } = getComposerDraftSnapshot(fresh.draftKey);
+    const start = freshCitationStart(text, fresh);
+    if (start === null) return;
+    const updated = text.slice(0, start) + next + text.slice(start + fresh.source.length);
+    // A paste can land after the sheet last checked the limit.
+    if (!assistantCitationDraftWithinLimit(updated)) {
+      Dialog.alert(
+        gt`Could not update quote`,
+        gt`This comment would make the message too long to send. Shorten the comment or draft.`,
+      );
+      return;
     }
+    // After the space inserted with the chip.
+    const cursor = Math.min(start + next.length + 1, updated.length);
+    setComposerDraftText(fresh.draftKey, updated);
+    rememberComposerDraftSelection(fresh.draftKey, updated, { start: cursor, end: cursor });
+  };
+
+  const closeFreshCitation = () => {
+    appAtomRegistry.set(freshCitationAtom, null);
     composerEditorRef.current?.focus();
-    return true;
-  });
+  };
 
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
     const draftMessage =
@@ -1998,7 +2037,11 @@ function ThreadDetailBody(
     anchorMessageId,
     openAtLastUserMessage,
     jumpToMessageId: jumpMessageLoaded ? jumpMessageId : null,
-    onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
+    onJumpedToMessage: () => {
+      // The keyboard would cover the passage a quote's jump just highlighted.
+      if (highlightJumpedCitation(selectedThreadKey)) collapseComposer();
+      finishThreadMessageJump(selectedThreadKey);
+    },
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
     keyboardOffset: composerKeyboardOffset,
     sendingWithKeyboard,
@@ -2592,6 +2635,27 @@ function ThreadDetailBody(
           onClose={() => setGoalSheetThreadKey(null)}
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+        />
+      ) : null}
+      {freshCitation ? (
+        <AssistantCitationSheet
+          citation={freshCitation.citation}
+          threadRef={props.selectedThreadDetailRef}
+          justCited
+          onClose={closeFreshCitation}
+          onCommentChange={(comment) =>
+            replaceFreshCitation(freshCitation, freshCitationSource(freshCitation, comment))
+          }
+          canChangeComment={(comment) => {
+            const { text } = getComposerDraftSnapshot(freshCitation.draftKey);
+            const start = freshCitationStart(text, freshCitation);
+            if (start === null) return true;
+            return assistantCitationDraftWithinLimit(
+              text.slice(0, start) +
+                freshCitationSource(freshCitation, comment) +
+                text.slice(start + freshCitation.source.length),
+            );
+          }}
         />
       ) : null}
       <CaptainUndoToast bottom={composerOverlapHeight + 12} besideList={isSplitLayout} />

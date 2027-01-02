@@ -3,21 +3,16 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { citationFromViewedThread } from "@t3tools/client-runtime/citation-source";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { T, useGT } from "gt-react-native";
-import { Platform, ScrollView, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
-import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { ScrollView, TextInput, View, type TextInputInstance } from "react-native";
+import { useGoToCitedMessage } from "../features/threads/useGoToCitedMessage";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
-import { appAtomRegistry } from "../state/atom-registry";
-import { environmentThreadDetails } from "../state/threads";
 import { AppText as Text } from "./ui/AppText";
 import { ListActionRow } from "./ui/ListActionRow";
 import { ListSection } from "./ui/ListSection";
 import { Sheet } from "./ui/Sheet";
+import { useSheetContentBottomInset } from "./ui/useSheetContentBottomInset";
 
 const CONTEXT_CHARS = 80;
 
@@ -46,11 +41,16 @@ export function AssistantCitationSheet(props: {
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
+  /** Opened by Cite: only the quote and its comment. */
+  readonly justCited?: boolean;
 }) {
   const gt = useGT();
-  const openLinkedThread = useOpenLinkedThread();
-  const insets = useSafeAreaInsets();
+  const goToCitedMessage = useGoToCitedMessage(props.threadRef);
   const citation = props.citation;
+  const editable = props.onCommentChange !== undefined;
+  // An editable comment holds the keyboard while the sheet is open.
+  const bottomInset = useSheetContentBottomInset(editable);
+  const commentInput = useRef<TextInputInstance>(null);
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -64,31 +64,44 @@ export function AssistantCitationSheet(props: {
   return (
     <Sheet
       title={gt({ context: "noun, a quoted passage" })`Quote`}
+      // Done reads as saving the comment, where a back arrow reads as discarding it.
+      closeLabel={editable ? gt`Done` : undefined}
+      fitToContents
       onClose={close}
+      // autoFocus fires before a fit-to-content Android sheet is on screen, so the keyboard never opens.
+      onShown={editable ? () => commentInput.current?.focus() : undefined}
       dismissDisabled={commentTooLong}
     >
+      {/* The sheet itself rides above the keyboard, so the scroll view must not inset for it too. */}
       <ScrollView
-        contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
-        automaticallyAdjustKeyboardInsets
+        nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
+        className="shrink grow-0"
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
-          gap: 24,
-          paddingBottom: Math.max(20, insets.bottom),
+          gap: 16,
+          paddingBottom: bottomInset,
         }}
       >
         <View className="flex-row gap-3 rounded-2xl bg-grouped-card p-4">
           <View className="w-1 rounded-full bg-primary" />
-          <Text selectable textRole="body" className="min-w-0 flex-1 text-foreground-muted">
+          <Text
+            selectable
+            textRole="body"
+            // Keeps the focused comment field above the keyboard.
+            numberOfLines={editable ? 4 : undefined}
+            className="min-w-0 flex-1 text-foreground-muted"
+          >
             {contextBefore(citation.prefix)}
             <Text className="font-t3-medium text-foreground">{citation.text}</Text>
             {contextAfter(citation.suffix)}
           </Text>
         </View>
-        {props.onCommentChange ? (
+        {editable ? (
           <ListSection title={gt({ context: "noun" })`Comment`}>
             <TextInput
+              ref={commentInput}
               accessibilityLabel={gt`Comment on quote`}
               placeholder={gt`Add an optional comment…`}
               placeholderTextColorClassName="accent-foreground-muted"
@@ -96,7 +109,8 @@ export function AssistantCitationSheet(props: {
               maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
               value={comment}
               onChangeText={setComment}
-              className="min-h-24 px-4 py-3 text-base text-foreground"
+              // iOS doesn't scroll the sheet to the cursor, so there a long comment scrolls inside.
+              className="min-h-24 px-4 py-3 text-base text-foreground ios:max-h-40"
               style={{ textAlignVertical: "top" }}
             />
             {commentTooLong ? (
@@ -114,43 +128,32 @@ export function AssistantCitationSheet(props: {
             </Text>
           </ListSection>
         ) : null}
-        <ListSection>
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt`Go to message`}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              const { threadRef } = props;
-              const target = citationFromViewedThread(
-                citation,
-                threadRef,
-                threadRef === null
-                  ? []
-                  : (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
-                      ?.projection.visibleTurnItems ?? []),
-              );
-              const key = scopedThreadKey(target);
-              requestThreadMessageJump(key, target.messageId);
-              if (threadRef === null || key !== scopedThreadKey(threadRef)) {
-                openLinkedThread(target);
-              }
-            }}
-          />
-          <ListActionRow
-            icon="doc.on.doc"
-            label={gt`Copy quote`}
-            onPress={() => copyTextWithHaptic(citation.text)}
-          />
-          {props.onRemove ? (
+        {props.justCited ? null : (
+          <ListSection>
             <ListActionRow
-              icon="trash"
-              label={gt`Remove from draft`}
-              tone="danger"
-              onPress={props.onRemove}
+              icon="arrow.up.right"
+              label={gt`Go to message`}
+              onPress={() => {
+                if (commentTooLong) return;
+                close();
+                goToCitedMessage(citation);
+              }}
             />
-          ) : null}
-        </ListSection>
+            <ListActionRow
+              icon="doc.on.doc"
+              label={gt`Copy quote`}
+              onPress={() => copyTextWithHaptic(citation.text)}
+            />
+            {props.onRemove ? (
+              <ListActionRow
+                icon="trash"
+                label={gt`Remove from draft`}
+                tone="danger"
+                onPress={props.onRemove}
+              />
+            ) : null}
+          </ListSection>
+        )}
       </ScrollView>
     </Sheet>
   );

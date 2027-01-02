@@ -160,6 +160,8 @@ export interface MarkdownProps {
   readonly linksJson?: string;
   /** Where the text is drawn, when not on the thread's canvas. */
   readonly variant?: MarkdownStyleVariant;
+  /** Draws `==text==` as highlighted, for a cited passage the reader just jumped to. */
+  readonly highlight?: boolean | undefined;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
@@ -222,6 +224,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        highlight={props.highlight}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
@@ -263,6 +266,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
+            highlight={props.highlight}
             windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
@@ -288,6 +292,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
+  readonly highlight?: boolean | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
@@ -299,7 +304,14 @@ const MarkdownText = memo(function MarkdownText(props: {
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const m = useMessages();
-  const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
+  const styleJson = markdownStyleJson(
+    theme,
+    m,
+    typography,
+    props.variant,
+    props.windowsDrivePaths,
+    props.highlight,
+  );
   const { preparedText, fileLinks, mathJson } = preparedForRenderer(
     props.text,
     theme,

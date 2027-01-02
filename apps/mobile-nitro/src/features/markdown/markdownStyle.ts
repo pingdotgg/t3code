@@ -7,6 +7,7 @@ import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
+  themeColorWithAlpha,
   themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
 
@@ -106,6 +107,7 @@ export function markdownStyleJson(
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
   windowsDrivePaths?: boolean,
+  highlightMarks?: boolean,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -117,11 +119,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}:${highlightMarks === true}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
+    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths, highlightMarks);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -133,6 +135,7 @@ function buildStyleJson(
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
   windowsDrivePaths?: boolean,
+  highlightMarks?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -295,9 +298,13 @@ function buildStyleJson(
     },
     superscript: { FontScale: 0.75, BaselineOffsetScale: 0.35 },
     subscript: { FontScale: 0.75, BaselineOffsetScale: 0.2 },
-    highlight: { Color: bodyColor, BackgroundColor: "#fef08a" },
+    highlight: {
+      Color: bodyColor,
+      BackgroundColor: on(themeColorWithAlpha(v["--color-primary"], 0.3)),
+    },
   };
   const flat: Record<string, unknown> = {
+    ...(highlightMarks ? { highlightMarks } : {}),
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
     inlineCodeLinkPattern:
