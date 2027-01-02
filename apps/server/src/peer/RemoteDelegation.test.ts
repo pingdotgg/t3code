@@ -20,10 +20,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpThreadReadInput } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
@@ -46,6 +47,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -59,7 +61,11 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import {
+  idleThreadProjection,
+  launchedMessage,
+  liveThreadShell,
+} from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -76,6 +82,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -155,6 +162,10 @@ interface BoxThread {
   readonly finished: Deferred.Deferred<void>;
   /** Ends the later run a message sent there started, for a wait pinned to it. */
   readonly laterFinished: Deferred.Deferred<void>;
+  /** The later run fails because the thread there has background work. */
+  readonly laterRefused: Ref.Ref<boolean>;
+  /** The task the later run is for its thread's own parent there. */
+  readonly laterTaskId: Ref.Ref<NodeId | undefined>;
   readonly readStarted: Deferred.Deferred<void>;
   readonly releaseRead: Deferred.Deferred<void>;
   /** Messages sent to the thread there after its launch, each starting a later run. */
@@ -197,6 +208,8 @@ const makeBoxThread = Effect.gen(function* () {
     interruptedOnce: yield* Deferred.make<void>(),
     finished: yield* Deferred.make<void>(),
     laterFinished: yield* Deferred.make<void>(),
+    laterRefused: yield* Ref.make(false),
+    laterTaskId: yield* Ref.make<NodeId | undefined>(undefined),
     readStarted: yield* Deferred.make<void>(),
     releaseRead: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
@@ -256,6 +269,8 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  /** Receives the box's own orchestration, which holds the claims it lists. */
+  readonly core?: Ref.Ref<Orchestrator.OrchestratorV2["Service"] | null>;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -347,6 +362,33 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 : [runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2)]),
             ],
         providerTurns: model === null ? [] : [providerTurnOf(model)],
+        turnItems: (yield* Ref.get(thread.laterRefused))
+          ? [
+              {
+                id: TurnItemId.make("item:refusal"),
+                threadId,
+                runId: boxLaterRunId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "failed" as const,
+                title: null,
+                startedAt: DateTime.makeUnsafe(0),
+                completedAt: DateTime.makeUnsafe(0),
+                updatedAt: DateTime.makeUnsafe(0),
+                type: "error" as const,
+                failure: {
+                  class: "provider_error" as const,
+                  message: "Claude has background work.",
+                  code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+                  retryable: null,
+                },
+              },
+            ]
+          : [],
       };
     });
   const requireThreadRecords = (threadId: ThreadId) =>
@@ -447,9 +489,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
             Option.isSome(laterDone) &&
             input.untilDelegatedWorkSettled === true &&
             (yield* Ref.get(thread.nestedReply)) !== null;
+          const laterStatus = (yield* Ref.get(thread.laterRefused)) ? "failed" : "completed";
           return {
             threadId: input.threadId,
-            run: runOf(Option.isSome(laterDone) ? "completed" : "running", boxLaterRunId),
+            run: runOf(Option.isSome(laterDone) ? laterStatus : "running", boxLaterRunId),
             timedOut: Option.isNone(laterDone),
             ...(woke
               ? {
@@ -631,7 +674,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     sendToThread: (input) => {
       const queued = input.mode === "queue" || input.mode === "restart";
       return Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as({
+        Effect.andThen(Ref.get(thread.laterTaskId)),
+        Effect.map((delegatedTaskId) => ({
           dispatch: { sequence: 0, storedEvents: [] },
           message: {
             id: input.messageId,
@@ -655,13 +699,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 2,
                 input.messageId,
               )
-            : runOf("running", boxLaterRunId, 2, input.messageId),
+            : {
+                ...runOf("running", boxLaterRunId, 2, input.messageId),
+                ...(delegatedTaskId === undefined ? {} : { delegatedTaskId }),
+              },
           turnItem: null,
           // As an agent that cannot restart its turn does: the message runs as the next one, which
           // may have started by the time the send is read back.
           delivery:
             input.mode === "restart" ? "restarted" : queued ? "queued" : ("started" as const),
-        }),
+        })),
       );
     },
   } satisfies Partial<Threads>;
@@ -778,6 +825,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       title: input.title,
                       modelSelection: input.modelSelection ?? modelSelection,
                     }),
+                    messages:
+                      input.initialMessage === undefined || runless
+                        ? []
+                        : [launchedMessage(input.threadId!, runId, input.initialMessage)],
                     runs:
                       input.initialMessage?.messageId && !runless
                         ? [runOf("running", runId, 1, input.initialMessage.messageId)]
@@ -811,10 +862,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Layer.provide(layerBoxEnv),
     Layer.provide(FetchHttpClient.layer),
   );
+  const core = options?.core;
   return Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
+    core === undefined
+      ? Layer.empty
+      : Layer.effectDiscard(
+          Orchestrator.OrchestratorV2.pipe(Effect.flatMap((real) => Ref.set(core, real))),
+        ),
   ).pipe(
     Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
@@ -1290,6 +1347,21 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       const retried = yield* delegateToBox(a);
       expect(retried.taskId).toBe(delegated.taskId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+
+      const changed = yield* a.call("delegate_task", {
+        task: "Review the diff instead.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        mode: "async",
+        clientRequestId: "suite-on-box",
+      });
+      expect(changed.isError).toBe(true);
+      expect(JSON.stringify(changed.content)).toContain("different task");
+      // Refused before the launch, so no environment starts the other task.
+      expect(yield* Ref.get(thread.message)).toBe("Run the full suite on the box.");
 
       // Its provider there has not started the turn yet.
       yield* Ref.set(thread.status, "starting");
@@ -2296,6 +2368,46 @@ it.effect.each([
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect.each([
+  { target: "a thread", taskId: undefined },
+  { target: "another parent's child", taskId: NodeId.make("node:box-parent-task") },
+])("[#70392] an agent hears that $target there refused its message", ({ taskId }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation({ startRemote: true });
+      const unrelated = ThreadId.make("thread:box-unrelated");
+      yield* Ref.set(thread.launched, unrelated);
+      yield* Ref.set(thread.laterTaskId, taskId);
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: unrelated,
+        message: "PINEAPPLE-42",
+      });
+      expect(sent.structuredContent).toMatchObject({
+        delivery: "started",
+        ...(taskId === undefined ? {} : { taskId }),
+      });
+
+      const sequence = yield* a.orchestrator.getThreadEventSequence(parentThreadId);
+      yield* Ref.set(thread.laterRefused, true);
+      yield* Deferred.succeed(thread.laterFinished, undefined);
+      const notice = yield* a.orchestrator
+        .streamStoredEventsFrom({ threadId: parentThreadId, afterSequence: sequence })
+        .pipe(
+          Stream.filter((stored) => stored.event.type === "message.updated"),
+          Stream.runHead,
+        );
+      expect(Option.getOrThrow(notice).event.payload).toMatchObject({
+        text: expect.stringMatching(/was not delivered.*PINEAPPLE-42/),
+        notification: {
+          outcome: "failed",
+          threads: [{ threadId: unrelated, environmentId: box.environmentId }],
+        },
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a follow-up is still a task when an old run of its parent cannot be read", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3083,4 +3195,134 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
       });
     }),
   ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
+);
+
+it.effect("releases only the claims on the box that a readable parent here has no task for", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const core = yield* Ref.make<Orchestrator.OrchestratorV2["Service"] | null>(null);
+      const b = yield* serveBox(thread, { core });
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf(box.environmentId, box.label, { delegationClaims: true }),
+      );
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(database, offers).pipe(
+        Effect.provideService(RemoteDelegation.ClaimRecoveryRetrySchedule, retries.schedule),
+      );
+      const link = yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const create = (
+        orchestrator: Orchestrator.OrchestratorV2["Service"],
+        threadId: ThreadId,
+        parent?: ThreadId,
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`command:create:${threadId}`),
+          createdBy: "agent",
+          creationSource: "mcp",
+          threadId,
+          projectId: boxProject,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(parent === undefined
+            ? {}
+            : {
+                linkOrigin: { sessionId: "link", label: "Laptop" },
+                delegatedFrom: {
+                  environmentId: laptop.environmentId,
+                  threadId: parent,
+                  title: "Parent",
+                },
+              }),
+        });
+      const there = (yield* Ref.get(core))!;
+      const claimed = ThreadId.make("thread:claimed");
+      const linkExpiry = b.linkedSessions.pipe(
+        Effect.map((sessions) => sessions[0]?.expiresAt.epochMilliseconds),
+      );
+      // Recovery opens the idle link's session and leaves its expiry alone. Delegating over
+      // that session renews it.
+      yield* TestClock.adjust("20 days");
+      yield* create(there, claimed, parentThreadId);
+      yield* a.remote.start().pipe(Effect.provideService(ServerActivation, undefined));
+      yield* Queue.take(retries.failed);
+      expect(yield* linkExpiry).toBe(link.expiresAt.epochMilliseconds);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      const task = (yield* taskResult(a, delegated.taskId))!;
+      expect(yield* linkExpiry).toBe(DateTime.add(link.expiresAt, { days: 20 }).epochMilliseconds);
+
+      const deletedParent = ThreadId.make("thread:deleted-parent");
+      const damagedParent = ThreadId.make("thread:damaged-parent");
+      yield* create(a.orchestrator, deletedParent);
+      yield* a.orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete:deleted-parent"),
+        threadId: deletedParent,
+      });
+      yield* create(a.orchestrator, damagedParent);
+      const damagedTask = NodeId.make("node:damaged-task");
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:damaged-task"),
+            type: "subagent.updated",
+            threadId: damagedParent,
+            occurredAt: yield* DateTime.now,
+            payload: { ...task, id: damagedTask, threadId: damagedParent },
+          },
+        ],
+      });
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json = '{}'
+        WHERE subagent_id = ${damagedTask}`;
+
+      const genuine = delegated.remoteChild.threadId;
+      const orphaned = ThreadId.make("thread:orphaned");
+      const unknown = ThreadId.make("thread:unknown");
+      const recent = ThreadId.make("thread:recent");
+      yield* create(there, genuine, parentThreadId);
+      yield* create(there, orphaned, deletedParent);
+      yield* create(there, unknown, damagedParent);
+      yield* TestClock.adjust("2 hours");
+      yield* create(there, recent, parentThreadId);
+      const stillClaimed = Effect.filter([genuine, claimed, orphaned, unknown, recent], (id) =>
+        there.getThreadShell(id).pipe(Effect.map((shell) => shell?.delegatedFrom !== undefined)),
+      );
+
+      yield* Queue.offer(retries.retry, undefined);
+      yield* Queue.take(retries.failed);
+      expect(yield* stillClaimed).toEqual([genuine, orphaned, unknown, recent]);
+      // The recent claim may still get its record, so the box is looked at again.
+      expect(yield* a.projections.hasRecoveredDelegationClaims(box.environmentId)).toBe(false);
+
+      yield* TestClock.adjust("2 hours");
+      yield* Queue.offer(retries.retry, undefined);
+      yield* there
+        .streamStoredEventsFrom({
+          threadId: recent,
+          afterSequence: 0,
+          eventType: "thread.tags-updated",
+        })
+        .pipe(Stream.runHead);
+      expect(yield* stillClaimed).toEqual([genuine, orphaned, unknown]);
+    }),
+  ).pipe(
+    Effect.provide(NodeHttpServer.layerTest),
+    // Other background work stays parked, so days pass without stepping its timers.
+    Effect.provideService(ServerActivation, Effect.never),
+  ),
 );

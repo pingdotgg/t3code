@@ -3,7 +3,7 @@ import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-reques
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -14,7 +14,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { useInputSaveLock } from "../../ui/useInputSaveLock.ts";
 import {
   PullRequestCompletionSuggestions,
   usePullRequestCompletions,
@@ -57,9 +57,9 @@ export function PullRequestEditScreen() {
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
     onChangeText: setDraft,
   });
-  const [busy, setBusy] = useState(false);
+  const lock = useInputSaveLock();
+  const busy = lock.saving;
   const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef(false);
   const allowed =
     params.field === "comment"
       ? permissions.canEditComment(params.comment)
@@ -80,10 +80,9 @@ export function PullRequestEditScreen() {
   const unchanged = draft === null || draft === original;
   const invalid = !isPullRequestEditValueValid(params.field, value);
   const save = () => {
-    if (!allowed || unchanged || invalid || inFlight.current) return;
-    inFlight.current = true;
-    dismissKeyboard();
-    setBusy(true);
+    if (!allowed || unchanged || invalid) return;
+    const text = lock.begin(completions.inputProps.ref.current, value);
+    if (text === null) return;
     setError(null);
     void (
       params.field === "comment"
@@ -96,7 +95,7 @@ export function PullRequestEditScreen() {
                 ...target.input,
                 commentId: params.comment.id,
                 kind: params.comment.kind,
-                body: value,
+                body: text,
               },
             },
             { reportFailure: false },
@@ -109,15 +108,14 @@ export function PullRequestEditScreen() {
               input: {
                 ...target.input,
                 ...(params.field === "title"
-                  ? { title: value.trim() }
-                  : { body: value, ...(loaded === null ? {} : { baseBody: loaded }) }),
+                  ? { title: text.trim() }
+                  : { body: text, ...(loaded === null ? {} : { baseBody: loaded }) }),
               },
             },
             { reportFailure: false },
           )
     ).then((result) => {
-      inFlight.current = false;
-      setBusy(false);
+      lock.end();
       const failure = commandError(result);
       if (failure !== null) {
         setError(failure);
@@ -149,7 +147,11 @@ export function PullRequestEditScreen() {
         paddingHorizontal={16}
         background={theme.screen}
       >
-        <PullRequestCompletionSuggestions key="completions" completions={completions} />
+        <PullRequestCompletionSuggestions
+          key="completions"
+          completions={completions}
+          disabled={busy}
+        />
         <View
           key="input"
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
@@ -162,6 +164,7 @@ export function PullRequestEditScreen() {
             <TextInput
               key="loaded"
               {...completions.inputProps}
+              {...lock.inputProps}
               multiline={params.field !== "title"}
               defaultValue={value}
               placeholder={

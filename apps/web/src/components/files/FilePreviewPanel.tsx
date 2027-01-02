@@ -94,7 +94,7 @@ import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
 import { isHostPath } from "@t3tools/shared/path";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -383,7 +383,10 @@ export function WorkspaceBrowserPreview(props: {
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const latestRevision = fileRevision ?? assetRevision;
+  const latestRevision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision ?? 0,
+  );
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
@@ -516,6 +519,7 @@ function WorkspaceVideoPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly refreshRevision: number;
 }) {
   const resource = workspaceAssetResource({
     kind: "media-file",
@@ -528,14 +532,17 @@ function WorkspaceVideoPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged file stay loaded; older ones
   // only offer the workspace mutation, which changes after every command. The revision also
   // goes in the URL, since two mints in the same millisecond sign identical URLs.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = fileRevision ?? props.workspaceMutationId;
+  const revision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -573,6 +580,7 @@ function WorkspaceAudioPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly refreshRevision: number;
 }) {
   const gt = useGT();
   const resource = workspaceAssetResource({
@@ -585,12 +593,15 @@ function WorkspaceAudioPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = fileRevision ?? props.workspaceMutationId;
+  const revision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -1355,6 +1366,7 @@ function EditableFileSurface({
       }
     }
   };
+  const handleEditChangeStable = useStableCallback(handleEditChange);
 
   const removeAnnotationEntry = (entryId: string) => {
     setSelectedRange(null);
@@ -1367,8 +1379,9 @@ function EditableFileSurface({
     });
   };
 
-  const currentContents = () =>
-    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
+  const currentContents = useStableCallback(
+    () => editorRef.current?.getText() ?? editedContents ?? externalFile.contents,
+  );
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
@@ -1587,7 +1600,9 @@ function EditableFileSurface({
             file={externalFile}
             edit={editable}
             editorOptions={editorOptions}
-            onEditChange={handleEditChange}
+            // Pierre draws an edit on the main window's next frame, which may never come while a
+            // pop-out is in front. There a new handler per edit makes React draw it instead.
+            onEditChange={view === window ? handleEditChangeStable : handleEditChange}
             options={{
               disableFileHeader: true,
               enableGutterUtility: !hasOpenCommentForm,
@@ -1959,16 +1974,14 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
-  const copyableContents =
+  const canCopyContents =
     previewPath !== null &&
     !isMedia &&
     !isDocument &&
     !isPdf &&
-    file.data &&
+    file.data !== null &&
     !file.data.truncated &&
-    file.data.contents.length > 0
-      ? file.data.contents
-      : null;
+    file.data.contents.length > 0;
   const showsLargeText =
     previewPath !== null &&
     attachment === undefined &&
@@ -1990,6 +2003,11 @@ function FilePreviewPanelContent({
       }),
   });
   const isCopied = hasCopied && copiedPath === previewPath;
+  // The header and the explorer take no value that changes with the text, so typing skips both.
+  const copyContents = useStableCallback(() => {
+    if (file.data && previewPath !== null) copyToClipboard(file.data.contents, previewPath);
+  });
+  const refreshFile = file.refresh;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
@@ -2064,7 +2082,7 @@ function FilePreviewPanelContent({
     breadcrumbPath === ""
       ? cwd
       : relativePath && attachment === undefined
-        ? resolvePathLinkTarget(relativePath, cwd)
+        ? resolveLiteralFilePath(relativePath, cwd)
         : null;
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
@@ -2084,6 +2102,8 @@ function FilePreviewPanelContent({
     revealRequestId,
     savePosition,
   );
+  // Kept apart from the file's contents: a new callback makes the editor render its rows again.
+  const revealInEditor = fileLineReveal("virtualizer");
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2272,10 +2292,10 @@ function FilePreviewPanelContent({
               )}
             </FileSurfaceAction>
           ) : null}
-          {copyableContents !== null && previewPath !== null ? (
+          {canCopyContents ? (
             <FileSurfaceAction
               label={isCopied ? gt`Copied` : gt`Copy contents`}
-              onPress={() => copyToClipboard(copyableContents, previewPath)}
+              onPress={copyContents}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
@@ -2361,7 +2381,7 @@ function FilePreviewPanelContent({
             onClick={() => {
               dropFileDraft({ environmentId, cwd, relativePath });
               handlePendingChange(relativePath, false);
-              file.refresh();
+              refreshFile();
             }}
           >
             <T>Load the file and drop my changes</T>
@@ -2404,6 +2424,7 @@ function FilePreviewPanelContent({
         >
           {keptDocuments.map((path) => {
             const shown = path === previewPath;
+            const documentPath = resolveLiteralFilePath(path, cwd);
             return (
               <KeptWorkspaceDocument
                 key={path}
@@ -2413,13 +2434,13 @@ function FilePreviewPanelContent({
               >
                 {(revision) => (
                   <WorkspaceDocumentPreview
-                    key={`${environmentId}:${threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
+                    key={`${environmentId}:${threadRef.threadId}:${documentPath}`}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     draft={draft}
                     document
                     sourceOnly={false}
-                    absolutePath={resolvePathLinkTarget(path, cwd)}
+                    absolutePath={documentPath}
                     workspaceRoot={cwd}
                     name={path.split(/[\\/]/).at(-1) || path}
                     workspaceMutationId={revision.workspaceMutationId}
@@ -2466,7 +2487,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
@@ -2477,7 +2499,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
@@ -2634,7 +2657,7 @@ function FilePreviewPanelContent({
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
-                  onPostRender={fileLineReveal("virtualizer")}
+                  onPostRender={revealInEditor}
                   onPendingChange={handlePendingChange}
                   onEditorChange={handleEditorChangeStable}
                 />
@@ -2674,7 +2697,7 @@ function FilePreviewPanelContent({
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
+                        if (!isDocument && !isPdf && !isMedia) refreshFile();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }

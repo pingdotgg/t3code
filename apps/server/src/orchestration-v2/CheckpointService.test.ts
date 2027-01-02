@@ -498,6 +498,161 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { label: "an inherited snapshot", exists: true, calls: ["check"] },
+  {
+    label: "a missing snapshot",
+    exists: false,
+    calls: ["check", "probe", "check", "snapshot without lib"],
+  },
+  {
+    label: "a workspace resolved at turn start",
+    exists: false,
+    folders: [{ name: "api", path: "/wrapper/api", isGitRepository: true }],
+    calls: ["check", "probe", "check", "snapshot without api"],
+  },
+  {
+    label: "no tracked folders at turn start",
+    exists: false,
+    folders: [],
+    calls: ["check", "probe", "check", "snapshot"],
+  },
+  { label: "an unreadable repository", exists: undefined, calls: ["check", "probe"] },
+])("captures a baseline with $label", (row) =>
+  Effect.gen(function* () {
+    const scope = scopeFor("inherited-baseline", "/wrapper");
+    const thread = { projectId: ProjectId.make("project:inherited"), worktreePath: null };
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const checked = yield* Deferred.make<void>();
+    const unreadable = new VcsUnsupportedOperationError({
+      operation: "VcsDriverRegistry.resolve",
+      kind: "unknown",
+      detail: "No supported VCS repository was detected.",
+    });
+    const answer = (value: boolean) =>
+      row.exists === undefined ? Effect.fail(unreadable) : Effect.succeed(value);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeServices.layer,
+          workspaceFoldersTestLayer({
+            // The scan ends only once the thread's folder has been checked beside it.
+            forThread: () =>
+              Deferred.await(checked).pipe(
+                Effect.as({
+                  folders: [{ name: "lib", path: "/wrapper/lib", isGitRepository: true }],
+                  extraRoots: [],
+                }),
+              ),
+            submodules: () => Effect.succeed([]),
+          }),
+          checkpointStoreTestLayer({
+            isGitRepository: () => record("probe").pipe(Effect.andThen(answer(true))),
+            hasCheckpointRef: () =>
+              record("check").pipe(
+                Effect.andThen(Deferred.succeed(checked, undefined)),
+                Effect.andThen(answer(row.exists === true)),
+              ),
+            resolveCleanHead: () => Effect.succeed("a".repeat(40)),
+            captureCheckpoint: ({ excludePaths }) =>
+              record(
+                excludePaths?.length ? `snapshot without ${excludePaths.join()}` : "snapshot",
+              ).pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const captured = yield* checkpoints
+        .captureBaseline({
+          scope,
+          ordinalWithinScope: 1,
+          thread,
+          folders: row.folders,
+        })
+        .pipe(Effect.result);
+      assert.equal(captured._tag, row.exists === undefined ? "Failure" : "Success");
+      assert.deepEqual(yield* Ref.get(calls), row.calls);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
+it.effect("a turn takes its baseline when the folder recovers during the scan", () =>
+  Effect.gen(function* () {
+    const cwd = "/repo/recovering";
+    const scope = scopeFor("recovering", cwd);
+    const other = scopeFor("recovering-other", cwd);
+    const scanStarted = yield* Deferred.make<void>();
+    const scanned = yield* Deferred.make<void>();
+    const snapshots = yield* Ref.make(0);
+    let slow = true;
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeServices.layer,
+          workspaceFoldersTestLayer({
+            forThread: () =>
+              Deferred.succeed(scanStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(scanned)),
+                Effect.as({ folders: [], extraRoots: [] }),
+              ),
+          }),
+          checkpointStoreTestLayer({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            captureCheckpoint: () =>
+              slow
+                ? Effect.fail(
+                    new VcsProcessTimeoutError({
+                      operation: "test.capture",
+                      command: "git",
+                      cwd,
+                      timeoutMs: 30_000,
+                    }),
+                  )
+                : Ref.update(snapshots, (count) => count + 1).pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      for (const ordinalWithinScope of [1, 2]) {
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope }).pipe(Effect.flip);
+      }
+      const baseline = yield* checkpoints
+        .captureBaseline({
+          scope,
+          ordinalWithinScope: 3,
+          thread: { projectId: ProjectId.make("project:recovering"), worktreePath: null },
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(scanStarted);
+      slow = false;
+      yield* checkpoints.capture({
+        scope: other,
+        ordinalWithinScope: 1,
+        runId: other.runId!,
+        nodeId: other.nodeId!,
+        appRunOrdinal: 1,
+        capturedAt: other.createdAt,
+      });
+      assert.strictEqual(yield* Ref.get(snapshots), 1);
+      yield* Deferred.succeed(scanned, undefined);
+      yield* Fiber.join(baseline);
+      assert.strictEqual(yield* Ref.get(snapshots), 2);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
   () =>

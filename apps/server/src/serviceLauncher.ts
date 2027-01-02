@@ -181,19 +181,16 @@ export async function registerServiceTask(
   taskName: string,
   schtasks: (...args: ReadonlyArray<string>) => Promise<{ readonly stdout: string }> = runSchtasks,
 ): Promise<void> {
-  const register = (xmlPath: string) => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
   const registered = await schtasks("/Query", "/TN", taskName, "/XML");
-  if (!serviceTaskIsDisabled(registered.stdout)) {
-    await register(unitPath);
-    return;
-  }
-  const disabledPath = `${unitPath}.${process.pid}.disabled`;
+  const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
+  const task = serviceTaskIsDisabled(registered.stdout) ? disabledServiceTask(unit) : unit;
+  // Always a copy: an older launcher may have saved the unit as UTF-8, which schtasks misreads.
+  const taskPath = `${unitPath}.${process.pid}.register`;
   try {
-    const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
-    await NodeFSP.writeFile(disabledPath, encodeServiceTask(disabledServiceTask(unit)));
-    await register(disabledPath);
+    await NodeFSP.writeFile(taskPath, encodeServiceTask(task));
+    await schtasks("/Create", "/XML", taskPath, "/TN", taskName, "/F");
   } finally {
-    await NodeFSP.rm(disabledPath, { force: true });
+    await NodeFSP.rm(taskPath, { force: true });
   }
 }
 

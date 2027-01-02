@@ -13,12 +13,55 @@ export function summarizeChangedFiles(
     generated: empty(),
     docs: empty(),
   };
+  let bases: Array<(typeof files)[number]> | undefined;
   for (const file of files) {
-    const bucket = breakdown[classifyChangedFile(file.path)];
+    const kind = classifyChangedFile(file.path);
+    if (kind === "code" && isFlutterLocalizationBase(file.path)) (bases ??= []).push(file);
+    const bucket = breakdown[kind];
     bucket.additions += file.additions;
     bucket.deletions += file.deletions;
   }
+  if (bases) {
+    const generated = generatedFlutterLocalizationBases(
+      bases.map((file) => file.path),
+      files.map((file) => file.path),
+    );
+    for (const file of bases) {
+      if (!generated.has(file.path)) continue;
+      breakdown.code.additions -= file.additions;
+      breakdown.code.deletions -= file.deletions;
+      breakdown.generated.additions += file.additions;
+      breakdown.generated.deletions += file.deletions;
+    }
+  }
   return breakdown;
+}
+
+const FLUTTER_BASE_NAME = "app_localizations.dart";
+
+/** Whether the file has the name Flutter's gen-l10n gives the file it writes beside its language files. */
+export function isFlutterLocalizationBase(path: string): boolean {
+  return path === FLUTTER_BASE_NAME || path.endsWith(`/${FLUTTER_BASE_NAME}`);
+}
+
+/**
+ * Of `bases`, the ones gen-l10n wrote: those with a language file among `paths` in the same folder.
+ * People also write `app_localizations.dart` by hand, so its name alone cannot tell. Call it only
+ * for a change that has such a file, so every other change is spared the walk over `paths`.
+ */
+export function generatedFlutterLocalizationBases(
+  bases: ReadonlyArray<string>,
+  paths: ReadonlyArray<string>,
+): ReadonlySet<string> {
+  const candidates = new Set(bases);
+  const generated = new Set<string>();
+  for (const path of paths) {
+    const nameStart = path.lastIndexOf("/") + 1;
+    if (!FLUTTER_LANGUAGE_NAME.test(path.slice(nameStart))) continue;
+    const base = path.slice(0, nameStart) + FLUTTER_BASE_NAME;
+    if (candidates.has(base)) generated.add(base);
+  }
+  return generated;
 }
 
 const GENERATED_FILES = new Set([
@@ -27,6 +70,8 @@ const GENERATED_FILES = new Set([
   ".pnp.js",
   ".pnp.loader.mjs",
   ".terraform.lock.hcl",
+  "auto-imports.d.ts",
+  "berksfile.lock",
   "buf.lock",
   "bun.lock",
   "bun.lockb",
@@ -35,10 +80,12 @@ const GENERATED_FILES = new Set([
   "chart.lock",
   "composer.lock",
   "conan.lock",
+  "conda-lock.yml",
   "deno.lock",
   "devbox.lock",
   "devenv.lock",
   "flake.lock",
+  "foundry.lock",
   "gemfile.lock",
   "gems.locked",
   "generated-uniwind-default-theme-variables.json",
@@ -49,6 +96,8 @@ const GENERATED_FILES = new Set([
   "gradle.lockfile",
   "gradlew",
   "gradlew.bat",
+  "jsonnetfile.lock.json",
+  "lake-manifest.json",
   "lint-baseline.xml",
   "mise.lock",
   "mix.lock",
@@ -68,6 +117,7 @@ const GENERATED_FILES = new Set([
   "pnpm-lock.yaml",
   "podfile.lock",
   "poetry.lock",
+  "policyfile.lock.json",
   "pubspec.lock",
   "rebar.lock",
   "renv.lock",
@@ -88,8 +138,12 @@ const YARN_DOWNLOAD_PATH = /(^|\/)\.yarn\/(?:(?:releases|plugins)\/.+\.[cm]?js|s
 const PYLOCK_NAME = /^pylock(?:\.[^.]+)?\.toml$/;
 // With gitBranchLockfile, pnpm writes e.g. pnpm-lock.fix!search.v2.yaml for fix/search.v2.
 const PNPM_BRANCH_LOCKFILE = /^pnpm-lock\..+\.yaml$/;
+// Flutter's gen-l10n writes one file per language. Only language codes match, because people write
+// `app_localizations_ext.dart` and `app_localizations_api.dart` by hand, and `_io` is Dart's usual
+// suffix for a hand-written `dart.library.io` implementation.
+const FLUTTER_LANGUAGE_NAME = /^app_localizations_(?:(?!io)[a-z]{2}|fil|gsw)\.dart$/;
 const GENERATED_NAME =
-  /(^zz_generated\.|^models_gen\.go$|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|^models_gen\.go$|\.generated\.|\.gen\.|\.(g|gr|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 // The schema state Entity Framework and Drizzle Kit write beside each migration, and the dump Rails
 // rewrites after one (`db/queue_schema.rb` for an extra database).
@@ -154,8 +208,9 @@ const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integra
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|mdown|mkd|rst|adoc)$/i;
-// `spec/openapi.yaml` is an API contract, but `spec/dummy/spec/openapi.yaml` belongs to a test app.
-const OPENAPI_NAME = /(?:^|[._-])openapi\.(?:ya?ml|json)$/i;
+// `spec/openapi.yaml` and `spec/swagger.json` are API contracts, but `spec/dummy/spec/openapi.yaml`
+// belongs to a test app.
+const OPENAPI_NAME = /(?:^|[._-])(?:openapi|swagger)\.(?:ya?ml|json)$/i;
 // Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
 // package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
 const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;
@@ -211,6 +266,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     PYLOCK_NAME.test(name) ||
     PNPM_BRANCH_LOCKFILE.test(name) ||
     GENERATED_NAME.test(name) ||
+    FLUTTER_LANGUAGE_NAME.test(name) ||
     name === "wire_gen.go" ||
     YARN_DOWNLOAD_PATH.test(path) ||
     inDir(GENERATED_DIRS)

@@ -4,8 +4,24 @@ import { translatableError } from "./errors/translatable.ts";
 import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
+  hostPreviewMimeTypeFromExtension,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
+
+/** The type another app is given for a file. Hosts label binary documents generic or plain text. */
+export function externalFileMimeType(file: {
+  readonly name: string;
+  readonly mimeType: string;
+}): string {
+  // Android matches types by case, so a specific one keeps the case it came with.
+  const reported = file.mimeType.split(";", 1)[0]?.trim() ?? "";
+  const mimeType = reported.toLowerCase();
+  if (mimeType && mimeType !== "text/plain" && !GENERIC_MIME_TYPES.has(mimeType)) return reported;
+  const dot = file.name.lastIndexOf(".");
+  const inferred = dot > 0 ? hostPreviewMimeTypeFromExtension(file.name.slice(dot)) : null;
+  return inferred ?? (mimeType || "application/octet-stream");
+}
 
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,
