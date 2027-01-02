@@ -329,6 +329,7 @@ fragment ConversationComment on PullRequestReviewComment {
   }
   body
   createdAt
+  publishedAt
   lastEditedAt
   url
   isMinimized

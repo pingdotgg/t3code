@@ -3433,11 +3433,12 @@ export const make = Effect.gen(function* () {
         };
         const read =
           mode === "conversation"
-            ? client.ConversationThreadComments(variables)
-            : client.ReviewThreadComments(variables);
+            ? client
+                .ConversationThreadComments(variables)
+                .pipe(Effect.map(toReviewThreadCommentsPage))
+            : client.ReviewThreadComments(variables).pipe(Effect.map(toReviewThreadCommentsPage));
         return read.pipe(
           graphql({ ...input, operation: "getReviewThreadComments" }),
-          Effect.map(toReviewThreadCommentsPage),
           Effect.flatMap(({ belongsToPullRequest, ...page }) =>
             belongsToPullRequest
               ? Effect.succeed(page)
