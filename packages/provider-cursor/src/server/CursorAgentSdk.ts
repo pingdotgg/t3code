@@ -213,7 +213,15 @@ export type CursorBackgroundShellEvent =
       readonly exitCode: number | undefined;
       /** The file Cursor logs the shell's output to. */
       readonly outputPath: string | undefined;
-    });
+    })
+  | {
+      /**
+       * The worker crashed and took these shells with it. One event holds them all, because the
+       * server decides once per run whether to wake the thread.
+       */
+      readonly type: "lost";
+      readonly ids: ReadonlyArray<string>;
+    };
 
 type SteerImages = SDKUserMessage["images"];
 
