@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -27,6 +28,7 @@ type Batch = {
   undoing: Deferred.Deferred<void> | undefined;
 };
 const batches = new Map<ThreadId, Batch>();
+export const launchKey = (once: string) => CommandId.make(`spawn-group:launch:${once}`);
 
 const enterBatch = (parentId: ThreadId) =>
   Effect.sync(() => {
@@ -88,7 +90,7 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Runs a launch on this machine, whose `thread.create` groups the thread. It counts as in flight,
+ * Runs a launch whose `thread.create` can group the thread. It counts as in flight,
  * so a linked launch that fails meanwhile cannot take the parent out of the group this one joins.
  */
 export const besideLinkedLaunches = <A, E, R>(
@@ -96,6 +98,7 @@ export const besideLinkedLaunches = <A, E, R>(
   parentId: ThreadId,
   launch: Effect.Effect<A, E, R>,
   joinedGroup: (result: A) => ThreadGroup | null | undefined,
+  uncertainGroup?: (cause: Cause.Cause<E>) => ThreadGroup | undefined,
 ) =>
   Effect.acquireUseRelease(
     enterBatch(parentId),
@@ -104,9 +107,11 @@ export const besideLinkedLaunches = <A, E, R>(
         ? launch
         : Deferred.await(batch.undoing).pipe(Effect.andThen(launch))
       ).pipe(
-        Effect.tap((result) =>
+        Effect.onExit((exit) =>
           Effect.sync(() => {
-            const group = joinedGroup(result);
+            const group = Exit.isSuccess(exit)
+              ? joinedGroup(exit.value)
+              : uncertainGroup?.(exit.cause);
             if (group) batch.joined.add(group.id);
           }),
         ),
@@ -156,7 +161,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     const claim = yield* threads
       .dispatch({
         type: "thread.group.set",
-        commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
+        commandId: launchKey(once ?? NodeCrypto.randomUUID()),
         threadId: parentId,
         group,
         expectedGroup: parent.group ?? null,

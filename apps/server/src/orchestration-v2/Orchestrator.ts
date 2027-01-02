@@ -5784,10 +5784,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       launcher.settledAt === null &&
       (launcher.snoozedUntil == null || DateTime.isLessThanOrEqualTo(launcher.snoozedUntil, now));
     const snoozedUntil =
-      launcher !== undefined && group !== undefined && !launcherIsAwake
+      group !== undefined &&
+      !launcherIsAwake &&
+      (launcher !== undefined || command.launchedFrom?.environmentId !== undefined)
         ? yield* groupWakeTime(
             command,
-            madeGroup === undefined ? { groupId: group.id } : { threadIds: [launcher.id] },
+            madeGroup && launcher ? { threadIds: [launcher.id] } : { groupId: group.id },
             now,
           )
         : null;
@@ -6408,9 +6410,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.group.set") {
-      // Older clients drop the icon, so the membership check reads only id and name.
+      // Older clients omit icons. Server launch writes always have the complete snapshot.
       const sameGroup = (group: ThreadGroup | null | undefined) =>
-        group?.id === thread.group?.id && group?.name === thread.group?.name;
+        command.commandId.startsWith("spawn-group:")
+          ? sameThreadGroup(group, thread.group)
+          : group?.id === thread.group?.id && group?.name === thread.group?.name;
       // Clients hide groups while the setting is off. This refuses one that still writes.
       if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
         return yield* new OrchestratorDispatchError({

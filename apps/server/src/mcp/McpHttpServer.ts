@@ -41,7 +41,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   type PreviewAutomationConsoleEntry,
@@ -331,6 +331,16 @@ const withModeLimit = (
     : { ...invocation, client: { ...invocation.client, narrowedTo: limit.value } };
 };
 
+const decodeLaunchGroup = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadGroup));
+const launchGroupFromHeader = (header: string | undefined) => {
+  if (!header) return undefined;
+  try {
+    return Option.getOrUndefined(decodeLaunchGroup(decodeURIComponent(header)));
+  } catch {
+    return undefined;
+  }
+};
+
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
 /** Records the thread a linked environment calls for; a malformed header only loses the name. */
@@ -574,6 +584,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      launchGroup:
+        limited.client?.linked && limited.client.senderThread
+          ? launchGroupFromHeader(request.headers[McpInvocationContext.LAUNCH_GROUP_HEADER])
+          : undefined,
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
@@ -1704,13 +1718,24 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
+          const membership: { joined?: boolean } | undefined =
+            options.tool.name === "t3_thread_launch" ? {} : undefined;
           const exit = yield* options
             .handle(payload)
             .pipe(
               Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
+              Effect.provideService(McpInvocationContext.LaunchGroupResult, membership),
               Effect.exit,
             );
-          return (yield* Ref.get(request)) ?? (yield* exit);
+          const result = (yield* Ref.get(request)) ?? (yield* exit);
+          if (membership?.joined === undefined || isInputRequired(result)) return result;
+          return new McpSchema.CallToolResult({
+            ...result,
+            _meta: {
+              ...result._meta,
+              [McpInvocationContext.LAUNCH_GROUP_HEADER]: membership.joined,
+            },
+          });
         }),
       });
     }),

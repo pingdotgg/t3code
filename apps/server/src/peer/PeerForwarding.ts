@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptInput,
@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -32,9 +33,13 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import * as SpawnGroup from "../mcp/spawnGroup.ts";
+import { canShareGroup } from "../orchestration-v2/threadGroups.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+
+const isLaunch = Schema.is(Schema.Struct({ threadId: ThreadId }));
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
@@ -213,15 +218,40 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    return yield* peers.call({
+    const membership =
+      toolName === "t3_thread_launch" && scope.threadGroups && scope.thread
+        ? yield* McpInvocationContext.LaunchGroupResult
+        : undefined;
+    const launchGroup =
+      membership && caller && canShareGroup(caller) && !args.delegatedFrom && !args.workflowRun
+        ? (caller.group ?? undefined)
+        : undefined;
+    if (membership) membership.group = launchGroup;
+    const result = yield* peers.call({
       environmentId,
       tool: toolName,
+      launchGroup,
+      membership,
       ...headers,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
       success: success as Schema.Decoder<A>,
     });
+    // Consume the existing post-launch join key. A retry after manual removal must
+    // also skip that join, even though there is no longer a group to send.
+    if (membership?.joined !== undefined && caller && isLaunch(result)) {
+      yield* threads
+        .dispatch({
+          type: "thread.group.set",
+          threadId: caller.id,
+          group: launchGroup ?? null,
+          expectedGroup: launchGroup ?? null,
+          commandId: SpawnGroup.launchKey(`${environmentId}:${result.threadId}`),
+        })
+        .pipe(Effect.ignore);
+    }
+    return result;
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
@@ -318,6 +348,35 @@ const make = Effect.gen(function* () {
       : newest === undefined
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
+    // Enter before reading the parent so a pending rollback cannot race the launch.
+    if (tool.name === "t3_thread_launch" && scope.threadGroups && scope.thread) {
+      const membership: McpInvocationContext.LaunchGroupResult = {};
+      const send = Effect.provideService(
+        forwarded,
+        McpInvocationContext.LaunchGroupResult,
+        membership,
+      );
+      return Effect.andThen(
+        requireEnabled,
+        SpawnGroup.besideLinkedLaunches(
+          threads,
+          scope.thread.threadId,
+          send,
+          () => (membership.joined ? membership.group : undefined),
+          // A remote creation cannot be rediscovered in the local snapshot during rollback.
+          (cause) => {
+            if (membership.joined === false) return;
+            const error = Cause.squash(cause);
+            if (
+              membership.joined ||
+              Cause.hasInterruptsOnly(cause) ||
+              (PeerMcpClient.isPeerTransportFailure(error) && PeerMcpClient.mayHaveRun(error.loss))
+            )
+              return membership.group;
+          },
+        ),
+      );
+    }
     return Effect.andThen(requireEnabled, forwarded);
   };
 

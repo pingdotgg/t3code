@@ -135,6 +135,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** The original creation event, including on replay, before any follow-up read can fail. */
+  readonly onGroupCommitted?: (group: ThreadGroup) => void;
   /** Starts a new thread as a captain. */
   readonly captain?: boolean;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -1833,6 +1835,11 @@ const make = Effect.gen(function* () {
       const threadId =
         claimed.storedEvents.find((stored) => stored.event.type.startsWith("thread."))?.event
           .threadId ?? candidateThreadId;
+      if (input.onGroupCommitted) {
+        const created = claimed.storedEvents.find(({ event }) => event.type === "thread.created");
+        if (created?.event.type === "thread.created" && created.event.payload.group)
+          input.onGroupCommitted(created.event.payload.group);
+      }
       const claimIncludesMessage = claimed.storedEvents.some(
         (stored) => stored.event.type === "run.created",
       );

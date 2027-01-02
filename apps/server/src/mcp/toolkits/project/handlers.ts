@@ -633,7 +633,11 @@ const launchesThread = McpToolAccess.startsThreads(
       // Only the link's own session names a parent or a workflow run there. An agent in a thread
       // a link started inherits `linkOrigin`, but no parent or run would own what it claimed.
       const fromLink = scope.client?.linked === true;
+      const membership = fromLink ? yield* McpInvocationContext.LaunchGroupResult : undefined;
       const launch = ThreadMessageIntake.launchThread({
+        onGroupCommitted(group) {
+          if (membership) membership.joined = group.id === scope.launchGroup?.id;
+        },
         commandId,
         threadId,
         projectId,
@@ -665,6 +669,9 @@ const launchesThread = McpToolAccess.startsThreads(
             }),
         createdBy: "agent",
         creationSource: "mcp",
+        ...(scope.threadGroups && scope.launchGroup && !input.delegatedFrom && !input.workflowRun
+          ? { group: scope.launchGroup }
+          : {}),
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         ...(fromLink && input.delegatedFrom !== undefined
           ? { delegatedFrom: input.delegatedFrom }
@@ -712,6 +719,13 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const thread = result.projection.thread;
+      // On success use current membership. An ungrouped creation may still need its first late join.
+      if (
+        membership &&
+        scope.launchGroup &&
+        (membership.joined !== undefined || !scope.threadGroups || thread.group)
+      )
+        membership.joined = thread.group?.id === scope.launchGroup.id;
       const run = ThreadLaunch.initialRun(result, messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)

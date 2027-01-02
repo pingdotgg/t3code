@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LinkedSender,
   OrchestrationV2ThreadReference,
+  ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -92,7 +93,17 @@ export const KEEP_LINK_EXPIRY_HEADER = "t3-keep-link-expiry";
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
 
-/** A header because older peers reject unknown tool arguments. */
+/** Headers because older peers reject unknown tool arguments. */
+export const LAUNCH_GROUP_HEADER = "t3-launch-group";
+/** A replay of an originally ungrouped launch can still need its first late join. */
+export interface LaunchGroupResult {
+  joined?: boolean | "unknown";
+  group?: ThreadGroup | undefined;
+}
+export const LaunchGroupResult = Context.Reference<LaunchGroupResult | undefined>(
+  "t3/mcp/LaunchGroupResult",
+  { defaultValue: () => undefined },
+);
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 /** On a linked captain's stop: the takeover it stops under. A thread under another is left alone. */
 export const CAPTAIN_CLAIM_HEADER = "t3-captain-claim";
@@ -174,6 +185,7 @@ export const withRuntimeModeCeiling = (
 export interface McpInvocationScope {
   /** HTTP requests can defer work until the server finishes writing the reply. */
   readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
+  readonly launchGroup?: ThreadGroup | undefined;
   readonly questionCursor?: string | undefined;
   /** See `CAPTAIN_CLAIM_HEADER`. */
   readonly captainClaimId?: string | undefined;

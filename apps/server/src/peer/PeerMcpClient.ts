@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -46,6 +46,8 @@ export class PeerMcpClient extends Context.Service<
       readonly tool: string;
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
+      readonly launchGroup?: ThreadGroup | undefined;
+      readonly membership?: McpInvocationContext.LaunchGroupResult | undefined;
       readonly questionCursor?: string | undefined;
       readonly captainClaimId?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
@@ -70,6 +72,7 @@ const ToolCallResponse = Schema.Struct({
         Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
       ),
       structuredContent: Schema.optional(Schema.Unknown),
+      _meta: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
     }),
   ),
@@ -116,12 +119,15 @@ const diagnose = (loss: TransportLoss) => {
   }
 };
 
+export const mayHaveRun = (loss: TransportLoss) =>
+  loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent);
+
 /** What the agent that asked should do next. A user is never shown this. */
 const advise = (loss: TransportLoss) => {
   if (loss.kind === "unreachable") {
     return "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
   }
-  return loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent)
+  return mayHaveRun(loss)
     ? "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown."
     : "Retry once in a moment; if it fails again, tell the user instead of retrying.";
 };
@@ -350,6 +356,13 @@ const make = Effect.gen(function* () {
           {
             ...callHeaders,
             ...senderHeader,
+            ...(input.launchGroup
+              ? {
+                  [McpInvocationContext.LAUNCH_GROUP_HEADER]: encodeURIComponent(
+                    JSON.stringify(input.launchGroup),
+                  ),
+                }
+              : {}),
             ...(input.questionCursor === undefined
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
@@ -391,14 +404,16 @@ const make = Effect.gen(function* () {
         );
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
+      // A complete but unreadable 200 may follow a committed launch.
+      const unreadable = (message: string) => {
+        if (input.membership) input.membership.joined ??= "unknown";
+        return ToolFailures.orchestrationFailure("peer_response", message);
+      };
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
         Effect.mapError(() =>
-          ToolFailures.orchestrationFailure(
-            "peer_response",
-            "The linked environment answered in an unexpected shape.",
-          ),
+          unreadable("The linked environment answered in an unexpected shape."),
         ),
       );
       if (body.error !== undefined) {
@@ -407,12 +422,13 @@ const make = Effect.gen(function* () {
         );
       }
       if (body.result === undefined) {
-        return yield* ToolFailures.orchestrationFailure(
-          "peer_response",
-          "The linked environment returned no result.",
-        );
+        return yield* unreadable("The linked environment returned no result.");
       }
       const text = body.result.content.map((part) => part.text ?? "").join("");
+      const meta = body.result._meta;
+      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
+      const joined = meta && typeof meta === "object" && key in meta ? meta[key] : undefined;
+      if (input.membership && typeof joined === "boolean") input.membership.joined = joined;
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
@@ -435,8 +451,7 @@ const make = Effect.gen(function* () {
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),
         Effect.mapError(() =>
-          ToolFailures.orchestrationFailure(
-            "peer_response",
+          unreadable(
             "The linked environment's answer did not match this version. Update both environments.",
           ),
         ),

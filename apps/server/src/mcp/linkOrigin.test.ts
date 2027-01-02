@@ -466,7 +466,13 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         threadId: ThreadId.make("thread:laptop-parent"),
         title: "Laptop parent",
       };
-      const delegating = { ...laptop, client: { ...laptop.client!, senderThread: sender } };
+      const launchGroup = { id: "group", name: "Linked" };
+      const delegating = {
+        ...laptop,
+        client: { ...laptop.client!, senderThread: sender },
+        threadGroups: true,
+        launchGroup,
+      };
       const task = yield* launch(delegating, "Delegated with a brief", {
         delegatedFrom: sender,
         message: "Do the work.",
@@ -474,8 +480,11 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const threads = yield* ThreadManagement.ThreadManagementService;
       const delegated = yield* threads.getThreadProjection(task);
       assert.isUndefined(delegated.thread.launchedFrom);
+      assert.isNull(delegated.thread.group ?? null);
       const launched = yield* launch(delegating, "Launched on its own");
-      assert.deepEqual((yield* threads.getThreadProjection(launched)).thread.launchedFrom, sender);
+      const worker = (yield* threads.getThreadProjection(launched)).thread;
+      assert.deepEqual(worker.launchedFrom, sender);
+      assert.deepEqual(worker.group, launchGroup);
       const [first] = delegated.messages;
       assert.isDefined(first);
       assert.equal(
