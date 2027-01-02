@@ -33,6 +33,7 @@ export function agentActivityText(
     workFailed: resolve(msg("Agent work failed")),
     workCompleted: resolve(msg("Agent work completed")),
     statusOutOfDate: resolve(msg("Agent status out of date")),
+    waiting: resolve(msg({ context: "agent status" })`Waiting`),
     approval: resolve(msg({ context: "agent waits for an approval" })`Approval`),
     input: resolve(msg({ context: "agent waits for user input" })`Input`),
     noActiveAgents: resolve(msg("No active agents")),

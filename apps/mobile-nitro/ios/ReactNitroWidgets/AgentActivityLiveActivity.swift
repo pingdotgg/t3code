@@ -103,7 +103,7 @@ private struct AgentActivityLiveModel {
     self.payload = decoded
     self.isStale = context.isStale
 
-    let rawActivities = decoded.activities ?? []
+    let rawActivities = decoded.displayRows
     let activities = context.isStale
       ? AgentPhaseStyle.staleRows(rawActivities, outOfDateLabel: decoded.text?.outOfDate ?? "Out of date")
       : rawActivities

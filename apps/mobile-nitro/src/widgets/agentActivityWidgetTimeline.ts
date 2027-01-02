@@ -21,6 +21,7 @@ export interface AgentActivityRowProps {
   readonly threadTitle: string;
   readonly modelTitle: string;
   readonly phase: AgentActivityPhase;
+  readonly waitingForPullRequest?: true | undefined;
   readonly status: string;
   readonly updatedAt: string;
   readonly deepLink: string;
@@ -33,6 +34,7 @@ export interface AgentActivityText {
   readonly workFailed: string;
   readonly workCompleted: string;
   readonly statusOutOfDate: string;
+  readonly waiting: string;
   readonly approval: string;
   readonly input: string;
   readonly noActiveAgents: string;
@@ -75,6 +77,7 @@ export function agentActivityText(
     workFailed: resolve(msg("Agent work failed")),
     workCompleted: resolve(msg("Agent work completed")),
     statusOutOfDate: resolve(msg("Agent status out of date")),
+    waiting: resolve(msg({ context: "agent status" })`Waiting`),
     approval: resolve(msg({ context: "agent waits for an approval" })`Approval`),
     input: resolve(msg({ context: "agent waits for user input" })`Input`),
     noActiveAgents: resolve(msg("No active agents")),

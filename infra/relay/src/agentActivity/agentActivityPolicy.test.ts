@@ -33,6 +33,19 @@ const aggregate = (states: RelayAgentActivityState[]) =>
   makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 describe("shared agent activity policy", () => {
+  it("passes a PR wait through to widgets without requesting attention or completing the activity", () => {
+    const previousAggregate = aggregate([state]);
+    const nextAggregate = aggregate([{ ...state, waitingForPullRequest: true }]);
+    expect(nextAggregate.activities[0]).toMatchObject({
+      phase: "running",
+      waitingForPullRequest: true,
+    });
+    expect(nextAggregate.activeCount).toBe(1);
+    const transition = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
+    expect(attentionTransitionRows(transition)).toEqual([]);
+    expect(terminalTransitionRows(transition)).toEqual([]);
+  });
+
   it.each(["waiting_for_approval"] as const)(
     "keeps an older %s ahead of five running rows",
     (phase) => {
