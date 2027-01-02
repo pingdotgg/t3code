@@ -527,6 +527,8 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
       [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b\'a0ABC}`, "日本\u00a0ABC"],
+      [String.raw`{\rtf1\ansi\ansicpg-535 caf\'c3\'a9}`, "café"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg-535 U;}}\f0 caf\'c3\'a9}`, "café"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
