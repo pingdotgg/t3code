@@ -28,6 +28,7 @@ const browserDataRoots = (
       "Arc/User Data",
       "Vivaldi",
       "com.operasoftware.Opera",
+      "net.imput.helium",
     ].map((folder) => path.join(support, folder));
   }
   if (platform === "win32") {
@@ -42,6 +43,7 @@ const browserDataRoots = (
         "Microsoft/Edge/User Data",
         "BraveSoftware/Brave-Browser/User Data",
         "Vivaldi/User Data",
+        "imput/Helium/User Data",
       ].map((folder) => path.join(local, folder)),
       path.join(roaming, "Opera Software", "Opera Stable"),
     ];
@@ -62,6 +64,7 @@ const browserDataRoots = (
       "BraveSoftware/Brave-Browser",
       "vivaldi",
       "opera",
+      "net.imput.helium",
     ].map((folder) => path.join(config, folder));
   }
   return [];
