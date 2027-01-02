@@ -49,7 +49,11 @@ import * as Analytics from "../telemetry/AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
-import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
+import {
+  FEEDBACK_AWAITING_APPROVAL_NOTE,
+  FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
+  FeedbackInput,
+} from "./FeedbackReport.ts";
 import * as Feedback from "./FeedbackService.ts";
 import * as Store from "./FeedbackStore.ts";
 
@@ -336,17 +340,22 @@ const withHarness = <A, E>(
         }),
       ),
     ).pipe(Layer.provide(Providers.layerEmpty));
-    const layerAnalytics = Layer.succeed(
-      Analytics.AnalyticsService,
-      makeTestAnalytics((event, properties) =>
-        Ref.get(telemetry).pipe(
-          Effect.tap((on) =>
-            on
-              ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
-              : Effect.void,
-          ),
+    const analytics = makeTestAnalytics((event, properties) =>
+      Ref.get(telemetry).pipe(
+        Effect.tap((on) =>
+          on ? Ref.update(events, (rows) => [...rows, [event, properties] as const]) : Effect.void,
         ),
       ),
+    );
+    const layerAnalytics = Layer.succeed(
+      Analytics.AnalyticsService,
+      Analytics.AnalyticsService.of({
+        ...analytics,
+        status: Ref.get(telemetry).pipe(
+          Effect.map((on) => (on ? ("minimal" as const) : ("off" as const))),
+          Effect.map((tier) => ({ effectiveTier: tier, configuredTier: tier })),
+        ),
+      }),
     );
     const layerBase = Layer.mergeAll(
       layerCore,
@@ -529,13 +538,18 @@ const withHarness = <A, E>(
     }).pipe(Effect.provide(layerFeedback));
   });
 
-const awaiting = { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE };
-
 /** Shows a requested report's card, which the call returns from at once. */
-const show = (cards: Queue.Queue<CardRecord>, report: FeedbackInput) =>
+const show = (
+  cards: Queue.Queue<CardRecord>,
+  report: FeedbackInput,
+  note = FEEDBACK_AWAITING_APPROVAL_NOTE,
+) =>
   Effect.gen(function* () {
     const feedback = yield* Feedback.FeedbackService;
-    expect(yield* feedback.submit(report, fromThread)).toEqual(awaiting);
+    expect(yield* feedback.submit(report, fromThread)).toEqual({
+      status: "awaiting_approval",
+      note,
+    });
     const card = yield* Queue.take(cards);
     expect(card.feedbackStatus).toBe("pending");
     return card;
@@ -557,9 +571,10 @@ const approved = (
   cards: Queue.Queue<CardRecord>,
   report: FeedbackInput,
   includeConversation = false,
+  note = FEEDBACK_AWAITING_APPROVAL_NOTE,
 ) =>
   Effect.gen(function* () {
-    const card = yield* show(cards, report);
+    const card = yield* show(cards, report, note);
     yield* answer(card, "send", includeConversation);
     const closed = yield* Queue.take(cards);
     const [stored] = yield* listFeedbackReports;
@@ -615,6 +630,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           turns: 1,
         },
         true,
+        FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
       );
       expect(local).toMatchObject({
         kind: "other",
@@ -730,6 +746,53 @@ it.effect("names the failed call a report follows, and sends each problem once a
       yield* setActiveRun(RunId.make("run:4"));
       expect(yield* report).toBe(true);
       expect(yield* listFeedbackReports).toHaveLength(8);
+    }),
+  ),
+);
+
+it.effect("delivered reports do not stay in the database forever", () =>
+  withHarness(() =>
+    Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      const old = yield* feedback.submit({ ...input, subject: "general" }, { source: "cli" });
+      expect(old).toMatchObject({ sent: true });
+      yield* TestClock.adjust("365 days");
+      yield* feedback.submit(input, { source: "cli" });
+      expect((yield* listFeedbackReports).map(({ subject }) => subject)).toEqual([
+        "t3_thread_read",
+      ]);
+    }),
+  ),
+);
+
+it.effect("a sent report outlives the age limit until its card is settled, and is sent once", () =>
+  withHarness(({ cards, events }) =>
+    Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      const threads = yield* Threads.ThreadManagementService;
+      const card = yield* show(cards, requested);
+      // The server stops after the delivery and before the card is settled.
+      const layerStopped = Layer.fresh(Store.layer).pipe(
+        Layer.provide(
+          Layer.succeed(Threads.ThreadManagementService, {
+            ...threads,
+            dispatch: () => Effect.die("stopped"),
+          }),
+        ),
+      );
+      yield* answer(card, "send").pipe(Effect.provide(layerStopped), Effect.exit);
+      expect(yield* Ref.get(events)).toHaveLength(1);
+
+      yield* TestClock.adjust("91 days");
+      yield* feedback.submit(input, { source: "cli" });
+      yield* answer(card, "send");
+      expect((yield* Queue.take(cards)).feedbackStatus).toBe("sent");
+      const sent = (yield* Ref.get(events)).filter(([, properties]) => properties?.userRequested);
+      expect(sent).toHaveLength(1);
+
+      // Settled, it expires like any other report.
+      yield* feedback.submit(input, { source: "cli" });
+      expect((yield* listFeedbackReports).some(({ userRequested }) => userRequested)).toBe(false);
     }),
   ),
 );
