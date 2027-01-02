@@ -2,7 +2,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
@@ -67,6 +67,34 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
     claimedPaths.filter((path) => !retained.has(path)),
   );
 });
+
+/**
+ * Registers cleanup as the claim completes. A live confirmation may cancel a retry before
+ * dispatch starts, or while it waits for the thread lock.
+ */
+const claimUntilInterrupted = <E, R>(
+  input: Parameters<typeof AttachmentClaims.claimPendingAttachments>[0] & {
+    readonly threadId: ThreadId;
+  },
+  findMessageId: Effect.Effect<MessageId | undefined, E, R>,
+) =>
+  Effect.acquireRelease(
+    AttachmentClaims.claimPendingAttachments(input),
+    (claimed, exit) => {
+      if (!Exit.hasInterrupts(exit) || claimed.claimedPaths.length === 0) return Effect.void;
+      // The stored message decides, not the receipt: a failed read must keep the files.
+      return Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const messageId = yield* findMessageId;
+        const stored =
+          messageId === undefined
+            ? undefined
+            : (yield* threads.getMessagesById(input.threadId, [messageId])).get(messageId);
+        yield* releaseUnusedClaims(claimed.claimedPaths, stored?.attachments ?? []);
+      }).pipe(Effect.ignore({ log: "Warn" }));
+    },
+    { interruptible: true },
+  );
 
 /**
  * A guest message goes out with the files the guest attached, never ones a client names. They
@@ -260,31 +288,13 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  // Register cleanup as the claim completes. A live confirmation may cancel a
-  // retry before dispatch starts, or while it waits for the thread lock.
-  const claim = yield* Effect.acquireRelease(
-    AttachmentClaims.claimPendingAttachments({
-      threadId: command.threadId,
-      attachments: command.attachments ?? [],
-    }),
-    (claimed, exit) => {
-      if (!Exit.hasInterrupts(exit) || claimed.claimedPaths.length === 0) return Effect.void;
-      // The stored message decides, not the receipt: a failed read must keep the files.
-      return Effect.gen(function* () {
-        const messageId =
-          command.type === "message.dispatch"
-            ? command.messageId
-            : (yield* threads.getThreadRecords(command.threadId, ["runs"], {
-                runIds: [command.runId],
-              })).runs[0]?.userMessageId;
-        const stored =
-          messageId === undefined
-            ? undefined
-            : (yield* threads.getMessagesById(command.threadId, [messageId])).get(messageId);
-        yield* releaseUnusedClaims(claimed.claimedPaths, stored?.attachments ?? []);
-      }).pipe(Effect.ignore({ log: "Warn" }));
-    },
-    { interruptible: true },
+  const claim = yield* claimUntilInterrupted(
+    { threadId: command.threadId, attachments: command.attachments ?? [] },
+    command.type === "message.dispatch"
+      ? Effect.succeed(command.messageId)
+      : threads
+          .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
+          .pipe(Effect.map(({ runs }) => runs[0]?.userMessageId)),
   ).pipe(Effect.result);
   if (claim._tag === "Failure") {
     // A retry can lose access to the upload after the first send or edit committed its own copy.
@@ -338,7 +348,9 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const claim = yield* AttachmentClaims.claimPendingAttachments(input).pipe(Effect.result);
+  const claim = yield* claimUntilInterrupted(input, Effect.succeed(input.messageId)).pipe(
+    Effect.result,
+  );
   if (claim._tag === "Failure") {
     // A rejected send's retry replays its rejection even after the upload is gone.
     if (yield* threads.hasReceipt(input.commandId)) return yield* threads.sendToThread(input);
@@ -353,7 +365,7 @@ const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
         : Effect.void,
     ),
   );
-});
+}, Effect.scoped);
 
 export const makeAttachmentSender = Effect.gen(function* () {
   const sends = yield* KeyedLock.make<CommandId>();
