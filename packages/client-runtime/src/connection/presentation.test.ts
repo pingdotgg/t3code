@@ -164,9 +164,10 @@ describe("connection presentation", () => {
 
 describe("unsavedSshHosts", () => {
   const base = { alias: "box", hostname: "box", username: null };
-  const known = (port: number): DesktopDiscoveredSshHost => ({
+  const known = (port: number, configuredPort?: number): DesktopDiscoveredSshHost => ({
     ...base,
     port,
+    ...(configuredPort === undefined ? {} : { configuredPort }),
     source: "known-hosts",
   });
   const config = (configuredPort?: number): DesktopDiscoveredSshHost => ({
@@ -176,7 +177,12 @@ describe("unsavedSshHosts", () => {
     ...(configuredPort === undefined ? {} : { configuredPort }),
     source: "ssh-config",
   });
-  const saved = (port: number) => ({ ...base, hostname: "box.example", username: "dev", port });
+  const saved = (port: number | null) => ({
+    ...base,
+    hostname: "box.example",
+    username: "dev",
+    port,
+  });
 
   it.each([
     ["a known_hosts sibling", [known(2222), known(2223)], 2222, [known(2223)]],
@@ -193,6 +199,13 @@ describe("unsavedSshHosts", () => {
       2222,
       [known(2223)],
     ],
+    [
+      "only the sibling of a host saved without a port",
+      [known(2222, 2222), known(2223, 2222)],
+      null,
+      [known(2223, 2222)],
+    ],
+    ["nothing for a portless save when the config port is unknown", [known(2222)], null, []],
   ] as const)("keeps %s", (_name, hosts, port, expected) => {
     expect(unsavedSshHosts(hosts, [saved(port)])).toEqual(expected);
   });

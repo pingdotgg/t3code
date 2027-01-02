@@ -264,9 +264,11 @@ export function unsavedSshHosts(
   return hosts.filter((host) => {
     const ports = savedPorts.get(host.alias);
     if (ports === undefined) return true;
-    if (host.port !== null) return !ports.has(host.port);
-    // With an unknown port on either side, a save of this alias may be this host.
-    if (host.configuredPort === undefined || ports.has(null)) return false;
-    return !ports.has(host.configuredPort);
+    const { configuredPort } = host;
+    const port = host.port ?? configuredPort;
+    // With an unknown port, a save of this alias may be this host.
+    if (port === undefined || ports.has(port)) return false;
+    // A host saved without a port follows the configured one.
+    return !ports.has(null) || (configuredPort !== undefined && port !== configuredPort);
   });
 }

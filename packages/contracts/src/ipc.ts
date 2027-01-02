@@ -387,8 +387,8 @@ export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
 export interface DesktopDiscoveredSshHost extends DesktopSshEnvironmentTarget {
-  // The port the user's SSH config sets for a host listed without one. Absent means unknown,
-  // not 22: the system-wide config may set it.
+  // The port the user's SSH config sets for this alias. Absent means unknown, not 22: the
+  // system-wide config may set it.
   // For comparison only: OpenSSH still picks the port when connecting.
   readonly configuredPort?: number;
   source: DesktopSshHostSource;

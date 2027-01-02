@@ -449,7 +449,7 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname,
         username: null,
         port,
-        ...(port === null ? configuredPortHint(hostname, hostNameRules) : {}),
+        ...configuredPortHint(hostname, hostNameRules),
         source: "known-hosts",
       });
     }
