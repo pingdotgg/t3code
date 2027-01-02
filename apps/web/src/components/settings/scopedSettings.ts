@@ -95,7 +95,12 @@ export function settlePendingScopedWrites(
   return writes.flatMap((write) => {
     const current = readSettings(write.environmentId);
     if (write.save !== target.save || write.environmentId !== target.environmentId) {
-      return pendingWriteApplies(write, current) ? [write] : [];
+      // Only a settled write whose environment has since pushed newer settings is
+      // done. A queued write, or one whose current settings cannot be read yet,
+      // must survive another save settling or rapid edits vanish from the UI.
+      const pushedPast =
+        write.settledOver !== undefined && current !== undefined && write.settledOver !== current;
+      return pushedPast ? [] : [write];
     }
     if (saved === undefined || current === undefined || Equal.equals(current, saved)) return [];
     return [{ ...write, settledOver: current }];
