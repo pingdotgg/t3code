@@ -396,6 +396,21 @@ function decodedProjectErrorMessage(props: object): string | undefined {
   return typeof props.message === "string" ? props.message : undefined;
 }
 
+function projectEntriesErrorMessage(
+  props: ProjectEntriesFailureContext & { readonly cwd: string },
+  fallback: string,
+): string {
+  const path = props.normalizedCwd ?? props.cwd;
+  switch (props.failure) {
+    case "workspace_root_not_found":
+      return `Workspace folder '${path}' does not exist.`;
+    case "workspace_root_not_directory":
+      return `Workspace path '${path}' is not a directory.`;
+    default:
+      return fallback;
+  }
+}
+
 export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchEntriesError>()(
   "ProjectSearchEntriesError",
   {
@@ -422,7 +437,7 @@ export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchE
       ...props,
       message:
         decodedProjectErrorMessage(props) ??
-        `Failed to search workspace entries in '${props.cwd}'.`,
+        projectEntriesErrorMessage(props, `Failed to search workspace entries in '${props.cwd}'.`),
     } as any);
   }
 }
@@ -453,7 +468,7 @@ export class ProjectSearchContentsError extends Schema.TaggedError<ProjectSearch
       ...props,
       message:
         decodedProjectErrorMessage(props) ??
-        `Failed to search workspace contents in '${props.cwd}'.`,
+        projectEntriesErrorMessage(props, `Failed to search workspace contents in '${props.cwd}'.`),
     } as any);
   }
 }
@@ -475,7 +490,8 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
     super({
       ...props,
       message:
-        decodedProjectErrorMessage(props) ?? `Failed to list workspace entries in '${props.cwd}'.`,
+        decodedProjectErrorMessage(props) ??
+        projectEntriesErrorMessage(props, `Failed to list workspace entries in '${props.cwd}'.`),
     } as any);
   }
 }
