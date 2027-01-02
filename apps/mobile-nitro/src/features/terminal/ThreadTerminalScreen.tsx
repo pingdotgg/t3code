@@ -331,7 +331,6 @@ function ThreadTerminal(props: {
             worktreePath: launchLocation.worktreePath,
             cols: initialAttachGridSize.cols,
             rows: initialAttachGridSize.rows,
-            yieldsReplies: true,
             ...(pendingLaunch?.env ? { env: pendingLaunch.env } : {}),
             ...(pendingLaunch ? { stopOnSettle: pendingLaunch.stopOnSettle ?? false } : {}),
             ...(pendingLaunch ? { restartIfNotRunning: true } : {}),
@@ -446,7 +445,7 @@ function ThreadTerminal(props: {
         terminalId,
         data,
         ...(plainWrite ? { plainWrite } : {}),
-        ...(reply ? { yieldingReply: true } : {}),
+        ...(reply ? { mobileReply: true } : {}),
       },
     });
     return result._tag === "Success";

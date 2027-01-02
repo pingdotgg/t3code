@@ -246,7 +246,7 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
-     * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
+     * Attached viewers share one reply owner per PTY until it detaches, falls behind or goes quiet. Marked replies
      * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
      */
     readonly write: (
@@ -398,8 +398,8 @@ interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   answersQueries: boolean;
-  /** A phone, which can be suspended while attached: it answers only while no other kind can. */
-  yieldsReplies: boolean;
+  /** When its last reply passed, on the clock; a viewer that answers holds off the others. */
+  repliedAt: number;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -1770,6 +1770,9 @@ const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 const MAX_HELD_ESCAPE_LENGTH = 5;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const CURSOR_QUERY = "\u001b[6n";
+// Longer than the answers of two viewers to one query arrive apart, shorter than it takes to put
+// one device down and run a command on another.
+const REPLY_OWNER_WINDOW_MS = 3000;
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -2881,12 +2884,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
   let anonymousViewerCount = 0;
 
-  const retainViewer = (
-    sessionKey: string,
-    viewerId: string,
-    grid: TerminalGrid | null,
-    yieldsReplies: boolean,
-  ) => {
+  const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
     let viewers = terminalViewers.get(sessionKey);
     if (!viewers) {
       viewers = new Map();
@@ -2902,7 +2900,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         streams: 1,
         grid,
         answersQueries: false,
-        yieldsReplies,
+        repliedAt: Number.NEGATIVE_INFINITY,
         behindStreams: 0,
       });
     }
@@ -2920,22 +2918,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return true;
   };
 
-  // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
-  // A viewer that yields replies answers only while every viewer that keeps up yields too.
+  // Every attached emulator answers the same query, so the first viewer to answer keeps answering
+  // and the others' replies are dropped while its own keep coming. Once it has been quiet for the
+  // window, detached or fallen behind, the next viewer to answer takes over: an attached viewer can
+  // be asleep, or may never have been sent the query, and its silence must not cost the only answer.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
     if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
-    const yields = viewer?.yieldsReplies === true;
-    if (viewer?.answersQueries && !yields) return true;
-    for (const other of viewers?.values() ?? []) {
-      if (other === viewer || other.behindStreams > 0) continue;
-      if (other.yieldsReplies ? yields && other.answersQueries : yields || other.answersQueries) {
-        return false;
+    const now = clock.currentTimeMillisUnsafe();
+    if (!viewer?.answersQueries) {
+      for (const other of viewers?.values() ?? []) {
+        if (
+          other.answersQueries &&
+          other.behindStreams === 0 &&
+          now - other.repliedAt < REPLY_OWNER_WINDOW_MS
+        ) {
+          return false;
+        }
       }
+      for (const other of viewers?.values() ?? []) other.answersQueries = false;
+      if (viewer) viewer.answersQueries = true;
     }
-    for (const other of viewers?.values() ?? []) other.answersQueries = false;
-    if (viewer) viewer.answersQueries = true;
+    if (viewer) viewer.repliedAt = now;
     return true;
   };
 
@@ -4706,12 +4711,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   /** Retains `viewer` and returns its release, which runs at most once. */
   const retainViewerOnce = (
-    input: TerminalObserveInput & Pick<TerminalAttachInput, "yieldsReplies">,
+    input: TerminalObserveInput,
     viewer: string,
     grid: TerminalGrid | null,
   ) => {
     const sessionKey = toSessionKey(input.threadId, input.terminalId);
-    retainViewer(sessionKey, viewer, grid, input.yieldsReplies === true);
+    retainViewer(sessionKey, viewer, grid);
     let retained = true;
     return () => {
       if (!retained) return;
@@ -4986,7 +4991,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    const reply = input.reply === true || input.yieldingReply === true;
+    const reply = input.reply === true || input.mobileReply === true;
     if (reply && !acceptsQueryReply(sessionKey, viewerId)) return;
     // Every viewer's emulator answers the queries it was handed, and older mobile apps send replies
     // as unmarked writes, so any write retires them; a viewer that missed them must not answer again.

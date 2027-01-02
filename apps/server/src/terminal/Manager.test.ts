@@ -897,49 +897,57 @@ it.layer(
     }),
   );
 
-  // A phone can be suspended while attached, so a desktop beside it must never wait on its answer.
-  it.effect("lets a phone answer terminal queries only while no other kind of viewer can", () =>
+  // An attached viewer can be asleep, or may have attached after the query: it must not cost the
+  // program its only answer. Unanswered, PowerShell reads the next command as the cursor report.
+  it.effect("drops a second viewer's reply only while the first keeps answering", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const attach = (viewerId: string, yieldsReplies: boolean) =>
-        manager.attachStream(
-          { ...openInput(), yieldsReplies },
-          () => Effect.void,
-          undefined,
-          viewerId,
-        );
-      const stopPhone = yield* attach("phone", true);
-      const stopOtherPhone = yield* attach("other-phone", true);
-      yield* Effect.addFinalizer(() => Effect.sync(() => (stopPhone(), stopOtherPhone())));
+      const attach = (viewerId: string) =>
+        manager.attachStream(openInput(), () => Effect.void, undefined, viewerId);
+      const stopPhone = yield* attach("phone");
       const process = ptyAdapter.processes[0]!;
-      const modeReply = "\x1b[?12;2$y";
-      const reply = (viewerId: string, kind: "reply" | "yieldingReply" = "yieldingReply") =>
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      const cursorReply = "\x1b[4;8R";
+      const reply = (viewerId: string, kind: "reply" | "mobileReply") =>
         manager.write(
-          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: modeReply, [kind]: true },
+          {
+            threadId: "thread-1",
+            terminalId: DEFAULT_TERMINAL_ID,
+            data: cursorReply,
+            [kind]: true,
+          },
           viewerId,
         );
 
-      yield* reply("phone");
-      yield* reply("other-phone");
-      expect(process.writes).toEqual([modeReply]);
+      // The desktop attaches after the query, so its snapshot has none and only the phone answers.
+      process.emitData("PS /a> \x1b[6n");
+      const stopDesktop = yield* attach("desktop");
+      yield* Effect.addFinalizer(() => Effect.sync(() => (stopPhone(), stopDesktop())));
+      yield* reply("phone", "mobileReply");
+      expect(process.writes).toEqual([cursorReply]);
 
-      // The desktop has answered nothing yet, and the phone that answered so far still yields.
-      const stopDesktop = yield* attach("desktop", false);
-      yield* reply("phone");
-      expect(process.writes).toEqual([modeReply]);
+      // Both answer the next query: one passes, whichever arrives first.
+      yield* TestClock.adjust("10 seconds");
       yield* reply("desktop", "reply");
-      yield* reply("phone");
-      expect(process.writes).toEqual([modeReply, modeReply]);
+      yield* reply("phone", "mobileReply");
+      yield* reply("desktop", "reply");
+      expect(process.writes).toEqual([cursorReply, cursorReply, cursorReply]);
 
-      stopDesktop();
-      yield* reply("other-phone");
-      yield* reply("phone");
+      // The desktop sleeps with its socket open; the phone is the only one left to answer.
+      yield* TestClock.adjust("10 seconds");
+      yield* reply("phone", "mobileReply");
       yield* manager.write(
         { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "iHELLO" },
         "phone",
       );
-      expect(process.writes).toEqual([modeReply, modeReply, modeReply, "iHELLO"]);
-    }),
+      expect(process.writes).toEqual([
+        cursorReply,
+        cursorReply,
+        cursorReply,
+        cursorReply,
+        "iHELLO",
+      ]);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   // Unanswered, PowerShell reads the commands typed later as the answer.
