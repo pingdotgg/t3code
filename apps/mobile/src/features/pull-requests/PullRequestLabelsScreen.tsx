@@ -8,8 +8,7 @@ import {
   emptySelection,
   isSelected,
   changeBatches,
-  hostLabelQuery,
-  labelSearchView,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
@@ -26,7 +25,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { composerPullRequests } from "../../state/pull-requests";
-import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestLabelDot } from "./PullRequestLabelDot";
@@ -67,28 +65,8 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
   const searching = query.trim().length > 0;
-  const debouncedQuery = useDebouncedValue(query.trim(), 250);
-  const searchable = result.data?.searchable;
-  const hostQuery = hostLabelQuery(searchable, debouncedQuery);
-  const search = useEnvironmentQuery(
-    hostQuery === null
-      ? null
-      : composerPullRequests.labelSearch({
-          ...target,
-          input: { ...target.input, query: hostQuery },
-        }),
-  );
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const view = labelSearchView({
-    loaded: result.data?.candidates,
-    searchable,
-    query,
-    debouncedQuery,
-    searched: search.data?.candidates,
-    search,
-  });
-  const { candidates } = view;
-  const error = result.error ?? view.error;
+  const candidates = matchingPullRequestLabels(result.data?.candidates ?? [], query);
   const latest = result.data?.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -175,46 +153,37 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
             />
           )}
           ListEmptyComponent={
-            (result.isPending && !result.data) || view.pending ? (
+            result.isPending && !result.data ? (
               <AppActivityIndicator className="my-8" />
             ) : (
               <View>
                 <EmptyState
                   title={
-                    error
+                    result.error
                       ? gt`Couldn't load labels`
                       : searching
                         ? gt`No matching labels`
                         : gt`This repository has no labels`
                   }
                   detail={
-                    error ??
+                    result.error ??
                     (searching
                       ? gt`Try another name.`
                       : gt`Create labels on the provider to use them here.`)
                   }
                   variant="plain"
                 />
-                {error ? (
-                  <Button
-                    label={gt`Retry`}
-                    onPress={result.error ? result.refresh : search.refresh}
-                  />
-                ) : null}
+                {result.error ? <Button label={gt`Retry`} onPress={result.refresh} /> : null}
               </View>
             )
           }
           ListFooterComponent={
             result.data?.truncated ? (
               <Text className="py-4 text-xs text-foreground-muted">
-                {searchable ? (
-                  gt`More labels exist than are listed here.`
-                ) : (
-                  <T>
-                    This repository has more labels than are listed here. Apply the rest on the
-                    provider.
-                  </T>
-                )}
+                <T>
+                  This repository has more labels than are listed here. Apply the rest on the
+                  provider.
+                </T>
               </Text>
             ) : undefined
           }

@@ -67,35 +67,3 @@ export function matchingPullRequestLabels<
     foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
   );
 }
-
-/** What to ask the host for, or null when the labels it already sent answer the query. */
-export function hostLabelQuery(searchable: boolean | undefined, debouncedQuery: string) {
-  return searchable === true && debouncedQuery.length > 0 ? debouncedQuery : null;
-}
-
-/** A label picker's list while the host searches past what it sent; a stale answer never shows. */
-export function labelSearchView<
-  T extends Pick<PullRequestLabelCandidate, "name" | "description">,
->(input: {
-  readonly loaded: ReadonlyArray<T> | undefined;
-  readonly searchable: boolean | undefined;
-  readonly query: string;
-  readonly debouncedQuery: string;
-  readonly searched: ReadonlyArray<T> | undefined;
-  readonly search: { readonly isPending: boolean; readonly error: string | null };
-}) {
-  const query = input.query.trim();
-  const loaded = input.loaded ?? [];
-  const searching = input.searchable === true && query.length > 0;
-  const current = searching && query === input.debouncedQuery;
-  const known = new Set(loaded.map((label) => label.name));
-  const candidates = [
-    ...matchingPullRequestLabels(loaded, query),
-    ...(current ? (input.searched ?? []) : []).filter((label) => !known.has(label.name)),
-  ];
-  return {
-    candidates,
-    pending: searching && candidates.length === 0 && (!current || input.search.isPending),
-    error: current && candidates.length === 0 ? input.search.error : null,
-  };
-}

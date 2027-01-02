@@ -41,6 +41,7 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 import * as GitLabCli from "./GitLabCli.ts";
+import { readLabelPages } from "./gitLabLabelPages.ts";
 import {
   AWARD_EMOJI_GRAPHQL_QUERY,
   PIPELINE_STAGES_GRAPHQL_QUERY,
@@ -587,7 +588,6 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
-      readonly query?: string | undefined;
     }) => Effect.Effect<PullRequestLabelCandidateList, GitLabPullRequestCliError>;
 
     readonly setLabels: (input: {
@@ -1845,12 +1845,14 @@ export const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     readonly repository: string;
     readonly search?: string | undefined;
+    readonly page?: number;
   }) =>
     api({
       cwd: input.cwd,
       host: input.host,
       path: `projects/${projectPath(input.repository)}/labels?${query([
         ["per_page", String(MAX_PAGE_SIZE)],
+        ["page", String(input.page ?? 1)],
         ["include_ancestor_groups", "true"],
         ...searchParams(input.search),
       ])}`,
@@ -2846,14 +2848,21 @@ export const make = Effect.gen(function* () {
 
     listLabelCandidates: Effect.fn("GitLabPullRequestCli.listLabelCandidates")(function* (input) {
       const [mergeRequest, project] = yield* Effect.all(
-        [mergeRequestDetail(input), projectLabels({ ...input, search: input.query })],
+        [
+          mergeRequestDetail(input),
+          readLabelPages((page) =>
+            projectLabels({ ...input, page }).pipe(
+              Effect.map(({ labels, truncated }) => ({ labels, more: truncated })),
+            ),
+          ),
+        ],
         { concurrency: 2 },
       );
       const applied = new Set(mergeRequest.labels.map((label) => label.name));
       const listed = new Set(project.labels.map((label) => label.name));
       return {
         // GitLab's own picker hides archived labels. Applied ones stay so they can be removed,
-        // as do applied labels past the project's first page.
+        // as do applied labels past the pages read.
         candidates: [
           ...mergeRequest.labels
             .filter((label) => !listed.has(label.name))
@@ -2866,7 +2875,6 @@ export const make = Effect.gen(function* () {
             })),
         ],
         truncated: project.truncated,
-        searchable: project.truncated,
       };
     }),
 

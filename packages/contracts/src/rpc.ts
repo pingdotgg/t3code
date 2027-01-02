@@ -295,7 +295,6 @@ import {
   PullRequestReviewerCandidatesInput,
   PullRequestReviewerRequestInput,
   PullRequestLabelCandidateList,
-  PullRequestLabelCandidatesInput,
   PullRequestLabelChangeInput,
   PullRequestSetFilesViewedInput,
   PullRequestSubmitReviewInput,
@@ -1643,7 +1642,7 @@ const WsPullRequestsRequestReviewersRpc = Rpc.make(WS_METHODS.pullRequestsReques
 });
 
 const WsPullRequestsLabelCandidatesRpc = Rpc.make(WS_METHODS.pullRequestsLabelCandidates, {
-  payload: PullRequestLabelCandidatesInput,
+  payload: PullRequestRef,
   success: PullRequestLabelCandidateList,
   error: PullRequestRpcError,
 });

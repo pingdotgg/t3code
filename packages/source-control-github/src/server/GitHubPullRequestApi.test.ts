@@ -4435,6 +4435,46 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("offers the labels past the first page, and says when there are still more", () =>
+    Effect.gen(function* () {
+      const page = (name: string, endCursor: string | null) =>
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              data: {
+                repository: {
+                  labels: {
+                    pageInfo: { hasNextPage: endCursor !== null, endCursor },
+                    nodes: [{ name, color: "fff", description: null }],
+                  },
+                  pullRequest: { labels: { nodes: [{ name: "web" }] } },
+                },
+              },
+            }),
+          ),
+        );
+      mockedExecute.mockReturnValueOnce(page("bug", "next")).mockReturnValueOnce(page("web", null));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+
+      expect(yield* cli.listLabelCandidates(target)).toEqual({
+        candidates: [
+          { name: "bug", color: "fff", description: null, isApplied: false },
+          { name: "web", color: "fff", description: null, isApplied: true },
+        ],
+        truncated: false,
+      });
+      expect(varsAt(1)).toMatchObject({ number: 7, after: "next" });
+
+      mockedExecute.mockClear();
+      for (let index = 0; index < 6; index++) {
+        mockedExecute.mockReturnValueOnce(page(`label-${index}`, `cursor-${index}`));
+      }
+      expect((yield* cli.listLabelCandidates(target)).truncated).toBe(true);
+      assert.strictEqual(mockedExecute.mock.calls.length, 5);
+    }),
+  );
+
   it.effect("reads who may review and who already has in one request", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(
@@ -4486,42 +4526,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(list.candidates.map((candidate) => [candidate.login, candidate.isRequested])).toEqual([
         ["octocat", true],
         ["hubot", false],
-      ]);
-    }),
-  );
-
-  it.effect("searches the labels past the first page by what was typed", () =>
-    Effect.gen(function* () {
-      const page = (names: ReadonlyArray<string>, hasNextPage: boolean) =>
-        Effect.succeed(
-          output(
-            JSON.stringify({
-              data: {
-                repository: {
-                  labels: {
-                    pageInfo: { hasNextPage },
-                    nodes: names.map((name) => ({ name, color: "fff", description: null })),
-                  },
-                  pullRequest: { labels: { nodes: [{ name: "zebra" }] } },
-                },
-              },
-            }),
-          ),
-        );
-      mockedExecute
-        .mockReturnValueOnce(page(["bug"], true))
-        .mockReturnValueOnce(page(["web"], false));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
-
-      expect(yield* cli.listLabelCandidates(target)).toMatchObject({ searchable: true });
-      const found = yield* cli.listLabelCandidates({ ...target, query: "we" });
-
-      assert.strictEqual(mockedExecute.mock.calls.length, 2);
-      expect(varsAt(1)).toMatchObject({ number: 7, query: "we" });
-      expect(found.candidates.map((label) => [label.name, label.isApplied])).toEqual([
-        ["zebra", true],
-        ["web", false],
       ]);
     }),
   );

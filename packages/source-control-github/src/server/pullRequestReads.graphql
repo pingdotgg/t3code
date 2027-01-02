@@ -912,11 +912,12 @@ fragment ReviewerCandidatesFields on PullRequest {
   }
 }
 
-query LabelCandidates($owner: String!, $name: String!, $number: Int!, $query: String) {
+query LabelCandidates($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
-    labels(first: 100, query: $query, orderBy: { field: NAME, direction: ASC }) {
+    labels(first: 100, after: $after, orderBy: { field: NAME, direction: ASC }) {
       pageInfo {
         hasNextPage
+        endCursor
       }
       nodes {
         name

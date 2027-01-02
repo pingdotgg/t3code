@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
@@ -27,7 +28,7 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import { IssuesGraphQLGroup } from "./issues.graphql.ts";
 import { AddReaction, RemoveReaction } from "./pullRequestMutations.graphql.ts";
-import { gitHubReactionContent } from "./gitHubPullRequestJson.ts";
+import { gitHubReactionContent, labelPage, MAX_LABEL_PAGES } from "./gitHubPullRequestJson.ts";
 import {
   ISSUE_STATES,
   planningStatusesOf,
@@ -660,15 +661,21 @@ export const make = Effect.gen(function* () {
     listCandidates: (input) =>
       repository(input.scope, "listCandidates").pipe(
         Effect.flatMap(({ owner, name }) =>
-          client
-            .IssueCandidates({ owner, name, query: input.query ?? null })
-            .pipe(graphql(input.host, "listCandidates")),
+          GraphQLClient.pages(client.IssueCandidates, {
+            variables: { owner, name },
+            connection: labelPage,
+          }).pipe(
+            Stream.take(MAX_LABEL_PAGES),
+            Stream.runCollect,
+            graphql(input.host, "listCandidates"),
+          ),
         ),
-        Effect.flatMap(({ repository }) =>
-          repository === null
+        Effect.flatMap((pages) => {
+          const candidates = toIssueCandidates(pages);
+          return candidates === null
             ? Effect.fail(notFound("listCandidates"))
-            : Effect.succeed(toIssueCandidates(repository)),
-        ),
+            : Effect.succeed(candidates);
+        }),
       ),
   } satisfies IssueTrackerApi;
 });

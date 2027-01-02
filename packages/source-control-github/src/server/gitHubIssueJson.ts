@@ -376,11 +376,14 @@ export function toIssueComments({ viewer, repository }: Issues.IssueComments.Res
 }
 
 export function toIssueCandidates(
-  repository: NonNullable<Issues.IssueCandidates.Result["repository"]>,
+  pages: ReadonlyArray<NonNullable<Issues.IssueCandidates.Result["repository"]>>,
 ) {
-  const { labels, assignableUsers } = repository;
+  const first = pages[0];
+  if (first === undefined) return null;
+  const { assignableUsers } = first;
+  const nodes = pages.flatMap((page) => page.labels?.nodes ?? []);
   return {
-    labels: (labels?.nodes ?? []).flatMap((label) =>
+    labels: nodes.flatMap((label) =>
       label === null
         ? []
         : [
@@ -392,9 +395,9 @@ export function toIssueCandidates(
           ],
     ),
     assignees: toActors(assignableUsers.nodes).map((actor) => ({ ...actor, id: actor.login })),
-    labelSearch: labels?.pageInfo.hasNextPage === true,
     truncated:
-      labels?.pageInfo.hasNextPage === true || assignableUsers.pageInfo.hasNextPage === true,
+      pages.at(-1)?.labels?.pageInfo.hasNextPage === true ||
+      assignableUsers.pageInfo.hasNextPage === true,
   };
 }
 

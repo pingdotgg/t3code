@@ -20,6 +20,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as GitLabCli from "./GitLabCli.ts";
+import { readLabelPages } from "./gitLabLabelPages.ts";
 import {
   decodeCreatedIssueJson,
   decodeUserIdsJson,
@@ -881,34 +882,29 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       listCandidates: (input) =>
         Effect.all(
           [
+            readLabelPages((page) =>
+              read({
+                cwd: input.cwd,
+                host: input.host,
+                operation: "listCandidates",
+                path: paged(`projects/${projectPath(input.scope)}/labels`, page),
+                decode: decodeProjectLabelsJson,
+              }).pipe(Effect.map((labels) => ({ labels, more: labels.length >= PAGE_SIZE }))),
+            ),
             read({
               cwd: input.cwd,
               host: input.host,
               operation: "listCandidates",
-              path: `projects/${projectPath(input.scope)}/labels?${query([
-                ["per_page", String(PAGE_SIZE)],
-                ["page", "1"],
-                ...(input.query === undefined ? [] : ([["search", input.query]] as const)),
-              ])}`,
-              decode: decodeProjectLabelsJson,
+              path: paged(`projects/${projectPath(input.scope)}/members/all`, 1),
+              decode: decodeProjectMembersJson,
             }),
-            input.query === undefined
-              ? read({
-                  cwd: input.cwd,
-                  host: input.host,
-                  operation: "listCandidates",
-                  path: paged(`projects/${projectPath(input.scope)}/members/all`, 1),
-                  decode: decodeProjectMembersJson,
-                })
-              : Effect.succeed([]),
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([labels, assignees]) => ({
+          Effect.map(([{ labels, truncated }, assignees]) => ({
             labels,
             assignees,
-            labelSearch: labels.length >= PAGE_SIZE,
-            truncated: labels.length >= PAGE_SIZE || assignees.length >= PAGE_SIZE,
+            truncated: truncated || assignees.length >= PAGE_SIZE,
           })),
         ),
     };

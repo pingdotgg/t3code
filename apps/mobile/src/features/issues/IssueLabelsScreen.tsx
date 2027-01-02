@@ -5,14 +5,10 @@ import {
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
+  matchingIssueLabels,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
-import {
-  hostLabelQuery,
-  isSelected,
-  labelSearchView,
-  toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
+import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t3tools/contracts/issue";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useMessages, msg, useGT } from "gt-react-native";
@@ -20,7 +16,6 @@ import { useEffectEvent, useEffect, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
-import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestLabelDot } from "../pull-requests/PullRequestLabelDot";
@@ -54,24 +49,8 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const draft = current.draft;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  const debouncedQuery = useDebouncedValue(query.trim(), 250);
-  const searchable = result.data?.labelSearch;
-  const hostQuery = hostLabelQuery(searchable, debouncedQuery);
-  const search = useEnvironmentQuery(
-    hostQuery === null
-      ? null
-      : issueEnvironment.candidates({ ...target, input: { ...target.input, query: hostQuery } }),
-  );
-  const view = labelSearchView({
-    loaded: result.data?.labels,
-    searchable,
-    query,
-    debouncedQuery,
-    searched: search.data?.labels,
-    search,
-  });
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const { candidates } = view;
+  const candidates = matchingIssueLabels(result.data?.labels ?? [], query);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
@@ -115,9 +94,9 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
           ? (access?.blocked ?? gt`Changing labels needs triage access on this tracker.`)
           : null
       }
-      pending={(result.isPending && !result.data) || view.pending}
-      loadError={result.data ? view.error : result.error}
-      onRetry={hostQuery === null ? result.refresh : search.refresh}
+      pending={result.isPending && !result.data}
+      loadError={result.data ? null : result.error}
+      onRetry={result.refresh}
       truncated={result.data?.truncated === true}
       onToggle={(name) => {
         const label = candidates.find((entry) => entry.name === name);

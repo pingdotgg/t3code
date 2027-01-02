@@ -77,7 +77,6 @@ export function IssueCandidatesScreen(props: {
   readonly noun: "labels" | "people";
   readonly query: string;
   readonly onQueryChange: (query: string) => void;
-  readonly searchDebounceMs?: number;
   readonly candidates: ReadonlyArray<IssueCandidate>;
   readonly allowed: boolean;
   readonly notice: string | null;
@@ -102,7 +101,6 @@ export function IssueCandidatesScreen(props: {
         search={{
           placeholder: labels ? m(msg("Search labels")) : m(msg("Search people")),
           onChange: props.onQueryChange,
-          ...(props.searchDebounceMs === undefined ? {} : { debounceMs: props.searchDebounceMs }),
         }}
       />
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>

@@ -2062,17 +2062,38 @@ export function buildReviewerRequest(
   };
 }
 
-/** Keep applied labels removable even when absent from the repository page. */
+/** Pages of 100 a label picker reads, one after another. The pickers draw every row they get. */
+export const MAX_LABEL_PAGES = 5;
+
+/** A page for `GraphQLClient.pages`, which follows the repository's labels. */
+export const labelPage = <
+  Repository extends {
+    readonly labels: {
+      readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null };
+    } | null;
+  },
+>({
+  repository,
+}: {
+  readonly repository: Repository | null;
+}) =>
+  repository && {
+    ...repository,
+    pageInfo: repository.labels?.pageInfo ?? { hasNextPage: false, endCursor: null },
+  };
+
+/** Keep applied labels removable even when absent from the repository pages. */
 export function toLabelCandidates(
-  result: LabelCandidates.Result,
+  pages: ReadonlyArray<NonNullable<LabelCandidates.Result["repository"]>>,
+  truncated: boolean,
 ): PullRequestLabelCandidateList | null {
-  const repository = result.repository;
-  if (repository == null) return null;
+  const repository = pages[0];
+  if (repository === undefined) return null;
   const applied = new Set(
     nodesOf(repository.pullRequest?.labels).flatMap((label) => trimmed(label.name) ?? []),
   );
   const candidates = new Map<string, PullRequestLabelCandidate>();
-  for (const node of nodesOf(repository.labels)) {
+  for (const node of pages.flatMap((page) => nodesOf(page.labels))) {
     const name = trimmed(node.name);
     if (name === null) continue;
     candidates.set(name, {
@@ -2088,8 +2109,7 @@ export function toLabelCandidates(
       ...missing.map((name) => ({ name, color: null, description: null, isApplied: true })),
       ...candidates.values(),
     ],
-    truncated: repository.labels?.pageInfo.hasNextPage === true,
-    searchable: repository.labels?.pageInfo.hasNextPage === true,
+    truncated,
   };
 }
 

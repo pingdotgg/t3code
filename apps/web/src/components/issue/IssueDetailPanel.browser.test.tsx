@@ -57,7 +57,6 @@ const detail = vi.hoisted(() => ({
 })) as unknown as IssueDetail;
 
 const state = vi.hoisted(() => ({
-  labelSearch: vi.fn(),
   openLink: vi.fn(async () => {}),
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
@@ -121,14 +120,6 @@ vi.mock(import("~/state/issues"), async (original) => {
         { id: "1", login: "alice", name: null, avatarUrl: null },
         { id: "2", login: "bob", name: null, avatarUrl: null },
       ],
-      truncated: true,
-      labelSearch: true,
-    }),
-  );
-  const searchedAtom = Atom.make(
-    AsyncResult.success({
-      labels: [{ name: "website", color: "0075ca", description: null }],
-      assignees: [],
       truncated: false,
     }),
   );
@@ -148,11 +139,7 @@ vi.mock(import("~/state/issues"), async (original) => {
             : input.key === "404"
               ? failedAtom
               : detailAtom) as never,
-      candidates: (({ input }: { input: { query?: string } }) => {
-        if (input.query === undefined) return candidatesAtom;
-        state.labelSearch(input.query);
-        return searchedAtom;
-      }) as never,
+      candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
   };
@@ -410,23 +397,6 @@ describe("IssueDetailPanel", () => {
     const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
     await expect.element(description).toBeVisible();
     expect(getComputedStyle(description.element()).direction).toBe("rtl");
-  });
-
-  it("finds and applies a label the tracker did not list", async () => {
-    setComments([]);
-    state.update.mockClear();
-    state.labelSearch.mockClear();
-    await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    await userEvent.click(page.getByRole("combobox", { name: "Change labels" }));
-    await userEvent.fill(page.getByRole("combobox", { name: "Search labels" }), "webs");
-    await userEvent.click(page.getByRole("option", { name: "website" }));
-    expect(new Set(state.labelSearch.mock.calls.flat())).toEqual(new Set(["webs"]));
-    await userEvent.keyboard("{Escape}");
-    await expect
-      .poll(() => state.update.mock.calls)
-      .toEqual([[expect.objectContaining({ input: { ...reference, labels: ["website"] } })]]);
   });
 
   it("offers the issue on GitHub when it fails to load", async () => {

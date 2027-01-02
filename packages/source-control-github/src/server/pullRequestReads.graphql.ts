@@ -2605,7 +2605,7 @@ export declare namespace ReviewerCandidatesLegacy {
 /** The connection type for Label. */
 export const LabelCandidatesRepositoryLabelsLabelConnection = Schema.Struct({
   /** Information to aid in pagination. */
-  pageInfo: AssignableUsersPageInfoPageInfo,
+  pageInfo: ContextsPageInfoPageInfo,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestCoreFieldsBaseLabelsNodesLabel)))
 })
@@ -2648,10 +2648,10 @@ export const LabelCandidates = GraphQL.query("LabelCandidates", {
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
       { name: "number", body: "Int!" },
-      { name: "query", body: "String" }
+      { name: "after", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){labels(first:100 query:$", "query", " orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage}nodes{name color description}}pullRequest(number:$", "number", "){labels(first:100){nodes{name}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){labels(first:100 after:$", "after", " orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage endCursor}nodes{name color description}}pullRequest(number:$", "number", "){labels(first:100){nodes{name}}}}"] }
     ],
     fragments: []
   },
@@ -2659,7 +2659,7 @@ export const LabelCandidates = GraphQL.query("LabelCandidates", {
     owner: Schema.String,
     name: Schema.String,
     number: Shared.Int,
-    query: Schema.optional(Schema.NullOr(Schema.String))
+    after: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */

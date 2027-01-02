@@ -116,6 +116,8 @@ import {
   LenientPullRequestSearchWithStacks,
   pageRows,
   pullRequestLookup,
+  labelPage,
+  MAX_LABEL_PAGES,
   toLabelCandidates,
   toRepositoryAuthors,
   toRepositoryReferences,
@@ -926,7 +928,6 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly number: number;
-      readonly query?: string | undefined;
     }) => Effect.Effect<PullRequestLabelCandidateList, GitHubPullRequestApiError>;
 
     readonly listRepositoryLabels: (input: {
@@ -3600,14 +3601,22 @@ export const make = Effect.gen(function* () {
 
     listLabelCandidates: Effect.fn("GitHubPullRequestApi.listLabelCandidates")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
-      const operation = "listLabelCandidates";
-      return client
-        .LabelCandidates({ owner, name, number: input.number, query: input.query ?? null })
-        .pipe(
-          graphql({ ...input, operation, allowReserve: true }),
-          Effect.map(toLabelCandidates),
-          Effect.flatMap(found({ ...input, operation })),
-        );
+      const target = { ...input, operation: "listLabelCandidates" };
+      return readPages(
+        GraphQLClient.pages(client.LabelCandidates, {
+          variables: { owner, name, number: input.number },
+          connection: labelPage,
+        }),
+        {
+          ...target,
+          hasNextPage: (page) => page.pageInfo.hasNextPage,
+          maxPages: MAX_LABEL_PAGES,
+        },
+      ).pipe(
+        graphql({ ...target, allowReserve: true }),
+        Effect.map(({ pages, truncated }) => toLabelCandidates(pages, truncated)),
+        Effect.flatMap(found(target)),
+      );
     }),
 
     listRepositoryLabels: Effect.fn("GitHubPullRequestApi.listRepositoryLabels")(function (input) {

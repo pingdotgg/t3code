@@ -246,8 +246,6 @@ export type PullRequestLabelCandidate = typeof PullRequestLabelCandidate.Type;
 export const PullRequestLabelCandidateList = Schema.Struct({
   candidates: Schema.Array(PullRequestLabelCandidate),
   truncated: Schema.Boolean,
-  /** The host has more, and finds them by `PullRequestLabelCandidatesInput.query`. */
-  searchable: Schema.optional(Schema.Boolean),
 });
 export type PullRequestLabelCandidateList = typeof PullRequestLabelCandidateList.Type;
 
@@ -513,10 +511,6 @@ export const PullRequestReviewerCandidatesInput = Schema.Struct({
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
 });
 export type PullRequestReviewerCandidatesInput = typeof PullRequestReviewerCandidatesInput.Type;
-
-/** `query` asks a `searchable` host for matches past the first page of candidates. */
-export const PullRequestLabelCandidatesInput = PullRequestReviewerCandidatesInput;
-export type PullRequestLabelCandidatesInput = typeof PullRequestLabelCandidatesInput.Type;
 
 export const PullRequestRoutingIdentityInput = Schema.Struct({
   host: TrimmedNonEmptyString,

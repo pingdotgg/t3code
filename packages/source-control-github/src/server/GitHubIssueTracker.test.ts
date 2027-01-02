@@ -641,6 +641,38 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
+  it.effect("offers the labels past the first page", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) => {
+        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        const { variables } = decodeVariables(new TextDecoder().decode(request.body.body));
+        const more = !("after" in variables);
+        const repository = {
+          labels: {
+            pageInfo: { hasNextPage: more, endCursor: more ? "next" : null },
+            nodes: [{ name: more ? "bug" : "website", color: "fff", description: null }],
+          },
+          assignableUsers: {
+            pageInfo: { hasNextPage: false },
+            nodes: [{ login: "theo", name: null, avatarUrl: "https://example.test/a.png" }],
+          },
+        };
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, Response.json({ data: { repository } })),
+        );
+      });
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+      const candidates = yield* api.listCandidates({
+        cwd: "/w",
+        host: "github.com",
+        scope: "acme/web",
+      });
+      expect(candidates.labels.map((label) => label.name)).toEqual(["bug", "website"]);
+      expect(candidates.assignees).toHaveLength(1);
+      expect(candidates.truncated).toBe(false);
+    }),
+  );
+
   it.effect("offers YAML issue forms when blank issues are disabled", () =>
     Effect.gen(function* () {
       const form = {

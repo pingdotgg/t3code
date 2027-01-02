@@ -1580,48 +1580,58 @@ layer("GitLabPullRequestCli.layer", (it) => {
   );
 
   it.effect(
-    "offers the project's and its groups' labels, marking those already applied, and keeps an applied label past the page",
+    "offers the project's and its groups' labels, marking those already applied, and keeps an applied label past the pages",
     () =>
       Effect.gen(function* () {
+        const firstPage = Array.from({ length: 100 }, (_, index) => ({
+          name: `a${index}`,
+          color: null,
+          description: null,
+        }));
         mockedExecute.mockImplementation(({ args }) =>
           Effect.succeed(
             output(
               args[1]?.includes("/labels?")
-                ? JSON.stringify([
-                    { name: "bug", color: "#d9534f", description: "Something is broken" },
-                    { name: "docs", color: null, description: null },
-                    { name: "legacy", color: null, description: null, archived: true },
-                    { name: "wontfix", color: null, description: null, archived: true },
-                  ])
+                ? JSON.stringify(
+                    args[1].includes("&page=1&")
+                      ? firstPage
+                      : [
+                          { name: "bug", color: "#d9534f", description: "Something is broken" },
+                          { name: "docs", color: null, description: null },
+                          { name: "legacy", color: null, description: null, archived: true },
+                          { name: "wontfix", color: null, description: null, archived: true },
+                        ],
+                  )
                 : mergeRequestJson({ labels: ["bug", "wontfix", "stale"] }),
             ),
           ),
         );
         const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
-        const target = { cwd: "/w", repository: "acme/web", number: 7 };
-        const list = yield* cli.listLabelCandidates(target);
+        const list = yield* cli.listLabelCandidates({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+        });
 
         expect(
           mockedExecute.mock.calls
             .map(([call]) => call.args[1])
-            .find((path) => path?.includes("/labels?")),
-        ).toBe("projects/acme%2Fweb/labels?per_page=100&include_ancestor_groups=true");
+            .filter((path) => path?.includes("/labels?")),
+        ).toEqual([
+          "projects/acme%2Fweb/labels?per_page=100&page=1&include_ancestor_groups=true",
+          "projects/acme%2Fweb/labels?per_page=100&page=2&include_ancestor_groups=true",
+        ]);
         expect(list).toEqual({
           candidates: [
             { name: "stale", color: null, description: null, isApplied: true },
+            ...firstPage.map((label) => ({ ...label, isApplied: false })),
             { name: "bug", color: "#d9534f", description: "Something is broken", isApplied: true },
             { name: "docs", color: null, description: null, isApplied: false },
             { name: "wontfix", color: null, description: null, isApplied: true },
           ],
           truncated: false,
-          searchable: false,
         });
-
-        yield* cli.listLabelCandidates({ ...target, query: "do" });
-        expect(mockedExecute.mock.calls.map(([call]) => call.args[1])).toContain(
-          "projects/acme%2Fweb/labels?per_page=100&include_ancestor_groups=true&search=do",
-        );
       }),
   );
 
