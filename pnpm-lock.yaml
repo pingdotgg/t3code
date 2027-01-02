@@ -1014,6 +1014,9 @@ importers:
       '@formatjs/intl-pluralrules':
         specifier: 'catalog:'
         version: 5.4.6
+      '@material/material-color-utilities':
+        specifier: 0.3.0
+        version: 0.3.0
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=774d9be6be98c4a7e4e002ff7cc341e8bcfd9d1d7f04b6b4a75083c299700136)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
