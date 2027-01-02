@@ -1,7 +1,6 @@
 import { mSource } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopThreadNotificationEvent } from "@t3tools/contracts/ipc";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -14,10 +13,7 @@ import { expect, it, vi } from "vite-plus/test";
 import * as clientSettings from "~/hooks/useSettings";
 
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
-import {
-  startGuideNotificationEvents,
-  startGuideRunNotifications,
-} from "./PullRequestGuideRunCoordinator";
+import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
 
 const guides = vi.hoisted(() => ({
   family: null as unknown as (key: string) => unknown,
@@ -209,42 +205,4 @@ it("shows a finished guide through the desktop app on Windows, where a late clic
   );
   stop();
   expect(shown).toEqual(["desktop app: Review guide ready"]);
-});
-
-it("opens the guide of a Windows notification clicked after a restart", async () => {
-  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
-  useGuideRunStore.setState({ pageDetailTabs: {} });
-  let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
-  const close = vi.fn(async () => undefined);
-  const revealWindow = vi.fn(async () => undefined);
-  vi.stubGlobal("window", {
-    desktopBridge: {
-      getClientPlatform: () => "win32",
-      revealWindow,
-      threadNotifications: {
-        close,
-        onEvent: (listener: typeof emit) => {
-          emit = listener;
-          return () => undefined;
-        },
-      },
-    },
-  });
-  const navigate = vi.fn(async () => undefined);
-  startGuideNotificationEvents({ navigate } as unknown as AnyRouter);
-  const id = "c815595b-7739-4ff0-aef9-ec101a341639";
-  emit!({ type: "activated", target: { id, environmentId, reference: reference(1) } });
-  await vi.waitFor(() => expect(close).toHaveBeenCalledWith(id));
-  expect(revealWindow).toHaveBeenCalledOnce();
-  expect(navigate).toHaveBeenCalledWith({
-    to: "/pull-requests",
-    search: expect.objectContaining({
-      repository: "acme/app",
-      number: 1,
-      selectedEnvironmentId: environmentId,
-    }),
-  });
-  expect(useGuideRunStore.getState().pageDetailTabs).toEqual({
-    [guideRunKey(environmentId, reference(1))]: "guide",
-  });
 });

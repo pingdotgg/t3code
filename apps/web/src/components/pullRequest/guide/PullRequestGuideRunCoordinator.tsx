@@ -68,7 +68,7 @@ function presentWebNotification(
   }
 }
 
-function presentWindowsFallback(router: AnyRouter, input: DesktopGuideNotification) {
+export function presentGuideFallback(router: AnyRouter, input: DesktopGuideNotification) {
   presentWebNotification(router, input, input.title, {
     body: input.body,
     tag: input.id,
@@ -78,21 +78,15 @@ function presentWindowsFallback(router: AnyRouter, input: DesktopGuideNotificati
 }
 
 /** Opens the guide of a clicked Windows notification, also one that outlived the page or the app. */
-export function startGuideNotificationEvents(router: AnyRouter): void {
+export async function openNotifiedGuide(
+  router: AnyRouter,
+  target: DesktopGuideNotificationTarget,
+): Promise<void> {
   const bridge = window.desktopBridge;
-  if (bridge?.getClientPlatform() !== "win32") return;
-  bridge.threadNotifications?.onEvent((event) => {
-    if (event.type === "failed" && "reference" in event.notification) {
-      presentWindowsFallback(router, event.notification);
-    }
-    if (event.type !== "activated" || !("reference" in event.target)) return;
-    const { id } = event.target;
-    void bridge.revealWindow().catch(() => undefined);
-    // Until it is closed, the desktop app opens the guide again if this renderer crashes.
-    void openGuide(router, event.target)
-      .then(() => bridge.threadNotifications?.close(id))
-      .catch(() => undefined);
-  });
+  void bridge?.revealWindow().catch(() => undefined);
+  await openGuide(router, target);
+  // Until it is closed, the desktop app opens the guide again if this renderer crashes.
+  await bridge?.threadNotifications?.close(target.id).catch(() => undefined);
 }
 
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
@@ -221,7 +215,7 @@ function watchGuideRun(
     void (bridge.threadNotifications?.show(native) ?? Promise.resolve(false))
       .catch(() => false)
       .then((accepted) => {
-        if (!accepted) presentWindowsFallback(router, native);
+        if (!accepted) presentGuideFallback(router, native);
       });
   };
   const unsubscribe = registry.subscribe(
