@@ -13521,11 +13521,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }
 
-      // A stale ref must not turn into a path checkout that discards local edits.
+      const checkoutCommand = [
+        "checkout",
+        // By default Git silently replaces ignored files, and it has no copy to restore.
+        "--no-overwrite-ignore",
+        ...checkoutArgs.slice(1),
+        // A stale ref must not turn into a path checkout that discards local edits.
+        "--",
+      ];
       const checkoutResult = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.switchRef.checkout",
         input.cwd,
-        [...checkoutArgs, "--"],
+        checkoutCommand,
         {
           // Killing a checkout midway (large or LFS repos) leaves a half-updated working tree.
           timeoutMs: null,
@@ -13555,7 +13562,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...gitCommandContext({
             operation: "GitVcsDriver.switchRef.checkout",
             cwd: input.cwd,
-            args: [...checkoutArgs, "--"],
+            args: checkoutCommand,
           }),
           ...(reason === null ? {} : { reason }),
           detail: checkoutFailureDetail(

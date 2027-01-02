@@ -9254,6 +9254,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps an ignored file that the branch switched to would replace", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        yield* git(cwd, ["checkout", "-b", "feat"]);
+        yield* writeTextFile(cwd, ".env", "theirs\n");
+        yield* git(cwd, ["add", "-f", ".env"]);
+        yield* git(cwd, ["commit", "-m", "track .env"]);
+        yield* git(cwd, ["checkout", initialBranch]);
+        yield* writeTextFile(cwd, ".git/info/exclude", ".env\n");
+        yield* writeTextFile(cwd, ".env", "mine\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const error = yield* driver.switchRef({ cwd, refName: "feat" }).pipe(Effect.flip);
+
+        assert.include(error.detail, "Untracked files would be overwritten by switching branches.");
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, ".env")), "mine\n");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+      }),
+    );
+
     it.effect("rejects a missing branch without restoring a matching dirty file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
