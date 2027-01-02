@@ -197,7 +197,7 @@ import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
-import { OffscreenClipsContext, useOffscreenClips } from "./MessageAudio.tsx";
+import { ThreadClipsContext, useThreadClips } from "./MessageAudio.tsx";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
@@ -2375,7 +2375,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     ],
   );
 
-  const offscreenClips = useOffscreenClips();
+  const clips = useThreadClips();
   const timeline = useMemo(
     () => (
       <List
@@ -2413,9 +2413,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      <OffscreenClipsContext.Provider value={offscreenClips}>
-        {timeline}
-      </OffscreenClipsContext.Provider>
+      <ThreadClipsContext.Provider value={clips}>{timeline}</ThreadClipsContext.Provider>
       {loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
