@@ -2,6 +2,7 @@ import type { CaptainLinkNeed } from "@t3tools/client-runtime/state/captain-move
 import { create } from "zustand";
 
 interface CaptainLinkRequest extends CaptainLinkNeed {
+  readonly id: number;
   readonly answer: (linked: boolean) => void;
 }
 
@@ -10,11 +11,14 @@ export const useCaptainLinkStore = create<{ readonly requests: ReadonlyArray<Cap
   () => ({ requests: [] }),
 );
 
+let nextId = 0;
+
 /** Asks for a link a captain needs. Resolves to whether to try its move again. */
 export const offerCaptainLink = (need: CaptainLinkNeed): Promise<boolean> =>
   new Promise((resolve) => {
     const request: CaptainLinkRequest = {
       ...need,
+      id: nextId++,
       answer: (linked) => {
         useCaptainLinkStore.setState(({ requests }) => ({
           requests: requests.filter((candidate) => candidate !== request),

@@ -9,6 +9,7 @@ import { useEnvironmentLabel } from "../state/environments";
 import { mintPairingCodeOn } from "../state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "../state/peerLinks";
 import { useAtomCommand } from "../state/use-atom-command";
+import { DialogWindow } from "./DialogWindow";
 import { LinkEnvironmentDialog } from "./settings/LinkedEnvironmentsSettings";
 import { Button } from "./ui/button";
 import {
@@ -27,10 +28,9 @@ type Request = ReturnType<typeof useCaptainLinkStore.getState>["requests"][numbe
 export function CaptainLinkDialogHost() {
   const request = useCaptainLinkStore((state) => state.requests[0]);
   return request === undefined ? null : (
-    <CaptainLinkDialog
-      key={`${request.captainEnvironmentId}:${request.threadEnvironmentId}`}
-      request={request}
-    />
+    <DialogWindow key={request.id} onWindowClosed={() => request.answer(false)}>
+      <CaptainLinkDialog request={request} />
+    </DialogWindow>
   );
 }
 
