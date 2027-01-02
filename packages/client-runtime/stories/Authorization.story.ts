@@ -328,6 +328,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
                 }),
               ]);
             }
+            storage.pinnedEnvs.add(other.environmentId);
             // These grants are stored separately from the imported catalog.
             storage.prRoutingPermissions = [local, other].map(({ environmentId }) => ({
               environmentId,
@@ -362,12 +363,15 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
         Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
+        // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
+        Story.Connection.setPinned(other, true),
         Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
         Story.do("restart before the next listing", (state) => {
           state.relay.listFails = true;
         }),
         Story.Client.restart(),
         Auth.expectRegistryState({ present: [local, other] }),
+        Story.Connection.expectEntry(other, { pinned: true }),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
         Story.Client.awaitConnected(local, { minGeneration: 1 }),
         Story.Relay.signOut(),
@@ -418,6 +422,52 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
         }),
         Story.Client.expectConnected(local),
+      );
+    },
+  );
+
+  it.effect.each(["sign-out", "manual registration"] as const)(
+    "recovers a separate pairing on %s after a failed relay migration",
+    (action) => {
+      const box = Story.Host.define("also-paired", {
+        label: "Also paired",
+        httpBaseUrl: "https://paired.example.test",
+        dpopEnabled: true,
+      });
+      const { environmentId } = box;
+      return Story.make({ name: "relay-migration-pairing", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.Connection.setPinned(box, true),
+        Story.do("open a mixed catalog before discovery", ({ storage, relay }) => {
+          relay.listFails = true;
+          storage.targetsByEnv.get(environmentId)!.unshift(
+            new RelayConnectionTarget({
+              environmentId,
+              label: "Office",
+              relayUrl: "https://other.example.test",
+            }),
+          );
+        }),
+        Story.Connection.injectStorageFault({
+          hook: "registrationRemove",
+          message: "catalog read only",
+        }),
+        Story.Client.restart(),
+        Story.Relay.signIn("account-1"),
+        Auth.expectRegistryState({ absent: [box] }),
+        ...(action === "manual registration"
+          ? [
+              Story.Relay.linkHost(box),
+              Story.Client.registerRelay(box),
+              Story.Connection.expectEntry(box, { alternateRouteCount: 1 }),
+            ]
+          : []),
+        Story.Relay.signOut(),
+        Story.Connection.expectEntry(box, { targetTag: "BearerConnectionTarget", pinned: true }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.Client.restart(),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
       );
     },
   );

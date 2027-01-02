@@ -322,15 +322,6 @@ export const make = Effect.gen(function* () {
       (target) => !deferredDrops.has(target.environmentId),
     );
   }
-  // A later listing must not adopt the stale record as if another tab saved it.
-  // Retry only while the old route is still there, under the machine's lease lock.
-  const retryMigratedDrop = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
-    const stored = yield* storage.list;
-    if (stored.some((target) => target.environmentId === environmentId && fromOtherRelay(target))) {
-      yield* dropMigratedRelay(environmentId);
-    }
-    deferredDrops.delete(environmentId);
-  });
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
@@ -753,10 +744,24 @@ export const make = Effect.gen(function* () {
   const relayGeneration = yield* Ref.make(0);
   const relayAdoptionLock = yield* Semaphore.make(1);
 
-  const installStoredLocked = Effect.fn("EnvironmentRegistry.installStoredLocked")(function* (
+  // Another window may have saved its own pairing. Restore what actually
+  // survived cleanup before accepting a new route or finishing sign-out.
+  const restoreStoredLocked = Effect.fn("EnvironmentRegistry.restoreStoredLocked")(function* (
     environmentId: EnvironmentId,
-    targets: ReadonlyArray<ConnectionTarget>,
   ) {
+    const readTargets = storage.list.pipe(
+      Effect.map((targets) => targets.filter((target) => target.environmentId === environmentId)),
+    );
+    let targets = yield* readTargets;
+    if (deferredDrops.has(environmentId) && targets.some(fromOtherRelay)) {
+      yield* dropMigratedRelay(environmentId);
+      targets = yield* readTargets;
+    }
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    if (targets.length === 0) {
+      if (deferredDrops.has(environmentId)) yield* uninstallLocked(environmentId);
+      return;
+    }
     const pinned = (yield* storage.listPinned).includes(environmentId);
     const entry = yield* loadEntry(targets, {
       enabled: !(yield* storage.listDisabled).includes(environmentId),
@@ -772,7 +777,14 @@ export const make = Effect.gen(function* () {
       yield* Ref.update(pinnedEnvironmentIds, (current) => new Set(current).add(environmentId));
     }
     yield* installEntryLocked(entry);
-    return true;
+    return entry;
+  });
+
+  const retryMigratedDrop = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+    if (!deferredDrops.has(environmentId)) return;
+    const restored = yield* restoreStoredLocked(environmentId);
+    deferredDrops.delete(environmentId);
+    return restored;
   });
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
@@ -790,10 +802,7 @@ export const make = Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
           return false;
         }
-        if (options?.knownAddressOnly === true) {
-          yield* assertKnownAddress(incoming);
-        }
-        const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        let previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
           options?.adopt !== undefined &&
           (options.adopt !== (yield* Ref.get(relayGeneration)) ||
@@ -803,14 +812,13 @@ export const make = Effect.gen(function* () {
           return false;
         }
         if (!previous && deferredDrops.has(environmentId)) {
-          yield* retryMigratedDrop(environmentId);
+          previous = yield* retryMigratedDrop(environmentId);
+        } else if (options?.adopt !== undefined) {
+          previous = yield* restoreStoredLocked(environmentId);
         }
-        if (options?.adopt !== undefined) {
-          const stored = (yield* storage.list).filter(
-            (target) => target.environmentId === environmentId,
-          );
-          // Another tab saved it first, maybe with a direct pairing. Use it as it is.
-          if (stored.length > 0) return yield* installStoredLocked(environmentId, stored);
+        if (options?.adopt !== undefined && previous) return true;
+        if (options?.knownAddressOnly === true) {
+          yield* assertKnownAddress(incoming);
         }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
         const sameAddress = findRouteToSameAddress(existing, incoming);
