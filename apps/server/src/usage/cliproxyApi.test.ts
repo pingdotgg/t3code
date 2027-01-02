@@ -71,6 +71,7 @@ function fixture(
     upstream?: (request: RequestBody) => { status: number; body: unknown; delayMs?: number };
     cooldownStatus?: number;
     models?: (name: string) => Response;
+    quotaHistory?: unknown;
     v8Only?: boolean;
   } = {},
 ) {
@@ -89,6 +90,13 @@ function fixture(
         return HttpClientResponse.fromWeb(
           request,
           new Response("404 page not found", { status: 404 }),
+        );
+      if (requested.endsWith("/v8/management/quota-history"))
+        return HttpClientResponse.fromWeb(
+          request,
+          options.quotaHistory !== undefined
+            ? Response.json(options.quotaHistory)
+            : new Response("404 page not found", { status: 404 }),
         );
       if (path.endsWith("/auth-files/models"))
         return HttpClientResponse.fromWeb(
@@ -442,7 +450,94 @@ describe("CLIProxyAPI built-in management API", () => {
         accounts: [],
         unreadProviders: ["antigravity", "kimi-ai"],
       });
-      expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+      expect(
+        test.requests.every(
+          (request) =>
+            request.path.endsWith("/auth-files") ||
+            request.path.endsWith("/v8/management/quota-history"),
+        ),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("reads Antigravity accounts from quota-history when available", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          {
+            id: "antigravity-user.json",
+            auth_index: "ag-1",
+            provider: "antigravity",
+            email: "user@example.com",
+          },
+          { id: "kimi.json", auth_index: "k", provider: "kimi-ai" },
+        ],
+        quotaHistory: {
+          accounts: [
+            {
+              auth_index: "ag-1",
+              provider: "antigravity",
+              label: "user@example.com",
+              plan: "pro",
+              disabled: false,
+            },
+          ],
+          samples: [
+            {
+              t: 1_700_000_000_000,
+              auth_index: "ag-1",
+              windows: {
+                group_gemini_models_gemini_5h: {
+                  used_percent: 33.5,
+                  resets_at: 1_700_018_000_000,
+                  period_hours: 5,
+                  label: "Gemini Models 5h",
+                },
+                group_gemini_models_gemini_weekly: {
+                  used_percent: 10,
+                  resets_at: 1_700_600_000_000,
+                  period_hours: 168,
+                  label: "Gemini Models weekly",
+                },
+                group_claude_and_gpt_models_3p_5h: {
+                  used_percent: 0,
+                  resets_at: null,
+                  period_hours: 5,
+                  label: "Claude and GPT models 5h",
+                },
+              },
+            },
+          ],
+        },
+      });
+      const api = yield* test.api;
+      const result = yield* api.readAccounts(config);
+      expect(result.unreadProviders).toEqual(["kimi-ai"]);
+      expect(result.accounts).toHaveLength(1);
+      expect(result.accounts[0]).toMatchObject({
+        id: "antigravity-user.json",
+        driver: "antigravity",
+        email: "user@example.com",
+        plan: "Antigravity Pro",
+        usageLimits: {
+          windows: [
+            {
+              id: "group_gemini_models_gemini_5h",
+              kind: "session",
+              label: "Gemini Models · 5-hour",
+              usedPercent: 34,
+              windowDurationMins: 300,
+            },
+            {
+              id: "group_gemini_models_gemini_weekly",
+              kind: "weekly",
+              label: "Gemini Models · Weekly",
+              usedPercent: 10,
+              windowDurationMins: 10080,
+            },
+          ],
+        },
+      });
     }),
   );
 });

@@ -191,6 +191,111 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
 }
 
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
+const QuotaHistoryWindow = Schema.Struct({
+  used_percent: Schema.optional(Schema.NullOr(Schema.Number)),
+  resets_at: Schema.optional(Schema.NullOr(Schema.Number)),
+  period_hours: Schema.optional(Schema.NullOr(Schema.Number)),
+  label: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const QuotaHistoryResponse = Schema.Struct({
+  accounts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        auth_index: Schema.String,
+        provider: Schema.optional(Schema.String),
+        label: Schema.optional(Schema.String),
+        plan: Schema.optional(Schema.String),
+        disabled: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  ),
+  samples: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        t: Schema.Number,
+        auth_index: Schema.String,
+        windows: Schema.optional(Schema.Record(Schema.String, QuotaHistoryWindow)),
+        error: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+});
+const decodeQuotaHistory = Schema.decodeUnknownEffect(QuotaHistoryResponse);
+const QUOTA_HISTORY_ROUTE = "v8/management/quota-history";
+
+function antigravityPlanLabel(plan: string | undefined): string | undefined {
+  const normalized = plan?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === "pro") return "Antigravity Pro";
+  if (normalized === "pro-trial") return "Antigravity Pro Trial";
+  if (normalized === "free") return "Antigravity Free";
+  return plan?.trim();
+}
+
+function antigravityWindowLabel(
+  rawLabel: string | null | undefined,
+  kind: "session" | "weekly" | "other",
+  fallbackId: string,
+): string {
+  const trimmed = rawLabel?.trim();
+  const suffix = kind === "session" ? "5-hour" : kind === "weekly" ? "Weekly" : undefined;
+  if (!trimmed) return suffix ?? fallbackId;
+  if (suffix) {
+    // Normalize t3code-proxy labels like "Gemini Models 5h" / "Gemini Models weekly"
+    // to match native `agy usage` ("Gemini Models · 5-hour" / "Gemini Models · Weekly")
+    // so T3 Code groups pooled accounts into the same combined rows.
+    const stripped = trimmed.replace(/\s+(?:5h|5-hour|weekly)$/i, "").trim();
+    if (stripped) return `${stripped} · ${suffix}`;
+  }
+  return trimmed;
+}
+
+function antigravityQuotaHistoryToLimits(
+  windows: Readonly<Record<string, typeof QuotaHistoryWindow.Type>> | undefined,
+  checkedAt: string,
+) {
+  if (!windows) {
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: "The hub has not recorded quota for this Antigravity account yet.",
+    });
+  }
+  const parsed: Array<ServerProviderUsageWindow> = [];
+  for (const [id, window] of Object.entries(windows)) {
+    const used = window.used_percent;
+    if (used === null || used === undefined || !Number.isFinite(used)) continue;
+    const resetsMs = window.resets_at;
+    if ((resetsMs === null || resetsMs === undefined) && used === 0) continue;
+    const periodHours = window.period_hours;
+    const kind = periodHours === 5 ? "session" : periodHours === 168 ? "weekly" : "other";
+    const windowDurationMins =
+      periodHours !== null && periodHours !== undefined && periodHours > 0
+        ? Math.round(periodHours * 60)
+        : undefined;
+    const reset =
+      resetsMs !== null && resetsMs !== undefined && resetsMs > 0
+        ? DateTime.make(resetsMs)
+        : Option.none();
+    parsed.push({
+      id,
+      kind,
+      label: antigravityWindowLabel(window.label, kind, id),
+      usedPercent: clampPercent(used),
+      ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
+      ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),
+    });
+  }
+  if (parsed.length === 0) {
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: "The hub did not report usable Antigravity quota windows.",
+    });
+  }
+  return makeUsageLimits({ checkedAt, windows: parsed });
+}
+
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 
 // Hub responses can contain credentials; expose only failure kind, HTTP status or Node code.
@@ -587,15 +692,65 @@ export const makeCliproxyApi = Effect.gen(function* () {
       const provider = HUB_PROVIDERS.get(account.provider);
       return provider && !account.disabled ? [{ account, provider }] : [];
     });
+    const antigravityAccounts = accounts.filter(
+      (account) => account.provider === "antigravity" && !account.disabled,
+    );
+    const quotaHistory =
+      antigravityAccounts.length > 0
+        ? yield* send(hub, QUOTA_HISTORY_ROUTE).pipe(
+            Effect.flatMap(decodeQuotaHistory),
+            Effect.timeoutOption("5 seconds"),
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
-          account.disabled || HUB_PROVIDERS.has(account.provider) || !account.provider.trim()
+          account.disabled ||
+          HUB_PROVIDERS.has(account.provider) ||
+          (account.provider === "antigravity" && quotaHistory !== undefined) ||
+          !account.provider.trim()
             ? []
             : [account.provider.trim()],
         ),
       ),
     ].toSorted();
+    const antigravityReadings: ReadonlyArray<UsageLimitSourceAccount> =
+      quotaHistory !== undefined
+        ? (() => {
+            const checkedAt = DateTime.formatIso(DateTime.nowUnsafe());
+            const plans = new Map(
+              (quotaHistory.accounts ?? []).map((entry) => [entry.auth_index, entry.plan]),
+            );
+            const latestSamples = new Map<
+              string,
+              NonNullable<typeof QuotaHistoryResponse.Type.samples>[number]
+            >();
+            for (const sample of quotaHistory.samples ?? []) {
+              if (sample.error) continue;
+              const prev = latestSamples.get(sample.auth_index);
+              if (!prev || sample.t > prev.t) {
+                latestSamples.set(sample.auth_index, sample);
+              }
+            }
+            return antigravityAccounts.map((account) => {
+              const plan = antigravityPlanLabel(plans.get(account.auth_index));
+              const sample = latestSamples.get(account.auth_index);
+              return {
+                id: account.id,
+                driver: ProviderDriverKind.make("antigravity"),
+                ...listedIdentity(account),
+                ...(plan ? { plan } : {}),
+                usageLimits: antigravityQuotaHistoryToLimits(sample?.windows, checkedAt),
+              };
+            });
+          })()
+        : [];
+    const modelTargets = [
+      ...readable.map(({ account }) => account),
+      ...(quotaHistory !== undefined ? antigravityAccounts : []),
+    ];
     // Model lists are optional, so their lookups run apart from the quota reads and stop at one
     // short deadline; a slow lookup must not push a refresh past its budget.
     const [readings, models] = yield* Effect.all(
@@ -604,8 +759,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
           concurrency: 16,
         }),
         Effect.forEach(
-          readable,
-          ({ account }) =>
+          modelTargets,
+          (account) =>
             routedModels(hub, account).pipe(
               Effect.timeoutOption("2 seconds"),
               Effect.orElseSucceed(() => Option.none()),
@@ -615,8 +770,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
+    const allReadings = [...readings, ...antigravityReadings];
     return {
-      accounts: readings.map((reading, index) => {
+      accounts: allReadings.map((reading, index) => {
         const listed = models[index];
         return listed && Option.isSome(listed) ? { ...reading, models: listed.value } : reading;
       }),
