@@ -125,6 +125,10 @@ function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint
   cachedPrefixChars += next.prefix.length;
 }
 
+// In V8 a slice keeps its whole source string alive, so caching one would pin that update's full
+// reply. Joining and cutting again leaves a slice whose source is only its own text.
+const copyString = (text: string) => ` ${text}`.slice(1);
+
 // An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
 function stripCodeSpans(line: string, onSpan?: (span: string) => void): string {
   const runEndByLength = new Map<number, number>();
@@ -291,7 +295,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         if (finishedBlocks === null) {
           finishedBlocks = base ? [...base.finishedBlocks] : [];
         }
-        finishedBlocks.push(source.slice(blockStart, lineStart));
+        finishedBlocks.push(copyString(source.slice(blockStart, lineStart)));
         blockStart = lineStart;
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
