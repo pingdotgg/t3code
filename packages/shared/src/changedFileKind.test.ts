@@ -46,6 +46,8 @@ describe("classifyChangedFile", () => {
     ["exercises/practice/bob/BobTests.fs", "tests"],
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
+    ["docs/payments.spec.md", "docs"],
+    ["src/payments.spec.ts", "tests"],
     [".kiro/specs/login/requirements.md", "docs"],
     ["spec/models/user_spec_helper.rb", "tests"],
     ["spec/openapi.yaml", "code"],

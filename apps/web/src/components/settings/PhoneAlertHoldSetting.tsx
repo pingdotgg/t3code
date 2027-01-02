@@ -13,13 +13,12 @@ import { useState } from "react";
 
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 /** One switch for every environment that publishes activity to phones. */
 export function PhoneAlertHoldSetting() {
@@ -29,11 +28,11 @@ export function PhoneAlertHoldSetting() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const publishes = usePrimaryCloudLinkState().data?.publishAgentActivity === true;
   const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [saving, setSaving] = useState<boolean | null>(null);
   const targets = phoneAlertHoldTargets(
     environments,
     (id) => writable.has(id),
+    m,
     publishes ? primaryEnvironmentId : null,
   );
   if (targets.length === 0) return null;
@@ -41,7 +40,7 @@ export function PhoneAlertHoldSetting() {
   const save = async (on: boolean) => {
     setSaving(on);
     const outcome = await writeToEnvironments(state.writes(on), ({ environmentId }) =>
-      updateSettings({ environmentId, input: { patch: { holdPhoneAlertsAtComputer: on } } }),
+      saveEnvironmentSettings(environmentId, { holdPhoneAlertsAtComputer: on }, m),
     );
     setSaving(null);
     const failure = environmentWriteFailure(outcome, m);

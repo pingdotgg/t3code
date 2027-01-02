@@ -66,6 +66,7 @@ import { SourceControlHostSections } from "./SourceControlProviderList.tsx";
 import { SourceControlCredentialsSection } from "./SourceControlCredentials.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   const result = useAtomValue(atom);
@@ -367,20 +368,14 @@ function AppSignInRow(props: {
   };
 
   const signOut = () =>
-    void runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        // Send the whole map; other hosts' redaction markers preserve their sessions.
-        input: {
-          patch: {
-            sourceControlHosts: { [definition.kind]: { signIns: { ...signIns, [host]: "" } } },
-          },
+    void saveEnvironmentSettings(environmentId, (latest) => ({
+      // Send the whole map; other hosts' redaction markers preserve their sessions.
+      sourceControlHosts: {
+        [definition.kind]: {
+          signIns: { ...readHostCredentialSettings(latest, definition.kind).signIns, [host]: "" },
         },
       },
-      { label: `sign out of ${appSignIn.appName}` },
-    );
+    }));
 
   const onPress = () => {
     if (signedIn) {

@@ -2,7 +2,7 @@ import { OrchestrationV2ThreadShellJson } from "@t3tools/contracts/orchestration
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { yieldToHostTimer } from "./hostYield.ts";
+import { yieldToHost } from "./hostYield.ts";
 import { StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
 
 const ROWS_PER_CHUNK = 32;
@@ -26,16 +26,12 @@ const encodeEnvelope = Schema.encodeEffect(
  * Shell rows are immutable and the shell reducer keeps unchanged rows by
  * reference, so each encoder remembers the canonical encoding of rows it has
  * already encoded successfully and only runs the row codec for new rows.
- *
- * `yieldToHost` defaults to a zero-delay timer.
  */
 export function makeStoredShellSnapshotEncoder(
   options: {
     readonly rowsPerChunk?: number;
-    readonly yieldToHost?: Effect.Effect<void>;
   } = {},
 ) {
-  const yieldToHost = options.yieldToHost ?? yieldToHostTimer;
   const rowsPerChunk = options.rowsPerChunk ?? ROWS_PER_CHUNK;
   const encodedRows = new WeakMap<OrchestrationV2ThreadShellJson, unknown>();
 

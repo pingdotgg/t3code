@@ -63,14 +63,15 @@ describe("account rules", () => {
 });
 
 describe("withSavedRuleHosts", () => {
-  it("keeps a host gh no longer lists while it has rules, so they can be cleared", () => {
+  it("keeps a host gh no longer lists while it has rules or is off, so that can be undone", () => {
     const discovered = [{ ...emptyHostAccountGroup("github.com"), selectable: ["personal"] }];
     expect(
       withSavedRuleHosts(discovered, {
         "github.com": { enabled: true, owners: { acme: "work" } },
         "ghe.acme.test": { enabled: true, repositories: { "acme/web": "work" } },
+        "ghe.off.test": { enabled: false },
         "ghe.other.test": { enabled: true, account: "pinned" },
       }).map((group) => group.host),
-    ).toEqual(["github.com", "ghe.acme.test"]);
+    ).toEqual(["github.com", "ghe.acme.test", "ghe.off.test"]);
   });
 });
