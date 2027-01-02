@@ -872,6 +872,10 @@ describe("Spec: Captains", () => {
         Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
         Story.turnStarts(captain, /the signup fix is done/),
         ...settled(true),
+        Story.projection(captain, ({ runs, messages }) => {
+          const steer = messages.find(({ text }) => text === "and the logout one");
+          assert.strictEqual(runs.find((run) => run.id === steer?.runId)?.status, "queued");
+        }),
         Story.emit(sent("done", "Both are fixed.")),
         ...settled(false),
       );
