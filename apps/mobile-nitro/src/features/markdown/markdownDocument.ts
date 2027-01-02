@@ -418,8 +418,6 @@ const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{
 const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
-// To the end of the line, so a log line such as `[INFO]: Server started` stays text.
-const REPLY_DEFINITION = /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(?:<[^>]*>|\S+)(?:[ \t]+["'(].*|[ \t]*)$/u;
 const HTML_IMG_OPEN = /<img\b/iy;
 const HTML_TAG_OPEN = /<\/?[a-z][a-z0-9-]*(?=[\s/>])/iy;
 const HTML_SCRIPT_OPEN =
@@ -573,11 +571,18 @@ function refLinkTitleEnd(text: string, start: number): number | null {
   return eol === null ? null : start + title[0].length + eol[0].length;
 }
 
+interface RefLinkDefinition {
+  readonly label: string;
+  /** As authored, with any angle brackets. */
+  readonly destination: string;
+  readonly end: number;
+}
+
 function refLinkDefinitionAt(
   text: string,
   lineStart: number,
   line: string,
-): { readonly label: string; readonly end: number } | null {
+): RefLinkDefinition | null {
   const open = lineStart + CONTAINER_PREFIX.exec(line)![0].length;
   if (text[open] !== "[" || text[open + 1] === "^") return null;
   const label = refLinkLabelAt(text, open);
@@ -587,19 +592,21 @@ function refLinkDefinitionAt(
   const destEnd =
     angle !== null ? pos + angle[0].length : bareMarkdownLinkDestinationEnd(text, pos);
   if (destEnd === null || destEnd === pos) return null;
+  const definition = { label: label.label, destination: text.slice(pos, destEnd) };
   const eol = matchSticky(HORIZ_EOL, text, destEnd);
   if (eol === null) {
     const space = matchSticky(HORIZ_SPACE_ONE, text, destEnd);
     const titleEnd = space === null ? null : refLinkTitleEnd(text, destEnd + space[0].length);
-    return titleEnd === null ? null : { label: label.label, end: titleEnd };
+    return titleEnd === null ? null : { ...definition, end: titleEnd };
   }
   const next = matchSticky(REF_NEXT_LINE, text, destEnd);
   const titleEnd = next === null ? null : refLinkTitleEnd(text, destEnd + next[0].length);
-  return { label: label.label, end: titleEnd ?? destEnd + eol[0].length };
+  return { ...definition, end: titleEnd ?? destEnd + eol[0].length };
 }
 
-function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
-  const labels = new Set<string>();
+/** The first definition of each label outside code, by normalized label. */
+function collectRefLinkDefinitions(scan: string): ReadonlyMap<string, RefLinkDefinition> {
+  const definitions = new Map<string, RefLinkDefinition>();
   let skipUntil = 0;
   let afterRefDef = false;
   const visit = (line: string, start: number, code: boolean, boundary?: "start" | "around") => {
@@ -611,7 +618,8 @@ function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
     if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
       const def = refLinkDefinitionAt(scan, start, line);
       if (def !== null) {
-        labels.add(normalizeRefLabel(def.label));
+        const label = normalizeRefLabel(def.label);
+        if (!definitions.has(label)) definitions.set(label, def);
         skipUntil = def.end;
         afterRefDef = true;
         return;
@@ -620,7 +628,7 @@ function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
     afterRefDef = false;
   };
   visitMarkdownLines(scan, visit, true);
-  return labels;
+  return definitions;
 }
 
 function htmlImgTagAt(text: string, start: number): string | null {
@@ -1036,32 +1044,17 @@ export const markdownParts = cached((markdown) =>
   withReplyDefinitions(markdown, splitImages(markdown)),
 );
 
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+/**
+ * The first definition of each label, one line each, without pulling remark into Nitro. Titles are
+ * left out: neither renderer shows one, and Android draws the line as text if its title has an
+ * escaped quote.
+ */
 export function markdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
-        line.slice(fenceMatch[0].length).trim() === ""
-      ) {
-        fence = null;
-      }
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (REPLY_DEFINITION.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
+  return Array.from(
+    collectRefLinkDefinitions(markdown).values(),
+    ({ label, destination }) => `[${label.replace(/\s+/g, " ")}]: ${destination}`,
+  );
 }
 
 const TEMPLATE_DIRECTIVE = "::artifact-template{";
@@ -1120,13 +1113,7 @@ const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
 });
 
 function withReplyDefinitions(markdown: string, parts: ReadonlyArray<MarkdownPart>) {
-  if (
-    parts.length < 3 ||
-    !markdown.includes("]:") ||
-    parts.filter((part) => part.kind === "markdown").length < 2
-  ) {
-    return parts;
-  }
+  if (parts.filter((part) => part.kind === "markdown").length < 2) return parts;
   // Each piece renders as its own document, so it carries the reply's link definitions.
   const definitions = markdownReferenceDefinitions(markdown);
   if (definitions.length === 0) return parts;
@@ -1390,7 +1377,7 @@ function htmlScriptNumbers(markdown: string): {
   const isInlineDestinationAt = (index: number) =>
     scanDestination !== null && scan[index] === "(" && scanDestination(index) !== null;
   const hasRefDef = scan.includes("]:");
-  let definedRefLabels: ReadonlySet<string> | null = null;
+  let definedRefLabels: ReadonlyMap<string, RefLinkDefinition> | null = null;
   let out = "";
   let cursor = 0;
   let inComment = false;
@@ -1452,7 +1439,7 @@ function htmlScriptNumbers(markdown: string): {
         if (hasRefDef) {
           const ref = refLinkLabelAt(scan, start + pos);
           if (ref !== null && HTML_SCRIPT_MAYBE.test(ref.label)) {
-            definedRefLabels ??= collectDefinedRefLabels(scan);
+            definedRefLabels ??= collectRefLinkDefinitions(scan);
             if (definedRefLabels.has(normalizeRefLabel(ref.label))) {
               const after = ref.end;
               const isInline = isInlineDestinationAt(after);
@@ -1501,7 +1488,7 @@ function htmlScriptNumbers(markdown: string): {
             !isInlineDestinationAt(ref.end) &&
             HTML_SCRIPT_MAYBE.test(ref.label)
           ) {
-            definedRefLabels ??= collectDefinedRefLabels(scan);
+            definedRefLabels ??= collectRefLinkDefinitions(scan);
             if (definedRefLabels.has(normalizeRefLabel(ref.label))) skippedEnd = ref.end;
           }
         }

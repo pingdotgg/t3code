@@ -39,15 +39,22 @@ it("resolves a reply's inline image and link across a standalone image", () => {
     "",
     "![](https://example.com/overview.png)",
     "",
+    "> ```md",
+    "> [d]: https://example.com/quoted-code",
+    "> ```",
+    "",
     "[zoom]: https://example.com/detail.png",
-    "[d]: https://example.com/docs",
+    "[d]:",
+    "  https://example.com/docs",
+    "",
+    "[d]: https://example.com/later",
   ].join("\n");
   const parts = markdownPartsWithTemplates(text);
   expect(parts.map((part) => part.kind)).toEqual(["markdown", "image", "markdown"]);
   const first = parts[0];
   if (first?.kind !== "markdown") throw new Error("Missing first paragraph");
   expect(extractInlineMarkdownImageUrls(first.text)).toEqual(["https://example.com/detail.png"]);
-  expect(first.text).toContain("[d]: https://example.com/docs");
+  expect(first.text.match(/^\[d\]: .*/gm)).toEqual(["[d]: https://example.com/docs"]);
 });
 
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {
