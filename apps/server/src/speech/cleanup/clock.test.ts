@@ -27,6 +27,18 @@ it("does not leak a sentence-ending version lead into a split range", () => {
   expect(format("Ship the release from 18 to 20, 30.")).toBe("Ship the release from 18 to 20, 30.");
 });
 
+it("keeps a number range whose next number starts another clause", () => {
+  expect(format("Bump the retries from 5 to 10, 15 is too many.")).toBe(
+    "Bump the retries from 5 to 10, 15 is too many.",
+  );
+});
+
+it("formats a split range that more words follow", () => {
+  expect(format("The meeting is from 18 to 20, 30 in the evening.")).toBe(
+    "The meeting is from 18:00 to 20:30 in the evening.",
+  );
+});
+
 it("does not leak meet across a sentence boundary into a dotted clock", () => {
   expect(format("We should meet. At 2.30 tomorrow")).toBe("We should meet. At 2.30 tomorrow");
 });

@@ -151,9 +151,23 @@ function timeContext(
   );
 }
 
-/** In "10 to 20, 30 to 40", 30 starts another range. */
-function splitTimeContext(before: string, lead: string, ahead: ReadonlyArray<string>) {
-  if (RANGE_WORDS.includes(norm(ahead[0] ?? "")) && /^\d/.test(norm(ahead[1] ?? ""))) return false;
+/** Verbs that make the number before them a subject: "15 is too many", "15 won't fit". */
+const CLAUSE_VERB =
+  /^(?:(?:is|was|are|were|would|should|could|does|did|has|had)(?:n['’]t)?|will|won['’]t|can|cannot|can['’]t|might|must|seem(?:s|ed)?|feels?|felt|look(?:s|ed)?|sound(?:s|ed)?|work(?:s|ed)?|fail(?:s|ed)?|breaks?|broke|makes?|made|causes?|caused|gets?|got|takes?|took|needs?|needed)$/;
+
+/**
+ * In "10 to 20, 30 to 40", 30 starts another range, and in "10 to 20, 30 is too many" it starts
+ * another clause.
+ */
+function splitTimeContext(
+  before: string,
+  lead: string,
+  minutes: string,
+  ahead: ReadonlyArray<string>,
+) {
+  const next = norm(ahead[0] ?? "");
+  if (RANGE_WORDS.includes(next) && /^\d/.test(norm(ahead[1] ?? ""))) return false;
+  if (/\d$/.test(minutes) && CLAUSE_VERB.test(next)) return false;
   return timeContext(before, lead, ahead);
 }
 
@@ -301,7 +315,7 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
       mm <= 55 &&
       mm % 5 === 0 &&
       !rawWords.slice(i, i + 4).some((word) => terms.contains(word)) &&
-      splitTimeContext(before, lead, clockLookahead(rawWords, i + 3))
+      splitTimeContext(before, lead, rawWords[i + 3]!, clockLookahead(rawWords, i + 3))
     ) {
       words[i] = `${first}:00`;
       words[i + 2] = `${second.slice(0, -1)}:${minute}${rawWords[i + 3]!.slice(minute.length)}`;
