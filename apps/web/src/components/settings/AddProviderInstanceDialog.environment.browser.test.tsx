@@ -9,6 +9,7 @@ import { act, render } from "../../../test/render";
 const actions = vi.hoisted(() => ({
   toast: vi.fn(),
   onOpenChange: vi.fn(),
+  onCreated: vi.fn(),
   canManageProviders: true,
 }));
 const settingsHooks = vi.hoisted(() => ({
@@ -106,6 +107,7 @@ const dialog = () => (
     environmentId={remoteEnvironmentId}
     environmentLabel="Remote device"
     onOpenChange={actions.onOpenChange}
+    onCreated={actions.onCreated}
   />
 );
 function button(label: string) {
@@ -137,6 +139,7 @@ function setup() {
   actions.canManageProviders = true;
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
+  actions.onCreated.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
   settingsHooks.mutate.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
   settingsHooks.useMutation.mockReset().mockReturnValue(settingsHooks.mutate);
@@ -164,6 +167,54 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("keeps a Claude folder on one ID after a lost reply, even after edits", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValue({ _tag: "Failure" });
+    await using screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Add provider");
+    const { instanceId, instance } = settingsHooks.mutate.mock.calls[0]![0];
+    await type("#add-provider-label", "Work");
+    await click("Add provider");
+    expect(settingsHooks.mutate).toHaveBeenLastCalledWith({
+      operation: "create",
+      instanceId,
+      instance: { ...instance, displayName: "Work" },
+    });
+
+    const other = { ...instance, config: { homePath: "~/.other" } };
+    settingsHooks.read.mockReturnValue({ providerInstances: { [instanceId]: other } });
+    await screen.rerender(dialog());
+    expect(actions.onCreated).not.toHaveBeenCalled();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: { [instanceId]: { ...instance, enabled: false } },
+    });
+    await screen.rerender(dialog());
+    expect(actions.onCreated).toHaveBeenCalledExactlyOnceWith(instanceId, "claudeAgent");
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("gives an explicitly changed ID its own Claude folder after a lost reply", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Advanced");
+    // Editing another field copies the generated folder into the draft.
+    await type("#add-provider-claudeAgent-binaryPath", "/opt/claude");
+    await click("Add provider");
+    const original = settingsHooks.mutate.mock.calls[0]![0].instance.config.homePath;
+    await type("#add-provider-instance-id", "claude_work");
+    await click("Add provider");
+    const { instanceId, instance } = settingsHooks.mutate.mock.calls[1]![0];
+    expect(instanceId).toBe("claude_work");
+    expect(instance.config.binaryPath).toBe("/opt/claude");
+    expect(instance.config.homePath).toMatch(/^~\/\.claude-t3\/[^/]+$/);
+    expect(instance.config.homePath).not.toBe(original);
+  });
+
   // regression: #2813 the wizard advanced past an invalid instance id
   it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {
     setup();
@@ -172,6 +223,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await choose("Claude");
     await click("Next");
     await click("Advanced");
+    const homePath = input("#add-provider-claudeAgent-homePath").value;
+    expect(homePath).toMatch(/^~\/\.claude-t3\/[^/]+$/);
     await type("#add-provider-instance-id", "1 bad id");
     await click("Advanced");
     await click("Add provider");
@@ -192,7 +245,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "claudeAgent",
         enabled: true,
         displayName: "Claude 2",
-        config: { binaryPath: "/opt/claude" },
+        config: { homePath, binaryPath: "/opt/claude" },
       },
     });
     expect(actions.onOpenChange).not.toHaveBeenCalled();
@@ -201,6 +254,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Back");
     await click("Next");
     expect(input("#add-provider-instance-id").value).toBe("claude_work");
+    expect(input("#add-provider-claudeAgent-homePath").value).toBe(homePath);
   });
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {

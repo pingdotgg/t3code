@@ -48,6 +48,7 @@ import {
   managedProviderEnableDenial,
   readProviderConfigText,
   type ProviderInstanceDescription,
+  withProviderConfig,
 } from "./providerInstanceSettings.ts";
 import {
   providerSecretDraft,
@@ -215,6 +216,30 @@ export function newProviderInstanceIdProblem(
     : null;
 }
 
+// Reusing a name or instance ID after removal must not reopen the old Claude login.
+const newClaudeAccountFolder = (uuid: string) => `~/.claude-t3/${uuid}`;
+
+/** Editing another field can copy the generated folder into the draft. Retire only that path. */
+export function withoutGeneratedClaudeFolder(
+  config: Record<string, unknown> | undefined,
+  accountId: string,
+) {
+  if (config?.homePath !== newClaudeAccountFolder(accountId)) return config;
+  const { homePath: _home, ...rest } = config;
+  return rest;
+}
+
+export function newClaudeAccountConfig(
+  uuid: string,
+  config: Record<string, unknown> | undefined,
+  homeLocked = false,
+): Record<string, unknown> {
+  // A folder copied into the draft can become managed when another environment is selected.
+  const { homePath, ...rest } = config ?? {};
+  if (homeLocked || homePath === "") return rest;
+  return { ...rest, homePath: homePath ?? newClaudeAccountFolder(uuid) };
+}
+
 const CHATGPT_NAME_PREFIX = "ChatGPT - ";
 
 export const newChatGptAccountId = (uuid: string) => ProviderInstanceId.make(`codex_${uuid}`);
@@ -340,7 +365,7 @@ const hasOwnProgram = (config: unknown): boolean =>
   typeof config.binaryPath === "string" &&
   config.binaryPath.trim().length > 0;
 
-/** An instance as it was sent, to tell later whether it arrived. */
+/** The intended instance. Each destination can manage its own Claude folder. */
 export interface SentProvider {
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
@@ -355,11 +380,42 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
 const configOf = ({ config }: ProviderInstanceConfig): Record<string, unknown> =>
   config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
 
+/** A generated folder identifies the create even if another client already edited the account. */
+export function holdsClaudeAccount(
+  instance: ProviderInstanceConfig | undefined,
+  accountId: string | undefined,
+): boolean {
+  return (
+    accountId !== undefined &&
+    instance?.driver === "claudeAgent" &&
+    configOf(instance).homePath === newClaudeAccountFolder(accountId)
+  );
+}
+
+function withoutClaudeFolder(instance: ProviderInstanceConfig): ProviderInstanceConfig {
+  const { homePath: _home, ...rest } = configOf(instance);
+  return withProviderConfig(instance, Object.keys(rest).length === 0 ? undefined : rest);
+}
+
+function instanceForDestination(
+  instance: ProviderInstanceConfig,
+  { config }: ProvidersEnvironment,
+) {
+  return instance.driver === "claudeAgent" &&
+    managedInstanceLocks(config?.managedPolicy, instance.driver)?.configKeys.has("homePath")
+    ? withoutClaudeFolder(instance)
+    : instance;
+}
+
 /** Whether an environment holds the instance as it was sent. It never sends a secret's value back. */
 function holdsSentProvider(
   held: ProviderInstanceConfig | undefined,
   sent: ProviderInstanceConfig,
+  claudeAccountId: string | undefined,
 ): boolean {
+  if (holdsClaudeAccount(sent, claudeAccountId) && holdsClaudeAccount(held, claudeAccountId)) {
+    return true;
+  }
   if (
     held === undefined ||
     held.driver !== sent.driver ||
@@ -390,12 +446,12 @@ function holdsSentProvider(
 
 /**
  * The environments Add provider lists, and the ones its next save goes to. One whose reply was lost
- * counts as saved once it reports the instance as it was sent.
+ * counts as saved once it reports the instance as sent or with its unique Claude folder.
  */
 function newProviderTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
   option: Pick<NewProviderOption, "key" | "driverKind">,
-  agent: AcpRegistrySearchAgent | undefined,
+  { draft: { agent }, claudeAccountId }: NewProviderEntry,
   choice: NewProviderChoice,
 ) {
   const { attempt } = choice;
@@ -423,17 +479,23 @@ function newProviderTargets(
           ),
         ),
       },
-      landed: (attempt?.outcome.failed ?? []).flatMap(
-        ({ environment: { environmentId }, refused }) => {
-          // Nothing was sent there, so what it holds is another account, whose secret may differ.
-          if (refused === true && !choice.doubted.has(environmentId)) return [];
-          const now = environments.find((entry) => entry.environmentId === environmentId);
-          const { instanceId, instance } = attempt!.draft;
-          return holdsSentProvider(now?.config?.settings.providerInstances[instanceId], instance)
-            ? [environmentId]
-            : [];
-        },
-      ),
+      landed: (attempt?.outcome.failed ?? []).flatMap(({ environment, refused }) => {
+        const { environmentId } = environment;
+        // Nothing was sent there, so what it holds is another account, whose secret may differ.
+        if (refused === true && !choice.doubted.has(environmentId)) return [];
+        const now = environments.find((entry) => entry.environmentId === environmentId);
+        const { instanceId, instance } = attempt!.draft;
+        const held = now?.config?.settings.providerInstances[instanceId];
+        if (!held || !now) return [];
+        // A policy can supply a folder that wasn't part of our write.
+        return holdsSentProvider(
+          instanceForDestination(held, now),
+          instanceForDestination(instance, environment),
+          claudeAccountId,
+        )
+          ? [environmentId]
+          : [];
+      }),
       ready: isReady,
       lock,
       lists: () => true,
@@ -506,7 +568,8 @@ export function addProviderTo(
     agentId: string,
   ) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> {
-  return writeToEnvironments(environments, async ({ environmentId, config }) => {
+  return writeToEnvironments(environments, async (environment) => {
+    const { environmentId, config } = environment;
     const denial = managedInstanceDenial(config?.managedPolicy, instanceId);
     if (denial !== null) return { refused: denial };
     if (currentInstances(environmentId)?.[instanceId] !== undefined) {
@@ -519,7 +582,11 @@ export function addProviderTo(
       const prepared = await prepare(environmentId, agentId);
       if (prepared._tag === "Failure") return prepared;
     }
-    return create(environmentId, { operation: "create", instanceId, instance });
+    return create(environmentId, {
+      operation: "create",
+      instanceId,
+      instance: instanceForDestination(instance, environment),
+    });
   });
 }
 
@@ -576,7 +643,7 @@ function missingProviderProgramsNote(
 
 /**
  * Describes a draft as if it were added, for the forms of an instance's own page. A field pinned on
- * any of the environments is locked: they all get the same instance.
+ * any environment is locked, except that each destination applies its own Claude folder policy.
  */
 function describeNewProvider(
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -602,15 +669,15 @@ function describeNewProvider(
   const [first] = descriptions;
   if (first === undefined) return undefined;
   const locks = descriptions.flatMap((description) => description.locks ?? []);
-  return locks.length === 0
-    ? first
-    : {
-        ...first,
-        locks: {
-          ...locks[0]!,
-          configKeys: new Set(locks.flatMap(({ configKeys }) => [...configKeys])),
-        },
-      };
+  if (locks.length === 0) return first;
+  const configKeys = new Set(locks.flatMap((lock) => [...lock.configKeys]));
+  if (
+    draft.driver === "claudeAgent" &&
+    descriptions.some((item) => !item.locks?.configKeys.has("homePath"))
+  ) {
+    configKeys.delete("homePath");
+  }
+  return { ...first, locks: { ...locks[0]!, configKeys } };
 }
 
 export const MULTIPLE_ACCOUNTS_FAQ_URL =
@@ -655,6 +722,8 @@ const isBlankVariable = ({ form }: NewProviderVariable): boolean =>
 
 interface NewProviderEntry {
   readonly draft: NewProviderDraft;
+  /** Stable while editing, separate from user input so choosing Claude alone isn't an edit. */
+  readonly claudeAccountId?: string;
   /** The provider's own text settings as typed, valid or not. */
   readonly texts: ProviderInstanceDraft;
   /** Whether the user typed a name. Until then it follows what the environments have. */
@@ -687,18 +756,25 @@ export function chooseNewProvider(
   const { key } = option;
   // A save on its way belongs to the provider it was started for.
   if (form.option?.key === key || form.choice.saving.size > 0) return form;
+  const drafts = { ...form.drafts };
+  // Back from sign-in can leave a saved folder (or a save whose reply was lost) in the draft.
+  if (
+    form.option?.driverKind === "claudeAgent" &&
+    (form.choice.saved.size > 0 || form.choice.doubted.size > 0)
+  ) {
+    delete drafts[form.option.key];
+  }
+  drafts[key] ??= {
+    draft: newProviderDraft(option, uuid, resolve),
+    ...(option.driverKind === "claudeAgent" ? { claudeAccountId: uuid() } : {}),
+    texts: EMPTY_PROVIDER_DRAFT,
+    named: false,
+    variables: [],
+    secrets: {},
+  };
   return {
     option,
-    drafts: {
-      ...form.drafts,
-      [key]: form.drafts[key] ?? {
-        draft: newProviderDraft(option, uuid, resolve),
-        texts: EMPTY_PROVIDER_DRAFT,
-        named: false,
-        variables: [],
-        secrets: {},
-      },
-    },
+    drafts,
     choice: environmentFormChoice([...form.choice.picked]),
     attempted: false,
   };
@@ -765,12 +841,39 @@ function updateEntry(
 
 export const updateNewProvider = (
   form: NewProviderForm,
-  patch: Partial<Omit<NewProviderDraft, "driver">>,
+  patch: Partial<Omit<NewProviderDraft, "driver" | "instanceIdOverride">>,
 ): NewProviderForm =>
   updateEntry(form, ({ draft, named }) => ({
     draft: { ...draft, ...patch },
     named: named || patch.label !== undefined,
   }));
+
+function unconfirmedClaudeId({ attempt, doubted }: NewProviderChoice, accountId?: string) {
+  const sent = attempt?.draft;
+  return doubted.size > 0 && sent && holdsClaudeAccount(sent.instance, accountId)
+    ? sent.instanceId
+    : null;
+}
+
+export function updateNewProviderId(
+  form: NewProviderForm,
+  instanceIdOverride: string,
+  uuid: () => string,
+): NewProviderForm {
+  const entry = form.option && form.drafts[form.option.key];
+  if (!entry || form.choice.saving.size || form.choice.saved.size) return form;
+  const { claudeAccountId } = entry;
+  const pending = unconfirmedClaudeId(form.choice, claudeAccountId);
+  const draft = { ...entry.draft, instanceIdOverride };
+  if (!claudeAccountId || !pending || instanceIdOverride === pending) {
+    return updateEntry(form, () => ({ draft }));
+  }
+  // A late confirmation for the old ID must not finish the new account's form.
+  return updateEntry({ ...form, choice: environmentFormChoice([...form.choice.picked]) }, () => ({
+    draft: { ...draft, config: withoutGeneratedClaudeFolder(draft.config, claudeAccountId) },
+    claudeAccountId: uuid(),
+  }));
+}
 
 export const updateNewProviderText = (
   form: NewProviderForm,
@@ -1025,7 +1128,7 @@ export function newProviderView(
   if (option === null || entry === undefined) return null;
   const { driver } = entry.draft;
   const chatGpt = entry.draft.chatGptId !== undefined;
-  const targets = newProviderTargets(environments, option, entry.draft.agent, form.choice);
+  const targets = newProviderTargets(environments, option, entry, form.choice);
   const { attempt } = form.choice;
   const picked = targets.listed.flatMap((item) => (item.picked ? [item.environment] : []));
   const ready = picked.filter(isReady);
@@ -1038,6 +1141,10 @@ export function newProviderView(
   const needsName = !chatGpt && taken.has(defaultInstanceIdForDriver(driver));
   const draft: NewProviderDraft = {
     ...shown.draft,
+    config:
+      shown.claudeAccountId === undefined
+        ? shown.draft.config
+        : newClaudeAccountConfig(shown.claudeAccountId, shown.draft.config),
     label: shown.named || !needsName ? shown.draft.label : "",
   };
   const describe = (edited: NewProviderDraft) =>
@@ -1054,15 +1161,27 @@ export function newProviderView(
     resolve,
   );
   const description = describe(complete);
+  // A create can still land after reconnect. Keep its ID so the server can reject a duplicate.
   const instanceId =
-    sentBefore?.instanceId ?? draft.chatGptId ?? newProviderInstanceId(draft, taken);
+    sentBefore?.instanceId ??
+    draft.chatGptId ??
+    unconfirmedClaudeId(form.choice, entry.claudeAccountId) ??
+    newProviderInstanceId(draft, taken);
   const idProblem =
     sentBefore === null ? newProviderInstanceIdProblem(instanceId, taken, resolve) : null;
   const nameProblem =
     sentBefore === null && idProblem === null
       ? newProviderNameProblem(draft, ProviderInstanceId.make(instanceId), resolve)
       : null;
-  const edited = description === undefined ? null : applyProviderDraft(texts, description);
+  // Keep the intended folder even if only managed destinations are connected on the first save.
+  const managedHome = driver === "claudeAgent" && description?.locks?.configKeys.has("homePath");
+  let intended = description;
+  if (managedHome && description?.locks) {
+    const configKeys = new Set(description.locks.configKeys);
+    configKeys.delete("homePath");
+    intended = { ...description, locks: { ...description.locks, configKeys } };
+  }
+  const edited = intended === undefined ? null : applyProviderDraft(texts, intended);
   const problems: ReadonlyArray<NewProviderProblem> =
     sentBefore !== null || description === undefined
       ? []
@@ -1114,7 +1233,10 @@ export function newProviderView(
     /** Whether the user picks environments at all. */
     several: environments.length > 1,
     picked,
-    description,
+    description:
+      managedHome && description
+        ? { ...description, instance: withoutClaudeFolder(description.instance) }
+        : description,
     instanceId,
     idProblem,
     problems,

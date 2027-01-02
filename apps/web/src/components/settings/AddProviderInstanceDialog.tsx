@@ -5,12 +5,15 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   acpManualProblems,
   defaultNewProviderName,
+  holdsClaudeAccount,
   NEW_PROVIDER_DEFINITIONS,
+  newClaudeAccountConfig,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
   newProviderNameProblem,
   takenProviderInstanceIds,
+  withoutGeneratedClaudeFolder,
 } from "@t3tools/client-runtime/new-provider";
 import {
   deriveProviderInstanceRows,
@@ -31,14 +34,14 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -320,6 +323,8 @@ export function AddProviderInstanceDialog({
     choice.kind === "provider" ? choice.driver : CODEX_DRIVER_KIND,
   );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [claudeAccountId, setClaudeAccountId] = useState(randomUUID);
+  const [unconfirmedClaude, setUnconfirmedClaude] = useState<ProviderInstanceId | null>(null);
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -356,6 +361,18 @@ export function AddProviderInstanceDialog({
     }));
   };
 
+  const changeInstanceId = (instanceIdOverride: string) => {
+    if (driver === "claudeAgent" && unconfirmedClaude && instanceIdOverride !== unconfirmedClaude) {
+      setUnconfirmedClaude(null);
+      setClaudeAccountId(randomUUID());
+      updateDraft({
+        instanceIdOverride,
+        config: withoutGeneratedClaudeFolder(draft.config, claudeAccountId),
+      });
+    } else {
+      updateDraft({ instanceIdOverride });
+    }
+  };
   const taken = takenProviderInstanceIds(settings);
   const suggestedLabel =
     choice.kind === "provider"
@@ -369,7 +386,9 @@ export function AddProviderInstanceDialog({
       driver,
       // The suggestion already carries the free number, which the ID would otherwise repeat.
       label: draft.label ?? (choice.kind === "provider" ? definition.label : suggestedLabel),
-      instanceIdOverride: draft.instanceIdOverride,
+      // The server rejects a second create under this ID, even before settings catch up.
+      instanceIdOverride:
+        (driver === "claudeAgent" ? unconfirmedClaude : null) ?? draft.instanceIdOverride,
     },
     taken,
   );
@@ -391,13 +410,34 @@ export function AddProviderInstanceDialog({
           : gt`Enter the agent's ID as the ACP Registry lists it, such as ${{ example: "devin" }}.`
       : null;
 
-  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
+  const homeLocked = driverLocks?.configKeys.has("homePath");
+  const config =
+    driver === "claudeAgent"
+      ? newClaudeAccountConfig(claudeAccountId, draft.config, homeLocked)
+      : draft.config;
+  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const choosesCodexAccount =
     driver === CODEX_DRIVER_KIND &&
     offerChatGptAccount &&
     !driverLocks?.configKeys.has("setupMode");
   const usesChatGpt = choosesCodexAccount && codexAccount === "chatgpt";
+
+  const confirmed =
+    unconfirmedClaude &&
+    !isSaving &&
+    driver === "claudeAgent" &&
+    step === 1 &&
+    holdsClaudeAccount(settings.providerInstances[unconfirmedClaude], claudeAccountId)
+      ? unconfirmedClaude
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a settings push can confirm a create whose reply was lost
+  useEffect(() => {
+    if (!confirmed || closed.current) return;
+    closed.current = true;
+    onCreated?.(confirmed, driver);
+    onOpenChange(false);
+  }, [confirmed, driver, onCreated, onOpenChange]);
 
   const close = () => {
     closed.current = true;
@@ -452,13 +492,13 @@ export function AddProviderInstanceDialog({
     setSaveError(null);
     const id = ProviderInstanceId.make(instanceId);
     const name = label.trim();
-    const result = await persistProviderInstance({
-      operation: "create",
-      instanceId: id,
-      instance: newProviderInstance({ ...draft, driver, label }),
-    });
+    const instance = newProviderInstance({ ...draft, driver, label, config });
+    const result = await persistProviderInstance({ operation: "create", instanceId: id, instance });
     setIsSaving(false);
     if (result._tag === "Failure") {
+      if (holdsClaudeAccount(instance, claudeAccountId)) {
+        setUnconfirmedClaude(id);
+      }
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
@@ -522,7 +562,11 @@ export function AddProviderInstanceDialog({
           ? gt`Local command`
           : gt`Registry ID`;
   const managedFields = driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason };
-  const setConfig = (config: Record<string, unknown> | undefined) => updateDraft({ config });
+  const setConfig = (next: Record<string, unknown> | undefined) => {
+    // The form omits cleared fields. Remember an explicit choice to share the CLI default.
+    const cleared = driver === "claudeAgent" && !homeLocked && next?.homePath === undefined;
+    updateDraft({ config: cleared ? { ...next, homePath: "" } : next });
+  };
 
   return (
     <Dialog
@@ -771,9 +815,8 @@ export function AddProviderInstanceDialog({
                                 className="w-full @min-[32rem]/settings-row:w-56"
                                 spellCheck={false}
                                 value={instanceId}
-                                onChange={(event) =>
-                                  updateDraft({ instanceIdOverride: event.target.value })
-                                }
+                                disabled={isSaving && driver === "claudeAgent"}
+                                onChange={(event) => changeInstanceId(event.target.value)}
                               />
                             }
                           />
@@ -781,7 +824,7 @@ export function AddProviderInstanceDialog({
                           deriveProviderSettingsFields(definition, undefined, m).length > 0 ? (
                             <ProviderSettingsForm
                               definition={definition}
-                              value={draft.config}
+                              value={config}
                               idPrefix={`add-provider-${key}`}
                               onChange={setConfig}
                               managed={managedFields}

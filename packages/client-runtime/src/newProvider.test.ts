@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import {
   addProviderTo,
+  applyNewProviderInstance,
   chooseAcpAgent,
   chooseNewProvider,
   newProviderOptions,
@@ -32,6 +33,7 @@ import {
   sameSentProvider,
   toggleNewProviderEnvironment,
   updateNewProvider,
+  updateNewProviderId,
   updateNewProviderText,
 } from "./newProvider.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
@@ -65,6 +67,165 @@ const view = (form: NewProviderForm, ...environments: ProvidersEnvironment[]) =>
   newProviderView(form, environments)!;
 
 describe("new provider", () => {
+  it("keeps new Claude logins separate even when an account name is reused", () => {
+    const mac = environment("mac");
+    const add = (id: string) => {
+      const form = chooseNewProvider(newProviderForm([mac]), claude, () => id);
+      expect(hasNewProviderInput(form, [mac])).toBe(false);
+      return updateNewProvider(form, { label: "Work" });
+    };
+    const form = add("first");
+    const first = view(form, mac).sent!;
+    expect(first.instance.config).toEqual({ homePath: "~/.claude-t3/first" });
+    expect(view(form, mac).sent).toEqual(first);
+    const cleared = updateNewProviderText(form, first.instance, "config.homePath", "");
+    expect(view(cleared, mac).sent!.instance.config).toBeUndefined();
+    expect(view(add("second"), mac).sent?.instance.config).toEqual({
+      homePath: "~/.claude-t3/second",
+    });
+  });
+
+  it("recognizes a lost Claude create by its generated folder even after another client edits it", () => {
+    const mac = environment("mac");
+    const form = updateNewProvider(chooseNewProvider(newProviderForm([mac]), claude, uuid), {
+      label: "Work",
+    });
+    const sent = view(form, mac).sent!;
+    const choice = settleFormSave(
+      startFormSave(form.choice, [mac]),
+      sent,
+      new Set(),
+      { saved: [], failed: [{ environment: mac, reason: () => "dropped" }] },
+      sameSentProvider,
+    );
+    const copied = applyNewProviderInstance(form, sent.instance);
+    const retry = updateNewProvider({ ...copied, choice }, { label: "Edited" });
+    const changed = { ...sent.instance, enabled: false, displayName: "Renamed" };
+    const reconnected = environment("mac", { [sent.instanceId]: changed });
+    expect(view(retry, reconnected).targets).toMatchObject({
+      chosen: [],
+      complete: true,
+      landed: true,
+    });
+    // The original write may still be on its way when an edit is saved.
+    expect(view(retry, mac).sent?.instanceId).toBe(sent.instanceId);
+    const separate = updateNewProviderId(retry, "other", () => "fresh");
+    const late = environment("mac", { [sent.instanceId]: sent.instance });
+    expect(view(separate, late).sent).toMatchObject({
+      instanceId: "other",
+      instance: { config: { homePath: "~/.claude-t3/fresh" } },
+    });
+  });
+
+  it.each(["saved", "doubted"] as const)(
+    "retires a %s Claude folder when leaving that provider",
+    (outcome) => {
+      const mac = environment("mac");
+      const codex = { key: "codex", driverKind: ProviderDriverKind.make("codex"), label: "Codex" };
+      const switchBack = (form: NewProviderForm) =>
+        chooseNewProvider(chooseNewProvider(form, codex, uuid), claude, () => "next");
+      const named = updateNewProvider(chooseNewProvider(newProviderForm([mac]), claude, uuid), {
+        label: "Work",
+      });
+      const form = applyNewProviderInstance(named, view(named, mac).sent!.instance);
+      const sent = view(form, mac).sent!;
+      expect(view(switchBack(form), mac).sent).toEqual(sent);
+      const choice = settleFormSave(
+        startFormSave(form.choice, [mac]),
+        sent,
+        new Set(),
+        outcome === "saved"
+          ? { saved: [mac], failed: [] }
+          : { saved: [], failed: [{ environment: mac, reason: () => "dropped" }] },
+        sameSentProvider,
+      );
+      const again = updateNewProvider(switchBack({ ...form, choice }), { label: "Other" });
+      expect(view(again, mac).sent?.instance.config).toEqual({ homePath: "~/.claude-t3/next" });
+    },
+  );
+
+  it.each([
+    { order: "together", folder: "~/.claude-t3/uuid" },
+    { order: "together", typed: "~/.work", folder: "~/.work" },
+    { order: "locked first", folder: "~/.claude-t3/uuid" },
+    { order: "unlocked first", folder: "~/.claude-t3/uuid" },
+  ])("applies each Claude folder policy ($order, $folder)", async ({ order, typed, folder }) => {
+    const mac = environment("mac");
+    const mini = environment("mini");
+    const managed = {
+      ...mini,
+      config: {
+        ...mini.config!,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { providers: { lockedInstanceFields: { claudeAgent: ["config.homePath"] } } },
+        },
+      },
+    };
+    let form = chooseNewProvider(newProviderForm([mac]), claude, uuid);
+    form = toggleNewProviderEnvironment(
+      updateNewProvider(form, { label: "Work" }),
+      mini.environmentId,
+    );
+    const writes: Record<string, ProviderInstanceConfig> = {};
+    const save = async (...environments: ProvidersEnvironment[]) => {
+      const {
+        sent,
+        targets: { chosen, reached },
+      } = view(form, ...environments);
+      const outcome = await addProviderTo(
+        chosen,
+        sent!,
+        () => ({}),
+        async (id, mutation) => {
+          if (mutation.operation !== "create") throw new Error("Expected a new account");
+          expect(writes[id]).toBeUndefined();
+          writes[id] = mutation.instance;
+          return id === "mini" && order === "together"
+            ? AsyncResult.failure(Cause.fail(new Error("Lost reply")))
+            : AsyncResult.success(null);
+        },
+        async () => AsyncResult.success(null),
+      );
+      form = {
+        ...form,
+        choice: settleFormSave(
+          startFormSave(form.choice, chosen),
+          sent!,
+          reached,
+          outcome,
+          sameSentProvider,
+        ),
+      };
+    };
+    if (typed !== undefined) {
+      const { instance } = view(form, mac, managed).description!;
+      form = updateNewProviderText(form, instance, "config.homePath", typed);
+    }
+    if (order === "locked first") {
+      const offline = environment("mac", {}, false);
+      expect(view(form, offline, managed).description!.instance.config).toBeUndefined();
+      await save(offline, managed);
+    }
+    if (order === "unlocked first") await save(mac, environment("mini", {}, false));
+    await save(mac, managed);
+    expect(writes.mac!.config).toEqual({ homePath: folder });
+    expect(writes.mini!.config).toBeUndefined();
+    if (order !== "together") return;
+    // The managed machine applied the write but lost its reply. It may show the pinned folder.
+    const held = environment("mini", {
+      [form.choice.attempt!.draft.instanceId]: typed
+        ? { ...writes.mini!, config: { homePath: "/managed" } }
+        : writes.mini!,
+    });
+    const reported = {
+      ...held,
+      config: { ...held.config!, managedPolicy: managed.config.managedPolicy },
+    };
+    expect(view(form, mac, reported).targets).toMatchObject({ landed: true, complete: true });
+  });
+
   it("adds a signed-in config folder as another account, with an ID free on every environment", () => {
     const work = { driver: claude.driverKind, displayName: "Work" };
     const mac = environment("mac");

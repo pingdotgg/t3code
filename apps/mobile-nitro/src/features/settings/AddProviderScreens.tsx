@@ -23,6 +23,7 @@ import {
   type NewProviderView,
   toggleNewProviderEnvironment,
   updateNewProvider,
+  updateNewProviderId,
   updateNewProviderSecret,
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
@@ -450,7 +451,7 @@ function ProviderDetails(
               verbatim
               disabled={fixed}
               onChange={(instanceIdOverride) =>
-                change((current) => updateNewProvider(current, { instanceIdOverride }))
+                change((current) => updateNewProviderId(current, instanceIdOverride, randomUUID))
               }
             />
           </GroupedSection>,
