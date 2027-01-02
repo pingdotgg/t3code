@@ -1244,6 +1244,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  readonly pendingStatuses: number | null;
   readonly checksTruncated: boolean;
 }
 
@@ -1264,18 +1265,26 @@ const stateCounts = (counts: StateCounts) =>
     .toSorted()
     .join(",");
 
+const UNFINISHED_STATES = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "WAITING"]);
+
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
 ): GitHubPullRequestWatchFingerprint {
-  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const commit = pr.commits.nodes?.[0]?.commit;
+  const contexts = commit?.statusCheckRollup?.contexts;
+  const checkRuns = contexts?.checkRunCountsByState ?? null;
+  const statuses = commit?.status?.contexts ?? [];
   return {
     checksTruncated: contexts?.pageInfo?.hasNextPage === true,
     status: [
       pr.state,
       pr.mergeable,
       pr.headRefOid,
-      stateCounts(contexts?.checkRunCountsByState ?? null),
-      stateCounts(contexts?.statusContextCountsByState ?? null),
+      stateCounts(checkRuns),
+      statuses
+        .map(({ context, state }) => JSON.stringify([context, state]))
+        .toSorted()
+        .join(","),
       nodesOf(contexts)
         .flatMap((node) => (node.__typename === "CheckRun" ? [node.id] : []))
         .toSorted()
@@ -1289,6 +1298,12 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.reviews),
       pr.reviewThreads.totalCount,
     ].join(" "),
+    // The detail merges a check run and a commit status of one name, so its count can hide the run.
+    // GitHub lists each state at zero when a commit has no runs, so null is a list it did not give.
+    pendingStatuses:
+      checkRuns?.every(({ state, count }) => count === 0 || !UNFINISHED_STATES.has(state)) === true
+        ? statuses.filter(({ state }) => UNFINISHED_STATES.has(state)).length
+        : null,
   };
 }
 

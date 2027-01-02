@@ -16,6 +16,7 @@ import {
   type PullRequestComment,
   type PullRequestDetail,
   PullRequestOperationError,
+  type PullRequestCheckStatus,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -819,6 +820,146 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         [],
       );
       yield* watch(false, "end");
+    }),
+  );
+
+  // Reading every pull request that waits for an approval on each sweep drains the account's quota.
+  it.effect.each([
+    { held: "a commit status", reads: 1 },
+    { held: "a commit status beside a run without jobs", running: true, reads: 3 },
+    { held: "a required status that trades places with an optional one", trades: true, reads: 2 },
+    { held: "a commit status after a failed approval read", unread: true, reads: 3 },
+    { held: "a commit status after a failed run lookup", unavailable: true, reads: 3 },
+  ])("reads the detail $reads times in 3 sweeps while $held is pending", (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const id = `pr-watch-held-${scenario.held.replaceAll(" ", "-")}`;
+      const threadId = ThreadId.make(id);
+      const projectId = ProjectId.make(`${id}-project`);
+      yield* seedProject({
+        projectId,
+        title: "Watch held",
+        workspaceRoot: `/workspace/${id}`,
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${id}-create`),
+        threadId,
+        projectId,
+        title: "Watch held",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const watch = (watching: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${id}-watch-${watching}`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 14,
+          watching,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/14", source: "agent" },
+        });
+      yield* watch(true);
+
+      let approved = false;
+      let traded = false;
+      let reads = 0;
+      const check = (name: string, status: PullRequestCheckStatus) => ({
+        name,
+        status,
+        description: null,
+        url: null,
+      });
+      const lastWake = Effect.gen(function* () {
+        yield* worker.drain();
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        return messages.at(-1)?.notification?.summary;
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.sync(() => ({
+                  status: approved ? "approved" : traded ? "traded" : "held",
+                  remarks: "",
+                  pendingStatuses: approved ? 0 : 1,
+                })),
+              detail: () =>
+                Effect.sync(() => {
+                  reads += 1;
+                  return {
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number: 14,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    headSha: "ad70160aaa",
+                    ...(scenario.unavailable && { unfinishedRunsUnavailable: true as const }),
+                    checks: [
+                      check("lint", "success"),
+                      {
+                        ...check("approval", approved || traded ? "success" : "pending"),
+                        ...(scenario.trades && { required: true }),
+                      },
+                      ...(scenario.trades
+                        ? [check("preview", traded && !approved ? "pending" : "success")]
+                        : []),
+                      ...(scenario.running
+                        ? [check("test", approved ? "success" : "pending")]
+                        : []),
+                      ...(scenario.unread && !approved
+                        ? [{ ...check("approvals", "action-required"), placeholder: true }]
+                        : []),
+                    ],
+                  };
+                }),
+              activity: () =>
+                Effect.succeed({
+                  comments: [],
+                  commentCount: 0,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      traded = scenario.trades === true;
+      for (const _ of [1, 2]) {
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+      }
+      assert.strictEqual(reads, scenario.reads);
+      if (scenario.trades) assert.strictEqual(yield* lastWake, "#14: checks passed");
+      yield* TestClock.adjust("10 minutes");
+      yield* reactor.sweep;
+      assert.strictEqual(reads, scenario.reads + 1);
+
+      approved = true;
+      yield* TestClock.adjust("2 minutes");
+      yield* reactor.sweep;
+      assert.strictEqual(reads, scenario.reads + 2);
+
+      yield* TestClock.adjust("2 minutes");
+      yield* reactor.sweep;
+      assert.strictEqual(reads, scenario.reads + 2);
+      assert.strictEqual(yield* lastWake, "#14: checks passed");
+      yield* watch(false);
     }),
   );
 

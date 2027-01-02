@@ -1248,12 +1248,13 @@ describe("repository references", () => {
 describe("pull request watch fingerprints", () => {
   it("moves status with checks and queue removals, and remarks with comments, not across", () => {
     const pullRequest = (input: {
-      readonly running: number;
+      readonly running: number | null;
       readonly failed: number;
       readonly ids?: ReadonlyArray<string>;
       readonly hasNextPage?: boolean;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
+      readonly required?: "PENDING" | "SUCCESS";
       readonly removals: number;
       readonly timelineItems: number;
     }) => ({
@@ -1272,13 +1273,24 @@ describe("pull request watch fingerprints", () => {
                 contexts: {
                   nodes: (input.ids ?? []).map((id) => ({ __typename: "CheckRun", id })),
                   pageInfo: { hasNextPage: input.hasNextPage ?? false },
-                  checkRunCountsByState: [
-                    { state: "IN_PROGRESS", count: input.running },
-                    { state: "FAILURE", count: input.failed },
-                    { state: "SUCCESS", count: 0 },
-                  ],
-                  statusContextCountsByState: null,
+                  checkRunCountsByState:
+                    input.running === null
+                      ? null
+                      : [
+                          { state: "IN_PROGRESS", count: input.running },
+                          { state: "FAILURE", count: input.failed },
+                          { state: "SUCCESS", count: 0 },
+                        ],
                 },
+              },
+              status: {
+                contexts: [
+                  { context: "required", state: input.required ?? "PENDING" },
+                  {
+                    context: "optional",
+                    state: input.required === "SUCCESS" ? "PENDING" : "SUCCESS",
+                  },
+                ],
               },
             },
           },
@@ -1300,6 +1312,11 @@ describe("pull request watch fingerprints", () => {
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });
 
+    // The swap can pass the required checks while the counts stay alike.
+    expect(fingerprint({ ...base, required: "SUCCESS" }).status).not.toBe(before.status);
+    expect(before.pendingStatuses).toBeNull();
+    expect(fingerprint({ ...base, running: 0 }).pendingStatuses).toBe(1);
+    expect(fingerprint({ ...base, running: null }).pendingStatuses).toBeNull();
     expect(checkFinished.status).not.toBe(before.status);
     expect(checkFinished.remarks).toBe(before.remarks);
     const failed = { ...base, running: 0, failed: 2 };

@@ -83,6 +83,11 @@ export interface ProviderChangeRequestWatchFingerprint {
   readonly checksTruncated?: boolean;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
+  /**
+   * How many commit statuses are pending, null while a check run is or may be unfinished. `status`
+   * must change with each of them, so while they are all that is pending a detail read can wait.
+   */
+  readonly pendingStatuses?: number | null;
 }
 
 export interface PullRequestProviderFailure {
@@ -298,6 +303,8 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly unresolvedThreadsBlockMerge?: boolean;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
+  /** The host failed to list unfinished workflow runs, so `checks` can miss one. */
+  readonly unfinishedRunsUnavailable?: true;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
 

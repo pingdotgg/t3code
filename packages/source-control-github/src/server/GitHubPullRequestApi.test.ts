@@ -4005,14 +4005,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const refusal = refusedChecks(["nodes", 0]);
         const contexts = {
           checkRunCountsByState: [{ state: "FAILURE", count: 1 }],
-          statusContextCountsByState: [],
         };
         const repository = coreResponse({
           comments: { totalCount: 0, nodes: [] },
           reviews: { totalCount: 0, nodes: [] },
           reviewThreads: { totalCount: 0 },
           mergeQueueRemovals: { filteredCount: 0 },
-          commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+          commits: { nodes: [{ commit: { statusCheckRollup: { contexts }, status: null } }] },
         }).data.repository;
         const refused = {
           data: mode === "no-data" ? null : { _0_repository: null, _1_repository: repository },

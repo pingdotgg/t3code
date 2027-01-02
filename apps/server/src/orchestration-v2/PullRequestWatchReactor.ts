@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 
 import {
   type ProviderChangeRequestActivity,
+  type ProviderChangeRequestDetail,
   type ProviderChangeRequestWatchFingerprint,
   type ProviderRemarkCursor,
   PullRequestProviderError,
@@ -70,6 +71,8 @@ const CURSOR_FAILURE_LIMIT = 3;
 const GROUP_READS = 4;
 /** Without fingerprints, reread quiet PRs on snapshot changes or this interval to catch edits. */
 const QUIET_REREAD_MS = 10 * 60_000;
+/** Reread pending commit statuses despite unchanged fingerprints; they miss runs without jobs. */
+const STATUS_REREAD_MS = 10 * 60_000;
 /** Reread despite unchanged fingerprints; they miss review-thread comment edits. */
 const FINGERPRINT_REREAD_MS = 30 * 60_000;
 
@@ -120,6 +123,7 @@ interface LastRead {
   readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  readonly onlyStatusesPending: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -200,6 +204,29 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
+/** Whether commit statuses are all that is pending, each of which moves the fingerprint. */
+function onlyStatusesPending(
+  detail: Pick<
+    ProviderChangeRequestDetail,
+    "checks" | "mergeability" | "unfinishedRunsUnavailable"
+  >,
+  pendingStatuses: number | null | undefined,
+): boolean {
+  if (
+    !pendingStatuses ||
+    detail.unfinishedRunsUnavailable === true ||
+    detail.mergeability === "unknown"
+  ) {
+    return false;
+  }
+  let pending = 0;
+  for (const check of detail.checks) {
+    if (check.status === "action-required") return false;
+    if (check.status === "pending") pending += 1;
+  }
+  return pending === pendingStatuses;
+}
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -237,7 +264,10 @@ function planRead(
       (fingerprint.checksTruncated === true &&
         now - last.detailAt >= QUIET_REREAD_MS &&
         group.targets.some(({ watch }) => watch.failedAttemptIds !== undefined)) ||
-      (last.inFlight && fingerprint.coversDetail !== true),
+      (last.inFlight &&
+        fingerprint.coversDetail !== true &&
+        // A commit status can stay pending for days, such as one that waits for an approval.
+        (!last.onlyStatusesPending || now - last.detailAt >= STATUS_REREAD_MS)),
     activity,
   };
 }
@@ -885,6 +915,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         detail.mergeability === "unknown" ||
         running ||
         detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
+      onlyStatusesPending: onlyStatusesPending(detail, fingerprint?.pendingStatuses),
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),

@@ -254,10 +254,13 @@ fragment WatchFields on PullRequest {
               state
               count
             }
-            statusContextCountsByState {
-              state
-              count
-            }
+          }
+        }
+        # Named, because two statuses that trade states leave the counts alike.
+        status {
+          contexts {
+            context
+            state
           }
         }
       }
