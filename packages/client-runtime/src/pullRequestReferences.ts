@@ -38,9 +38,9 @@ function pageRepositoryUrl(page: {
 }
 
 /**
- * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request or
- * issue body that always means the forge, never a path on the machine rendering it: the repository for
- * a host that says so, as GitLab's `/uploads/<secret>/<name>`, otherwise its origin.
+ * Forges link uploads as paths, which in a change request or issue body never mean the machine
+ * rendering it: the repository for a host that says so, as GitLab's `/uploads/<secret>/<name>` or
+ * Gitea's `attachments/<uuid>`, otherwise its origin, as GitCafe's `/api/attachments/<id>`.
  * An absolute link loses the host's `referenceFormat`.
  */
 export function resolveChangeRequestMediaUrl(
@@ -49,14 +49,15 @@ export function resolveChangeRequestMediaUrl(
 ): string {
   const host = sourceControlClients.find(page.provider);
   const pageRelative = host?.pageRelativeLinks === true && url.startsWith("../");
-  if (!pageRelative && !/^\/(?![/\\])/u.test(url)) {
+  const repositoryRelative = host?.isRepositoryRelativePath?.(url) === true;
+  if (!pageRelative && !repositoryRelative && !/^\/(?![/\\])/u.test(url)) {
     return host?.referenceFormat ? url.replace(host.referenceFormat, "$1") : url;
   }
-  const repositoryUrl = host?.isRepositoryRelativePath?.(url) ? pageRepositoryUrl(page) : null;
+  const repositoryUrl = repositoryRelative ? pageRepositoryUrl(page) : null;
   try {
     return repositoryUrl === null
       ? new URL(url, page.url).href
-      : `${repositoryUrl.replace(/\/+$/u, "")}${url}`;
+      : `${repositoryUrl.replace(/\/+$/u, "")}/${url.replace(/^\//u, "")}`;
   } catch {
     return url;
   }
