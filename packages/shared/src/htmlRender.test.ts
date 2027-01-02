@@ -252,8 +252,17 @@ describe("htmlRenderHeightFollower", () => {
     expect(resizeApplied).toEqual([]);
 
     // A feedback loop that resumes right after the trailing release backs off to 2 s, even when
-    // slow reaction steps push the fourth reversal past 1 s after release.
-    for (const stepMs of [50, 220, 250, 300]) {
+    // slow or alternating reaction steps push the fourth reversal past 1 s after release.
+    for (const [growDelayMs, shrinkDelayMs] of [
+      [50, 50],
+      [220, 220],
+      [250, 250],
+      [300, 300],
+      [350, 300],
+      [400, 250],
+      [500, 100],
+      [900, 10],
+    ] as const) {
       const loopTimers = createFakeTimers();
       _now.mockImplementation(() => loopTimers.now);
       const loopFollow = htmlRenderHeightFollower(loopTimers.schedule);
@@ -265,11 +274,11 @@ describe("htmlRenderHeightFollower", () => {
       expect(loopApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
       loopTimers.advance(1000);
       expect(loopApplied.splice(0)).toEqual([200]);
-      for (const height of [600, 200, 600, 200, 600]) {
-        loopTimers.advance(stepMs);
+      for (const [index, height] of [600, 200, 600, 200, 600].entries()) {
+        loopTimers.advance(index % 2 === 0 ? growDelayMs : shrinkDelayMs);
         loopFollow(height, 728, (next) => loopApplied.push(next));
       }
-      loopTimers.advance(stepMs);
+      loopTimers.advance(shrinkDelayMs);
       loopFollow(320, 728, (next) => loopApplied.push(next));
       expect(loopApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
       loopTimers.advance(1999);
@@ -277,6 +286,34 @@ describe("htmlRenderHeightFollower", () => {
       loopTimers.advance(1);
       expect(loopApplied).toEqual([320]);
     }
+
+    // A quiet gap between flips after release resets the sequence start and cooldown to 1 s.
+    const quietTimers = createFakeTimers();
+    _now.mockImplementation(() => quietTimers.now);
+    const quietFollow = htmlRenderHeightFollower(quietTimers.schedule);
+    const quietApplied: number[] = [];
+    for (const height of [600, 200, 600, 200, 600, 200]) {
+      quietFollow(height, 728, (next) => quietApplied.push(next));
+      if (quietApplied.length < 6) quietTimers.advance(100);
+    }
+    expect(quietApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
+    quietTimers.advance(1000);
+    expect(quietApplied.splice(0)).toEqual([200]);
+    quietTimers.advance(500);
+    quietFollow(600, 728, (next) => quietApplied.push(next));
+    quietTimers.advance(100);
+    quietFollow(200, 728, (next) => quietApplied.push(next));
+    quietTimers.advance(1000);
+    quietFollow(600, 728, (next) => quietApplied.push(next));
+    for (const height of [200, 600, 320]) {
+      quietTimers.advance(100);
+      quietFollow(height, 728, (next) => quietApplied.push(next));
+    }
+    expect(quietApplied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
+    quietTimers.advance(999);
+    expect(quietApplied).toEqual([]);
+    quietTimers.advance(1);
+    expect(quietApplied).toEqual([320]);
   });
 });
 

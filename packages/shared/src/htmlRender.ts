@@ -348,6 +348,7 @@ export function htmlRenderHeightFollower(
   let lastFlipAt = -Infinity;
   let lastReported: number | undefined;
   let flipReleasedAt = -Infinity;
+  let flipSequenceStartedAt = -Infinity;
   let grows: number[] = [];
   let chases = 0;
   let resumedAt = -Infinity;
@@ -355,6 +356,7 @@ export function htmlRenderHeightFollower(
   const resetFlip = () => {
     flipHeld = false;
     flips = [];
+    flipSequenceStartedAt = -Infinity;
     direction = 0;
     lastReported = undefined;
   };
@@ -408,15 +410,16 @@ export function htmlRenderHeightFollower(
     const shown = previous ?? height;
     const next = Math.sign(height - shown);
     if (next !== 0 && next === -direction) {
-      flips = [...flips.filter((at) => now - at < FLIP_WINDOW_MS), now];
+      flips = flips.filter((at) => now - at < FLIP_WINDOW_MS);
+      if (flips.length === 0) flipSequenceStartedAt = now;
+      flips.push(now);
       flipHeld = flips.length >= 4;
     }
     if (next !== 0) direction = next;
     if (flipHeld) {
-      // Check when the new flip sequence began, since a slow loop's 4th flip can land past 1 s.
-      const sequenceStartedAt = flips[0] ?? now;
+      // Check when the continuous flip sequence began, since trimming can drop its first flip.
       flipCooldownMs =
-        sequenceStartedAt - flipReleasedAt < FLIP_WINDOW_MS
+        flipSequenceStartedAt - flipReleasedAt < FLIP_WINDOW_MS
           ? Math.min(FLIP_MAX_HOLD_MS, flipCooldownMs * 2)
           : FLIP_WINDOW_MS;
       lastFlipAt = now;
