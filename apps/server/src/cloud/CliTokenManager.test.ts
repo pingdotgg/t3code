@@ -240,6 +240,52 @@ it.effect(
     }),
 );
 
+it.effect(
+  "keeps the rotated credential when the accepted refresh is slow to deliver its body",
+  () => {
+    const bodyRead = Deferred.makeUnsafe<void>();
+    let sendBody = () => {};
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          sendBody = () => {
+            controller.enqueue(
+              new TextEncoder().encode(
+                encodeTestTokenResponse({
+                  access_token: "rotated-access",
+                  refresh_token: "rotated-refresh",
+                  id_token: idTokenWithEmail,
+                  expires_in: 3600,
+                  token_type: "bearer",
+                }),
+              ),
+            );
+            controller.close();
+          };
+          Deferred.doneUnsafe(bodyRead, Effect.void);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      const refresh = yield* manager.getExisting.pipe(Effect.forkChild);
+      yield* Deferred.await(bodyRead);
+      yield* TestClock.adjust(Duration.seconds(30));
+      sendBody();
+      yield* Fiber.join(refresh);
+      const stored = Option.getOrThrow(yield* manager.getExisting);
+      assert.equal(stored.refreshToken, "rotated-refresh");
+    }).pipe(
+      provideRefreshManager(
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body))),
+        ),
+      ),
+    );
+  },
+);
+
 it.effect.each([
   { status: 400, code: "invalid_grant", requiresLogin: true, diagnostic: true },
   { status: 403, code: "private-provider-secret", requiresLogin: true, diagnostic: false },
