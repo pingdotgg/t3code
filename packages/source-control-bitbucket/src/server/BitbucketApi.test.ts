@@ -723,6 +723,12 @@ it.effect("prefers credentials saved in settings over the environment, without a
       bitbucket.listPullRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
     );
     assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
+    const provider = yield* BitbucketSourceControlProvider.make;
+    const wrapped = yield* Effect.flip(
+      provider.listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
+    );
+    assert.strictEqual(wrapped.reason, "unauthenticated");
+    assert.include(wrapped.detail, '"vault"');
     assert.strictEqual(execute.mock.calls.length, requests);
   }).pipe(Effect.provide(layer));
 });

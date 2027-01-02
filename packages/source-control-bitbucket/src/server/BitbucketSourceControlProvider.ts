@@ -19,7 +19,7 @@ function failure(error: BitbucketApi.BitbucketApiError, fallback: string) {
     ...(reason === "failed" ? {} : { reason }),
     detail:
       error._tag === "SettingsSecretUnresolvedError"
-        ? error.message
+        ? `Could not read the Bitbucket credential from the secret provider "${error.provider}". Unlock or fix it in Settings, then try again.`
         : "cwd" in error
           ? fallback
           : error.detail,
