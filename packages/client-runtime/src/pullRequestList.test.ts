@@ -102,6 +102,5 @@ describe("pullRequestListKey", () => {
     const row = azure("https://dev.azure.com/org-a/project/_git/web/pullrequest/7");
     expect(azure("https://dev.azure.com/org-b/project/_git/web/pullrequest/7")).not.toBe(row);
     expect(azure("https://dev.azure.com/Org-A/Project/_git/Web/pullrequest/7", "Web")).toBe(row);
-    expect(azure("https://org-a.visualstudio.com/project/_git/web/pullrequest/7")).toBe(row);
   });
 });

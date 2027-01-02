@@ -119,14 +119,9 @@ export function pullRequestRefKey(
 export function pullRequestListKey(
   entry: Pick<PullRequestListEntry, "provider" | "host" | "repository" | "number" | "url">,
 ) {
-  if (entry.provider !== "azure-devops") return pullRequestRefKey(entry);
   // Azure rows carry a bare repository name, which repeats across organizations; the URL does not.
-  const link = sourceControlClients.parseChangeRequestUrl(entry.url)?.link;
-  if (link === undefined) return entry.url.toLowerCase();
-  const repositoryKey = sourceControlClients.canonicalRepositoryKey(
-    `${link.authority ?? link.host}/${link.repository}`,
-  );
-  return `${repositoryKey}:${link.number}`;
+  // Keys are rebuilt for every row while typing a search, so the URL is not parsed here.
+  return entry.provider === "azure-devops" ? entry.url.toLowerCase() : pullRequestRefKey(entry);
 }
 
 const FILTER_CHOICE_LIMIT = 100;
