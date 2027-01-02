@@ -51,7 +51,6 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -103,7 +102,6 @@ import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
@@ -353,7 +351,7 @@ import {
   appendPendingThreadMessages,
   createPendingTurnAppender,
   createThreadFeedGrouping,
-  isCompactionCommandFeedEntry,
+  resolveFeedCompaction,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -2759,22 +2757,14 @@ function renderFeedEntry(
         </>
       );
     }
-    if (isCompactionCommandFeedEntry(entry)) {
-      // Stands in for the compaction item until the provider reports it.
-      const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
-      const reason = idleCompactionOf(message);
+    const command = resolveFeedCompaction(entry, props.unsettledTurnId);
+    if (command) {
       return (
         <ThreadContextDivider
-          label={
-            !active
-              ? m(msg("Context compaction"))
-              : reason === undefined
-                ? m(msg("Compacting context"))
-                : props.m(IDLE_COMPACTING_LABELS[reason])
-          }
+          label={m(command.label)}
           icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
-          active={active}
+          active={command.active}
         />
       );
     }
@@ -3585,6 +3575,7 @@ function useThreadFeedPresentation(
     ),
     props.feed,
     props.queuedMessages,
+    props.dispatchingMessageId,
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun, feedCache);
   return { presentation, failedRunIds };
@@ -5582,7 +5573,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               // Same container as the live fold that replaces it.
               if (entry.type === "pending-fold") return "run-fold";
               if (entry.type !== "message") return entry.type;
-              if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
+              if (resolveFeedCompaction(entry)) return "message:compaction";
               if (entry.message.role === "assistant" && !entry.terminalAssistant) {
                 return "message:assistant-progress";
               }

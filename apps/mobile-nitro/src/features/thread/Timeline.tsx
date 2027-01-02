@@ -217,6 +217,7 @@ export interface TimelineRow {
   /** A steer straight after another steer; only the first of them is labelled. */
   readonly continuesSteer?: boolean;
   readonly compactionActive: boolean;
+  readonly compactionCommandLabel?: string;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
@@ -2305,6 +2306,15 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "message":
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
+      }
+      if (props.row.compactionCommandLabel !== undefined) {
+        return (
+          <ContextDivider
+            label={props.row.compactionCommandLabel}
+            active={props.row.compactionActive}
+            failed={entry.message.projectedItem?.item.status === "failed"}
+          />
+        );
       }
       if (isAutomationMessage(entry.message)) {
         return (

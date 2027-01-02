@@ -14,6 +14,7 @@ import {
   appendAcceptedThreadMessages,
   appendPendingThreadMessages,
   createThreadFeedGrouping,
+  resolveFeedCompaction,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
 
@@ -217,6 +218,16 @@ describe("pending timeline messages", () => {
     );
     expect(entries.map((entry) => entry.id)).toEqual(["thinking", "first", "second"]);
     expect(entries[1]?.pendingMessage?.text).toBe("first");
+  });
+
+  it("keeps /compact editable until dispatch, then shows the divider through acceptance", () => {
+    const command = pending("/compact");
+    const [waiting] = appendPendingThreadMessages([], [], [command]);
+    const [sending] = appendPendingThreadMessages([], [], [command], command.messageId);
+    const [accepted] = appendAcceptedThreadMessages([], [command], null);
+    expect(resolveFeedCompaction(waiting!)).toBeNull();
+    expect(resolveFeedCompaction(sending!)?.active).toBe(true);
+    expect(resolveFeedCompaction(accepted!)?.active).toBe(true);
   });
 
   it("reuses the message id and suppresses the pending copy when delivery appears", () => {

@@ -1,4 +1,4 @@
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { type RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextRecord,
@@ -6,6 +6,7 @@ import type {
   OrchestrationMessageContext,
   ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
+import { idleCompactionOf, isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -37,6 +38,25 @@ export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
   onReturn: msg("Context compacted before sending"),
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
+
+/** The command stands in for the provider's compaction row, including while sending. */
+export function resolveCompactionCommand(
+  message: Parameters<typeof isCompactionCommandMessage>[0] & { readonly runId: RunId | null },
+  activeRunId: RunId | null,
+  sending = false,
+) {
+  if ((message.runId === null && !sending) || !isCompactionCommandMessage(message)) return null;
+  const active = message.runId === null || message.runId === activeRunId;
+  const reason = idleCompactionOf(message);
+  return {
+    active,
+    label: !active
+      ? msg("Context compaction")
+      : reason === undefined
+        ? msg("Compacting context")
+        : IDLE_COMPACTING_LABELS[reason],
+  };
+}
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 /** A message that moved here with its thread; see `importedMessageEvents` on the server. */

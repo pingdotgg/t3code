@@ -74,7 +74,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  resolveCompactionCommand,
+  resolveUserMessageGrouping,
+} from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -327,6 +330,7 @@ const sameEntryRow = (
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.continuesSteer === right.data.continuesSteer &&
   left.data.compactionActive === right.data.compactionActive &&
+  left.data.compactionCommandLabel === right.data.compactionCommandLabel &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
@@ -1976,6 +1980,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         terminalAnswers.has(message.id) &&
         !feedReplyIsInProgress(message, { unsettledRunId, runlessWorkActive }) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
+      const command = message && resolveCompactionCommand(message, unsettledRunId);
       const compactionActive =
         entry.type === "activity-group" &&
         isContextCompactionActivityGroup(entry) &&
@@ -1990,7 +1995,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
           ...(continuesSteer ? { continuesSteer } : {}),
-          compactionActive,
+          ...(command ? { compactionCommandLabel: m(command.label) } : {}),
+          compactionActive: command?.active ?? compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),

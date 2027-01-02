@@ -30,6 +30,7 @@ import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
+  resolveCompactionCommand,
 } from "@t3tools/client-runtime/user-message";
 import type { CutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
@@ -2408,16 +2409,17 @@ export function deriveMessagesTimelineRows(
   // continuing?" question folds into the compaction it asked for.
   const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  let hasOptimisticCompaction = false;
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
   for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.message.runId !== null &&
-      isCompactionCommandMessage(entry.message)
-    ) {
-      compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+    if (entry.kind === "message" && isCompactionCommandMessage(entry.message)) {
+      if (entry.message.runId !== null) {
+        compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+      } else if (entry.optimistic) {
+        hasOptimisticCompaction = true;
+      }
     } else if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "run_interrupt_request" && item.runId !== null && item.stoppedBy) {
@@ -2488,6 +2490,7 @@ export function deriveMessagesTimelineRows(
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
   const workingRowSuppressed =
+    hasOptimisticCompaction ||
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
     (runningCompactionRunId !== null && activeCompactionRunId === null);
@@ -2507,7 +2510,9 @@ export function deriveMessagesTimelineRows(
   let hasActivityRow = false;
   let lastCompactionRunId: RunId | null = null;
   const hasActiveCompaction =
-    activeCompactionEntry !== undefined || (activeRunIsCompaction && !compactionRunFinished);
+    hasOptimisticCompaction ||
+    activeCompactionEntry !== undefined ||
+    (activeRunIsCompaction && !compactionRunFinished);
   const appendActiveWorkRows = () => {
     if (activeWorkRow === null) return;
     nextRows.push(activeWorkRow);
@@ -2959,24 +2964,24 @@ export function deriveMessagesTimelineRows(
     }
 
     const compactionRunId = timelineEntry.message.runId;
-    const compactionRun =
-      compactionRunId !== null && isCompactionCommandMessage(timelineEntry.message);
-    if (compactionRun) {
-      if (!compactedRunIds.has(compactionRunId) && compactionRunId !== activeCompactionRunId) {
-        const pending = compactionRunId === runningCompactionRunId;
-        const reason = compactionRuns.get(compactionRunId);
+    const command = resolveCompactionCommand(
+      timelineEntry.message,
+      runningCompactionRunId,
+      timelineEntry.optimistic,
+    );
+    if (command) {
+      if (
+        compactionRunId === null ||
+        (!compactedRunIds.has(compactionRunId) && compactionRunId !== activeCompactionRunId)
+      ) {
         nextRows.push({
           kind: "context-compaction",
-          id: `compaction:${compactionRunId}`,
+          id: `compaction:${compactionRunId ?? timelineEntry.id}`,
           historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
           createdAt: timelineEntry.createdAt,
-          label: pending
-            ? reason
-              ? resolve(IDLE_COMPACTING_LABELS[reason])
-              : resolve(msg("Compacting context"))
-            : resolve(msg("Context compaction")),
+          label: resolve(command.label),
           tokenCounts: null,
-          active: pending,
+          active: command.active,
         });
         lastCompactionRunId = compactionRunId;
       }
