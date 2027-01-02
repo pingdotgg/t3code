@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import {
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
@@ -241,7 +242,10 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly onStarted?: (pid: number) => Effect.Effect<void>;
   readonly onExitObserved?: () => Effect.Effect<void>;
   readonly onReady?: (pid: number) => Effect.Effect<void>;
-  readonly onReadinessFailure?: (error: BackendReadinessTimeoutError) => Effect.Effect<void>;
+  /** Returns how long the next wait may take; none means the full readiness timeout. */
+  readonly onReadinessFailure?: (
+    error: BackendReadinessTimeoutError,
+  ) => Effect.Effect<Option.Option<Duration.Duration>>;
   readonly onOutput?: (
     streamName: BackendProcessOutputStream,
     chunk: Uint8Array,
@@ -711,37 +715,43 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   const readinessTimeout = options.readinessTimeout ?? DEFAULT_BACKEND_READINESS_TIMEOUT;
   // A backend with a control fd reports readiness there itself, after its HTTP server is up.
   // Backends without the fd, such as WSL, are polled over HTTP and must pass their readiness probe.
-  const awaitReady =
+  const awaitReady = (timeout: Duration.Duration) =>
     options.bootstrap.desktopTelemetryControlFd === undefined
       ? waitForHttpReady({
           ...readinessContext,
-          timeout: readinessTimeout,
+          timeout,
           ...(options.readinessProbe === undefined
             ? {}
             : { readinessProbe: options.readinessProbe }),
         })
       : Deferred.await(serverReady).pipe(
           Effect.timeoutOrElse({
-            duration: readinessTimeout,
+            duration: timeout,
             orElse: () =>
               Effect.fail(
                 new BackendReadinessTimeoutError({
                   ...readinessContext,
                   readinessUrl: new URL(BACKEND_READINESS_PATH, options.httpBaseUrl),
-                  timeoutMs: Duration.toMillis(readinessTimeout),
+                  timeoutMs: Duration.toMillis(timeout),
                   cause: "The backend did not signal readiness on its control channel.",
                 }),
               ),
           }),
         );
   // Cold WSL boots across /mnt/c can exceed one probe budget; retry while the backend is alive.
+  let nextReadinessTimeout = readinessTimeout;
   const probeReadiness = Effect.fn("desktop.backendProcess.probeReadiness")(() =>
-    awaitReady.pipe(
+    awaitReady(nextReadinessTimeout).pipe(
       Effect.flatMap(() => options.onReady?.(handle.pid) ?? Effect.void),
       Effect.as(true),
       Effect.catchTags({
         BackendReadinessTimeoutError: (error) =>
-          (options.onReadinessFailure?.(error) ?? Effect.void).pipe(Effect.as(false)),
+          (options.onReadinessFailure?.(error) ?? Effect.succeedNone).pipe(
+            Effect.map((timeout) => {
+              nextReadinessTimeout = Option.getOrElse(timeout, () => readinessTimeout);
+              return false;
+            }),
+          ),
       }),
     ),
   );
@@ -875,6 +885,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
   const migrationProgress = yield* Ref.make<DatabaseMigrationProgress | null>(null);
+  const migrationsFinishedAt = yield* Ref.make(Option.none<number>());
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
   const makeOutputDecoders = () => ({ stdout: new TextDecoder(), stderr: new TextDecoder() });
   let outputDecoders = makeOutputDecoders();
@@ -1165,6 +1176,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               }));
               yield* Ref.set(outputTail, "");
               yield* Ref.set(migrationProgress, null);
+              yield* Ref.set(migrationsFinishedAt, Option.none());
               yield* spec.onMigrationProgress?.(null) ?? Effect.void;
               outputDecoders = makeOutputDecoders();
               yield* backendOutputLog.beginSession({
@@ -1233,7 +1245,16 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   yield* logInstanceWarning("backend is still migrating its database; waiting", {
                     error: error.message,
                   });
-                  return;
+                  return Option.none();
+                }
+                // Migrations can use up the timeout, so the server gets a full one after them.
+                const finishedAt = yield* Ref.get(migrationsFinishedAt);
+                if (Option.isSome(finishedAt)) {
+                  const remaining =
+                    finishedAt.value +
+                    Duration.toMillis(DEFAULT_BACKEND_READINESS_TIMEOUT) -
+                    (yield* Clock.currentTimeMillis);
+                  if (remaining > 0) return Option.some(Duration.millis(remaining));
                 }
                 yield* logInstanceWarning("backend readiness check failed during bootstrap", {
                   error: error.message,
@@ -1242,6 +1263,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   details: error.message,
                 });
                 yield* reportStartupFailure("The server started but did not become ready in time.");
+                return Option.none();
               },
             ),
             onOutput: (streamName, chunk) =>
@@ -1264,6 +1286,15 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       const progress = yield* Ref.updateAndGet(migrationProgress, (previous) =>
                         databaseMigrationProgress(output, previous),
                       );
+                      if (
+                        Option.isNone(yield* Ref.get(migrationsFinishedAt)) &&
+                        output.includes(DATABASE_MIGRATIONS_FINISHED_MESSAGE)
+                      ) {
+                        yield* Ref.set(
+                          migrationsFinishedAt,
+                          Option.some(yield* Clock.currentTimeMillis),
+                        );
+                      }
                       yield* spec.onMigrationProgress?.(progress) ?? Effect.void;
                     }
                   }),

@@ -9,7 +9,10 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { DATABASE_MIGRATION_PROGRESS_MESSAGE } from "@t3tools/shared/databaseMigrationLog";
+import {
+  DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+} from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Clock from "effect/Clock";
@@ -1369,9 +1372,13 @@ const canBind = (port) =>
     if (fs.existsSync(timeout)) {
       const log = path.join(process.env.HOME, ".t3/ssh-launch/test-state/server.log");
       fs.appendFileSync(log, "${DATABASE_MIGRATION_PROGRESS_MESSAGE} (4 of 14, long step)\\n");
-      const remaining = Number(fs.readFileSync(timeout, "utf8")) - 1;
-      if (remaining > 0) fs.writeFileSync(timeout, String(remaining));
-      else fs.unlinkSync(timeout);
+      const [waits, end] = fs.readFileSync(timeout, "utf8").split(" ");
+      const remaining = Number(waits) - 1;
+      if (remaining > 0) fs.writeFileSync(timeout, remaining + " " + end);
+      else {
+        if (end === "finished") fs.appendFileSync(log, "${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\\n");
+        fs.unlinkSync(timeout);
+      }
       process.exitCode = 2;
       return;
     }
@@ -1493,8 +1500,8 @@ const canBind = (port) =>
           launchedPids.add(pid);
           return pid;
         });
-      const timeoutDuringMigration = (waits: number) =>
-        fs.writeFileString(`${home}/migration-timeouts`, String(waits));
+      const timeoutDuringMigration = (waits: number, end: "finished" | "running") =>
+        fs.writeFileString(`${home}/migration-timeouts`, `${waits} ${end}`);
       return { tryConnect, connect, readManagedPid, readServerVersion, timeoutDuringMigration };
     });
 
@@ -1521,7 +1528,7 @@ const canBind = (port) =>
       const launch = yield* prepareLaunch(["0.1.5", "0.1.6"]);
       const olderPid = yield* launch.connect("0.1.5");
 
-      yield* launch.timeoutDuringMigration(1);
+      yield* launch.timeoutDuringMigration(2, "finished");
       const newerPid = yield* launch.connect("0.1.6");
       assert.notEqual(newerPid, olderPid);
       assert.isFalse(isAlive(olderPid));
@@ -1534,7 +1541,7 @@ const canBind = (port) =>
     () =>
       Effect.gen(function* () {
         const launch = yield* prepareLaunch(["0.1.6"]);
-        yield* launch.timeoutDuringMigration(2);
+        yield* launch.timeoutDuringMigration(2, "running");
         const result = yield* launch.tryConnect("0.1.6");
         assert.equal(result.exitCode, 1);
         assert.include(result.stderr, "still upgrading");
