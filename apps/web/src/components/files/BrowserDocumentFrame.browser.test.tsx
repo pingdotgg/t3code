@@ -50,8 +50,24 @@ const sizeChanged = (height: number) => ({
 
 describe("HtmlRenderDocument", () => {
   it("offers the same selection toolbar for preview text as for replies", async () => {
+    let frameTakesCiteChord = false;
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener(
+      "message",
+      ({ data }: MessageEvent<{ takenKeys?: string[] }>) => {
+        if (data.takenKeys) frameTakesCiteChord = data.takenKeys.includes("u");
+      },
+      { signal: listener.signal },
+    );
+    // The frame learns the cite chord in a message sent after the toolbar shows.
+    const citeChordTaken = (taken: boolean) =>
+      vi.waitFor(() => expect(frameTakesCiteChord).toBe(taken));
     const html = injectHtmlRenderBootstrap(
-      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
+      `<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span><script>
+        addEventListener("message", ({ data }) =>
+          parent.postMessage({ takenKeys: data.params?.shortcuts?.map(({ key }) => key) }, "*"));
+      </script></body></html>`,
     );
     const src = URL.createObjectURL(
       new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
@@ -84,8 +100,10 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeInTheDocument();
 
+    await citeChordTaken(false);
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await citeChordTaken(true);
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
@@ -94,16 +112,20 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledTimes(1);
 
     await revenue.click();
+    await citeChordTaken(false);
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await citeChordTaken(true);
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
 
+    await citeChordTaken(false);
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await citeChordTaken(true);
     await userEvent.keyboard("{Control>}{Shift>}{u>}");
     await expect.element(menu).toHaveFocus();
     await userEvent.keyboard("{/Shift}{/Control}");
