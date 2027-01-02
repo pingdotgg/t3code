@@ -10,15 +10,16 @@ import {
   canToggleActiveInspector,
   canToggleActiveSidebar,
   goBackInActiveStack,
+  openActiveTabDetail,
   openNewChatWithDraft,
-  openTabDetail,
+  openThreadArrangement,
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -83,6 +84,7 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    commands.add("arrangeThreads");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -122,19 +124,24 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        showToast({
+        const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",
           onAction: () => {},
           onDismiss: () => {},
         });
-        setTimeout(() => hideToast(), 2_500);
+        setTimeout(dismiss, 2_500);
         return;
       }
 
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
+        return;
+      }
+
+      if (command === "arrangeThreads") {
+        openThreadArrangement();
         return;
       }
 
@@ -155,13 +162,13 @@ export function HardwareKeyboardCommandProvider() {
 
       if (activeThreadRef === null) return;
       if (command === "agents" && activeRoute.name !== "ThreadAgents") {
-        openTabDetail("Chats", "ThreadAgents", activeThreadRef);
+        openActiveTabDetail("ThreadAgents", activeThreadRef);
       } else if (command === "files" && activeRoute.name !== "ThreadFiles") {
-        openTabDetail("Chats", "ThreadFiles", activeThreadRef);
+        openActiveTabDetail("ThreadFiles", activeThreadRef);
       } else if (command === "terminal" && activeRoute.name !== "ThreadTerminal") {
-        openTabDetail("Chats", "ThreadTerminal", activeThreadRef);
+        openActiveTabDetail("ThreadTerminal", activeThreadRef);
       } else if (command === "review" && activeRoute.name !== "ThreadReview") {
-        openTabDetail("Chats", "ThreadReview", activeThreadRef);
+        openActiveTabDetail("ThreadReview", activeThreadRef);
       }
     },
     [activeRoute.name, activeThreadRef, copyTarget],

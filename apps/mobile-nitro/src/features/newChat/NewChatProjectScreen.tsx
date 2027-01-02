@@ -19,7 +19,6 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
-import { graphemeCutIndex } from "@t3tools/shared/String";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -27,7 +26,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  type NewChatDraft,
+  newChatDraftAtom,
+  selectNewChatProject,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -38,6 +42,7 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { middleEllipsis } from "../../ui/middleEllipsis.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -68,22 +73,14 @@ function selectionTarget(
   );
 }
 
-// Nitro's label only truncates at the tail, and a path's end is what tells workspaces apart.
 // About what a 12 pt line holds in a phone-width row; wider rows rarely need it.
 const SUBTITLE_MAX_CHARS = 40;
-function middleEllipsis(text: string): string {
-  const characters = Array.from(text);
-  if (characters.length <= SUBTITLE_MAX_CHARS) return text;
-  const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
-  let tail = characters.length - Math.floor((SUBTITLE_MAX_CHARS - 1) / 2);
-  while (graphemeCutIndex(characters, tail) !== tail) tail += 1;
-  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
-}
 
 function PickerRow(props: {
   readonly leading: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
+  readonly detail?: string | undefined;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
@@ -121,9 +118,14 @@ function PickerRow(props: {
           iosRenderer="label"
           ellipsizeMode="tail"
         >
-          {middleEllipsis(props.subtitle)}
+          {middleEllipsis(props.subtitle, SUBTITLE_MAX_CHARS)}
         </Text>
       </View>
+      {props.detail === undefined ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {props.detail}
+        </Text>
+      )}
       <Icon name="chevron.right" size={12} color={theme.chevron} />
     </View>
   );
@@ -176,7 +178,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
-  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const fold = (text: string) =>
+    foldLatinDiacritics(text)
+      .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'");
   const needle = fold(query.trim());
   const visible =
     needle === ""
@@ -203,12 +208,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      baseBranch: null,
-      repositories: null,
-    });
+    selectNewChatProject(project.environmentId, project.id);
     navigation.goBack();
   };
   const startScratch = async () => {
@@ -340,6 +340,9 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                           )}`,
                         )
                       : project.workspaceRoot
+                  }
+                  detail={
+                    scope.offline ? m(msg({ context: "connection status" })`Offline`) : undefined
                   }
                   onPress={() => choose(project)}
                 />

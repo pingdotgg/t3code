@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isViewedPressAnswered } from "@t3tools/client-runtime/pull-request-files-viewed";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -14,6 +15,7 @@ import {
   formatQueryError,
   pullRequests,
 } from "../../state/forge.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   getCachedPullRequestDiffPages,
@@ -66,10 +68,11 @@ export function usePullRequestDiff(params: PullRequestParams) {
     return page ? retainPullRequestDiffPage(loaded, cursor, page) : loaded;
   }, [cursor, key, page, state.key, state.pages]);
   if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages });
+  const ignoreWhitespace = useAtomValue(preferencesAtom, (p) => p.diffIgnoreWhitespace);
   const parsed = useMemo(() => {
-    const diff = getCachedPullRequestDiffPages(pages, key, m, locale);
-    return withWithheldFiles(diff, NO_LOADS, false, key, m, locale);
-  }, [key, pages, m, locale]);
+    const diff = getCachedPullRequestDiffPages(pages, key, m, locale, ignoreWhitespace);
+    return withWithheldFiles(diff, NO_LOADS, false, key, m, locale, ignoreWhitespace);
+  }, [key, pages, m, locale, ignoreWhitespace]);
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
@@ -77,11 +80,16 @@ export function usePullRequestDiff(params: PullRequestParams) {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
     setState({ key, cursor: nextCursor, pages });
   }, [cursor, error, key, nextCursor, pages, pending]);
-  const refresh = useCallback(() => {
+  /** Resolves once the first page was read again, also when that failed. */
+  const refresh = useCallback(async () => {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
     // The viewed marks shown beside these files may predate the change being reloaded.
     appAtomRegistry.refresh(pullRequests.filesViewed(target));
+    await executeAtomQuery(appAtomRegistry, pullRequests.diff(target), {
+      reportFailure: false,
+      reportDefect: false,
+    });
   }, [key, target]);
   return useMemo(
     () => ({
@@ -126,15 +134,20 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     (path: string) => {
       const press = presses?.get(path);
       // A read completed by the time the write lands may predate it; the next one is the host's word.
-      if (press && (press.readsAtWrite === undefined || press.readsAtWrite === reads))
+      if (
+        press &&
+        (press.readsAtWrite === undefined ||
+          !isViewedPressAnswered(reads, path, press.viewed, press.readsAtWrite))
+      )
         return press.viewed;
       return server?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
     },
     [presses, reads, server],
   );
+  const canToggle = supported && allowed && server !== null;
   const toggle = useCallback(
     async (path: string) => {
-      if (!supported || !allowed || server === null) return;
+      if (!canToggle) return;
       const press: ViewedPress = { viewed: !isViewed(path), readsAtWrite: undefined };
       setState((current) => ({
         key,
@@ -148,7 +161,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
         { reportFailure: false },
       );
       const failure = commandError(response);
-      const readsAtWrite = appAtomRegistry.get(filesViewedReadsFamily(key));
+      const readsAtWrite = appAtomRegistry.get(filesViewedReadsFamily(key)).count;
       setState((current) => {
         // A newer press on this file owns its state; this reply is for an older one.
         if (current.key !== key || current.presses.get(path) !== press) return current;
@@ -159,11 +172,11 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       });
       appAtomRegistry.refresh(pullRequests.filesViewed(target));
     },
-    [allowed, isViewed, key, server, supported, target],
+    [canToggle, isViewed, key, target],
   );
   return useMemo(
-    () => ({ supported: supported && allowed, isViewed, toggle, error }),
-    [allowed, error, isViewed, supported, toggle],
+    () => ({ supported: supported && allowed, canToggle, isViewed, toggle, error }),
+    [allowed, canToggle, error, isViewed, supported, toggle],
   );
 }
 

@@ -1,9 +1,15 @@
-import type { ReactNode } from "react";
-import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
+import type { ReactElement, ReactNode } from "react";
+import {
+  type AccessibilityProps,
+  type LayoutChangeEvent,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView } from "./AppSymbol";
+import { Menu } from "./Menu";
 import type { TreeBranchProps, TreeRowProps } from "./TreeRow.types";
 
 const PAD_X = 16;
@@ -39,6 +45,33 @@ const lineBorder = (active: boolean) =>
 
 const indentOf = (level: number) =>
   PAD_X + Math.min(level, WIDE_LEVELS) * INDENT + Math.max(level - WIDE_LEVELS, 0) * DEEP_INDENT;
+
+/** `children` is the row's own pressable, which the menu adds its long press to. */
+export function TreeRowMenu(props: {
+  readonly title: string;
+  readonly actions: NonNullable<TreeRowProps["menuActions"]>;
+  readonly accessibility?: AccessibilityProps;
+  readonly children: ReactElement;
+}) {
+  return (
+    <Menu
+      {...props.accessibility}
+      shouldOpenOnLongPress
+      title={props.title}
+      actions={props.actions.map((action) => ({
+        id: action.id,
+        title: action.label,
+        image: action.image,
+        ...(action.destructive ? { attributes: { destructive: true } } : {}),
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        props.actions.find((action) => action.id === nativeEvent.event)?.onPress();
+      }}
+    >
+      {props.children}
+    </Menu>
+  );
+}
 
 /**
  * The mark sits in a box one title line tall, sized by an invisible line of title text, so it
