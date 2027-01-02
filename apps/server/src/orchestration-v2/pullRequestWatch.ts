@@ -781,9 +781,7 @@ export interface PullRequestWatchWake {
 function watchOutcome(outcomes: ReadonlyArray<OrchestrationV2Notification["outcome"]>) {
   if (outcomes.includes("failed")) return "failed";
   if (outcomes.includes("cancelled")) return "cancelled";
-  return outcomes.length > 0 && outcomes.every((outcome) => outcome === "completed")
-    ? "completed"
-    : "updated";
+  return outcomes.every((outcome) => outcome === "completed") ? "completed" : "updated";
 }
 
 /** One wake for news on several pull requests, with the closing instructions said once. */
@@ -906,29 +904,33 @@ export function pullRequestWatchMessage(input: {
   readonly headSha: string | null;
   readonly report: PullRequestWatchReport;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
-  const { currentFailures, exhausted } = input.report;
+  const { changes, currentFailures, exhausted } = input.report;
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
   };
-  // The change lists only new jobs. A cancellation must not hide an earlier failure.
-  const changes = input.report.changes.map((change) =>
-    change.kind === "checks-failed" ? { ...change, failed: currentFailures } : change,
-  );
   const only = changes.length === 1 ? changes[0] : undefined;
   const approvals =
     only?.kind === "checks-awaiting-approval" ? approvalBatch(only.checks) : undefined;
-  const failureBatch =
-    changes.length > 0 &&
-    changes.every((change) => change.kind === "checks-failed" || change.kind === "checks-finished");
-  const lines = changes.flatMap((change) => changeLines(change, context));
+  const failureBatch = changes.every(
+    (change) => change.kind === "checks-failed" || change.kind === "checks-finished",
+  );
+  // checks-failed holds only new jobs, so a cancellation could hide an earlier failure. List them
+  // all unless checks-finished already does.
+  const finished = changes.some((change) => change.kind === "checks-finished");
+  const lines = changes.flatMap((change) =>
+    changeLines(
+      change.kind === "checks-failed" && !finished
+        ? { ...change, failed: currentFailures }
+        : change,
+      context,
+    ),
+  );
   const outcomes = changes.map((change) => {
     switch (change.kind) {
       case "checks-failed":
-      case "checks-finished": {
-        const checks = change.kind === "checks-failed" ? change.failed : change.failing;
-        return checks.length > 0 && checks.every(isCancelled) ? "cancelled" : "failed";
-      }
+      case "checks-finished":
+        return currentFailures.every(isCancelled) ? "cancelled" : "failed";
       case "conflicting":
       case "needs-rebase":
       case "merge-queue-removed":
@@ -940,7 +942,7 @@ export function pullRequestWatchMessage(input: {
     }
   });
   const summary = changes.map((change) => {
-    const label = change.kind === "checks-failed" && cancellationLabel(change.failed);
+    const label = change.kind === "checks-failed" && cancellationLabel(currentFailures);
     return label ? `checks ${label}` : SUMMARY[change.kind];
   });
   if (exhausted) summary.push("stopped watching");

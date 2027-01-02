@@ -810,6 +810,7 @@ describe("evaluatePullRequestWatch", () => {
     const done = detail({ checks: [lint, check("build", "success"), cancelled] });
     const finished = checkNotice(evaluatePullRequestWatch(first.next, done, noRemarks));
     assert.include(finished.text, "1 passed, 1 still failing, 1 cancelled");
+    assert.lengthOf(finished.text.match(/- lint/g) ?? [], 1);
     for (const wake of [combined, finished]) {
       assert.equal(wake.notification.outcome, "failed");
       assert.include(wake.notification.summary, "failed");
