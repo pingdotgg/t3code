@@ -11,6 +11,7 @@ import {
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
+  type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -110,6 +111,36 @@ const rowKey = (item: EnvironmentIssueEntry) =>
     issueKey: item.key,
   });
 
+/**
+ * The pages held for the list and the rows in them. A hook of its own, so the compiler keeps the
+ * same rows while the screen renders for a selection or a query still being typed.
+ */
+function useIssueRows(
+  answers: ReturnType<typeof useIssueList>["answers"],
+  listKey: string,
+  query: string,
+  project: IssueProjectFilter | null,
+  sort: IssueListSort,
+) {
+  const projects = useProjects();
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  const held = holdIssuePages(answers, pages, listKey);
+  const scopedProjects =
+    project === null
+      ? projects
+      : projects.filter(
+          (candidate) =>
+            candidate.environmentId === project.environmentId && candidate.id === project.projectId,
+        );
+  const groups = groupIssues(held, query, scopedProjects, sort);
+  const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
+  const filterScopes = issueFilterScopes(held, scopedProjects);
+  return { held, setPages, groups, entries, filterScopes };
+}
+
 export function IssuesScreen(
   props: {
     readonly sidebar?: boolean;
@@ -185,11 +216,13 @@ export function IssuesScreen(
   const reconnecting =
     useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;
 
-  const [pagesAtom] = useState(() =>
-    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  const { held, setPages, groups, entries, filterScopes } = useIssueRows(
+    list.answers,
+    listKey,
+    query,
+    project,
+    sort,
   );
-  const [pages, setPages] = useAtom(pagesAtom);
-  const held = holdIssuePages(list.answers, pages, listKey);
   const activeListKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
   useLayoutEffect(() => {
@@ -239,16 +272,6 @@ export function IssuesScreen(
     setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
-  const scopedProjects =
-    project === null
-      ? projects
-      : projects.filter(
-          (candidate) =>
-            candidate.environmentId === project.environmentId && candidate.id === project.projectId,
-        );
-  const groups = groupIssues(held, query, scopedProjects, sort);
-  const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
-  const filterScopes = issueFilterScopes(held, scopedProjects);
   const orderedProjects = useProjectsInSidebarOrder(
     issueProjectChoices(projects, {
       environmentLabels: new Map(

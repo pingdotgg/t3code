@@ -13,11 +13,15 @@ export function SettingsSelectRow(props: {
   readonly icon?: AppSymbolName;
   readonly label: string;
   readonly value: string;
+  /** One line under the label, such as which environment can't change. */
+  readonly description?: string | undefined;
   readonly valueIcon?: ReactNode;
   /** Empty while nothing can be picked: the row is then a disabled button. */
   readonly actions?: MenuAction[];
   readonly onSelect?: (id: string) => void;
   readonly borderTop?: boolean;
+  /** Lines the label up with the rows above that have an icon, at the height of a stepper row. */
+  readonly indented?: boolean;
   /** Dims the row and keeps its menu closed, such as while a save is in flight. */
   readonly disabled?: boolean;
 }) {
@@ -25,11 +29,13 @@ export function SettingsSelectRow(props: {
   const { actions } = props;
   const className = cn(
     "min-h-14 flex-row items-center gap-3 px-4 py-3",
+    (props.description || props.indented) && "min-h-18",
     props.borderTop && "border-t border-border-subtle",
     props.disabled && "opacity-45",
   );
   const content = (
     <>
+      {props.indented ? <View className="size-6" /> : null}
       {props.icon ? (
         <View className="size-6 items-center justify-center">
           <SymbolView
@@ -40,9 +46,20 @@ export function SettingsSelectRow(props: {
           />
         </View>
       ) : null}
-      <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
-        {props.label}
-      </Text>
+      {props.description ? (
+        <View className="shrink gap-1">
+          <Text textRole="body" className="text-foreground" numberOfLines={1}>
+            {props.label}
+          </Text>
+          <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+            {props.description}
+          </Text>
+        </View>
+      ) : (
+        <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
+          {props.label}
+        </Text>
+      )}
       <View className="min-w-20 flex-1 flex-row items-center justify-end gap-2">
         {props.valueIcon}
         <Text
@@ -64,7 +81,12 @@ export function SettingsSelectRow(props: {
     </>
   );
   if (actions === undefined) return <View className={className}>{content}</View>;
-  const accessibilityLabel = gt`${{ label: props.label }}, ${{ value: props.value }}`;
+  const accessibilityLabel = [
+    gt`${{ label: props.label }}, ${{ value: props.value }}`,
+    props.description,
+  ]
+    .filter(Boolean)
+    .join(", ");
   if (actions.length === 0 || props.disabled) {
     return (
       <View
