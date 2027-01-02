@@ -1062,10 +1062,10 @@ function ThreadRenameInput(props: {
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      // Edits the title in place: no frame, fill or padding, so the text stays where the row draws it.
-      // outline-hidden still outlines the field in forced-colors mode.
+      // No frame or padding, so the title stays where the row draws it. The underline marks the field
+      // once the selection collapses.
       className={cn(
-        "min-w-0 flex-1 bg-transparent text-sm font-medium text-sidebar-foreground outline-hidden",
+        "-mb-px min-w-0 flex-1 border-b border-ring bg-transparent text-sm font-medium text-sidebar-foreground outline-none",
         props.className,
       )}
     />
