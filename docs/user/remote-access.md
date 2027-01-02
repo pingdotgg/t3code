@@ -44,6 +44,8 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
   It stays with the tailnet you turned it on for: on another one it pauses, and it comes back when you switch back. If you turned it on before T3 Code remembered the tailnet, the one in use when you first start the updated app counts. To use it on the other tailnet instead, turn it off and on there. The route on the first tailnet stays until you switch back and remove it with the command below.
 - **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
+When T3 Code knows why HTTPS is off, the desktop setting, the server's terminal or log, and `t3 service status` say how to fix it. A running server tries again every 30 seconds. Run `t3 pair --tailscale` again yourself.
+
 ### Balance new threads across machines
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.

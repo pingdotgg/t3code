@@ -11,7 +11,10 @@ import {
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedCapabilityDenial,
+  tailscaleServeProblemMessage,
+} from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
@@ -56,6 +59,7 @@ import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
+import { InlineCodeText } from "./InlineCodeText";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
@@ -1043,6 +1047,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     enabled: tailscaleEnabled,
     intervalMs: 30_000,
   });
+  const tailscaleProblem = tailscaleEnabled
+    ? tailscaleServeProblemMessage(primaryServerConfig?.tailscaleServeProblem, m)
+    : null;
   const canSetUpTailscaleServe =
     tailscaleHttpsEndpoint !== null || isTailscaleDetectionSkipped(desktopServerExposureState);
   const tailscalePausedFor = pausedTailscaleHttpsTailnet(tailscaleHttpsEndpoint);
@@ -1050,7 +1057,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
       description={
-        tailscaleHttpsEndpoint?.status === "available"
+        tailscaleProblem === null && tailscaleHttpsEndpoint?.status === "available"
           ? tailscaleHttpsEndpoint.httpBaseUrl
           : tailscaleEnabled
             ? tailscalePausedFor
@@ -1059,6 +1066,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             : canSetUpTailscaleServe
               ? gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
               : gt`Start Tailscale to set up HTTPS access through MagicDNS.`
+      }
+      status={
+        tailscaleProblem === null ? null : (
+          <span className="block text-destructive">
+            <InlineCodeText>{tailscaleProblem}</InlineCodeText>
+          </span>
+        )
       }
       control={
         <Switch

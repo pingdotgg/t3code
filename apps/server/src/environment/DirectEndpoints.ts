@@ -1,4 +1,5 @@
 import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
+import type { TailscaleServeProblem } from "@t3tools/contracts/tailscaleServe";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
@@ -16,6 +17,7 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -55,6 +57,17 @@ export class DirectEndpoints extends Context.Service<
     readonly subscribeChanges: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
   }
 >()("t3/environment/DirectEndpoints") {}
+
+/** What keeps Tailscale HTTPS off, undefined while it works or was not asked for. */
+export class TailscaleServeStatus extends Context.Service<
+  TailscaleServeStatus,
+  SubscriptionRef.SubscriptionRef<TailscaleServeProblem | undefined>
+>()("t3/environment/DirectEndpoints/TailscaleServeStatus") {}
+
+export const layerTailscaleServeStatus = Layer.effect(
+  TailscaleServeStatus,
+  SubscriptionRef.make<TailscaleServeProblem | undefined>(undefined),
+);
 
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve differently per client.
 // Wildcard binds stay IPv4: the private-network listener check accepts only IPv4 peers.

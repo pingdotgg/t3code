@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -35,6 +36,7 @@ import {
   type UsageLimitSourceSnapshot,
   UsageLimitSourceSnapshots,
 } from "./providerUsageLimits.ts";
+import { TailscaleServeProblem } from "./tailscaleServe.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ServerSettings,
@@ -1239,6 +1241,8 @@ export const ServerConfig = Schema.Struct({
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  /** Absent while Tailscale HTTPS works or was not asked for. */
+  tailscaleServeProblem: ForwardCompatibleOptional(TailscaleServeProblem),
   observability: ServerObservability,
   settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
@@ -1651,6 +1655,8 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  /** Null once the problem is gone. */
+  tailscaleServeProblem: ForwardCompatibleOptional(Schema.NullOr(TailscaleServeProblem)),
   refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;

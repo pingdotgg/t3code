@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { TailscaleServeProblem } from "@t3tools/contracts/tailscaleServe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 
@@ -282,6 +283,7 @@ describe("tailscale", () => {
       assert.deepEqual(status, {
         running: null,
         stopped: false,
+        signedOut: false,
         magicDnsName: "desktop.tail.ts.net",
         tailnetIpv4Addresses: ["100.100.100.100"],
         httpsServeEnabled: null,
@@ -621,6 +623,96 @@ describe("tailscale", () => {
 
       yield* TestClock.adjust(Duration.seconds(30));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  // regression: #16238 - the reason never left the server log.
+  const statusJson = (BackendState: string, CapMap?: object) =>
+    JSON.stringify({ BackendState, Self: { DNSName: "desktop.tail.ts.net.", CapMap } });
+  const routeTo = (Proxy: string) =>
+    JSON.stringify({
+      TCP: { "8443": { HTTPS: true } },
+      Web: { "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy } } } },
+    });
+  const ourRoute = routeTo("http://127.0.0.1:3773");
+  it.effect.each<
+    readonly [
+      name: string,
+      problem: TailscaleServeProblem,
+      failing: Partial<
+        Record<"status" | "routes" | "publish", { stdout?: string; stderr?: string; code?: number }>
+      >,
+    ]
+  >([
+    [
+      "no daemon",
+      "not-running",
+      {
+        status: {
+          code: 1,
+          stderr: "failed to connect to local tailscaled; it doesn't appear to be running",
+        },
+      },
+    ],
+    // Tailscale still lists a route it no longer serves.
+    [
+      "a stopped Tailscale",
+      "not-running",
+      { status: { stdout: statusJson("Stopped") }, routes: { stdout: ourRoute } },
+    ],
+    [
+      "a signed-out Tailscale",
+      "signed-out",
+      { status: { stdout: statusJson("NeedsLogin") }, routes: { stdout: ourRoute } },
+    ],
+    [
+      "a tailnet without HTTPS",
+      "https-disabled",
+      { status: { stdout: statusJson("Running", {}) } },
+    ],
+    [
+      "a user who is not the operator",
+      "operator-required",
+      { publish: { code: 1, stderr: "sending serve config: Access denied: serve config denied" } },
+    ],
+    [
+      "another app on the port",
+      "port-in-use",
+      { routes: { stdout: routeTo("http://127.0.0.1:9000") } },
+    ],
+  ])("manageTailscaleServe reports %s until it can publish", ([, problem, cause]) =>
+    Effect.gen(function* () {
+      let failing: typeof cause = cause;
+      let routes = "{}";
+      const reported: Array<TailscaleServeProblem | undefined> = [];
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") return failing.status ?? { stdout: tailscaleStatusJson };
+          if (args[1] === "status") return failing.routes ?? { stdout: routes };
+          if (args.includes("--bg") && failing.publish === undefined) routes = ourRoute;
+          return failing.publish ?? {};
+        }),
+        Layer.mock(NetService.NetService, { hasListenerOnHost: () => Effect.succeed(true) }),
+      );
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({
+        localPort: 3773,
+        servePort: 8443,
+        onProblem: (next) => Effect.sync(() => void reported.push(next)),
+      }).pipe(Scope.provide(scope), Effect.provide(layer));
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(reported, [problem]);
+      // The next failure is another one, so the old advice no longer holds.
+      failing = { publish: { code: 1, stderr: "something new" } };
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(reported, [problem, "unknown"]);
+      failing = {};
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(reported, [problem, "unknown", undefined]);
+      failing = { routes: { code: 1 } };
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(reported, [problem, "unknown", undefined], "one odd check is no outage");
       yield* Scope.close(scope, Exit.void);
     }),
   );

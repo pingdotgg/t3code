@@ -4,6 +4,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ForwardCompatibleOptional } from "@t3tools/contracts/baseSchemas";
+import { TailscaleServeProblem } from "@t3tools/contracts/tailscaleServe";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
@@ -24,6 +26,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
   port: Schema.Int,
   origin: Schema.String,
   connectTunnel: Schema.optional(RuntimeConnectTunnel),
+  tailscaleServeProblem: ForwardCompatibleOptional(TailscaleServeProblem),
   // Dev is single-origin: browsers must pair through this URL, not `origin`.
   devUrl: Schema.optional(Schema.String),
   startedAt: Schema.String,

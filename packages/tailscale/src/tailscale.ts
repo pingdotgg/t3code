@@ -1,4 +1,8 @@
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import {
+  TAILSCALE_SERVE_PROBLEM_COPY,
+  type TailscaleServeProblem,
+} from "@t3tools/contracts/tailscaleServe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NetService from "@t3tools/shared/Net";
@@ -171,6 +175,8 @@ export interface TailscaleStatus {
   readonly running: boolean | null;
   /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
   readonly stopped: boolean;
+  /** There is no login, or it ran out. */
+  readonly signedOut: boolean;
   readonly magicDnsName: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
@@ -242,6 +248,7 @@ export const parseTailscaleStatus = (
       return {
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
         stopped: parsed.BackendState === "Stopped",
+        signedOut: parsed.BackendState === "NeedsLogin",
         magicDnsName: normalizeMagicDnsName(parsed),
         tailnetIpv4Addresses,
         httpsServeEnabled:
@@ -924,6 +931,28 @@ export const disableOwnedTailscaleServe = Effect.fn("tailscale.disableOwnedTails
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
+const serveProblemOf = (
+  cause:
+    | TailscaleCommandError
+    | TailscaleServeHttpsDisabledError
+    | TailscaleStatusParseError
+    | PlatformError.PlatformError,
+  platform: NodeJS.Platform,
+): TailscaleServeProblem => {
+  if (cause._tag === "TailscaleServeHttpsDisabledError") return "https-disabled";
+  // Tailscale is not installed, or not on this server's PATH.
+  if (cause._tag === "TailscaleCommandSpawnError") return "not-running";
+  if (cause._tag !== "TailscaleCommandExitError") return "unknown";
+  if (cause.stderrDiagnostic === "not-running") return "not-running";
+  if (cause.stderrDiagnostic === "not-logged-in") return "signed-out";
+  // Only Linux tailscaled has an operator, and only changing routes needs one.
+  return cause.stderrDiagnostic === "permission-denied" &&
+    cause.subcommand === "serve" &&
+    platform === "linux"
+    ? "operator-required"
+    : "unknown";
+};
+
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
  * scope, leaving another live server's route alone, claiming the port once it is empty or holds
@@ -935,6 +964,8 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   readonly servePort: number;
   readonly localHost?: string;
   readonly tailnetStore?: TailscaleServeTailnetStore;
+  /** Hears what keeps the route off when that changes, and undefined once nothing does. */
+  readonly onProblem?: (problem: TailscaleServeProblem | undefined) => Effect.Effect<void>;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -960,6 +991,28 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   // `serve` acts on whichever account is active when it runs, so a switch can misplace a publish.
   let mayHaveStrayed = false;
   let wasPrivateHttps = false;
+  let problem: TailscaleServeProblem | undefined;
+  // The repair loop meets the same problem every round, so only a change is told and logged.
+  const report = Effect.fnUntraced(function* (
+    next: TailscaleServeProblem | undefined,
+    details?: { readonly cause: unknown; readonly message: string },
+  ) {
+    if (next === problem) return;
+    problem = next;
+    if (input.onProblem !== undefined) yield* input.onProblem(next);
+    if (next === undefined) return;
+    const message =
+      next === "unknown"
+        ? details?.message
+        : `Tailscale Serve left off. ${TAILSCALE_SERVE_PROBLEM_COPY[next]}`;
+    if (message === undefined) return;
+    yield* Effect.logWarning(message, {
+      ...(details === undefined ? {} : { cause: details.cause }),
+      localPort: route.localPort,
+      servePort: route.servePort,
+      tailnet,
+    });
+  });
   const readOwnRoute = readOwnTailscaleServeRoute(route.servePort, target);
   const removeStray = readOwnRoute.pipe(
     Effect.tap(({ active, ours }) =>
@@ -979,8 +1032,12 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   );
   const readHolder = Effect.gen(function* () {
     const status = yield* readCurrentTailscaleStatus;
+    // Tailscale still lists its routes while it is stopped or signed out, but serves none.
+    if (status.stopped) return "not-running" as const;
+    if (status.signedOut) return "signed-out" as const;
     const active = status.running === false ? null : tailnetOfMagicDnsName(status.magicDnsName);
-    if (active === null) return "unreadable" as const;
+    if (active === null)
+      return yield* new TailscaleStatusParseError({ cause: "no active tailnet" });
     firstSeen ??= active;
     if (tailnet === undefined) {
       const remembered = yield* input.tailnetStore?.read ?? Effect.succeed(null);
@@ -992,10 +1049,17 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
       return "paused" as const;
     }
     const holder = yield* readTailscaleServeRootHolder(route.servePort, target);
-    if (holder !== "other") mayOwnRoute = true;
+    if (holder === "other") return "port-in-use" as const;
+    mayOwnRoute = true;
     return holder;
   });
+  const reportUnreadable = (cause: Effect.Error<typeof readHolder>) =>
+    report(serveProblemOf(cause, platform), {
+      cause,
+      message: "Tailscale Serve left off; its current routes or tailnet could not be read",
+    });
   const publish = Effect.fnUntraced(function* (done: "configured" | "repaired") {
+    wasPrivateHttps = false;
     // Finding our route afterwards only proves where this publish went if it was not there before.
     const before = yield* readOwnRoute;
     wasPrivateHttps = before.privateHttps;
@@ -1034,40 +1098,45 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
       : Effect.logWarning("Tailscale Serve not confirmed on its tailnet; checking again", details);
     return published;
   });
+  /** Publishes and reports how it went: whether the route is up, or null if it never can be. */
+  const claim = (holder: "none" | "dead" | "ours", done: "configured" | "repaired") =>
+    publish(done).pipe(
+      Effect.tap((published) => report(published ? undefined : "unknown")),
+      Effect.catch((cause) => {
+        // A route an earlier run left on this port already reaches this server. Setting it
+        // again can fail, e.g. without a Tailscale operator, while the route still serves.
+        if (holder === "ours" && wasPrivateHttps) return Effect.as(report(undefined), true);
+        // Only an install that cannot proxy to this host fails the same way every time.
+        const permanent =
+          cause._tag === "TailscaleCommandExitError" &&
+          cause.stderrDiagnostic === "unsupported-target";
+        return report(serveProblemOf(cause, platform), {
+          cause,
+          message: permanent
+            ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${route.urlHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
+            : "Failed to configure Tailscale Serve",
+        }).pipe(Effect.as(permanent ? null : false));
+      }),
+    );
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
-      if (holder === "other" || holder === "unreadable" || holder === "paused") {
-        yield* Effect.logWarning(
-          holder === "other"
-            ? "Tailscale Serve left off; its port already serves another server or app"
-            : holder === "paused"
-              ? "Tailscale Serve paused; it was turned on for another tailnet"
-              : "Tailscale Serve left off; its current routes or tailnet could not be read",
-          { localPort: route.localPort, servePort: route.servePort, tailnet },
-        );
-        return { route, published: false };
-      }
-      return yield* publish("configured").pipe(
-        Effect.map((published) => ({ route, published })),
-        Effect.catch((cause) => {
-          // A route an earlier run left on this port already reaches this server. Setting it
-          // again can fail, e.g. without a Tailscale operator, while the route still serves.
-          if (holder === "ours" && wasPrivateHttps) {
-            return Effect.succeed({ route, published: true });
-          }
-          // Only an install that cannot proxy to this host fails the same way every time.
-          const permanent =
-            cause._tag === "TailscaleCommandExitError" &&
-            cause.stderrDiagnostic === "unsupported-target";
-          return Effect.logWarning(
-            permanent
-              ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${route.urlHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
-              : "Failed to configure Tailscale Serve",
-            { cause, localPort: route.localPort, servePort: route.servePort },
-          ).pipe(Effect.as(permanent ? null : { route, published: false }));
-        }),
+      const holder = yield* readHolder.pipe(
+        Effect.catch((cause) => Effect.as(reportUnreadable(cause), "unreadable" as const)),
       );
+      if (holder === "none" || holder === "dead" || holder === "ours") {
+        const published = yield* claim(holder, "configured");
+        return published === null ? null : { route, published };
+      }
+      if (holder === "paused") {
+        yield* Effect.logWarning("Tailscale Serve paused; it was turned on for another tailnet", {
+          localPort: route.localPort,
+          servePort: route.servePort,
+          tailnet,
+        });
+      } else if (holder !== "unreadable") {
+        yield* report(holder);
+      }
+      return { route, published: false };
     }),
     (active) =>
       active && mayOwnRoute
@@ -1099,12 +1168,19 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
       holder === "none" || holder === "dead" || (holder === "ours" && !confirmed)
-        ? publish("repaired").pipe(
-            Effect.tap((published) => Effect.sync(() => void (confirmed ||= published))),
+        ? claim(holder, "repaired").pipe(
+            Effect.map((published): void => {
+              confirmed ||= published === true;
+            }),
           )
-        : Effect.void,
+        : report(holder === "ours" || holder === "paused" ? undefined : holder),
     ),
-    Effect.ignore,
+    // One check that fails for no known reason does not mean a working route is gone.
+    Effect.catch((cause) =>
+      problem === undefined && serveProblemOf(cause, platform) === "unknown"
+        ? Effect.void
+        : reportUnreadable(cause),
+    ),
     Effect.forever,
     Effect.forkScoped,
   );

@@ -451,6 +451,7 @@ const makeLayerConfigSources = () => {
   const platform = Layer.mergeAll(
     FeatureFlags.layer,
     ServerSelfUpdate.layerRefusedUpdates,
+    DirectEndpoints.layerTailscaleServeStatus,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     Keybindings.layer,
@@ -2393,6 +2394,17 @@ it.effect(
         payload: { refusedUpdates },
       });
       yield* acknowledge;
+
+      const tailscaleServeStatus = yield* DirectEndpoints.TailscaleServeStatus;
+      for (const problem of ["operator-required", undefined] as const) {
+        yield* SubscriptionRef.set(tailscaleServeStatus, problem);
+        assert.deepEqual(yield* Queue.take(responses), {
+          version: 1,
+          type: "discoveryUpdated",
+          payload: { tailscaleServeProblem: problem ?? null },
+        });
+        yield* acknowledge;
+      }
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),

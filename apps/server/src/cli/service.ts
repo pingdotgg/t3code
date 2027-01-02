@@ -1,5 +1,9 @@
 import * as NodeUtil from "node:util";
 
+import {
+  TAILSCALE_SERVE_PROBLEM_COPY,
+  type TailscaleServeProblem,
+} from "@t3tools/contracts/tailscaleServe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -19,6 +23,7 @@ import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
@@ -192,11 +197,19 @@ function formatProtection(
   ];
 }
 
+const formatTailscaleServe = (problem: TailscaleServeProblem | undefined) =>
+  problem === undefined
+    ? []
+    : [
+        `  Tailscale HTTPS: off. ${problem === "unknown" ? "The log has the details." : TAILSCALE_SERVE_PROBLEM_COPY[problem]}`,
+      ];
+
 function formatServiceStatus(
   status: BootService.BootServiceStatus,
   cliVersion: string,
   commands: { readonly install: string; readonly restart: string; readonly update: string },
   protection?: ServiceProtection.ServiceProtectionState,
+  tailscaleServeProblem?: TailscaleServeProblem,
 ): string {
   if (!status.supported) {
     return "T3 Code service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
@@ -227,6 +240,7 @@ function formatServiceStatus(
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
+      ...formatTailscaleServe(tailscaleServeProblem),
       ...problems,
       `  Next: Run \`${commands.update}\` to match it, or pass \`--allow-downgrade\` to \`${commands.install}\` explicitly.`,
     ].join("\n");
@@ -237,6 +251,7 @@ function formatServiceStatus(
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...formatProtection(protection),
+    ...formatTailscaleServe(tailscaleServeProblem),
     ...problems,
     ...(status.current ? [] : [`  Next: Run \`${commands.install}\` to repair it.`]),
   ].join("\n");
@@ -389,7 +404,19 @@ const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
             status.installedVersion ?? packageJson.version,
           ]),
         };
-        yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
+        const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+        const running = Option.getOrUndefined(
+          yield* readLiveServerRuntimeState(serverRuntimeStatePath),
+        );
+        yield* Console.log(
+          formatServiceStatus(
+            status,
+            packageJson.version,
+            commands,
+            protection,
+            running?.serviceManaged ? running.tailscaleServeProblem : undefined,
+          ),
+        );
       }),
     ),
   ),

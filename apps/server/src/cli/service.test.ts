@@ -175,4 +175,52 @@ it.layer(layerTest)("service commands", (it) => {
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
     }),
   );
+
+  it.effect.each([
+    {
+      label: "why Tailscale HTTPS is off",
+      problem: "operator-required",
+      shown: "--operator=$USER",
+    },
+    // A newer server can record a reason this CLI does not know.
+    { label: "nothing for an unknown reason", problem: "from-a-newer-server", shown: undefined },
+  ])("status shows $label on the running service", ({ problem, shown }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      yield* fs.makeDirectory(`${baseDir}/userdata`);
+      yield* fs.writeFileString(
+        `${baseDir}/userdata/server-runtime.json`,
+        JSON.stringify({
+          version: 1,
+          pid: process.pid,
+          port: 3773,
+          origin: "http://127.0.0.1:3773",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          serviceManaged: true,
+          tailscaleServeProblem: problem,
+        }),
+      );
+
+      const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        "status",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(BootService.BootService, makeTestService(status).service),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+      expect(output).toContain("Status: installed");
+      if (shown === undefined) expect(output).not.toContain("Tailscale HTTPS");
+      else expect(output).toContain(shown);
+    }),
+  );
 });

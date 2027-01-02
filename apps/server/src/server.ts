@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
@@ -1173,6 +1174,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(ServerSelfUpdate.layerRefusedUpdates),
     ),
   ),
+  Layer.provide(DirectEndpoints.layerTailscaleServeStatus),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
@@ -1243,19 +1245,23 @@ export const layerApplication = Layer.unwrap(
         );
         yield* publish(state);
 
-        // The CLI can read this machine's public address without creating a client session.
+        // The CLI can read how this machine is reached without creating a client session.
         const reachability = yield* ConnectReachability.ConnectReachability;
-        yield* reachability.tunnelChanges.pipe(
-          Stream.runForEach((connectTunnel) =>
-            publish(connectTunnel ? { ...state, connectTunnel } : state),
-          ),
-          Effect.forkScoped,
-        );
+        yield* Stream.zipLatestWith(
+          reachability.tunnelChanges,
+          SubscriptionRef.changes(yield* DirectEndpoints.TailscaleServeStatus),
+          (connectTunnel, tailscaleServeProblem) => ({
+            ...state,
+            ...(connectTunnel ? { connectTunnel } : {}),
+            ...(tailscaleServeProblem ? { tailscaleServeProblem } : {}),
+          }),
+        ).pipe(Stream.runForEach(publish), Effect.forkScoped);
       }),
     );
     const layerTailscaleServe = config.tailscaleServeEnabled
       ? Layer.effectDiscard(
           Effect.gen(function* () {
+            const status = yield* DirectEndpoints.TailscaleServeStatus;
             yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
             yield* awaitActivation;
             yield* Effect.gen(function* () {
@@ -1272,6 +1278,7 @@ export const layerApplication = Layer.unwrap(
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                onProblem: (problem) => SubscriptionRef.set(status, problem),
               });
             }).pipe(
               Effect.onExit((exit) =>
@@ -1279,7 +1286,7 @@ export const layerApplication = Layer.unwrap(
               ),
             );
           }),
-        ).pipe(Layer.provide(NetService.layer))
+        ).pipe(Layer.provide([NetService.layer, DirectEndpoints.layerTailscaleServeStatus]))
       : Layer.empty;
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
@@ -1532,7 +1539,9 @@ export const layerApplication = Layer.unwrap(
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,
-      layerRuntimeState.pipe(Layer.provide(layerLauncher)),
+      layerRuntimeState.pipe(
+        Layer.provide([layerLauncher, DirectEndpoints.layerTailscaleServeStatus]),
+      ),
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );
