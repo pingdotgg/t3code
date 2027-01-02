@@ -3,6 +3,10 @@ import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 const T3CODE_CODEX_LAUNCH_ARGS_ENV = "T3CODE_CODEX_LAUNCH_ARGS";
 
+/** Whether the environment replaces an instance's launch arguments. */
+export const codexLaunchArgsOverridden = (environment: NodeJS.ProcessEnv = process.env) =>
+  Boolean(environment[T3CODE_CODEX_LAUNCH_ARGS_ENV]?.trim());
+
 export const resolveCodexLaunchArgs = (
   launchArgs?: string,
   environment: NodeJS.ProcessEnv = process.env,
