@@ -23,6 +23,7 @@ import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 import { Group, GroupSeparator } from "../ui/group";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { useShiftHeld } from "~/shortcutModifierState";
 import { announce } from "~/lib/announce";
@@ -116,11 +117,18 @@ export const OpenInPicker = memo(function OpenInPicker({
         absolutePath: openInCwd,
         isFile: openInCwdIsFile,
       });
-      if (url === undefined) return false;
       // Only record hint-seen/preferred when the shell actually accepted
       // the URL (an older desktop build can refuse the editor scheme).
-      const opened = await openRemoteEditorUrl(url);
-      if (!opened) return false;
+      const opened = url !== undefined && (await openRemoteEditorUrl(url));
+      if (!opened) {
+        const label = editorLabelForPlatform(editor, navigator.platform, messages);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not open in ${{ editor: label }}`,
+          description: openInCwd,
+        });
+        return false;
+      }
       markRemoteHintSeen();
       setPreferredEditor(editor);
       return true;

@@ -78,6 +78,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   openRemoteEditorUrl: state.openUrl,
 }));
 
+import { toastManager } from "../ui/toast";
 import { OpenInPicker } from "./OpenInPicker";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import {
@@ -199,6 +200,34 @@ describe("host editor access", () => {
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+  });
+});
+
+describe("remote editor links", () => {
+  it("says when this computer cannot open the editor, from the button and the shortcut", async () => {
+    await using fixture = await setup();
+    const { screen, renderPicker, primaryButton, click, pressOpenFavorite } = fixture;
+    const { FavoriteEditorFallback } = fixture;
+    using addToast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    const failure = {
+      type: "error",
+      title: "Could not open in VS Code",
+      description: "/work/project",
+    };
+    state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "build-box" } };
+    state.openUrl.mockResolvedValue(false);
+
+    await renderPicker();
+    await click(primaryButton());
+    expect(state.openUrl).toHaveBeenCalledOnce();
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(state.markHintSeen).not.toHaveBeenCalled();
+
+    addToast.mockClear();
+    await act(async () => screen.rerender(<FavoriteEditorFallback />));
+    await pressOpenFavorite();
+    expect(state.openUrl).toHaveBeenCalledTimes(2);
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(failure);
   });
 });
 

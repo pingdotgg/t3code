@@ -14,6 +14,7 @@ import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { toastManager } from "../ui/toast";
 
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
 export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
@@ -86,9 +87,15 @@ export function useOpenFavoriteEditorShortcut({
           ...remote.host,
           absolutePath: openInCwd,
         });
-        if (url === undefined) return;
-        void openRemoteEditorUrl(url).then((opened) => {
+        const opening = url === undefined ? Promise.resolve(false) : openRemoteEditorUrl(url);
+        void opening.then((opened) => {
           if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
+          else
+            toastManager.add({
+              type: "error",
+              title: m(msg`Could not open in ${{ editor: label }}`),
+              description: openInCwd,
+            });
         });
         return;
       }
