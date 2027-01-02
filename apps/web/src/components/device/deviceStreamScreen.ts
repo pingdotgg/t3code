@@ -13,3 +13,15 @@ export const deviceScreenKey = (environmentId: EnvironmentId, hostId: string, de
 export const deviceStreamScreenAtom = Atom.family((viewId: string) =>
   Atom.make<DeviceScreenSize | null>(null).pipe(Atom.withLabel(`device-stream-screen:${viewId}`)),
 );
+
+/**
+ * The 3D or flat view the user chose for a device, null until they choose. Keyed by
+ * device and kept alive, not view state: leaving the thread unmounts the view, and
+ * coming back must not undo the choice.
+ */
+export const devicePresentationAtom = Atom.family((deviceKey: string) =>
+  Atom.make<"phone" | "flat" | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`device-presentation:${deviceKey}`),
+  ),
+);

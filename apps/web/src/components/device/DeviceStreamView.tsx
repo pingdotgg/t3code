@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DevicePlatform } from "@t3tools/contracts/device";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -20,7 +20,7 @@ import { DevicePhoneViewport } from "./DevicePhoneViewport";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
-import { deviceScreenKey } from "./deviceStreamScreen";
+import { devicePresentationAtom, deviceScreenKey } from "./deviceStreamScreen";
 import {
   deviceStreamSessionAtom,
   type DeviceStreamSession,
@@ -104,8 +104,10 @@ export function DeviceStreamView(props: {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
   const gt = useGT();
+  const deviceKey = deviceScreenKey(props.environmentId, props.hostId, props.deviceId);
+  const [chosenPresentation, setPresentation] = useAtom(devicePresentationAtom(deviceKey));
   // The Duo's fold and stand controls exist only in 3D view, so it still opens there.
-  const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
+  const presentation = chosenPresentation ?? (isDuo ? "phone" : "flat");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
@@ -140,9 +142,7 @@ export function DeviceStreamView(props: {
     session?.state ?? IDLE_DEVICE_STREAM_STATE;
   const inputState = session?.state.input ?? IDLE_DEVICE_STREAM_STATE.input;
   const phoneUnavailable = session?.state.phoneUnavailable ?? false;
-  const foldAngle = useAtomValue(
-    androidFoldViewAtom(deviceScreenKey(props.environmentId, props.hostId, props.deviceId)),
-  ).angle;
+  const foldAngle = useAtomValue(androidFoldViewAtom(deviceKey)).angle;
   const attachMjpegImage = (image: HTMLImageElement | null) => {
     if (!client || !image) return;
     client.setMjpegImage(image);
@@ -289,7 +289,7 @@ export function DeviceStreamView(props: {
                   enabled={status === "streaming"}
                   screenWidth={screen?.width}
                   screenHeight={screen?.height}
-                  deviceKey={deviceScreenKey(props.environmentId, props.hostId, props.deviceId)}
+                  deviceKey={deviceKey}
                   renewAccess={() => renewDeviceHubAccess(props.environmentId, props.hostId)}
                 />
               ) : showPhone && isDuo && screen?.supportsHingeAngle ? (
