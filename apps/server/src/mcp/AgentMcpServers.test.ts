@@ -422,3 +422,29 @@ it.effect("expands ~/ in an instance CLAUDE_CONFIG_DIR as Claude's launch does",
     assert.deepStrictEqual(names, ["custom-home"]);
   }),
 );
+
+it.effect("lists the MCP servers OpenCode and the Antigravity CLI load", () =>
+  Effect.gen(function* () {
+    const local = { type: "local", command: ["echo", "hello"], environment: { FOO: "bar" } };
+    const remote = { type: "remote", url: "https://mcp.example.com/mcp" };
+    const antigravity = yield* serverNamesWith(() => ({}), {
+      ".gemini/config/mcp_config.json": JSON.stringify({
+        mcpServers: { "agy-docs": { command: "echo", args: ["hello"] } },
+      }),
+    });
+    const openCode1 = yield* serverNamesWith(() => ({}), {
+      ".config/opencode/opencode.json": JSON.stringify({ mcp: { local, remote } }),
+    });
+    const openCode2 = yield* serverNamesWith(() => ({}), {
+      ".config/opencode/opencode.jsonc": `{ // mine\n "mcp": ${JSON.stringify({ servers: { local, remote } })} }`,
+    });
+    assert.deepStrictEqual(
+      { antigravity, openCode1, openCode2 },
+      {
+        antigravity: ["agy-docs"],
+        openCode1: ["local", "remote"],
+        openCode2: ["local", "remote"],
+      },
+    );
+  }),
+);
