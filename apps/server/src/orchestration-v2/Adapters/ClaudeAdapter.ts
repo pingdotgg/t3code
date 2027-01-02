@@ -9424,7 +9424,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             driver: CLAUDE_PROVIDER,
             providerThread,
             pendingBackgroundWork: owedWakeTasks.length > 0,
-            ...(input.sessionScoped === true ? { sessionScoped: true } : {}),
+            ...(input.sessionScoped === true
+              ? { sessionScoped: true, backgroundTasksOnly: true }
+              : {}),
           });
         });
 
