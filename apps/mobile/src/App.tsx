@@ -75,6 +75,7 @@ import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import {
   APP_LINK_PREFIXES,
   consumeInitialAppURL,
+  preserveAbsoluteFileLinkPath,
   restoreDraftLinkState,
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
@@ -169,7 +170,7 @@ const linkingConfig = {
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
   return Function.pipe(
-    getStateFromPath(path, options),
+    getStateFromPath(preserveAbsoluteFileLinkPath(path), options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
@@ -192,22 +193,23 @@ async function readInitialURL(): Promise<string | null> {
     cloudConfigured: hasCloudPublicConfig(),
     isAndroid: Platform.OS === "android",
   });
-  return url ?? (await launchWorkspaceURL());
+  const initial = url ?? (await launchWorkspaceURL());
+  return initial === null ? null : preserveAbsoluteFileLinkPath(initial);
 }
 
 const appLinking = {
   prefixes: [Linking.createURL("/"), ...APP_LINK_PREFIXES],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  ...(Platform.OS === "android" && {
-    subscribe(listener: (url: string) => void) {
-      const subscription = Linking.addEventListener("url", ({ url }) => {
-        if (rootNavigationRef.isReady()) takeCachedAndroidNotificationPath(Linking, url);
-        listener(url);
-      });
-      return () => subscription.remove();
-    },
-  }),
+  subscribe(listener: (url: string) => void) {
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      if (Platform.OS === "android" && rootNavigationRef.isReady()) {
+        takeCachedAndroidNotificationPath(Linking, url);
+      }
+      listener(preserveAbsoluteFileLinkPath(url));
+    });
+    return () => subscription.remove();
+  },
   // Not async: React Navigation renders nothing until a promise resolves.
   getInitialURL: () => {
     const launch = knownLaunchURL();

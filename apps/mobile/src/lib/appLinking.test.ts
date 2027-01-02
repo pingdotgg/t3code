@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  APP_LINK_PREFIXES,
   consumeInitialAppURL,
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
+  preserveAbsoluteFileLinkPath,
   restoreDraftLinkState,
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
@@ -181,10 +183,14 @@ describe("takeCachedAndroidNotificationPath", () => {
 });
 
 describe("file deep links", () => {
-  const { getStateFromPath } = NodeModule.createRequire(
+  const nativeRequire = NodeModule.createRequire(
     NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
-  )("@react-navigation/core") as {
+  );
+  const { getStateFromPath } = nativeRequire("@react-navigation/core") as {
     readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const { extractPathFromURL } = nativeRequire("./lib/module/extractPathFromURL.js") as {
+    readonly extractPathFromURL: (prefixes: string[], url: string) => string | undefined;
   };
   const screens = {
     ThreadFiles: "threads/:environmentId/:threadId/files",
@@ -203,6 +209,65 @@ describe("file deep links", () => {
         },
       }),
     ]);
+  });
+
+  it.each([
+    ["t3code://threads/env-1/thread-1/files//home/me/a.ts", "/home/me/a.ts"],
+    ["t3code://threads/env-1/thread-1/files//a.ts", "/a.ts"],
+    [
+      "https://app.t3.codes/threads/env-1/thread-1/files//home/me/app%20main.ts",
+      "/home/me/app main.ts",
+    ],
+  ])("preserves the leading slash for %s", (url, expectedPath) => {
+    const extracted = extractPathFromURL(APP_LINK_PREFIXES, preserveAbsoluteFileLinkPath(url));
+    expect(extracted).toBeDefined();
+    expect(getStateFromPath(preserveAbsoluteFileLinkPath(extracted!), { screens })?.routes).toEqual(
+      [
+        expect.objectContaining({
+          name: "ThreadFile",
+          params: {
+            environmentId: "env-1",
+            threadId: "thread-1",
+            path: expectedPath,
+          },
+        }),
+      ],
+    );
+  });
+
+  it("preserves the leading slash for direct app paths and leaves query and non-leading slashes untouched", () => {
+    expect(
+      getStateFromPath(
+        preserveAbsoluteFileLinkPath("/threads/env-1/thread-1/files//home/me/a%20b.ts?line=10"),
+        { screens },
+      )?.routes,
+    ).toEqual([
+      expect.objectContaining({
+        name: "ThreadFile",
+        params: {
+          environmentId: "env-1",
+          threadId: "thread-1",
+          path: "/home/me/a b.ts",
+          line: "10",
+        },
+      }),
+    ]);
+    expect(
+      preserveAbsoluteFileLinkPath(
+        "t3code://threads/env-1/thread-1/files/src/a.ts?next=threads/e/t/files//x",
+      ),
+    ).toBe("t3code://threads/env-1/thread-1/files/src/a.ts?next=threads/e/t/files//x");
+    expect(
+      preserveAbsoluteFileLinkPath(
+        "t3code://threads/env-1/thread-1/files//home/me/a.ts?next=http://example.com",
+      ),
+    ).toBe("t3code://threads/env-1/thread-1/files/%2Fhome/me/a.ts?next=http://example.com");
+    expect(preserveAbsoluteFileLinkPath("t3code://threads/env-1/thread-1/files/src//a.ts")).toBe(
+      "t3code://threads/env-1/thread-1/files/src//a.ts",
+    );
+    expect(
+      preserveAbsoluteFileLinkPath("t3code://threads/env-1/thread-1/files///home/me/a.ts"),
+    ).toBe("t3code://threads/env-1/thread-1/files///home/me/a.ts");
   });
 });
 

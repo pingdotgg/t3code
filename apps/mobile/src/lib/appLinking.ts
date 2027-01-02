@@ -94,6 +94,26 @@ export function takeCachedAndroidNotificationPath(
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
+const LINK_ROUTE_PREFIX = new RegExp(
+  `^(?:${DEFAULT_HOSTED_APP_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/+|[a-z][\\w+.-]*:/*(?:[^/]+/--/+)?|/+)`,
+  "i",
+);
+const ABSOLUTE_THREAD_FILE_ROUTE = /^(threads\/[^/]+\/[^/]+\/files)\/\/([^/])/;
+
+/**
+ * Encodes a single leading slash in thread file deep links before React Navigation collapses `//`
+ * in `extractPathFromURL` and `getStateFromPath`. Only rewrites the pathname, never query or hash.
+ */
+export function preserveAbsoluteFileLinkPath(pathOrUrl: string): string {
+  const suffixStart = pathOrUrl.search(/[?#]/);
+  const pathname = suffixStart === -1 ? pathOrUrl : pathOrUrl.slice(0, suffixStart);
+  const suffix = suffixStart === -1 ? "" : pathOrUrl.slice(suffixStart);
+  const prefix = LINK_ROUTE_PREFIX.exec(pathname)?.[0] ?? "";
+  const route = pathname.slice(prefix.length);
+  const rewritten = route.replace(ABSOLUTE_THREAD_FILE_ROUTE, "$1/%2F$2");
+  return rewritten === route ? pathOrUrl : `${prefix}${rewritten}${suffix}`;
+}
+
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(
   state: PartialState<NavigationState> | undefined,
