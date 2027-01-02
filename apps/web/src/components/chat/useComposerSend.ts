@@ -1655,6 +1655,26 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
+    const turnAttachmentsResult = await settlePromise(() => turnAttachmentsPromise);
+    if (failure === null && turnAttachmentsResult._tag === "Failure") {
+      failure = turnAttachmentsResult;
+    }
+    const checkLiveAttachments = () =>
+      settlePromise(async () => {
+        const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
+        if (liveFileBlockReason !== null) {
+          throw new Error(liveFileBlockReason);
+        }
+      });
+
+    // Saved only once the attachments are ready and still allowed: a send that fails on them must not
+    // change the mode that new threads inherit.
+    if (failure === null) {
+      const liveBeforeSave = await checkLiveAttachments();
+      if (liveBeforeSave._tag === "Failure") {
+        failure = liveBeforeSave;
+      }
+    }
     if (failure === null && isServerThread) {
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId: threadIdForSend,
@@ -1670,16 +1690,12 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
-    const turnAttachmentsResult = await settlePromise(async () => {
-      const turnAttachments = await turnAttachmentsPromise;
-      const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
-      if (liveFileBlockReason !== null) {
-        throw new Error(liveFileBlockReason);
+    // Checked after the settings save, as before, so a capability lost while it is in flight still fails the send.
+    if (failure === null) {
+      const liveAfterSave = await checkLiveAttachments();
+      if (liveAfterSave._tag === "Failure") {
+        failure = liveAfterSave;
       }
-      return turnAttachments;
-    });
-    if (failure === null && turnAttachmentsResult._tag === "Failure") {
-      failure = turnAttachmentsResult;
     }
 
     // Snapshot the next thread now; starting a turn can move this thread in the list.

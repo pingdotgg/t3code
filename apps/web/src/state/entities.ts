@@ -21,12 +21,11 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import {
   arrayElementsEqual,
-  parseProjectKey,
   parseThreadKey,
   projectKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import { lastUsedRuntimeModeInProject } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
+import { lastUsedRuntimeModeFamily } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -182,14 +181,7 @@ const EMPTY_LAST_USED_RUNTIME_MODE_ATOM = Atom.make<RuntimeMode | null>(null).pi
   Atom.withLabel("last-used-runtime-mode:empty"),
 );
 
-const lastUsedRuntimeModeAtom = Atom.family((key: string) =>
-  Atom.make((get) =>
-    lastUsedRuntimeModeInProject(
-      parseProjectKey(key),
-      get(environmentThreadShells.threadShellsAtom),
-    ),
-  ).pipe(Atom.withLabel("last-used-runtime-mode")),
-);
+const lastUsedRuntimeModeAtom = lastUsedRuntimeModeFamily(environmentThreadShells.threadShellsAtom);
 
 /**
  * The runtime mode last used in a project, for a draft to start in. Changes only when that value

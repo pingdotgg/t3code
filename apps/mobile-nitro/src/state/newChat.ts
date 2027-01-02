@@ -1,3 +1,4 @@
+import { projectKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -52,7 +53,7 @@ import {
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
-  lastUsedRuntimeModeInProject,
+  lastUsedRuntimeModeFamily,
   projectRuntimeModeIsSet,
   resolveInheritedRuntimeMode,
 } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
@@ -448,22 +449,22 @@ export function rememberModelPick(threadId: ThreadId, pick: ModelSelection): voi
   });
 }
 
-export function defaultNewThreadRuntimeMode(
+/** A project's last used mode, kept live: the new-chat display subscribes to it, the send reads it. */
+export const lastUsedRuntimeModeAtom = lastUsedRuntimeModeFamily(
+  environmentThreadShells.threadShellsAtom,
+);
+
+/** The mode a new thread in `project` starts in, given the project's last used mode. */
+export function newThreadRuntimeModeFrom(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  lastUsed: RuntimeMode | null,
 ): RuntimeMode {
   const resolved = resolveProjectSettings(
     config?.settings ?? DEFAULT_SERVER_SETTINGS,
     project?.id ?? null,
     project,
   );
-  const lastUsed =
-    project === null
-      ? null
-      : lastUsedRuntimeModeInProject(
-          { environmentId: project.environmentId, projectId: project.id },
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-        );
   return resolveInheritedRuntimeMode({
     picked: null,
     projectDefaultSet: projectRuntimeModeIsSet(resolved.sources.defaultRuntimeMode),
@@ -471,6 +472,22 @@ export function defaultNewThreadRuntimeMode(
     lastUsed,
     managedPolicy: config?.managedPolicy,
   });
+}
+
+/** The mode a new thread in `project` starts in, read now: what a send submits. */
+export function defaultNewThreadRuntimeMode(
+  config: ServerConfig | null,
+  project: EnvironmentProject | null,
+): RuntimeMode {
+  const lastUsed =
+    project === null
+      ? null
+      : appAtomRegistry.get(
+          lastUsedRuntimeModeAtom(
+            projectKey({ environmentId: project.environmentId, projectId: project.id }),
+          ),
+        );
+  return newThreadRuntimeModeFrom(config, project, lastUsed);
 }
 
 /** Where a project's new thread runs unless the draft picks: its first may stay in a new folder. */

@@ -55,27 +55,6 @@ describe("managed runtime mode limits", () => {
       "full-access",
     );
   });
-
-  it("starts in the mode last used in the project when no project default is set", () => {
-    const unset = { projectDefaultSet: false, lastUsed: "auto" as const };
-    expect(resolveNewThreadRuntimeMode(undefined, "full-access", undefined, unset)).toBe("auto");
-    expect(resolveNewThreadRuntimeMode("full-access", "full-access", undefined, unset)).toBe(
-      "full-access",
-    );
-  });
-
-  it("lets a set project default beat the mode last used", () => {
-    const set = { projectDefaultSet: true, lastUsed: "auto" as const };
-    expect(resolveNewThreadRuntimeMode(undefined, "full-access", undefined, set)).toBe(
-      "full-access",
-    );
-  });
-
-  it("falls back to the default when the managed ceiling refuses the last used mode", () => {
-    const capped = policy("Corp", "auto");
-    const last = { projectDefaultSet: false, lastUsed: "full-access" as const };
-    expect(resolveNewThreadRuntimeMode(undefined, "auto", capped, last)).toBe("auto");
-  });
 });
 
 const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = {

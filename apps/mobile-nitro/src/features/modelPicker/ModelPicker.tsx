@@ -23,6 +23,7 @@ import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
@@ -65,7 +66,8 @@ import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
-  defaultNewThreadRuntimeMode,
+  lastUsedRuntimeModeAtom,
+  newThreadRuntimeModeFrom,
   newChatDraftAtom,
   rememberModelPick,
 } from "../../state/newChat.ts";
@@ -177,6 +179,13 @@ export function useThreadPicks(ref: ThreadRef | null) {
     (draftProjectId ? defaultNewThreadModel(config, project, lastModel) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
+  const lastUsedMode = useAtomValue(
+    project
+      ? lastUsedRuntimeModeAtom(
+          projectKey({ environmentId: project.environmentId, projectId: project.id }),
+        )
+      : NO_LAST_USED_MODE,
+  );
   return {
     config,
     projectId,
@@ -188,13 +197,14 @@ export function useThreadPicks(ref: ThreadRef | null) {
     runtimeMode:
       settings.runtimeMode ??
       shell?.runtimeMode ??
-      (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
+      (draftProjectId ? newThreadRuntimeModeFrom(config, project, lastUsedMode) : "full-access"),
   };
 }
 const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+const NO_LAST_USED_MODE = Atom.make<RuntimeMode | null>(null);
 
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(current: ModelOption | null, selection: ModelSelection | null) {

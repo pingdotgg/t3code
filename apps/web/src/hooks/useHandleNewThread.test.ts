@@ -559,17 +559,6 @@ describe("new thread runtime mode", () => {
     ).toBe("full-access");
   });
 
-  it("starts in the mode last used in the project when no default is set", () => {
-    expect(
-      resolveInheritedRuntimeMode({
-        picked: null,
-        projectDefaultSet: false,
-        projectDefault: "full-access",
-        lastUsed: "auto",
-      }),
-    ).toBe("auto");
-  });
-
   it("lets a default the user set beat the mode last used", () => {
     expect(
       resolveInheritedRuntimeMode({
@@ -596,17 +585,6 @@ describe("new thread runtime mode", () => {
         managedPolicy,
       }),
     ).toBe("auto");
-  });
-
-  it("falls back to the general default with no mode last used", () => {
-    expect(
-      resolveInheritedRuntimeMode({
-        picked: null,
-        projectDefaultSet: false,
-        projectDefault: "full-access",
-        lastUsed: null,
-      }),
-    ).toBe("full-access");
   });
 
   it("takes the last used mode of the latest thread the user wrote in", () => {

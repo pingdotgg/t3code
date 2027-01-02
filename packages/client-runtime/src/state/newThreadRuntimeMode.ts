@@ -3,7 +3,9 @@ import {
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentThreadShell } from "./models.ts";
+import { parseProjectKey } from "./entities.ts";
 
 /**
  * Whether a project sets its own runtime default (in Settings or its t3.json). `environment` means
@@ -61,4 +63,19 @@ export function lastUsedRuntimeModeInProject(
     if (latest === null || at > latest.at) latest = { at, runtimeMode: shell.runtimeMode };
   }
   return latest?.runtimeMode ?? null;
+}
+
+/**
+ * One last-used-mode atom per project key, derived from a client's thread shells. A draft's display
+ * and its send both read this atom, so the mode shown is the mode sent, and a change to another
+ * thread reaches both.
+ */
+export function lastUsedRuntimeModeFamily(
+  threadShells: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>,
+) {
+  return Atom.family((key: string) =>
+    Atom.make((get) => lastUsedRuntimeModeInProject(parseProjectKey(key), get(threadShells))).pipe(
+      Atom.withLabel("last-used-runtime-mode"),
+    ),
+  );
 }

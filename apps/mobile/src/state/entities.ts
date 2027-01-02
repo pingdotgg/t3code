@@ -13,8 +13,8 @@ import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
-import { parseProjectKey, projectKey } from "@t3tools/client-runtime/state/entities";
-import { lastUsedRuntimeModeInProject } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { lastUsedRuntimeModeFamily } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   guessThreadLinkRef,
@@ -81,14 +81,7 @@ const EMPTY_LAST_USED_RUNTIME_MODE_ATOM = Atom.make<RuntimeMode | null>(null).pi
   Atom.withLabel("mobile-last-used-runtime-mode:empty"),
 );
 
-const lastUsedRuntimeModeAtom = Atom.family((key: string) =>
-  Atom.make((get) =>
-    lastUsedRuntimeModeInProject(
-      parseProjectKey(key),
-      get(environmentThreadShells.threadShellsAtom),
-    ),
-  ).pipe(Atom.withLabel("mobile-last-used-runtime-mode")),
-);
+const lastUsedRuntimeModeAtom = lastUsedRuntimeModeFamily(environmentThreadShells.threadShellsAtom);
 
 /** The runtime mode last used in a project. Null reads nothing. */
 export function useLastUsedRuntimeMode(project: ScopedProjectRef | null): RuntimeMode | null {
