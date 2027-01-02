@@ -9609,6 +9609,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly exitedUnexpectedly?: boolean;
             /** Nothing will replay the buffered wakes, so they are reported as lost too. */
             readonly dropWakes?: boolean;
+            readonly restoredCrons?: ReadonlyArray<SessionCronSummary>;
           },
         ) {
           const roster = rosterForNativeThread(
@@ -9652,6 +9653,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (options?.dropWakes) yield* clearWakeStateForNativeThread(nativeThreadId);
           scheduledWakeupsByNativeThread.delete(nativeThreadId);
           sessionCronsByNativeThread.delete(nativeThreadId);
+          if (options?.restoredCrons?.length) {
+            sessionCronsByNativeThread.set(nativeThreadId, options.restoredCrons);
+          }
           possibleEarlyWakeNativeThreads.delete(nativeThreadId);
           heldTurnNotificationsByNativeThread.delete(nativeThreadId);
           yield* clearPendingBackgroundTasksForNativeThread(nativeThreadId);
@@ -17689,26 +17693,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Scheduled work that a new process would lose. Recurring crons can last weeks and a
-          // resumed session restores them, except on older CLIs or when created before a /clear.
-          const holdsOneShotSchedule = (live: ClaudeLiveQueryContext) => {
-            if (scheduledWakeupsByNativeThread.has(live.nativeThreadId)) return true;
-            const crons = sessionCronsByNativeThread.get(live.nativeThreadId) ?? [];
-            if (crons.length === 0) return false;
+          // A resumed session restores recurring crons, which can last weeks, except on older
+          // CLIs or when created before a /clear.
+          const restoredCrons = (live: ClaudeLiveQueryContext) => {
             const version = live.claudeCodeVersion;
-            return (
-              crons.some((cron) => !cron.recurring) ||
+            return live.nativeThreadId !== nativeThreadId ||
               resumeSessionAt !== undefined ||
               (live.options.sessionId ?? live.options.resume) !== live.nativeThreadId ||
               version === undefined ||
               !parseSemver(version) ||
               compareSemverVersions(version, CLAUDE_RESUME_RESTORES_CRONS_VERSION) < 0
-            );
+              ? []
+              : (sessionCronsByNativeThread.get(nativeThreadId) ?? []).filter(
+                  (cron) => cron.recurring,
+                );
           };
+          const losesScheduleOnRestart = (live: ClaudeLiveQueryContext) =>
+            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
+            (sessionCronsByNativeThread.get(live.nativeThreadId)?.length ?? 0) >
+              restoredCrons(live).length;
           // Only a tool change waits for scheduled work. Anything else that needs a new process
           // replaces it, as it does when no tools changed.
           const defersToolsForSchedule = (live: ClaudeLiveQueryContext) =>
-            holdsOneShotSchedule(live) &&
+            losesScheduleOnRestart(live) &&
             claudeEffectiveQueryPolicyKey(
               queryPolicy,
               {
@@ -17941,6 +17948,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               clearedNativeSessions.delete(originId);
             }
           }
+          // Claude reports its crons only when a turn completes, and this one may fail.
+          const carriedCrons =
+            closingExisting !== null && !hasClaudeQueryEnded(closingExisting)
+              ? restoredCrons(closingExisting)
+              : [];
           if (closingExisting !== null) {
             // A process that already exited was not stopped, so its subagents end as failed.
             if (!closingExisting.streamEnded) yield* markQueryStopping(closingExisting);
@@ -18131,6 +18143,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
             status: "active",
+            restoredCrons: carriedCrons,
             exitedUnexpectedly:
               closedExistingNativeThreadId === nativeThreadId && (yield* hasUnhandledExit),
           });

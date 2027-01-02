@@ -11344,8 +11344,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* sessions.set({ ...session, tools: agentTools([], ["review"]) });
         yield* h.startTurn("Anything new?", withToken("first-token"));
         assert.equal(h.claude.processCount(), processes);
-        yield* reportSessionCron(h, recurring);
-        yield* h.finishTurn();
+        // A failed turn reports no crons, and the job must still keep the process alive.
+        yield* h.claude.emitAndWait(
+          F.result({ result: "API Error", isError: true, terminalReason: "api_error" }),
+        );
+        assert.equal((yield* h.awaitTerminal(2)).status, "failed");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.lengthOf(h.publishedRoster(), 1);
 
         // A renewed token still reaches Claude, as it would without the tool change.
         yield* h.startTurn("List the pull requests.", withToken("renewed-token"));
