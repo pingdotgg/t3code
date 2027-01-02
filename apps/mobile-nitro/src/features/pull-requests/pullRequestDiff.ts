@@ -70,9 +70,11 @@ export function usePullRequestDiff(params: PullRequestParams) {
   );
   const firstPage = useAtomValue(pageAtom(null));
   const result = useAtomValue(pageAtom(cursor));
-  // Past page one only a settled read counts; a refetch still holds the page an older head gave.
+  // Past page one only a settled read counts; a refetch or a failure still holds the older page.
   const page =
-    cursor === null || !result.waiting ? AsyncResult.getOrElse(result, () => null) : null;
+    cursor === null || (result._tag === "Success" && !result.waiting)
+      ? AsyncResult.getOrElse(result, () => null)
+      : null;
   // Pages read again (after a reconnect, say) may come from a newer head than the pages beside
   // them, so any changed page restarts from page one instead of joining the others.
   const restarted =
@@ -83,7 +85,14 @@ export function usePullRequestDiff(params: PullRequestParams) {
       (page !== null &&
         stored.some((loaded) => loaded.cursor === cursor) &&
         retainPullRequestDiffPage(stored, cursor, page) !== stored));
-  const staleContinuations = state.key === key && (restarted || state.staleContinuations === true);
+  // A newer page one also outdates later pages that another screen already loaded.
+  const replacedFirstPage =
+    cursor === null &&
+    page !== null &&
+    stored.length > 0 &&
+    retainPullRequestDiffPage(stored, null, page) !== stored;
+  const staleContinuations =
+    state.key === key && (restarted || replacedFirstPage || state.staleContinuations === true);
   const pages = useMemo(() => {
     if (restarted) return stored.slice(0, 1);
     return page ? retainPullRequestDiffPage(stored, cursor, page) : stored;
