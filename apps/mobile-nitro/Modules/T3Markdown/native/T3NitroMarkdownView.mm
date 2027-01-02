@@ -91,12 +91,15 @@ static id _Nullable T3ParseJSON(NSString *json)
   return data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
 }
 
-/** A link icon by its path in the bundled `icons` folder; the fork's icon loader reads it as a file. */
+/** The renderer loads signed app icons over HTTP and bundled icons from disk. */
 static NSString *T3IconPath(id name)
 {
   NSString *relative = T3String(name);
   if (relative.length == 0) {
     return @"";
+  }
+  if ([relative hasPrefix:@"https://"] || [relative hasPrefix:@"http://"]) {
+    return relative;
   }
   static NSString *root;
   static dispatch_once_t once;
@@ -641,6 +644,13 @@ static void T3SyncCodeBlockViewport(ENRMCodeBlockContainerView *codeBlock, ENRMV
   [codeBlock updateViewportInVisibleArea:area];
 }
 
+/** Copies with the same light haptic as T3Platform's copyText. */
+static void T3CopyText(NSString *text)
+{
+  UIPasteboard.generalPasteboard.string = text;
+  [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+}
+
 static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)
 {
   if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
@@ -834,7 +844,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     }
     codeBlock.dynamicProps = _dynamicBlockProps;
     codeBlock.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
+      T3CopyText(code);
     };
     [codeBlock updateViewportInVisibleArea:_visibleArea];
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
@@ -848,7 +858,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
     quote.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
+      T3CopyText(code);
     };
   }
 #if ENRICHED_MARKDOWN_MATH
@@ -1267,7 +1277,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
-    UIPasteboard.generalPasteboard.string = url;
+    T3CopyText(url);
   } else {
     [self shareURL:url];
   }
