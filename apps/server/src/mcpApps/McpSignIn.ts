@@ -51,7 +51,7 @@ import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
-import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -249,12 +249,20 @@ const make = Effect.gen(function* () {
       if (providerSessionId == null || !(yield* providerSessions.isLive(providerSessionId))) return;
       // Background tasks, live requests and other threads' work outlive a turn; closing the
       // process would kill them, so any of those, or a failed check, keeps the session.
+      // Read here: the release runs the check below while it holds the session.
+      const runtime = Option.getOrUndefined(
+        yield* providerSessions.get(providerSessionId, { touchActivity: false }),
+      );
       const unfinished = Effect.gen(function* () {
         const others = yield* providerSessions.otherWorkingThreads({
           providerSessionId,
           threadId: input.threadId,
         });
         if (others.length > 0) return true;
+        // Work only the process knows of, such as a command still running after its turn ended.
+        if (runtime?.hasPendingBackgroundWork && (yield* runtime.hasPendingBackgroundWork)) {
+          return true;
+        }
         const records = yield* projections.getThreadRecords(
           input.threadId,
           ["runs", "runtimeRequests", "providerThreads"],
@@ -407,8 +415,9 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Points the live process at the gateway for a server it reaches directly, so a session with
-   * unfinished work takes the sign-in without closing. False leaves the session as it was.
+   * Points the live session at the gateway for a server it reaches directly, so one with
+   * unfinished work takes the sign-in without closing. False leaves the session and its routes as
+   * they were.
    */
   const repointThroughGateway = Effect.fn("McpSignIn.repointThroughGateway")(
     function* (input: ProviderMcpSignInStartInput) {
@@ -416,27 +425,35 @@ const make = Effect.gen(function* () {
       const live = yield* resolve(input);
       const repoint = live.mcpSignIn.repoint;
       const session = yield* mcpSessions.read(input.threadId);
-      if (repoint === undefined || session?.refreshGatewayTools === undefined) return false;
-      const thread = yield* projections.getThread(input.threadId);
-      const rerouted = yield* session.refreshGatewayTools(thread, true);
-      const server = rerouted?.tools?.servers.find((candidate) => candidate.name === input.server);
-      // The process holds the other servers as it opened with them: only this one may differ.
-      const others = (tools: typeof session.tools) =>
-        JSON.stringify([
-          tools?.servers.filter((candidate) => candidate.name !== input.server),
-          tools?.disabledSkills,
-          tools?.disabledAgentMcpServers,
-        ]);
-      const repointed =
-        server !== undefined &&
-        others(rerouted?.tools) === others(session.tools) &&
-        (yield* gateway.value.routes(input.threadId, input.server)) &&
-        (yield* repoint({ providerThread: live.providerThread, server }).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        ));
-      if (!repointed) yield* mcpSessions.set(session);
-      return repointed;
+      const tools = session?.tools;
+      if (repoint === undefined || session === undefined || tools === undefined) return false;
+      const server = yield* gateway.value.routeServer({
+        threadId: input.threadId,
+        credentialId: session.providerSessionId,
+        name: input.server,
+        endpoint: session.endpoint,
+        authorizationHeader: session.authorizationHeader,
+      });
+      if (server === undefined) return false;
+      // The route must exist before the provider connects through it, so a refusal takes it back:
+      // a route the process doesn't use would send every later sign-in to `reconnect`.
+      const accepted = yield* repoint({ providerThread: live.providerThread, server }).pipe(
+        Effect.as(true),
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
+      if (!accepted) {
+        yield* gateway.value.unrouteServer(input.threadId, input.server);
+        return false;
+      }
+      yield* mcpSessions.set({
+        ...session,
+        tools: agentTools(
+          tools.servers.map((candidate) => (candidate.name === input.server ? server : candidate)),
+          tools.disabledSkills,
+          tools.disabledAgentMcpServers,
+        ),
+      });
+      return true;
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );

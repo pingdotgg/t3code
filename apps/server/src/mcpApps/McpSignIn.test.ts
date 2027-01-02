@@ -58,6 +58,7 @@ const input = { threadId, providerThreadId, server: McpServerName.make("logs") }
 
 const makeSessionAdapter = (options: {
   readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
+  readonly backgroundWork?: boolean;
   readonly onRelease?: () => void;
 }): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId: claude,
@@ -97,6 +98,7 @@ const makeSessionAdapter = (options: {
         rollbackThread: unsupported,
         forkThread: unsupported,
         ...(options.mcpSignIn === undefined ? {} : { mcpSignIn: options.mcpSignIn }),
+        ...(options.backgroundWork ? { hasPendingBackgroundWork: Effect.succeed(true) } : {}),
       };
       return runtime;
     }),
@@ -288,6 +290,8 @@ const withHarness = <A, E>(
     readonly unreadableSubagent?: boolean;
     /** The thread's own next turn is starting and has not marked the session busy yet. */
     readonly turnStarting?: boolean;
+    /** The process still runs work of a settled turn that no projection records. */
+    readonly backgroundWork?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -299,6 +303,7 @@ const withHarness = <A, E>(
       readonly repointed: Array<string>;
       /** The server's address in the thread's MCP session. */
       readonly sessionUrl: Effect.Effect<string | undefined>;
+      readonly routed: Effect.Effect<boolean>;
     };
   }) => Effect.Effect<A, E>,
 ) => {
@@ -312,6 +317,7 @@ const withHarness = <A, E>(
     reconnected: [] as Array<string>,
     repointed: [] as Array<string>,
     sessionUrl: Effect.undefined as Effect.Effect<string | undefined>,
+    routed: Effect.succeed(false),
   };
   const mcpSignIn: ProviderAdapter.ProviderAdapterMcpSignIn = {
     start: () =>
@@ -360,6 +366,7 @@ const withHarness = <A, E>(
     ProviderAdapterRegistry.layerFromAdapters([
       makeSessionAdapter({
         mcpSignIn,
+        ...(options.backgroundWork ? { backgroundWork: true } : {}),
         onRelease: () => {
           releasedCount += 1;
         },
@@ -480,8 +487,7 @@ const withHarness = <A, E>(
       ),
     });
     if (options.unrouted !== true) {
-      // As the session manager keeps it: the tools as routed when the session was prepared, and
-      // a refresh that routes them again.
+      // As the session manager keeps it: the tools as routed when the session was prepared.
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const session: McpProviderSessionConfig = {
         environmentId: EnvironmentId.make("environment-a"),
@@ -492,14 +498,9 @@ const withHarness = <A, E>(
         authorizationHeader: "Bearer test",
         browserToolsAvailable: false,
         tools: yield* route,
-        refreshGatewayTools: () =>
-          Effect.gen(function* () {
-            const updated = { ...session, tools: yield* route };
-            yield* mcpSessions.set(updated);
-            return updated;
-          }),
       };
       yield* mcpSessions.set(session);
+      calls.routed = gateway.routes(threadId, "logs");
       calls.sessionUrl = mcpSessions.read(threadId).pipe(
         Effect.map((current) => {
           const transport = current?.tools?.servers[0]?.transport;
@@ -632,12 +633,25 @@ it.effect("points a busy session at the gateway when its provider can, without r
       }),
     );
 
-    // A refused replacement leaves the session direct, and an idle one reopens as before.
+    // A refused replacement leaves the session direct and unrouted, so each later sign-in takes
+    // the reopen path again instead of reconnecting the direct address.
+    yield* withHarness(
+      { enabled: true, turnStarting: true, repoint: "fails" },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          for (const _attempt of [1, 2]) {
+            yield* service.start(input);
+            yield* service.complete({ ...input, callbackUrl });
+            assert.strictEqual(yield* calls.sessionUrl, "https://logs.example/mcp");
+            assert.isFalse(yield* calls.routed);
+            assert.deepStrictEqual(calls.reconnected, []);
+          }
+        }),
+    );
     yield* withHarness({ enabled: true, repoint: "fails" }, ({ service, calls }) =>
       Effect.gen(function* () {
         yield* service.start(input);
         yield* service.complete({ ...input, callbackUrl });
-        assert.strictEqual(yield* calls.sessionUrl, "https://logs.example/mcp");
         assert.strictEqual(calls.released(), 1);
       }),
     );
@@ -655,7 +669,7 @@ it.effect("points a busy session at the gateway when its provider can, without r
   }),
 );
 
-it.effect.each([{ othersWorking: true }, { turnStarting: true }])(
+it.effect.each([{ othersWorking: true }, { turnStarting: true }, { backgroundWork: true }])(
   "keeps a provider session a turn still needs (%o)",
   (options) =>
     withHarness({ enabled: true, ...options }, ({ service, calls }) =>

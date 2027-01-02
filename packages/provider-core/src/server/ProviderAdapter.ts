@@ -921,9 +921,10 @@ export interface ProviderAdapterMcpSignIn {
     readonly server: string;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
   /**
-   * Replaces a server's config in the live session and connects it, after T3 signed in a server
-   * the session reaches directly. A provider without it takes the gateway route when its session
-   * next opens, which a session with unfinished work puts off.
+   * Takes a server's gateway config in the live session, after T3 signed in a server the session
+   * reaches directly: at once, or as soon as the session's work lets the provider load it. The
+   * session's MCP tools are updated after it succeeds. A provider without it takes the route when
+   * its session next opens, which a session with unfinished work puts off.
    */
   readonly repoint?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

@@ -11821,6 +11821,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
             }),
+            // Codex takes a thread's own servers only when the thread loads, and loading ends its
+            // running commands. The next turn without such work loads the session's new tools.
+            repoint: () => Effect.void,
             start: Effect.fn("CodexAdapter.mcpSignIn.start")(
               function* ({ providerThread, server }) {
                 const threadId = yield* getNativeThreadId(providerThread);

@@ -73,13 +73,9 @@ export interface McpProviderSessionConfig {
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task, or a pull request watch the current goal asked for, will wake this thread. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
-  /**
-   * Recheck gateway routes before deciding whether a live process can serve this turn. A sign-in
-   * changes routes and leaves the configured tools as they were, so `signedIn` routes again anyway.
-   */
+  /** Recheck gateway routes before deciding whether a live process can serve this turn. */
   readonly refreshGatewayTools?: (
     thread: OrchestrationV2AppThread,
-    signedIn?: boolean,
   ) => Effect.Effect<McpProviderSessionConfig | undefined>;
   /** Set while T3 can start command servers itself; see `withCommandsOnFirstUse`. */
   readonly relayCommands?: (

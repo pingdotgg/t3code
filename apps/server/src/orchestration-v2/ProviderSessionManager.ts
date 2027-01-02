@@ -955,7 +955,6 @@ export const layerWithOptions = (
         const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
           function* (
             thread: OrchestrationV2AppThread,
-            signedIn?: boolean,
           ): Effect.fn.Return<McpProviderSessionConfig | undefined> {
             const session = yield* mcpSessions.read(threadId);
             if (!session || Option.isNone(serverSettings)) return session;
@@ -966,7 +965,7 @@ export const layerWithOptions = (
               return session;
             const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
-            if (signedIn !== true && configured.fingerprint === fingerprint) return session;
+            if (configured.fingerprint === fingerprint) return session;
             const tools = yield* withEnvironmentReferences(threadId, configured);
             const updated = {
               ...session,

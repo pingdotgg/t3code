@@ -769,24 +769,50 @@ it.live("ends open streams when the credential is revoked or settings change", (
   }).pipe(Effect.scoped),
 );
 
-it.live("routes a server signed in mid-session without ending the session's other relays", () =>
+it.live("routes one server signed in mid-session and leaves the session's other relays alone", () =>
   Effect.gen(function* () {
-    const { route, services, gateway, servers } = yield* setup;
-    yield* route();
-    const { handler } = yield* handlerFor(services, { servers });
+    const { services, gateway, servers, upstream } = yield* setup;
+    const oauth = Context.get(services, McpClientOAuth.McpClientOAuth);
+    const wiki: ResolvedMcpServer = {
+      name: "wiki",
+      transport: { type: "http", url: `${upstream.base}/mcp`, headers: [] },
+    };
+    yield* signIn(wiki).pipe(Effect.provide(services));
+    const session = {
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+    };
+    yield* gateway.route({
+      ...session,
+      enabled: true,
+      providerInstanceId: claude,
+      tools: agentTools([...servers, wiki], []),
+    });
+    const { handler } = yield* handlerFor(services, { servers: [...servers, wiki] });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const held = yield* openHeldStream(handler);
     const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
-    assert.isFalse(yield* gateway.routes(threadA, "docs"));
 
+    // Another routed server's grant ends before the direct one is signed in.
+    yield* oauth.signOut(wiki);
     const docs = servers.find((server) => server.name === "docs")!;
+    assert.isUndefined(yield* gateway.routeServer({ ...session, name: "docs" }));
     yield* signIn(docs).pipe(Effect.provide(services));
-    const rerouted = yield* route();
+    assert.isUndefined(
+      yield* gateway.routeServer({ ...session, credentialId: "credential-b", name: "docs" }),
+    );
+    const routed = yield* gateway.routeServer({ ...session, name: "docs" });
 
-    assert.deepInclude(rerouted.servers.find((server) => server.name === "docs")?.transport, {
-      url: "http://127.0.0.1:3773/mcp/up/docs",
-    });
+    assert.deepInclude(routed?.transport, { url: "http://127.0.0.1:3773/mcp/up/docs" });
     assert.strictEqual((yield* call(handler, "/mcp/up/docs", { bearer: "session-a" })).status, 200);
+    assert.isTrue(yield* relay!.active);
+    assert.isTrue(relay!.ownsSession("upstream-session"));
+    assert.isTrue(yield* gateway.routes(threadA, "wiki"));
+
+    yield* gateway.unrouteServer(threadA, "docs");
+    assert.isFalse(yield* gateway.routes(threadA, "docs"));
     assert.isTrue(yield* relay!.active);
     yield* Effect.promise(() => held.reader.cancel());
   }).pipe(Effect.scoped),

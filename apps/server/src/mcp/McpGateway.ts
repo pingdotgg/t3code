@@ -92,6 +92,20 @@ export class McpGateway extends Context.Service<
       scope: McpThreadInvocationScope,
       name: string,
     ) => Effect.Effect<McpGatewayRoute | undefined>;
+    /**
+     * Routes one more of a live session's servers, after T3 signed it in, and returns it as the
+     * agent reaches it. The session's other routes, relays and upstream sessions are untouched.
+     * Undefined when the credential is not the thread's or T3 holds no sign-in for the server.
+     */
+    readonly routeServer: (input: {
+      readonly threadId: ThreadId;
+      readonly credentialId: string;
+      readonly name: string;
+      readonly endpoint: string;
+      readonly authorizationHeader: string;
+    }) => Effect.Effect<ResolvedMcpServer | undefined>;
+    /** Takes back a `routeServer` the provider did not accept. */
+    readonly unrouteServer: (threadId: ThreadId, name: string) => Effect.Effect<void>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
@@ -125,6 +139,19 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
   const { clientSecret: _secret, ...publicClient } = server.transport.oauth;
   return { name: server.name, transport: { ...server.transport, oauth: publicClient } };
 };
+
+const routedServer = (
+  name: ResolvedMcpServer["name"],
+  endpoint: string,
+  authorizationHeader: string,
+): ResolvedMcpServer => ({
+  name,
+  transport: {
+    type: "http",
+    url: `${endpoint}/up/${name}`,
+    headers: [{ name: "Authorization", value: authorizationHeader, sensitive: true }],
+  },
+});
 
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
@@ -185,14 +212,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       routed.add(server.name);
-      servers.push({
-        name: server.name,
-        transport: {
-          type: "http",
-          url: `${input.endpoint}/up/${server.name}`,
-          headers: [{ name: "Authorization", value: input.authorizationHeader, sensitive: true }],
-        },
-      });
+      servers.push(routedServer(server.name, input.endpoint, input.authorizationHeader));
     }
     const freshRevoked = yield* Deferred.make<void>();
     const displaced = yield* Ref.modify(bindings, (map) => {
@@ -200,15 +220,8 @@ const make = Effect.gen(function* () {
       const sameSession =
         previous?.credentialId === input.credentialId &&
         previous.providerInstanceId === input.providerInstanceId;
-      if (
-        sameSession &&
-        sameCandidates(previous, candidates) &&
-        [...previous.routed].every((name) => routed.has(name))
-      ) {
-        if (previous.routed.size === routed.size) return [undefined, map] as const;
-        // A sign-in only added routes: the relays and sessions of the others carry on.
-        return [undefined, new Map(map).set(input.threadId, { ...previous, routed })] as const;
-      }
+      if (sameSession && sameUpstreams(previous, candidates, routed))
+        return [undefined, map] as const;
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
@@ -307,6 +320,34 @@ const make = Effect.gen(function* () {
     }),
     signInTarget,
     upstream,
+    routeServer: Effect.fn("McpGateway.routeServer")(function* (input) {
+      const candidate = (yield* Ref.get(bindings)).get(input.threadId)?.candidates.get(input.name);
+      if (candidate === undefined || !(yield* oauth.holdsToken(candidate))) return undefined;
+      // Only `routed` is replaced: relays in flight share the rest of the binding.
+      const added = yield* Ref.modify(bindings, (map) => {
+        const binding = map.get(input.threadId);
+        if (
+          binding?.credentialId !== input.credentialId ||
+          binding.candidates.get(input.name) !== candidate
+        ) {
+          return [false, map] as const;
+        }
+        const routed = new Set(binding.routed).add(input.name);
+        return [true, new Map(map).set(input.threadId, { ...binding, routed })] as const;
+      });
+      return added
+        ? routedServer(candidate.name, input.endpoint, input.authorizationHeader)
+        : undefined;
+    }),
+    unrouteServer: Effect.fn("McpGateway.unrouteServer")(function* (threadId, name) {
+      yield* Ref.update(bindings, (map) => {
+        const binding = map.get(threadId);
+        if (binding?.routed.has(name) !== true) return map;
+        const routed = new Set(binding.routed);
+        routed.delete(name);
+        return new Map(map).set(threadId, { ...binding, routed });
+      });
+    }),
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
       threadId: ThreadId,
       name: string,
@@ -340,11 +381,15 @@ const make = Effect.gen(function* () {
   });
 });
 
-function sameCandidates(
+function sameUpstreams(
   binding: ThreadBinding,
   candidates: ReadonlyMap<string, McpGatewayUpstream>,
+  routed: ReadonlySet<string>,
 ) {
-  if (binding.candidates.size !== candidates.size) return false;
+  if (binding.routed.size !== routed.size || binding.candidates.size !== candidates.size) {
+    return false;
+  }
+  for (const name of routed) if (!binding.routed.has(name)) return false;
   for (const [name, upstream] of candidates) {
     const known = binding.candidates.get(name);
     if (known === undefined || JSON.stringify(known) !== JSON.stringify(upstream)) return false;
