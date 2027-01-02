@@ -3,6 +3,7 @@ import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/enviro
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
+  IssueOperationError,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -20,12 +21,13 @@ import {
 } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -36,6 +38,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  isAtomCommandOutcomeUnknown,
   isAwaitingAnswer,
   selectEnvironmentQueryData,
 } from "./runtime.ts";
@@ -294,6 +297,20 @@ export function linkedIssueSummaryTrackers(capabilities: ExecutionEnvironmentCap
 type SummaryTrackers = ReadonlyArray<string>;
 
 type IssueListRefreshMode = "manual" | "background";
+
+const isIssueOperationError = Schema.is(IssueOperationError);
+
+/**
+ * A failed comment can still be on the tracker, such as when its answer was lost. Not after a
+ * refusal, where a reload would only fail the same way over the issue already shown.
+ */
+function commentMayBePosted(exit: Exit.Exit<unknown, unknown>): boolean {
+  if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
+  const error = Cause.squash(exit.cause);
+  return isIssueOperationError(error)
+    ? error.reason === undefined
+    : isAtomCommandOutcomeUnknown(AsyncResult.failure(exit.cause));
+}
 
 /**
  * Every read goes to a tracker API over the environment, so results are reused for a short while
@@ -591,8 +608,8 @@ export function createIssueEnvironmentAtoms<R, E>(
       tag: WS_METHODS.issuesComment,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      // A failed comment can still be on the tracker, such as when its answer was lost.
-      onSettled: refreshDetail,
+      onSettled: (target, registry, exit) =>
+        commentMayBePosted(exit) ? refreshDetail(target, registry) : Effect.void,
     }),
     update: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:update",

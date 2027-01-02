@@ -245,15 +245,18 @@ it.effect("an open issue shows a comment that was saved although posting it fail
     const target = { environmentId, label: "Issues", httpBaseUrl: "https://issues.example.test" };
     const row = entry({ key: "1" });
     let saved: ReadonlyArray<IssueComment> = [];
+    let reads = 0;
+    let failure = new IssueOperationError({ operation: "comment", detail: "Timed out." });
     const client = {
       [WS_METHODS.issuesDetail]: () =>
-        Effect.sync(
-          () => ({ ...row, body: "", comments: saved, states: [] }) as unknown as IssueDetail,
-        ),
+        Effect.sync(() => {
+          reads += 1;
+          return { ...row, body: "", comments: saved, states: [] } as unknown as IssueDetail;
+        }),
       [WS_METHODS.issuesComment]: () =>
         Effect.suspend(() => {
           saved = [comment("saved")];
-          return new IssueOperationError({ operation: "comment", detail: "Timed out." });
+          return failure;
         }),
     };
     const supervisor = {
@@ -304,10 +307,19 @@ it.effect("an open issue shows a comment that was saved although posting it fail
     );
     expect(yield* shown).toEqual([]);
 
-    const posted = yield* Effect.exit(
-      atoms.comment.run(registry, { environmentId, input: { ...input, body: "Hello" } }),
-    );
-    expect(posted._tag).toBe("Failure");
+    const post = atoms.comment.run(registry, { environmentId, input: { ...input, body: "Hello" } });
+    expect((yield* Effect.exit(post))._tag).toBe("Failure");
     expect(yield* shown).toEqual(["saved"]);
+    expect(reads).toBe(2);
+
+    // A refused comment was never posted, and a reload would only be refused too.
+    failure = new IssueOperationError({
+      operation: "comment",
+      detail: "Rate limited.",
+      reason: "rate-limited",
+    });
+    expect((yield* Effect.exit(post))._tag).toBe("Failure");
+    expect(yield* shown).toEqual(["saved"]);
+    expect(reads).toBe(2);
   }),
 );
