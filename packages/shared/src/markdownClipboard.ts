@@ -1,3 +1,4 @@
+import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 import { inlineCodeDelimiters } from "./composerCodeFence.ts";
 import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
@@ -353,11 +354,18 @@ function escapeProse(text: string): string {
   });
 }
 
+function keepsDestination(href: string): boolean {
+  if (/^(?:https?:\/\/|mailto:)/i.test(href)) return true;
+  const url = parseUrl(href);
+  return url !== null && isLocalEditorFileUrl(url);
+}
+
 const sameWebUrl = (label: string, href: string) =>
   /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
 function autolinksBare(label: string, href: string, following: () => string): boolean {
-  if (!/^https?:/i.test(href)) return label === href;
+  // GFM links a bare `mailto:` address but never a bare editor link.
+  if (!/^https?:/i.test(href)) return /^mailto:/i.test(href) && label === href;
   if (!sameWebUrl(label, href)) return false;
   // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
   // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
@@ -425,7 +433,7 @@ export function restorePastedMarkdownLinks(
     // Linked identifiers in API docs code samples must stay literal code.
     if (anchor.closest("pre, code")) continue;
     const href = anchor.getAttribute("href")?.trim() ?? "";
-    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) continue;
+    if (!keepsDestination(href)) continue;
     let url: URL;
     try {
       url = new URL(href);
@@ -526,7 +534,7 @@ function serializeAnchor(
   if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
   // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
   const fragment = href.startsWith("#");
-  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  if (!fragment && !keepsDestination(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
