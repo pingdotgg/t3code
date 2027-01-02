@@ -62,9 +62,11 @@ import {
   hasProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import {
   formatGeneratedBranchName,
   mergeGitStatusParts,
+  parseGitRemoteRepository,
   resolveAutoFeatureBranchName,
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
@@ -824,8 +826,9 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 }
 
 // A branch remote of "." tracks another local branch, which no change request can have as its head.
+// A URL loses its credentials here, so it equals the `remoteUrl` that `readRemoteUrl` returns for it.
 function publishedRemoteName(branchRemote: string | null): string | null {
-  return branchRemote === "." ? null : branchRemote;
+  return branchRemote === "." ? null : branchRemote && withoutRemoteUrlCredentials(branchRemote);
 }
 
 function headBranchProbe(
@@ -963,6 +966,14 @@ export const make = Effect.gen(function* () {
     }
     return configuredFetchUrl(urls, emptyRemoteUrlResets);
   });
+  // A branch can name a repository URL as its remote, which has no `remote.<name>.url`.
+  const remoteUrlFrom = (cwd: string, remoteName: string, urls: readonly string[]) =>
+    fetchUrlFrom(cwd, urls).pipe(
+      Effect.map(
+        (url) =>
+          url ?? (parseGitRemoteRepository(remoteName) && withoutRemoteUrlCredentials(remoteName)),
+      ),
+    );
   const readRemoteUrl = (cwd: string, remoteName: string) =>
     gitCore
       .execute({
@@ -975,7 +986,7 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((result) =>
           result.stdoutTruncated
             ? Effect.succeed(null)
-            : fetchUrlFrom(cwd, result.stdout.split("\0").slice(0, -1)),
+            : remoteUrlFrom(cwd, remoteName, result.stdout.split("\0").slice(0, -1)),
         ),
       );
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
@@ -2182,15 +2193,22 @@ export const make = Effect.gen(function* () {
     return yield* ask({ cwd, context: handle?.context ?? context, repository });
   });
 
-  // An unreadable target leaves the remote's own repository as the one to assume.
-  const targetsRemote = (
+  // An unreadable target leaves the remote's own repository as the one to assume, or the primary
+  // remote's when the branch's remote is a URL, which can name any repository.
+  const targetsRemote = Effect.fn("targetsRemote")(function* (
     cwd: string,
     remoteName: string,
     remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
-  ) =>
-    createsChangeRequestsIn(cwd, remoteName, remote.remoteUrl, remote.repositoryNameWithOwner).pipe(
-      Effect.map((targets) => targets ?? true),
+  ) {
+    const repository = remote.repositoryNameWithOwner;
+    const targets = yield* createsChangeRequestsIn(cwd, remoteName, remote.remoteUrl, repository);
+    if (targets !== null || remoteName !== remote.remoteUrl) return targets ?? true;
+    const primary = yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(
+      Effect.flatMap((primaryName) => resolveRemoteRepositoryContext(cwd, primaryName)),
+      Effect.orElseSucceed(() => null),
     );
+    return primary?.repositoryNameWithOwner?.toLowerCase() === repository?.toLowerCase();
+  });
 
   const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
     cwd: string,
@@ -2248,7 +2266,7 @@ export const make = Effect.gen(function* () {
         for (const name of new Set([remote || "origin", "origin"])) {
           const urlKey = `remote.${name}.url`;
           const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
-          reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
+          reads.remoteUrls.set(name, { readAtMs, value: yield* remoteUrlFrom(cwd, name, urls) });
         }
         const remotes = new Set<string>();
         for (const [key] of entries) {
@@ -2376,12 +2394,14 @@ export const make = Effect.gen(function* () {
       remoteName,
     );
 
+    const isUrlRemote = remoteName !== null && remoteName === remoteRepository.remoteUrl;
     // With no origin to compare against, the only remote is the repository change requests
     // are created in unless the host's own configuration names another, so a branch on it is
     // not a fork. With several remotes, or with that other target, it may still be a fork.
     const isOnlyRemote =
       remoteName !== null &&
       remoteName !== "origin" &&
+      !isUrlRemote &&
       originRepository.remoteUrlKey === null &&
       (yield* readLookupRemotes(cwd, "GitManager.resolveBranchHeadContext.remotes").pipe(
         Effect.map((remotes) => remotes.length),
@@ -2390,24 +2410,25 @@ export const make = Effect.gen(function* () {
       (yield* targetsRemote(cwd, remoteName, remoteRepository));
     const isForeignRemote = remoteName !== null && remoteName !== "origin" && !isOnlyRemote;
 
-    const isCrossRepository =
-      (remoteRepository.repositoryNameWithOwner !== null &&
-      originRepository.repositoryNameWithOwner !== null
-        ? remoteRepository.repositoryNameWithOwner.toLowerCase() !==
-          originRepository.repositoryNameWithOwner.toLowerCase()
-        : isForeignRemote && remoteRepository.repositoryNameWithOwner !== null) ||
-      // A fork as origin, with the host targeting another remote such as upstream.
-      (remoteName !== null &&
-        !isOnlyRemote &&
-        remoteRepository.repositoryNameWithOwner !== null &&
-        !(yield* targetsRemote(cwd, remoteName, remoteRepository)));
+    const isCrossRepository = isUrlRemote
+      ? !(yield* targetsRemote(cwd, remoteName, remoteRepository))
+      : (remoteRepository.repositoryNameWithOwner !== null &&
+        originRepository.repositoryNameWithOwner !== null
+          ? remoteRepository.repositoryNameWithOwner.toLowerCase() !==
+            originRepository.repositoryNameWithOwner.toLowerCase()
+          : isForeignRemote && remoteRepository.repositoryNameWithOwner !== null) ||
+        // A fork as origin, with the host targeting another remote such as upstream.
+        (remoteName !== null &&
+          !isOnlyRemote &&
+          remoteRepository.repositoryNameWithOwner !== null &&
+          !(yield* targetsRemote(cwd, remoteName, remoteRepository)));
 
     const ownerHeadSelector =
       remoteRepository.ownerLogin && headBranch.length > 0
         ? `${remoteRepository.ownerLogin}:${headBranch}`
         : null;
     const remoteAliasHeadSelector =
-      remoteName && headBranch.length > 0 ? `${remoteName}:${headBranch}` : null;
+      remoteName && !isUrlRemote && headBranch.length > 0 ? `${remoteName}:${headBranch}` : null;
     const shouldProbeRemoteOwnedSelectors = isCrossRepository || isForeignRemote;
 
     const headSelectors: string[] = [];
