@@ -74,6 +74,7 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
+const SSH_OWNER_POLL_MS = 1_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1557,6 +1558,53 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
   return legacyOwnerStartedBeforeRecord(output, recordedAt, platform);
 }
 
+const processIsAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+};
+
+const readTrimmed = (path: string): Promise<string | undefined> =>
+  NodeFSP.readFile(path, "utf8").then(
+    (text) => text.trim(),
+    () => undefined,
+  );
+
+/** The PID of the live server on this home if the SSH launch script (packages/ssh) started it. */
+async function sshLaunchedOwnerPid(baseDir: string): Promise<number | undefined> {
+  const launchDir = NodePath.join(baseDir, "ssh-launch");
+  const keys = await NodeFSP.readdir(launchDir).catch(() => []);
+  if (keys.length === 0) return undefined;
+  let pid: unknown;
+  try {
+    pid = JSON.parse(
+      await NodeFSP.readFile(NodePath.join(baseDir, "userdata", "server-runtime.json"), "utf8"),
+    )?.pid;
+  } catch {
+    return undefined;
+  }
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
+  for (const key of keys) {
+    if (
+      (await readTrimmed(NodePath.join(launchDir, key, "pid"))) === String(pid) &&
+      (await readTrimmed(NodePath.join(launchDir, key, "managed"))) === "managed"
+    ) {
+      return processIsAlive(pid) ? pid : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Whether an SSH launch, or a desktop app taking the home back from one, is about to start a server. */
+async function sshLaunchLockHeld(baseDir: string): Promise<boolean> {
+  const holder = await readTrimmed(NodePath.join(baseDir, "ssh-launch", ".launch.lock"));
+  if (holder === undefined) return false;
+  return !/^[1-9]\d*$/u.test(holder) || processIsAlive(Number(holder));
+}
+
 const stopMarkerPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_STOP_MARKER_FILE);
 const restartPendingPath = (baseDir: string) =>
@@ -1579,7 +1627,9 @@ export class Launcher {
   readonly #serviceUnit: ServiceUnit | undefined;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
+  readonly #sshOwnerPollMs: number;
   #stateDirFreeProbes = 0;
+  #sshOwnerTimer: NodeJS.Timeout | undefined;
   readonly #output: number | undefined;
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
@@ -1597,6 +1647,7 @@ export class Launcher {
       readonly serviceUnit?: ServiceUnit;
       readonly environment?: Readonly<NodeJS.ProcessEnv>;
       readonly stateDirOwnerPollMs?: number;
+      readonly sshOwnerPollMs?: number;
       /** Launcher and server output, for managers that cannot redirect it. */
       readonly output?: number;
       readonly writeLog?: (line: string) => void;
@@ -1610,6 +1661,7 @@ export class Launcher {
   ) {
     this.#baseDir = baseDir;
     this.#stateDirOwnerPollMs = options.stateDirOwnerPollMs ?? STATE_DIR_OWNER_POLL_MS;
+    this.#sshOwnerPollMs = options.sshOwnerPollMs ?? SSH_OWNER_POLL_MS;
     this.#backupSpaceProbe = options.backupSpaceProbe;
     this.#readStartFreeBytes = options.readStartFreeBytes;
     this.#serviceUnit = options.serviceUnit;
@@ -1743,6 +1795,8 @@ export class Launcher {
   #clearTimer(): void {
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    clearInterval(this.#sshOwnerTimer);
+    this.#sshOwnerTimer = undefined;
   }
 
   async #serviceStartDiskSpaceBlocker(): Promise<string | undefined> {
@@ -2270,18 +2324,34 @@ export class Launcher {
       }
     }
     this.#releaseServing();
-    this.#log(
-      "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
-    );
     this.#stateDirFreeProbes = 0;
     // The interval also keeps Node alive: signal listeners alone do not.
     this.#timer = setInterval(
       () => this.#enqueue(() => this.#reclaimStateDir()),
       this.#stateDirOwnerPollMs,
     );
+    await this.#watchSshOwner();
+    this.#log(
+      "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
+    );
   }
 
-  async #reclaimStateDir(): Promise<void> {
+  // The desktop that launched the owner over SSH starts another within seconds of its exit, so the
+  // owner poll would never find the home free twice.
+  async #watchSshOwner(): Promise<void> {
+    clearInterval(this.#sshOwnerTimer);
+    this.#sshOwnerTimer = undefined;
+    const pid = await sshLaunchedOwnerPid(this.#baseDir);
+    if (pid === undefined || this.#timer === undefined) return;
+    this.#sshOwnerTimer = setInterval(() => {
+      if (processIsAlive(pid)) return;
+      clearInterval(this.#sshOwnerTimer);
+      this.#sshOwnerTimer = undefined;
+      this.#enqueue(() => this.#reclaimStateDir(true));
+    }, this.#sshOwnerPollMs);
+  }
+
+  async #reclaimStateDir(sshOwnerExited = false): Promise<void> {
     if (this.#stopRequested) {
       this.#clearTimer();
       return;
@@ -2290,9 +2360,24 @@ export class Launcher {
     const owned = await stateDirOwned(this.#baseDir);
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
-    // A relaunching desktop app frees the home for a few seconds; leave it that gap.
-    this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
-    if (this.#stateDirFreeProbes < 2) return;
+    if (owned) {
+      this.#stateDirFreeProbes = 0;
+      await this.#watchSshOwner();
+      return;
+    }
+    if (sshOwnerExited) {
+      // Claim before reading the launch lock: a launch that takes it later sees the claim and waits.
+      await this.#claimServing();
+      if (await sshLaunchLockHeld(this.#baseDir)) {
+        this.#releaseServing();
+        return;
+      }
+      if (this.#timer === undefined) return;
+    } else {
+      // A relaunching desktop app frees the home for a few seconds; leave it that gap.
+      this.#stateDirFreeProbes += 1;
+      if (this.#stateDirFreeProbes < 2) return;
+    }
     this.#clearTimer();
     await this.#claimServing();
     this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");

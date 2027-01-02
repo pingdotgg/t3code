@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a second server process stands in for one launched over SSH.
+import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the free-space probe is a plain Promise callback.
 import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- models the service manager reading disk through the launcher's Promise callback.
@@ -742,6 +744,75 @@ process.exit(0);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
       assert.strictEqual(spawnCount, 2);
+    }),
+  );
+
+  // The desktop that launched the owner over SSH reconnects before the owner poll runs again.
+  it.effect("[#48447] restarts as soon as an owner launched over SSH exits", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-reclaim-ssh-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
+      const launchDir = path.join(root, "ssh-launch", "key");
+      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
+      yield* fs.makeDirectory(launchDir, { recursive: true });
+      const serverPath = yield* writeFakeRuntime(
+        fs,
+        path,
+        path.join(root, "runtime", "versions", "1.0.0"),
+        [
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
+          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
+          'process.send("owner");',
+          "setInterval(() => {}, 1_000);",
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      const sshOwner = NodeChildProcess.fork(serverPath);
+      yield* Effect.addFinalizer(() => Effect.sync(() => sshOwner.kill("SIGKILL")));
+      const sshOwned = Promise.withResolvers<void>();
+      sshOwner.once("message", () => sshOwned.resolve());
+      yield* Effect.promise(() => sshOwned.promise);
+      yield* fs.writeFileString(
+        path.join(root, "userdata", "server-runtime.json"),
+        JSON.stringify({ pid: sshOwner.pid, ownerId: "ssh" }),
+      );
+      yield* fs.writeFileString(path.join(launchDir, "pid"), `${sshOwner.pid}\n`);
+      yield* fs.writeFileString(path.join(launchDir, "managed"), "managed\n");
+
+      const refused = Promise.withResolvers<void>();
+      const owned = Promise.withResolvers<void>();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          sshOwnerPollMs: 10,
+          writeLog: (line) => {
+            if (line.includes("owns this T3 home")) refused.resolve();
+          },
+          onChildSpawn: (child) => child.once("message", () => owned.resolve()),
+        },
+      );
+      const running = launcher.run();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await launcher.stop("SIGTERM");
+          await running;
+        }),
+      );
+      yield* Effect.promise(() => refused.promise);
+      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      sshOwner.kill("SIGKILL");
+      yield* Effect.promise(() => owned.promise);
+      assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
     }),
   );
 
