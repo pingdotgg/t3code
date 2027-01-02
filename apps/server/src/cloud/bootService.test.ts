@@ -186,7 +186,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         !(input.args[0] === "/Delete" && control.taskUnloadable === true);
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
-          const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
+          // schtasks reads a file without a BOM in the ANSI code page, not as UTF-8.
+          const bytes = yield* fs.readFile(input.args[2] ?? "");
+          const xml =
+            bytes[0] === 0xff ? decodeServiceUnit(bytes) : Buffer.from(bytes).toString("latin1");
           control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
         }
         if (control.task !== undefined && input.args[0] === "/Change") {
@@ -862,6 +865,31 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect.each(["symlink", "directory"] as const)(
+    "recognizes the same Linux service after installing through the %s",
+    (installedThrough) =>
+      Effect.gen(function* () {
+        const { service, fs, home, baseDir, makeService } = yield* makeHarness();
+        const path = yield* Path.Path;
+        const link = path.join(home, "T3 Home");
+        yield* fs.symlink(baseDir, link);
+        const linked = yield* makeService(undefined, "1.2.3", link);
+        const [installer, reader] =
+          installedThrough === "symlink" ? [linked, service] : [service, linked];
+        const plan = yield* installer.install();
+
+        expect(yield* reader.status).toMatchObject({
+          current: true,
+          installedBaseDir: plan.baseDir,
+          problems: [],
+        });
+
+        const unit = yield* fs.readFileString(plan.unitPath);
+        yield* fs.writeFileString(plan.unitPath, unit.replace("Restart=always", "Restart=no"));
+        expect((yield* reader.status).current).toBe(false);
+      }),
+  );
+
   it.effect("restart and install leave a service that serves another T3 home alone", () =>
     Effect.gen(function* () {
       const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
@@ -1245,6 +1273,19 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         `${SCHTASKS} /Change /TN t3code-PC-theo /ENABLE`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ]);
+    }),
+  );
+
+  it.effect("restart registers a Windows task file that an older launcher saved as UTF-8", () =>
+    Effect.gen(function* () {
+      const { service, fs, control } = yield* makeHarness("win32");
+      const { unitPath } = yield* service.install();
+      const unit = decodeServiceUnit(yield* fs.readFile(unitPath));
+      yield* fs.writeFileString(unitPath, unit.replaceAll("PC\\theo", "CÔTE\\theo"));
+
+      expect(yield* service.restart).toBe("restarted");
+
+      expect(control.task?.xml).toContain("<UserId>CÔTE\\theo</UserId>");
     }),
   );
 

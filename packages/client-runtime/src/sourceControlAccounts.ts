@@ -47,12 +47,12 @@ function groupHostAccounts(
   });
 }
 
-/** A host with no discovered login. Its saved rules stay listed so they can be cleared. */
+/** A host with no discovered login, listed so its saved settings can still be changed. */
 export function emptyHostAccountGroup(host: string): HostAccountGroup {
   return { host, activeAccount: null, selectable: [], broken: [], environmentVariable: null };
 }
 
-/** The discovered hosts, then every other host that still has saved rules. */
+/** The discovered hosts, then every other host that is turned off or still has saved rules. */
 export function withSavedRuleHosts(
   groups: ReadonlyArray<HostAccountGroup>,
   hosts: HostCredentialSettings["hosts"],
@@ -61,7 +61,8 @@ export function withSavedRuleHosts(
     .filter(
       ([host, choice]) =>
         !groups.some((group) => group.host === host) &&
-        (Object.keys(choice.owners ?? {}).length > 0 ||
+        (!choice.enabled ||
+          Object.keys(choice.owners ?? {}).length > 0 ||
           Object.keys(choice.repositories ?? {}).length > 0),
     )
     .map(([host]) => emptyHostAccountGroup(host));

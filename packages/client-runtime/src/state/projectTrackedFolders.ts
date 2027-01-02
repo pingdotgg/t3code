@@ -21,6 +21,13 @@ export function suggestedTrackedFolders(
   });
 }
 
+/** The folders someone added. Only these count toward `PROJECT_TRACKED_FOLDERS_MAX`. */
+export function addedTrackedFolders(
+  folders: ReadonlyArray<ProjectTrackedFolder>,
+): ReadonlyArray<ProjectTrackedFolder> {
+  return folders.filter((folder) => folder.discovered !== true);
+}
+
 /**
  * The list to send as a project's `trackedFolders` after adding folders. Tracked folders keep
  * their place and name; `null` means the result would pass the server's limit.

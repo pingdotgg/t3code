@@ -219,6 +219,49 @@ describe("environment voice input", () => {
     ]);
   });
 
+  it("sends the recorded audio when its stream drops, and keeps it while the connection is gone", async () => {
+    const finishing = deferred<string>();
+    const finish = vi.fn(() => finishing.promise);
+    const uploading = deferred<void>();
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      // A stalled host never answers; only the connection says it is gone.
+      .mockImplementationOnce(() => {
+        uploading.resolve();
+        return new Promise(() => {});
+      })
+      .mockResolvedValueOnce("kept text");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          streaming: {
+            finish,
+            cancel: () => finishing.reject(new Error("cancelled")),
+          },
+        }),
+      }),
+    });
+    await harness.controller.start();
+    harness.controller.connectionChanged();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    const stopping = harness.controller.stop();
+    await uploading.promise;
+    harness.controller.connectionChanged();
+    await stopping;
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "transcription-failed",
+    });
+    expect(harness.deleted).toEqual([]);
+    await harness.controller.start();
+    expect(harness.commits[0]?.text).toBe("hello kept text");
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    // Finishing the failed stream again would copy the whole recording again.
+    expect(finish).toHaveBeenCalledOnce();
+  });
+
   it("commits the raw transcript once when cleanup is skipped", async () => {
     const started = deferred<void>();
     const processed = deferred<string>();
@@ -255,6 +298,34 @@ describe("environment voice input", () => {
       { text: "hello new text", selection: { start: 14, end: 14 } },
     ]);
     expect(onPostProcessingError).toHaveBeenCalledOnce();
+  });
+
+  it("reuses a retained cleaned transcript when retrying a stale draft", async () => {
+    const cleanupStarted = deferred<void>();
+    const draftReady = deferred<void>();
+    const postProcess = vi.fn(async () => {
+      cleanupStarted.resolve();
+      return "cleaned text";
+    });
+    const harness = createHarness({
+      postProcess,
+      waitForDraft: () => draftReady.promise,
+    });
+
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await cleanupStarted.promise;
+    harness.setDraft(draft({ ownerKey: "environment:other" }));
+    draftReady.resolve();
+    await stopping;
+    expect(harness.controller.currentState.errorCode).toBe("draft-changed");
+
+    harness.setDraft(draft());
+    await harness.controller.start();
+    expect(postProcess).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello cleaned text", selection: { start: 18, end: 18 } },
+    ]);
   });
 });
 
@@ -563,16 +634,19 @@ describe("VoiceInputController", () => {
     await next.controller.interruptRecording();
   });
 
-  it("ignores a late transcript after the draft owner changes", async () => {
+  it("keeps a late transcript for retry after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockImplementationOnce(() => {
+        transcriptionEntered.resolve(undefined);
+        return transcription.promise;
+      })
+      .mockResolvedValue("unused");
     const harness = createHarness({
       getTranscriber: () => ({
-        prepare: async () =>
-          preparedTranscription(() => {
-            transcriptionEntered.resolve(undefined);
-            return transcription.promise;
-          }),
+        prepare: async () => preparedTranscription(transcribe),
       }),
     });
     await harness.controller.start();
@@ -584,6 +658,39 @@ describe("VoiceInputController", () => {
 
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.error).toContain("draft changed");
+    expect(harness.deleted).toEqual([]);
+
+    harness.setDraft(null);
+    await harness.controller.start();
+    expect(harness.controller.currentState).toMatchObject({
+      errorCode: "draft-unavailable",
+      hasRetainedRetry: true,
+    });
+
+    harness.setDraft(draft());
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello late text", selection: { start: 15, end: 15 } },
+    ]);
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("keeps what was already recorded when the app reaches the background", async () => {
+    const transcribe = vi.fn(async () => "spoken words");
+    const harness = createHarness({
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+    });
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+
+    await harness.controller.appMovedToBackground();
+
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello spoken words", selection: { start: 18, end: 18 } },
+    ]);
   });
 
   it("discards recorder errors and audio interruptions without transcribing", async () => {

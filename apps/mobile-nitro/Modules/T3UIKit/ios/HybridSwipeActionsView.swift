@@ -638,8 +638,10 @@ private final class SwipeGapClose: NSObject {
     // An action that never removes the row (the list kept it) shows it again.
     giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
       guard let self else { return }
-      // Only while the row still waits here; a cell the list reused has nothing to give back.
-      if self.landed { self.finish() } else { self.giveUp() }
+      // Only while the row still waits here; a cell the list reused has nothing to give back,
+      // so the rows below go straight to their places.
+      if !self.landed { self.giveUp() }
+      if self.to != 0 { self.finish() }
     }
   }
 
@@ -664,8 +666,11 @@ private final class SwipeGapClose: NSObject {
     let t = min(1, (CACurrentMediaTime() - startedAt) / Self.duration)
     progress = from + (to - from) * Self.standard(CGFloat(t))
     rows.removeAll { row in
-      guard let cell = row.cell, cell.superview === list else { return true }
-      return false
+      guard let cell = row.cell else { return true }
+      guard cell.superview !== list else { return false }
+      // The list reuses the cell for another row, and nothing else clears its transform.
+      cell.layer.sublayerTransform = CATransform3DIdentity
+      return true
     }
     if !landed, rows.contains(where: { ($0.cell?.frame.minY ?? $0.top) != $0.top }) {
       landed = true
