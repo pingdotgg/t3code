@@ -139,7 +139,7 @@ export async function runEnvironmentAction(
       return true;
     case "copy-mcp-url":
       if (page.mcpUrl == null) return false;
-      copyText(page.mcpUrl);
+      void copyText(page.mcpUrl).catch(() => undefined);
       return true;
     case "copy-diagnostics": {
       const presentation = appAtomRegistry.get(
@@ -151,7 +151,9 @@ export async function runEnvironmentAction(
         m,
       );
       if (presentation === null || diagnosis === null) return false;
-      copyText(connectionDiagnosisText(presentation.entry.target.label, diagnosis));
+      void copyText(connectionDiagnosisText(presentation.entry.target.label, diagnosis)).catch(
+        () => undefined,
+      );
       return true;
     }
     case "remove": {

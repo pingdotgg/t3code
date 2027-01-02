@@ -356,7 +356,7 @@ export function CloudEnvironmentRows(props: {
               icon="doc.on.doc"
               title={m(msg("Copy trace ID"))}
               tone="secondary"
-              onPress={() => copyText(discoveryError.traceId!)}
+              onPress={() => void copyText(discoveryError.traceId!).catch(() => undefined)}
             />
           ) : null}
           <PillButton

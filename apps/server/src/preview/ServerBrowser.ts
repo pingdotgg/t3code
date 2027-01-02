@@ -85,6 +85,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type {
+  BrowserContext,
   CDPSession,
   ConsoleMessage,
   Download,
@@ -284,6 +285,7 @@ export type ServerBrowserViewerOutput =
       readonly editable: boolean;
     }
   | { readonly _tag: "clipboard"; readonly text: string }
+  | { readonly _tag: "copyOffer"; readonly text: string; readonly host: string }
   | {
       readonly _tag: "pointer";
       readonly phase: "move" | "click";
@@ -404,6 +406,10 @@ interface ViewerState {
   readonly resume: () => Promise<void>;
   paused: boolean;
   scrolledAt: number;
+  /** Counts presses; a newer one stops an older click's copy offer. */
+  clicks: number;
+  /** The clean left press whose copies may be offered, and when it was sent. */
+  leftPress: { click: number; generation: number; since: number } | null;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -654,8 +660,89 @@ const titleChange = (reported: string) =>
     .replace("__reported__", () => JSON.stringify(reported));
 
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
-// Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
-const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
+const CLIPBOARD_WRITE_EVENT = "t3-preview-clipboard-write";
+const CLIPBOARD_DATA_EVENT = "t3-preview-clipboard-data";
+// Chromium's transient user activation lasts as long, so a clicked page may copy after awaiting work.
+const CLICK_COPY_MS = 5_000;
+const CLICK_COPY_READS_MS = [0, 250, 1_000, 2_500, CLICK_COPY_MS];
+// Chromium shares its clipboard across contexts; capture copies made during real keys and clicks in a page-inaccessible world instead.
+const clipboardTemplate = rawAsset("preview/previewClipboard.raw.js");
+const fillClipboardEvents = (template: string) =>
+  template
+    .replaceAll("__dataEvent__", CLIPBOARD_DATA_EVENT)
+    .replaceAll("__writeEvent__", CLIPBOARD_WRITE_EVENT);
+const CLIPBOARD_SCRIPT = fillClipboardEvents(clipboardTemplate).replaceAll(
+  "__clickCopyMs__",
+  String(CLICK_COPY_MS),
+);
+// navigator.clipboard.writeText fires no copy event, so the page's own world reports its text.
+// Only CLIPBOARD_SCRIPT, shortly after a real click, keeps it.
+const CLIPBOARD_WRITE_SCRIPT = fillClipboardEvents(
+  rawAsset("preview/previewClipboardWrite.raw.js"),
+);
+
+const preparedContexts = new WeakMap<BrowserContext, Promise<void>>();
+export const prepareContext = (context: BrowserContext) => {
+  const prepared = preparedContexts.get(context);
+  if (prepared) return prepared;
+  // Clipboard permission comes from grantPreviewPermissions, which a second grant would replace.
+  const preparing = context.addInitScript(CLIPBOARD_WRITE_SCRIPT).then(Function.constVoid);
+  preparedContexts.set(context, preparing);
+  return preparing;
+};
+
+export const recordCopies = async (cdp: CDPSession) => {
+  // Scripts for new documents run only while this session's Page domain is on.
+  await cdp.send("Page.enable");
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: CLIPBOARD_SCRIPT,
+    worldName: CLIPBOARD_WORLD,
+    runImmediately: true,
+  });
+};
+
+/**
+ * Takes what each frame copied during a real copy key, or after a real click, from since to until.
+ * A click activates every same-origin frame, so frames are read one at a time up to the first
+ * text: a page of many frames cannot hand the server a copy from each at once.
+ */
+export const takeSessionCopies = async (
+  cdp: CDPSession,
+  click: boolean,
+  since: number,
+  until: number,
+) => {
+  const tree = await cdp.send("Page.getFrameTree").catch(() => null);
+  if (!tree) return [];
+  const frameIds = (node: typeof tree.frameTree): Array<string> => [
+    node.frame.id,
+    ...(node.childFrames ?? []).flatMap(frameIds),
+  ];
+  const copies: Array<{ text: string; host: string } | null> = [];
+  for (const frameId of frameIds(tree.frameTree)) {
+    const copy = await cdp
+      .send("Page.createIsolatedWorld", { frameId, worldName: CLIPBOARD_WORLD })
+      .then(({ executionContextId }) =>
+        cdp.send("Runtime.evaluate", {
+          contextId: executionContextId,
+          expression: `globalThis.takeCopy?.(${click}, ${since}, ${until})`,
+          returnByValue: true,
+        }),
+      )
+      .then(
+        ({ result }) => {
+          const value = asRecord(result.value);
+          return typeof value?.text === "string" && typeof value.host === "string"
+            ? { text: value.text, host: value.host }
+            : null;
+        },
+        () => null,
+      );
+    copies.push(copy);
+    if (copy && copy.text.length > 0) break;
+  }
+  return copies;
+};
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -1395,6 +1482,7 @@ const make = Effect.gen(function* () {
       ));
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
+    if (!desktop) await prepareContext(context);
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
@@ -1992,16 +2080,6 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const recordCopies = async (cdp: CDPSession) => {
-    // Scripts for new documents run only while this session's Page domain is on.
-    await cdp.send("Page.enable");
-    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: CLIPBOARD_SCRIPT,
-      worldName: CLIPBOARD_WORLD,
-      runImmediately: true,
-    });
-  };
-
   /** Out-of-process frames need their own copy-recording session until target closure. */
   const recordFrameCopies = async (tab: ServerTab, frame: Frame) => {
     if (frame === tab.page.mainFrame() || tab.frameSessions.has(frame)) return;
@@ -2025,37 +2103,40 @@ const make = Effect.gen(function* () {
     await recordCopies(cdp).catch(Function.constVoid);
   };
 
-  const takeSessionCopies = async (cdp: CDPSession, since: number, until: number) => {
-    const tree = await cdp.send("Page.getFrameTree").catch(() => null);
-    if (!tree) return [];
-    const frameIds = (node: typeof tree.frameTree): Array<string> => [
-      node.frame.id,
-      ...(node.childFrames ?? []).flatMap(frameIds),
-    ];
-    return Promise.all(
-      frameIds(tree.frameTree).map((frameId) =>
-        cdp
-          .send("Page.createIsolatedWorld", { frameId, worldName: CLIPBOARD_WORLD })
-          .then(({ executionContextId }) =>
-            cdp.send("Runtime.evaluate", {
-              contextId: executionContextId,
-              expression: `globalThis.takeCopy?.(${since}, ${until})`,
-              returnByValue: true,
-            }),
-          )
-          .then(
-            ({ result }) => (typeof result.value === "string" ? result.value : ""),
-            () => "",
-          ),
-      ),
-    );
+  // Sessions too are read one at a time, so a read holds at most one frame's text.
+  const takeCopy = async (tab: ServerTab, click: boolean, since: number, until: number) => {
+    for (const cdp of [tab.cdp, ...tab.frameSessions.values()]) {
+      const copies = await takeSessionCopies(cdp, click, since, until);
+      const copied = copies.find((copy) => copy !== null && copy.text.length > 0);
+      if (copied) return copied;
+    }
+    return undefined;
   };
 
-  const takeCopiedText = async (tab: ServerTab, since: number, until: number) => {
-    const copies = await Promise.all(
-      [tab.cdp, ...tab.frameSessions.values()].map((cdp) => takeSessionCopies(cdp, since, until)),
-    );
-    return copies.flat().find((text) => text.length > 0);
+  /** Offers this viewer what the page copies after its click, until another click or a control change. */
+  const offerClickCopy = async (
+    tab: ServerTab,
+    viewer: ViewerState,
+    press: NonNullable<ViewerState["leftPress"]>,
+  ) => {
+    const current = () =>
+      viewer.clicks === press.click &&
+      tab.control.generation === press.generation &&
+      tab.control.controller === viewer.id &&
+      tab.viewers.has(viewer) &&
+      !tab.closing;
+    let waited = 0;
+    for (const at of CLICK_COPY_READS_MS) {
+      await new Promise((resolve) => setTimeout(resolve, at - waited));
+      waited = at;
+      if (!current()) return;
+      const copied = await takeCopy(tab, true, press.since, Date.now());
+      if (!current()) return;
+      if (copied) {
+        viewer.push({ _tag: "copyOffer", ...copied });
+        return;
+      }
+    }
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
@@ -3835,6 +3916,7 @@ const make = Effect.gen(function* () {
     });
 
   const releaseViewerInput = async (viewer: ViewerState, session: CDPSession) => {
+    viewer.leftPress = null;
     for (const { key, code } of viewer.pressedKeys.values()) {
       await session
         .send("Input.dispatchKeyEvent", { type: "keyUp", key, code })
@@ -3933,6 +4015,15 @@ const make = Effect.gen(function* () {
         const button = ["none", "left", "middle", "right"].includes(String(message.button))
           ? (message.button as "none" | "left" | "middle" | "right")
           : "none";
+        // Text the page copies after this viewer's own left click is offered, never written.
+        const offers = !tab.desktop && button === "left";
+        if (!tab.desktop && button !== "none" && action === "down") {
+          viewer.clicks++;
+          viewer.leftPress =
+            offers && viewer.pressedButtons.size === 0
+              ? { click: viewer.clicks, generation: tab.control.generation, since: Date.now() }
+              : null;
+        }
         try {
           await session.send("Input.dispatchMouseEvent", {
             type,
@@ -3957,6 +4048,15 @@ const make = Effect.gen(function* () {
           if (action === "down")
             viewer.pressedButtons.set(button, { x: num(message.x), y: num(message.y) });
           else if (action === "up") viewer.pressedButtons.delete(button);
+        }
+        if (offers && action === "up") {
+          const clickPress = viewer.leftPress;
+          viewer.leftPress = null;
+          if (
+            clickPress?.click === viewer.clicks &&
+            clickPress.generation === tab.control.generation
+          )
+            void offerClickCopy(tab, viewer, clickPress).catch(Function.constVoid);
         }
         const press = left && action === "up" ? viewer.selectPress : null;
         if (press) {
@@ -4017,8 +4117,8 @@ const make = Effect.gen(function* () {
         tab.copyKeyedUntil = until;
         // A busy frame answers late; its read must not hold later input.
         const read = tab.copyReads.then(async () => {
-          const copied = await takeCopiedText(tab, since, until);
-          if (copied) viewer.push({ _tag: "clipboard", text: copied });
+          const copied = await takeCopy(tab, false, since, until);
+          if (copied) viewer.push({ _tag: "clipboard", text: copied.text });
         });
         tab.copyReads = read;
         return () => read;
@@ -4317,6 +4417,8 @@ const make = Effect.gen(function* () {
       canOperate: input.canOperate,
       pressedKeys: new Map(),
       pressedButtons: new Map(),
+      clicks: 0,
+      leftPress: null,
       selectPress: null,
       selectMenu: null,
       push: (next) => {

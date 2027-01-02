@@ -958,7 +958,7 @@ function IssueRoute(props: {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () => copyText(url),
+            onPress: () => void copyText(url).catch(() => undefined),
           },
           {
             id: "share",

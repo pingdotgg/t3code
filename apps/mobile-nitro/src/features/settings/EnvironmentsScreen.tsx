@@ -325,7 +325,7 @@ function AccountSection({ state }: { readonly state: CloudEnvironmentDiscoverySt
     );
     if (choice === 1) {
       void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
-    } else if (choice === 2 && traceId) copyText(traceId);
+    } else if (choice === 2 && traceId) void copyText(traceId).catch(() => undefined);
   };
   return (
     <GroupedSection separated title={m(msg`On your ${{ product: "T3 Connect" }} account`)}>
@@ -383,7 +383,7 @@ function AvailableRow({ entry }: { readonly entry: Discovery.RelayDiscoveredEnvi
       { title: m(msg("Close")), style: "cancel" },
       ...(traceId === null ? [] : [{ title: m(msg("Copy trace ID")) }]),
     ]);
-    if (choice === 1 && traceId !== null) copyText(traceId);
+    if (choice === 1 && traceId !== null) void copyText(traceId).catch(() => undefined);
   };
   return (
     <GroupedRow

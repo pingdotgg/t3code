@@ -144,7 +144,7 @@ export function EnvironmentConnectionNotice(props: {
           )}
         </Text>
         {traceId === null ? null : (
-          <Pressable onPress={() => copyText(traceId)}>
+          <Pressable onPress={() => void copyText(traceId).catch(() => undefined)}>
             <Text fontSize={13} color={theme.secondary}>
               {`${m(msg("Trace ID:"))} ${traceId}`}
             </Text>

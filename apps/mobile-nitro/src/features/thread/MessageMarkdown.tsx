@@ -692,11 +692,13 @@ function runLinkMenuAction(
       return;
     }
     case "copy-link":
-      copyText(url);
+      void copyText(url).catch(() => undefined);
       return;
     case "copy-thread-link":
       if (target.kind === "thread") {
-        copyText(hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId)));
+        void copyText(
+          hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId)),
+        ).catch(() => undefined);
       }
       return;
     case "copy-full-path":
@@ -709,7 +711,10 @@ function runLinkMenuAction(
         // A file outside the workspace has no relative path, so its full path is copied.
         const path =
           id === "copy-full-path" ? paths?.fullPath : (paths?.relativePath ?? paths?.fullPath);
-        if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
+        if (path != null)
+          void copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path)).catch(
+            () => undefined,
+          );
       };
       const lookup = startReplyFileLookup(threadRef, reply, target.path, directory, workspaceRoot);
       if (lookup === null) {
@@ -1052,7 +1057,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     (url: string, id: string) => {
       const target = videoLinks?.targets.get(url);
       if (id === "open-video") return openInlineLink(url);
-      if (id === "copy-video" && target) return copyText(target.href);
+      if (id === "copy-video" && target) return void copyText(target.href).catch(() => undefined);
       if (id === "share-video" && target) return shareUrl(target.href);
       runLinkMenuAction(
         id,

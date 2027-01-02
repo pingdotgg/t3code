@@ -62,7 +62,7 @@ export function DatabaseStorageNotice(props: { readonly targets: ReadonlyArray<S
             subtitle={status.compactCommand}
             subtitleLines={0}
             detail={amount}
-            onPress={() => copyText(status.compactCommand)}
+            onPress={() => void copyText(status.compactCommand).catch(() => undefined)}
           />
         );
       })}

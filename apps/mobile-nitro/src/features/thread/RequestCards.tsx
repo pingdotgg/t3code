@@ -129,7 +129,7 @@ export function CopyLinkMenu(props: {
           ...(links.length > 1 ? { subtitle: link } : {}),
         }))
       }
-      onSelect={copyText}
+      onSelect={(link) => void copyText(link).catch(() => undefined)}
       layout={COPY_LINK_LAYOUT}
     >
       {props.children}

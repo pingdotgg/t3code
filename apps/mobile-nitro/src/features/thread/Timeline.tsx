@@ -501,7 +501,7 @@ export const CopyButton = memo(function CopyButton(props: {
       onPress={() => {
         const text = props.text;
         if (text.length === 0) return;
-        copyText(text);
+        void copyText(text).catch(() => undefined);
         setCopiedText(text);
         setTimeout(
           () => setCopiedText((current) => (current === text ? null : current)),
@@ -1590,7 +1590,7 @@ export function CommandOutputNotice({ path }: { path: string | null }) {
           tone="text"
           label={copied ? m(msg("Copied")) : m(msg("Copy log path"))}
           onPress={() => {
-            copyText(path);
+            void copyText(path).catch(() => undefined);
             setCopied(true);
             setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
           }}

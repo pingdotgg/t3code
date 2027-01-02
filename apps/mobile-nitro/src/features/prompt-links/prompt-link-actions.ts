@@ -56,5 +56,5 @@ export async function applyLinkedPromptToThreadDraft(
 }
 
 export function copyPromptLink(prompt: string): void {
-  copyText(buildNewThreadLink({ prompt }));
+  void copyText(buildNewThreadLink({ prompt })).catch(() => undefined);
 }

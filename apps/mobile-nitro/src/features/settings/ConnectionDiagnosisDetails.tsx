@@ -60,7 +60,9 @@ export function ConnectionDiagnosisDetails(props: {
         icon="doc.on.doc"
         title={m(msg("Copy diagnostics"))}
         tone="secondary"
-        onPress={() => copyText(connectionDiagnosisText(props.hostLabel, diagnosis))}
+        onPress={() =>
+          void copyText(connectionDiagnosisText(props.hostLabel, diagnosis)).catch(() => undefined)
+        }
       />
       {diagnosis.moreInfoUrl ? (
         <PillButton

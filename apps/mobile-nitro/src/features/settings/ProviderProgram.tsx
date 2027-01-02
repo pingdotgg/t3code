@@ -104,7 +104,7 @@ export function ProviderVersionSection({
     if (does.kind === "explain") {
       void showReason(row.label, does.text);
     } else if (does.kind === "copy") {
-      copyText(does.command);
+      void copyText(does.command).catch(() => undefined);
       setCopied(does.command);
     } else if (failure === null) {
       update(does.targetVersion);

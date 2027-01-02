@@ -362,8 +362,8 @@ export function confirmAction(input: {
 }
 
 /** Puts `text` on the clipboard with apps/mobile's light haptic. */
-export function copyText(text: string): void {
-  copyPlatformText(text);
+export function copyText(text: string) {
+  return copyPlatformText(text);
 }
 
 /** The system share sheet for a link. */

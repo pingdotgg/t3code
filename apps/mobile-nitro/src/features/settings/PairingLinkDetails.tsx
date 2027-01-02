@@ -104,7 +104,7 @@ export function PairingLinkDetails(props: {
           {option === null ? null : <PairingQrCode url={option.url} />}
           <Pressable
             accessibilityTitle={`${m(msg("Copy code"))}, ${credential}`}
-            onPress={() => copyText(credential)}
+            onPress={() => void copyText(credential).catch(() => undefined)}
             layout={{ minHeight: 44, justifyContent: "center" }}
           >
             <Text font={monoFont} fontSize={24} color={theme.foreground} numberOfLines={1}>
@@ -181,7 +181,7 @@ export function PairingLinkDetails(props: {
           <ActionRow
             icon="doc.on.doc"
             title={m(msg("Copy link"))}
-            onPress={() => copyText(option.url)}
+            onPress={() => void copyText(option.url).catch(() => undefined)}
           />
         )}
         {option === null ? null : (

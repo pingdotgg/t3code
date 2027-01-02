@@ -142,7 +142,7 @@ function UsageLimitRecoveryCardContent(props: {
         label: m(msg("Copy request for admin")),
         run: () => {
           setError(null);
-          copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
+          void copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST).catch(() => undefined);
           setCopied(true);
         },
       }

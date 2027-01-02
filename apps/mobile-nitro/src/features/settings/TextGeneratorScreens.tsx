@@ -609,7 +609,7 @@ export function TextGeneratorModelsScreen() {
                   />
                 }
                 onPress={() => {
-                  copyText(model.id);
+                  void copyText(model.id).catch(() => undefined);
                   setCopied({ id: model.id, untilMs: Date.now() + 1_200 });
                 }}
               />

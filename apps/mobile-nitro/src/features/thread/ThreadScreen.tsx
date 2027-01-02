@@ -2368,7 +2368,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             return result._tag === "Success" ? result.value.item : null;
           },
           onCopy: (rowId, value) => {
-            copyText(value);
+            void copyText(value).catch(() => undefined);
             onCopied?.(rowId);
           },
         });

@@ -531,7 +531,7 @@ function ProblemLine(props: {
         ...(traceId === null ? [] : [{ title: m(msg("Copy trace ID")) }]),
       ],
     );
-    if (choice === 1 && traceId !== null) copyText(traceId);
+    if (choice === 1 && traceId !== null) void copyText(traceId).catch(() => undefined);
   };
   return (
     <GroupedRow
