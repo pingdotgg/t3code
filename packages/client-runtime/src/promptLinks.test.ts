@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
+  isNewThreadLinkReady,
   parseNewThreadLink,
   promptLinkRepositoryOf,
   resolvePromptLinkModelSelection,
@@ -30,6 +31,28 @@ const tanstack = {
   path: "@TanStack/router",
   url: "https://source.tanstack.com/@TanStack/router",
 };
+
+describe("isNewThreadLinkReady", () => {
+  const ready = (search: string, scratchWorkspaceRoot?: string) => {
+    const link = parseNewThreadLink(search);
+    if (!link.ok) throw new Error(link.error);
+    return isNewThreadLinkReady(link.value, {
+      allShellsReady: false,
+      primary: {
+        connection: { phase: "connected" },
+        serverConfig: scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot },
+      },
+      primaryShellStatus: "live",
+    });
+  };
+
+  it("waits for other machines only when they can change where the link opens", () => {
+    expect(ready("?prompt=hello", "/scratch")).toBe(true);
+    expect(ready("?prompt=hello")).toBe(false);
+    expect(ready("?prompt=hello&repo=pingdotgg/t3code", "/scratch")).toBe(false);
+    expect(ready("?pr=https://github.com/pingdotgg/t3code/pull/1", "/scratch")).toBe(false);
+  });
+});
 
 describe("parseNewThreadLink", () => {
   const parse = (params: Record<string, string>) =>

@@ -106,6 +106,16 @@ export function availableScratchWorkspaceRoot(
     : null;
 }
 
+export interface ScratchEnvironment {
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: Pick<ServerConfig, "scratchWorkspaceRoot"> | null;
+}
+
+/** Whether the primary environment takes a thread without a project, ahead of any other machine. */
+export function primaryTakesScratchThread(primary: ScratchEnvironment | null | undefined): boolean {
+  return availableScratchWorkspaceRoot(primary?.connection.phase, primary?.serverConfig) !== null;
+}
+
 export interface AddProjectRemoteSourceReadinessEntry {
   readonly ready: boolean;
   readonly hint: string | null;

@@ -25,7 +25,9 @@ import {
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
+import { primaryTakesScratchThread, type ScratchEnvironment } from "./operations/projects.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import type { EnvironmentShellStatus } from "./state/environmentShells.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestsOf,
@@ -250,6 +252,27 @@ export function parseNewThreadLink(
   options: PromptLinkFormatOptions & PromptLinkHosts = {},
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl(options), resolve, options);
+}
+
+/**
+ * Whether a link's destination is known. Any machine may hold a linked repository or pull request,
+ * but a link without one needs only the primary environment when that takes the thread.
+ */
+export function isNewThreadLinkReady(
+  link: NewThreadLink,
+  input: {
+    readonly allShellsReady: boolean;
+    readonly primary: ScratchEnvironment | null | undefined;
+    readonly primaryShellStatus: EnvironmentShellStatus | null;
+  },
+): boolean {
+  if (input.allShellsReady) return true;
+  return (
+    link.kind === "new" &&
+    link.repository === null &&
+    input.primaryShellStatus === "live" &&
+    primaryTakesScratchThread(input.primary)
+  );
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from

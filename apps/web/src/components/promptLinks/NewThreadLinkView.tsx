@@ -11,6 +11,7 @@ import {
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
+  isNewThreadLinkReady,
   pickPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
@@ -120,19 +121,16 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const navigate = useNavigate();
   const allShellsReady = useAtomValue(allReachableShellsLiveAtom);
   const projects = useProjects();
-  const { environments } = useEnvironments();
+  const { environments, presentationById } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const primaryShellStatus = useEnvironmentShellStatus(primaryEnvironmentId);
-  // Without a repository the primary environment wins whenever it offers a scratch root, so no
-  // other machine can change where the link opens.
-  const opensOnPrimary =
-    link.kind === "new" &&
-    link.repository === null &&
-    primaryShellStatus === "live" &&
-    scratchWorkspaceRootFor(primaryEnvironmentId) !== null;
-  const ready = allShellsReady || opensOnPrimary;
+  const ready = isNewThreadLinkReady(link, {
+    allShellsReady,
+    primary: primaryEnvironmentId === null ? null : presentationById.get(primaryEnvironmentId),
+    primaryShellStatus,
+  });
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });

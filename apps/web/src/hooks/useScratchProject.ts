@@ -1,7 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  primaryTakesScratchThread,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -43,18 +46,22 @@ export function createScratchProjectActions(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
-  const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
-    let environment: ScratchEnvironment | undefined;
+  const findEnvironment = (environmentId: EnvironmentId | null) => {
     for (const entry of input.environments()) {
-      if (entry.environmentId === environmentId) environment = entry;
+      if (entry.environmentId === environmentId) return entry;
     }
+    return undefined;
+  };
+
+  const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
+    const environment = findEnvironment(environmentId);
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
     const primary = input.primaryEnvironmentId();
-    if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
+    if (primary !== null && primaryTakesScratchThread(findEnvironment(primary))) return primary;
     if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
     const offering = [...input.environments()].filter(
       (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
