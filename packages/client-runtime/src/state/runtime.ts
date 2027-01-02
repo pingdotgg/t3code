@@ -939,20 +939,22 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           get.self<AsyncResult.AsyncResult<A, unknown>>(),
           AsyncResult.value,
         );
+        const connected = connection !== null && connection[0].phase === "connected";
         return Effect.gen(function* () {
+          const request =
+            persistence.loadDuringRequest === true && connected && Option.isNone(previous)
+              ? Fiber.join(yield* answer().pipe(Effect.forkChild({ startImmediately: true }))).pipe(
+                  Effect.map(share),
+                )
+              : answer();
           const cached = Option.isSome(previous)
             ? previous
             : yield* persistence.load(target.environmentId, cacheKey);
-          if (
-            Option.isSome(cached) &&
-            (connection === null || connection[0].phase !== "connected")
-          ) {
-            return cached.value;
-          }
+          if (Option.isSome(cached) && !connected) return cached.value;
           if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value);
           // Readers must not wait on the disk: web saves one IndexedDB row per listed PR's stats.
           // The save ends with the query, so a removed environment's cache stays cleared.
-          return yield* answer().pipe(
+          return yield* request.pipe(
             Effect.tap((value) =>
               persistence.save(target.environmentId, cacheKey, value).pipe(Effect.forkScoped),
             ),
