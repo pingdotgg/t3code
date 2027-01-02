@@ -1564,6 +1564,10 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         projects: model.projects,
         modelOptions: model.modelOptions,
         primaryEnvironmentId: primary,
+        ...Option.match(homeEnvironmentOf(model), {
+          onNone: () => ({}),
+          onSome: (homeEnvironmentId) => ({ homeEnvironmentId }),
+        }),
         noPrimary: primaryId === null,
         providerFallbacks: newThreadFallbacks(model),
         threadedProjects: threadedProjects(model.threads),

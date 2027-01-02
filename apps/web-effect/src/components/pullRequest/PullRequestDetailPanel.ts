@@ -102,7 +102,7 @@ import {
 } from "./PullRequestDetailHeader.ts";
 import { OpenExternal } from "./listShared.ts";
 import { linkedTab, revealsTabOnly } from "./pullRequestReveal.ts";
-import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { appKeybindingsOf, awayHome, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { LiveProjectRepositoryIdentity } from "../../queries/LiveProjectRepositoryIdentity.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LinkPullRequestThread } from "./pullRequestThreadLink.ts";
@@ -440,6 +440,15 @@ export const PullRequestDetailPanel = Html.component({
       args: ({ props }) => ({ environmentId: props.reference.environmentId }),
       restore: false,
     },
+    // The app's keymap, when another machine holds it than this view's (`config` otherwise).
+    homeConfig: {
+      query: LiveServerConfig,
+      args: (input) => {
+        const home = awayHome(input.props.reference.environmentId, input.props.homeEnvironmentId);
+        return home === null ? undefined : { environmentId: home };
+      },
+      restore: false,
+    },
     // Only the failed state links to the host without the detail's own URL.
     identity: {
       query: LiveProjectRepositoryIdentity,
@@ -554,7 +563,11 @@ export const PullRequestDetailPanel = Html.component({
           "keydown",
           (press) => {
             if (press.defaultPrevented || press.composing) return undefined;
-            const keybindings = keybindingsOf(queries.config);
+            const keybindings = appKeybindingsOf(
+              props.reference.environmentId,
+              props.homeEnvironmentId,
+              queries,
+            );
             if (
               props.shortcutScope === undefined &&
               resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
@@ -1958,7 +1971,16 @@ export const PullRequestDetailPanel = Html.component({
           h.div
             .class("shrink-0 border-b border-border/60")
             .children(
-              PullRequestDetailHeader(h, state, m, keybindingsOf(h.queries.config)),
+              PullRequestDetailHeader(
+                h,
+                state,
+                m,
+                appKeybindingsOf(
+                  h.props.reference.environmentId,
+                  h.props.homeEnvironmentId,
+                  h.queries,
+                ),
+              ),
               StackConfirmDialog(h, state, state.loaded, m),
               h.div
                 .class("flex flex-col gap-2 px-4 empty:hidden [&:not(:empty)]:pb-2")

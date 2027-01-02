@@ -59,7 +59,8 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import {
   type KeyPressLike,
   type ShortcutContext,
-  keybindingsOf,
+  appKeybindingsOf,
+  awayHome,
   resolveShortcutCommand,
 } from "../../lib/keybindings.ts";
 import { ShortcutValues, chatShortcutContext } from "../threadShortcutContext.ts";
@@ -604,6 +605,11 @@ export const CiteSelectionToolbar = Html.component({
   name: "CiteSelectionToolbar",
   props: Schema.Struct({
     environmentId: EnvironmentId,
+    /**
+     * The machine whose keymap the app's shortcuts follow (App's home environment), as apps/web's
+     * primaryServerKeybindingsAtom; this view's own when omitted.
+     */
+    homeEnvironmentId: Schema.optional(EnvironmentId),
     threadId: ThreadId,
     /** The thread's finished replies by message id, which read aloud can read from here. */
     readable: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -629,6 +635,15 @@ export const CiteSelectionToolbar = Html.component({
     config: {
       query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    // The app's keymap, when another machine holds it than this view's (`config` otherwise).
+    homeConfig: {
+      query: LiveServerConfig,
+      args: (input) => {
+        const home = awayHome(input.props.environmentId, input.props.homeEnvironmentId);
+        return home === null ? undefined : { environmentId: home };
+      },
       restore: false,
     },
   },
@@ -729,7 +744,11 @@ export const CiteSelectionToolbar = Html.component({
           WatchCiteSelection({
             environmentId: h.props.environmentId,
             threadId: h.props.threadId,
-            keybindings: keybindingsOf(h.queries.config),
+            keybindings: appKeybindingsOf(
+              h.props.environmentId,
+              h.props.homeEnvironmentId,
+              h.queries,
+            ),
             shortcutValues: h.props.shortcutValues,
             sideChat: h.props.sideChat,
           }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),

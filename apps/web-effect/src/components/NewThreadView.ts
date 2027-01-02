@@ -113,7 +113,8 @@ import {
 import { readUiState } from "../lib/appsWebUiState.ts";
 import {
   type KeybindingCommand,
-  keybindingsOf,
+  appKeybindingsOf,
+  awayHome,
   resolveHandledCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
@@ -274,6 +275,11 @@ export const NewThreadProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   /** The primary environment's models; another environment's arrive from its config. */
   primaryEnvironmentId: EnvironmentId,
+  /**
+   * The machine whose keymap the app's shortcuts follow (App's home environment), as apps/web's
+   * primaryServerKeybindingsAtom; the draft's machine when omitted.
+   */
+  homeEnvironmentId: Schema.optional(EnvironmentId),
   /**
    * Set on a client with no primary (the hosted app): `primaryEnvironmentId` is then only where a
    * draft with no project starts, and its models arrive from its config like any machine's.
@@ -2454,6 +2460,15 @@ export const NewThreadViewNoDeps = Html.component({
       restore: false,
       dropPrevious: true,
     },
+    // The app's keymap, when another machine holds it than the draft's (`config` otherwise).
+    homeConfig: {
+      query: LiveServerConfig,
+      args: ({ model, props }) => {
+        const home = awayHome(model.selectedEnvironmentId, props.homeEnvironmentId);
+        return home === null ? undefined : { environmentId: home };
+      },
+      restore: false,
+    },
     catalog: {
       query: LiveComposerCatalog,
       args: ({ model }) => ({ environmentId: model.selectedEnvironmentId }),
@@ -3602,7 +3617,11 @@ export const NewThreadViewNoDeps = Html.component({
           (press) => {
             if (press.defaultPrevented || press.composing || press.repeat) return undefined;
             const command = resolveHandledCommand(press, DRAFT_PANEL_SHORTCUTS, {
-              keybindings: keybindingsOf(queries.config),
+              keybindings: appKeybindingsOf(
+                model.selectedEnvironmentId,
+                props.homeEnvironmentId,
+                queries,
+              ),
             });
             return command === null
               ? undefined
@@ -3734,7 +3753,11 @@ export const NewThreadViewNoDeps = Html.component({
     const draftThreadId = model.draftThreadId;
     const m = messagesFor(h.reads.i18n.locale);
     const facts = environmentFactsOf(h.queries);
-    const keybindings = keybindingsOf(h.queries.config);
+    const keybindings = appKeybindingsOf(
+      model.selectedEnvironmentId,
+      h.props.homeEnvironmentId,
+      h.queries,
+    );
     const shortcut = (command: KeybindingCommand) =>
       shortcutLabelForCommand(command, { keybindings });
     // apps/web's control tooltips: the control's name, then its shortcut.
@@ -5364,6 +5387,9 @@ export const NewThreadViewNoDeps = Html.component({
                         : draftComposerKey(model.draftId),
                     props: {
                       parentTakesFileDrops: true,
+                      ...(h.props.homeEnvironmentId === undefined
+                        ? {}
+                        : { homeEnvironmentId: h.props.homeEnvironmentId }),
                       cwd: project?.workspaceRoot ?? "",
                       isRunning: false,
                       isSending: launching,
@@ -5650,6 +5676,9 @@ export const NewThreadViewNoDeps = Html.component({
         DiffView(h, {
           key: `diff:${model.draftThreadId}:${project.workspaceRoot}`,
           props: {
+            ...(h.props.homeEnvironmentId === undefined
+              ? {}
+              : { homeEnvironmentId: h.props.homeEnvironmentId }),
             cwd: project.workspaceRoot,
             files: [],
             theme: h.props.theme ?? "dark",

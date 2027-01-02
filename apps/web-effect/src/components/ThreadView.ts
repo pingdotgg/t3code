@@ -5141,6 +5141,9 @@ const ThreadViewBase = Html.component({
                             key: "cite-selection",
                             props: {
                               environmentId: h.props.environmentId,
+                              ...(h.props.homeEnvironmentId === undefined
+                                ? {}
+                                : { homeEnvironmentId: h.props.homeEnvironmentId }),
                               threadId: h.props.threadId,
                               readable: readableReplies(snapshot?.rows ?? []),
                               shortcutValues: {
@@ -5734,6 +5737,9 @@ const ThreadViewBase = Html.component({
                 // apps/web keys the panel by its thread: the workspace arriving later must not remount it.
                 key: `diff:${h.props.threadId}`,
                 props: {
+                  ...(h.props.homeEnvironmentId === undefined
+                    ? {}
+                    : { homeEnvironmentId: h.props.homeEnvironmentId }),
                   ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
                   ...(h.props.diffPanelOpen ? {} : { open: false }),
                   ...(Option.exists(

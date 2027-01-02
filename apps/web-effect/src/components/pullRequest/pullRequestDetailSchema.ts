@@ -1,6 +1,6 @@
 import * as UiSchema from "effect/ui/UiSchema";
 import type * as Html from "effect/ui/html/Html";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PullRequestAction,
   PullRequestDetail,
@@ -35,6 +35,11 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   /** False while its thread stays mounted but hidden: it takes no document keys. */
   onScreen: Schema.optional(Schema.Boolean),
   reference: PullRequestRefArgs,
+  /**
+   * The machine whose keymap the app's shortcuts follow (App's home environment), as apps/web's
+   * primaryServerKeybindingsAtom; this view's own when omitted.
+   */
+  homeEnvironmentId: Schema.optional(EnvironmentId),
   theme: Schema.Literals(["dark", "light"]),
   /**
    * The thread whose right panel shows the panel: its shortcuts then read that chat's context, as

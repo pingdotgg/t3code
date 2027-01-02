@@ -6,6 +6,7 @@ import {
   SCRIPT_RUN_COMMAND_PATTERN,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts/keybindings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -24,6 +25,32 @@ export { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shar
 export type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 
 /** The keymap a server config query holds, the user's overrides included; the defaults while it loads. */
+/** The home machine, when it is not `environmentId`: whose keymap the app's shortcuts follow. */
+export const awayHome = (environmentId: EnvironmentId, home: EnvironmentId | undefined) =>
+  home === undefined || home === environmentId ? null : home;
+
+/**
+ * apps/web's primaryServerKeybindingsAtom: the home machine's keymap when it is away
+ * (`homeConfig`), else the view's own (`config`). Script shortcuts stay the view's own.
+ */
+export const appKeybindingsOf = (
+  environmentId: EnvironmentId,
+  homeEnvironmentId: EnvironmentId | undefined,
+  queries: {
+    readonly config: AsyncResult.AsyncResult<
+      { readonly keybindings: ResolvedKeybindingsConfig },
+      unknown
+    >;
+    readonly homeConfig: AsyncResult.AsyncResult<
+      { readonly keybindings: ResolvedKeybindingsConfig },
+      unknown
+    >;
+  },
+): ResolvedKeybindingsConfig =>
+  keybindingsOf(
+    awayHome(environmentId, homeEnvironmentId) === null ? queries.config : queries.homeConfig,
+  );
+
 export const keybindingsOf = (
   config: AsyncResult.AsyncResult<{ readonly keybindings: ResolvedKeybindingsConfig }, unknown>,
 ): ResolvedKeybindingsConfig =>
