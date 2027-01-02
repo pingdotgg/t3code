@@ -290,3 +290,38 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a new project goes in the folder set for Add project, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const server = (yield* PlayServers).primary;
+    const palette = HtmlLocator.label("Command palette search");
+    yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+    yield* play.type(palette, "Add project");
+    yield* play.keydown(palette, "Enter");
+    yield* play.type(palette, "New project");
+    yield* play.keydown(palette, "Enter");
+    yield* play.type(palette, "My App");
+    yield* play.keydown(palette, "Enter");
+    yield* play.expect(palette).toBeAbsent();
+    assert.deepStrictEqual(
+      server.projects.newProjects.map(({ name, useProjectsFolder }) => ({
+        name,
+        useProjectsFolder,
+      })),
+      [{ name: "My App", useProjectsFolder: true }],
+    );
+  }).pipe(
+    Effect.provide(
+      makePlayApp({
+        url: "/",
+        primary: {
+          serverConfig: {
+            newProjectsRoot: "/home/me/.t3/projects",
+            newProjectDestination: "/home/me/code",
+          },
+        },
+      }),
+    ),
+  ),
+);

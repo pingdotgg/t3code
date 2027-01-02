@@ -620,13 +620,17 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         children: [
           envRow({
             id: "add-project-starts-in",
-            title: m(msg("Add project starts in")),
+            title: m(msg("Projects folder")),
             badge: layers("addProjectBaseDirectory"),
-            description: m(msg('Leave empty to use "~/" when the Add Project browser opens.')),
+            description: m(
+              msg(
+                "New projects and clones go in this folder, and Add project opens it. Choose a folder that exists.",
+              ),
+            ),
             reset:
               settings.addProjectBaseDirectory !== defaults.addProjectBaseDirectory
                 ? Settings.ResetButton(h, {
-                    label: m(msg("Reset add project base directory to default")),
+                    label: m(msg("Reset projects folder to default")),
                     onPress: change({ addProjectBaseDirectory: defaults.addProjectBaseDirectory }),
                   })
                 : null,
@@ -646,8 +650,8 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
             })
               .attr("type", "text")
               .attr("dir", "ltr")
-              .attr("aria-label", m(msg("Add project base directory")))
-              .attr("placeholder", "~/")
+              .attr("aria-label", m(msg("Projects folder")))
+              .attr("placeholder", m(msg({ context: "no projects folder is set" })`Default`))
               .attr("spellcheck", "false")
               .on("change", ({ value }) =>
                 ThreadsSettingsMessage.CommittedDraft({ key: "addProjectBaseDirectory", value }),

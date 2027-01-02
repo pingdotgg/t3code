@@ -1,3 +1,4 @@
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { MiddleTruncate } from "../ui/MiddleTruncate.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -318,6 +319,11 @@ const themeLibraryOf = (state: CoreThemeState) => {
   themeLibraries.set(state, themes);
   return themes;
 };
+
+/** Where New project creates folders; older servers name only `newProjectsRoot` (apps/web). */
+const newProjectFolderOf = (
+  config: Pick<ServerConfig, "newProjectDestination" | "newProjectsRoot"> | null | undefined,
+) => config?.newProjectDestination ?? config?.newProjectsRoot;
 
 export const CommandPaletteModel = Schema.Struct({
   query: Schema.String,
@@ -1612,7 +1618,9 @@ function newProjectGroupsOf(
     targets: newProjectPublishTargetsOf(props, model, results),
     publishes: model.newProjectPublishes,
     name: model.query,
-    newProjectsRoot: configIn(results.configs, sourcesEnvironmentOf(props, model))?.newProjectsRoot,
+    newProjectsRoot: newProjectFolderOf(
+      configIn(results.configs, sourcesEnvironmentOf(props, model)),
+    ),
     resolve: m,
   });
 }

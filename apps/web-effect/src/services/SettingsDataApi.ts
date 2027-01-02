@@ -1033,7 +1033,11 @@ const make = Effect.gen(function* () {
 
   const createProject = Effect.fn("SettingsDataApi.createProject")(function* (name: string) {
     const client = yield* getClient;
-    const result = yield* client[WS_METHODS.projectsCreateNew]({ name: name.trim() }).pipe(
+    const result = yield* client[WS_METHODS.projectsCreateNew]({
+      name: name.trim(),
+      // The path New project previews is the projects folder, as apps/web.
+      useProjectsFolder: true,
+    }).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "createProject", cause }),
       ),
