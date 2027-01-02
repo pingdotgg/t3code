@@ -5070,86 +5070,106 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("does not reuse an origin PR when the branch remote is a mirror on another host", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "https://github.com/pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      const forkUrl = "https://gitlab.com/pingdotgg/codething-mvp.git";
-      yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
-      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
-      yield* runGit(repoDir, ["push", forkUrl, "topic"]);
-      yield* runGit(repoDir, ["config", "branch.topic.remote", forkUrl]);
-      yield* runGit(repoDir, ["config", "branch.topic.pushRemote", forkUrl]);
-      yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
+  it.effect.each([
+    {
+      name: "a shorthand for origin",
+      remotes: { origin: "https://github.com/up/project.git" } as Record<string, string>,
+      address: "gh:project.git",
+      target: undefined as string | undefined,
+      status: "opened_existing",
+    },
+    {
+      name: "the forge's target beside an origin fork",
+      remotes: {
+        origin: "https://github.com/me/project.git",
+        upstream: "https://github.com/up/project.git",
+      } as Record<string, string>,
+      address: "https://github.com/up/project.git",
+      target: "up/project" as string | undefined,
+      status: "opened_existing",
+    },
+    {
+      name: "the primary remote of a checkout without origin",
+      remotes: {
+        upstream: "https://github.com/up/project.git",
+        zfork: "https://github.com/me/project.git",
+      } as Record<string, string>,
+      address: "https://github.com/up/project.git",
+      target: undefined as string | undefined,
+      status: "opened_existing",
+    },
+    {
+      name: "another SSH endpoint of origin's host",
+      remotes: { origin: "https://github.com/up/project.git" } as Record<string, string>,
+      address: "ssh://git@ssh.github.com:443/up/project.git",
+      target: undefined as string | undefined,
+      status: "opened_existing",
+    },
+    {
+      name: "a mirror on another host",
+      remotes: { origin: "https://github.com/up/project.git" } as Record<string, string>,
+      address: "https://gitlab.com/up/project.git",
+      target: undefined as string | undefined,
+      status: "created",
+    },
+  ])(
+    "matches an existing same-repository PR only when the branch remote URL is that repository: $name",
+    ({ remotes, address, target, status }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const serveLocally = (url: string, dir: string) =>
+          runGit(repoDir, ["config", "--add", `url.${dir}.insteadOf`, url]);
+        const primaryDir = yield* createBareRemote();
+        for (const [index, [name, url]] of Object.entries(remotes).entries()) {
+          yield* runGit(repoDir, ["remote", "add", name, url]);
+          yield* serveLocally(url, index === 0 ? primaryDir : yield* createBareRemote());
+        }
+        if (!Object.values(remotes).includes(address)) {
+          yield* serveLocally(
+            address,
+            address.startsWith("gh:") ? primaryDir : yield* createBareRemote(),
+          );
+        }
+        yield* runGit(repoDir, ["checkout", "-b", "topic"]);
+        yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
+        yield* runGit(repoDir, ["push", address, "topic"]);
+        yield* runGit(repoDir, ["config", "branch.topic.remote", address]);
+        yield* runGit(repoDir, ["config", "branch.topic.pushRemote", address]);
+        yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
 
-      const originPr = {
-        number: 7,
-        title: "Unrelated",
-        url: "https://github.com/pingdotgg/codething-mvp/pull/7",
-        baseRefName: "main",
-        headRefName: "topic",
-        isCrossRepository: false,
-      };
-      const { manager } = yield* makeManager({
-        providerScenario: { prListSequence: [[originPr], [originPr], [originPr]] },
-      });
-      const result = yield* manager.createPullRequest({
-        cwd: repoDir,
-        projectId: ProjectId.make("project-1"),
-        title: "Topic",
-        body: "Body",
-        baseBranch: "main",
-      });
+        const sameRepositoryPr = {
+          number: 7,
+          title: "Topic",
+          url: "https://github.com/up/project/pull/7",
+          baseRefName: "main",
+          headRefName: "topic",
+          isCrossRepository: false,
+        };
+        const { service } = createFakeSourceControlProvider({
+          prListSequence: [[sameRepositoryPr], [sameRepositoryPr], [sameRepositoryPr]],
+        });
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...service,
+            ...(target === undefined
+              ? {}
+              : {
+                  createsChangeRequestsIn: ({ repository }) =>
+                    Effect.succeed(repository === target),
+                }),
+          },
+        });
+        const result = yield* manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+          baseBranch: "main",
+        });
 
-      expect(result.status).toBe("created");
-    }),
-  );
-
-  it.effect("creates a same-repository PR when the branch remote is a shorthand for origin", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "https://github.com/pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      const shorthand = "gh:codething-mvp.git";
-      yield* runGit(repoDir, ["config", "--add", `url.${originDir}.insteadOf`, shorthand]);
-      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
-      yield* runGit(repoDir, ["push", shorthand, "topic"]);
-      yield* runGit(repoDir, ["config", "branch.topic.remote", shorthand]);
-      yield* runGit(repoDir, ["config", "branch.topic.pushRemote", shorthand]);
-      yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
-
-      const { manager, providerCalls } = yield* makeManager();
-      const result = yield* manager.createPullRequest({
-        cwd: repoDir,
-        projectId: ProjectId.make("project-1"),
-        title: "Topic",
-        body: "Body",
-        baseBranch: "main",
-      });
-
-      expect(result.status).toBe("created");
-      expect(created(providerCalls)).toEqual([{ baseRefName: "main", headSelector: "topic" }]);
-    }),
+        expect(result.status).toBe(status);
+      }),
   );
 
   it.effect("asks for a named remote when the branch remote URL has no readable owner", () =>

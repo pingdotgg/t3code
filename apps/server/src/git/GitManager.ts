@@ -830,16 +830,13 @@ function publishedRemoteName(branchRemote: string | null): string | null {
 
 const isRemoteAddress = (remote: string) => remote.includes("://") || isSshRemoteUrl(remote);
 
-// An ssh config alias names no real host: `github-work`, or `github.com-work` after a public one.
-const usesSshHostAlias = (remote: string): boolean => {
-  const host = isSshRemoteUrl(remote) ? parseGitRemoteHost(remote)?.host : undefined;
-  return (
-    host !== undefined &&
-    (!host.includes(".") ||
-      sourceControlDefinitions.definitions.some(
-        ({ publicHost }) => publicHost !== null && host.startsWith(`${publicHost}-`),
-      ))
-  );
+// Only a web URL or a public host names its host for certain. Any other SSH host can be an ssh
+// config alias, or another endpoint of the same forge such as `ssh.github.com`.
+const knownRemoteHost = (remote: string): string | null => {
+  const host = parseGitRemoteHost(remote)?.host ?? null;
+  return host !== null && isSshRemoteUrl(remote) && !sourceControlDefinitions.findByPublicHost(host)
+    ? null
+    : host;
 };
 
 function headBranchProbe(
@@ -3192,6 +3189,53 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => remote),
       );
 
+  // A `url.<base>.insteadOf` shorthand can leave the owner to the base.
+  const resolveAddressedRepository = Effect.fn("GitManager.resolveAddressedRepository")(function* (
+    cwd: string,
+    remoteName: string,
+    address: string,
+  ) {
+    const expanded = yield* expandRemoteAddress(cwd, remoteName);
+    const literal = yield* resolveRemoteRepositoryContext(cwd, remoteName, address);
+    const repository =
+      literal.ownerLogin === null
+        ? yield* resolveRemoteRepositoryContext(cwd, remoteName, expanded)
+        : literal;
+    return {
+      ...repository,
+      remoteName,
+      address,
+      expandedKey: sourceControlDefinitions.repositoryKeyFromRemote(expanded),
+      host: knownRemoteHost(parseGitRemoteHost(expanded) === null ? address : expanded),
+    };
+  });
+
+  const isPullRequestTarget = Effect.fn("GitManager.isPullRequestTarget")(function* (
+    cwd: string,
+    handle: SourceControlProviderRegistry.SourceControlProviderHandle | null,
+    head: Effect.Success<ReturnType<typeof resolveAddressedRepository>>,
+    base: Effect.Success<ReturnType<typeof resolveAddressedRepository>>,
+  ) {
+    const isBase = head.expandedKey === base.expandedKey;
+    if (!isBase && head.host !== null && base.host !== null && head.host !== base.host) {
+      return false;
+    }
+    const repository = isBase ? base.repositoryNameWithOwner : head.repositoryNameWithOwner;
+    const provider = sourceControlDefinitions.recognizeRemote(base.address);
+    const context =
+      handle?.context ??
+      (provider && { provider, remoteName: base.remoteName, remoteUrl: base.address });
+    // The host's tools can open pull requests in another remote than the base one, such as upstream.
+    if (handle?.provider.createsChangeRequestsIn && context && repository !== null) {
+      return yield* handle.provider.createsChangeRequestsIn({ cwd, context, repository });
+    }
+    return (
+      isBase ||
+      (repository !== null &&
+        repository.toLowerCase() === base.repositoryNameWithOwner?.toLowerCase())
+    );
+  });
+
   // Git accepts a URL as a branch's remote. Only creating a pull request needs to know whose
   // repository that is, so branch status does not pay for these reads.
   const resolveNewPrHeadContext = Effect.fn("GitManager.resolveNewPrHeadContext")(function* (
@@ -3204,42 +3248,28 @@ export const make = Effect.gen(function* () {
       return headContext;
     }
 
-    const primaryRemoteName = yield* gitCore
-      .resolvePrimaryRemoteName(cwd)
+    const handle = yield* sourceControlProviders
+      .resolveHandle({ cwd })
       .pipe(Effect.orElseSucceed(() => null));
-    const [expanded, expandedPrimary, literalHead, primary] = yield* Effect.all(
+    const baseRemoteName =
+      handle?.context?.remoteName ??
+      (yield* gitCore.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null)));
+    const [head, base] = yield* Effect.all(
       [
-        expandRemoteAddress(cwd, address),
-        primaryRemoteName === null
+        resolveAddressedRepository(cwd, address, address),
+        baseRemoteName === null
           ? Effect.succeed(null)
-          : expandRemoteAddress(cwd, primaryRemoteName),
-        resolveRemoteRepositoryContext(cwd, address, address),
-        resolveRemoteRepositoryContext(cwd, primaryRemoteName),
+          : readRemoteUrlNullable(cwd, baseRemoteName).pipe(
+              Effect.flatMap((url) =>
+                resolveAddressedRepository(cwd, baseRemoteName, url ?? baseRemoteName),
+              ),
+            ),
       ],
       { concurrency: "unbounded" },
     );
-    // A `url.<base>.insteadOf` shorthand can leave the owner to the base.
-    const head =
-      literalHead.ownerLogin === null
-        ? yield* resolveRemoteRepositoryContext(cwd, address, expanded)
-        : literalHead;
-    const isPrimaryRepository =
-      (expandedPrimary !== null &&
-        sourceControlDefinitions.repositoryKeyFromRemote(expanded) ===
-          sourceControlDefinitions.repositoryKeyFromRemote(expandedPrimary)) ||
-      (head.remoteUrlKey !== null && head.remoteUrlKey === primary.remoteUrlKey) ||
-      // The same path on another host is another repository, unless an alias hides the host.
-      (head.repositoryNameWithOwner !== null &&
-        head.repositoryNameWithOwner.toLowerCase() ===
-          primary.repositoryNameWithOwner?.toLowerCase() &&
-        (usesSshHostAlias(expanded) ||
-          (expandedPrimary !== null && usesSshHostAlias(expandedPrimary))));
-    if (primaryRemoteName !== null && isPrimaryRepository) {
-      return yield* resolveBranchHeadContext(cwd, {
-        branch: details.branch,
-        upstreamRef: `${primaryRemoteName}/${headBranch}`,
-        remoteName: primaryRemoteName,
-      });
+    // A head in the repository the host opens pull requests in is not a fork.
+    if (base !== null && (yield* isPullRequestTarget(cwd, handle, head, base))) {
+      return headContext;
     }
     if (head.ownerLogin === null) {
       return yield* new GitManagerError({
