@@ -7,16 +7,18 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { buildSshChildEnvironment, SshAuthUrlOpener, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
 const MAX_SSH_ERROR_OUTPUT_LENGTH = 4_000;
+export const isSshCommandError = Schema.is(SshCommandError);
 
 /**
  * ssh is a real executable everywhere (`ssh.exe` on Windows), so it is always
@@ -148,21 +150,69 @@ export function getLastNonEmptyOutputLine(stdout: string): string | null {
 interface SshCommandOutput {
   stdout: string;
   stderr: string;
+  readonly tailscaleCheck: TailscaleCheck;
 }
+
+export interface TailscaleCheck {
+  url: string | null;
+  partialLine: string;
+}
+
+const TAILSCALE_CHECK_URL = /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]{1,64}(?=\s)/u;
+const MAX_TAILSCALE_CHECK_LINE_LENGTH = 256;
+
+export const makeTailscaleCheck = (): TailscaleCheck => ({ url: null, partialLine: "" });
+
+// Messages and stderr reach logs and traces, so only `approvalUrl` on the error keeps the link.
+export function redactTailscaleCheck({ url }: TailscaleCheck, text: string): string {
+  if (url === null) return text;
+  return text.replace(
+    /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]+/gu,
+    "https://login.tailscale.com/a/[redacted]",
+  );
+}
+
+// With an ACL "check" rule, Tailscale SSH prints an approval link on stderr and holds the
+// session until it is approved. Untraced because it runs for every stderr chunk.
+export const watchTailscaleCheck = Effect.fnUntraced(function* (
+  check: TailscaleCheck,
+  chunk: string,
+) {
+  const openUrl = yield* SshAuthUrlOpener;
+  if (openUrl === undefined || check.url !== null) return;
+  const text = check.partialLine + chunk;
+  const url = TAILSCALE_CHECK_URL.exec(text)?.[0];
+  if (url === undefined) {
+    check.partialLine = text
+      .slice(text.lastIndexOf("\n") + 1)
+      .slice(-MAX_TAILSCALE_CHECK_LINE_LENGTH);
+    return;
+  }
+  check.url = url;
+  const opened = yield* openUrl(url);
+  yield* Effect.logInfo("ssh.auth.tailscaleCheck", { opened });
+  if (opened) return;
+  return yield* new SshCommandError({
+    command: ["ssh"],
+    exitCode: null,
+    stderr: "",
+    message: "Could not open a browser for the Tailscale SSH approval link.",
+    approvalUrl: url,
+  });
+});
 
 // Appends as chunks arrive so a timeout can still report what was printed.
 const collectProcessOutput = <E>(
   stream: Stream.Stream<Uint8Array, E>,
   output: SshCommandOutput,
-  key: keyof SshCommandOutput,
-): Effect.Effect<void, E> =>
+  key: "stdout" | "stderr",
+): Effect.Effect<void, E | SshCommandError> =>
   stream.pipe(
     Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      Effect.sync(() => {
-        output[key] += chunk;
-      }),
-    ),
+    Stream.runForEach((chunk) => {
+      output[key] += chunk;
+      return key === "stderr" ? watchTailscaleCheck(output.tailscaleCheck, chunk) : Effect.void;
+    }),
   );
 
 function redactSshErrorOutput(output: string, keepTail = false): string {
@@ -324,21 +374,23 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ],
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SshCommandError({
-          command: ["ssh", ...args],
-          exitCode: null,
-          stderr: "",
-          message:
-            cause instanceof Error ? cause.message : `Failed to run SSH command for ${hostSpec}.`,
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      isSshCommandError(cause)
+        ? cause
+        : new SshCommandError({
+            command: ["ssh", ...args],
+            exitCode: null,
+            stderr: "",
+            message:
+              cause instanceof Error ? cause.message : `Failed to run SSH command for ${hostSpec}.`,
+            cause,
+          }),
     ),
   );
 
-  const { stdout, stderr } = output;
+  const { stdout } = output;
   if (exitCode !== 0) {
+    const stderr = redactTailscaleCheck(output.tailscaleCheck, output.stderr);
     const diagnosticStdout = redactSshErrorOutput(stdout, input.keepErrorOutputTail);
     yield* Effect.logWarning("ssh.command.failed", {
       ...sshTargetLogFields(target),
@@ -364,6 +416,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
           stderr,
           fallbackMessage: `SSH command failed for ${hostSpec} (exit ${exitCode}).`,
         }),
+      approvalUrl: output.tailscaleCheck.url ?? undefined,
     });
   }
 
@@ -371,7 +424,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ...sshTargetLogFields(target),
     command: ["ssh", ...args],
   });
-  return { stdout, stderr };
+  return { stdout, stderr: output.stderr };
 });
 
 export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
@@ -382,7 +435,11 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
-  const output: SshCommandOutput = { stdout: "", stderr: "" };
+  const output: SshCommandOutput = {
+    stdout: "",
+    stderr: "",
+    tailscaleCheck: makeTailscaleCheck(),
+  };
   return yield* Effect.scopedWith((commandScope) =>
     runSshCommandInScope(target, input, commandScope, output),
   ).pipe(
@@ -393,7 +450,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
         // The enclosing operation owns the span for this inline handler.
         onNone: Effect.fnUntraced(function* () {
           const diagnosticStdout = redactSshErrorOutput(output.stdout, input.keepErrorOutputTail);
-          const { stderr } = output;
+          const stderr = redactTailscaleCheck(output.tailscaleCheck, output.stderr);
           yield* Effect.logWarning("ssh.command.timedOut", {
             ...sshTargetLogFields(target),
             timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
@@ -409,6 +466,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             stdout: diagnosticStdout,
             stderr,
             message: `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
+            approvalUrl: output.tailscaleCheck.url ?? undefined,
           });
         }),
       }),

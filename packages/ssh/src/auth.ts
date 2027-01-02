@@ -38,6 +38,14 @@ export interface SshAuthOptions {
   readonly interactiveAuth?: boolean;
 }
 
+/**
+ * Opens a sign-in link ssh prints while it waits; false means no browser opened.
+ * Without an opener ssh keeps waiting, since the link may be approved elsewhere.
+ */
+export const SshAuthUrlOpener = Context.Reference<
+  ((url: string) => Effect.Effect<boolean>) | undefined
+>("@t3tools/ssh/auth/SshAuthUrlOpener", { defaultValue: () => undefined });
+
 export interface SshPasswordPromptShape {
   readonly isAvailable: boolean;
   readonly request: (

@@ -17,6 +17,7 @@ import {
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
+import { causeErrorTag } from "@t3tools/shared/observability";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Context from "effect/Context";
@@ -44,6 +45,9 @@ import {
   controlMasterArgs,
   findLiveControlPath,
   getLastNonEmptyOutputLine,
+  isSshCommandError,
+  makeTailscaleCheck,
+  redactTailscaleCheck,
   remoteStateKey,
   resolveSshCommand,
   resolveSshTarget,
@@ -51,6 +55,8 @@ import {
   shellSingleQuote,
   sshTargetLogFields,
   targetConnectionKey,
+  type TailscaleCheck,
+  watchTailscaleCheck,
 } from "./command.ts";
 import {
   SshCommandError,
@@ -1767,6 +1773,7 @@ const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(fu
 const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(function* (input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly localPort: number;
+  readonly tailscaleCheck: TailscaleCheck;
 }) {
   const net = yield* NetService.NetService;
   yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(
@@ -1780,6 +1787,7 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
         Effect.fail(
           new SshReadinessError({
             message: `SSH connection to ${input.target.alias} did not come up within ${SSH_TUNNEL_CONNECT_TIMEOUT_MS}ms.`,
+            approvalUrl: input.tailscaleCheck.url ?? undefined,
           }),
         ),
     }),
@@ -1956,36 +1964,40 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   };
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
+  const tailscaleCheck = makeTailscaleCheck();
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      Effect.sync(() => {
-        stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
-      }),
-    ),
+    Stream.runForEach((chunk) => {
+      stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
+      return watchTailscaleCheck(tailscaleCheck, chunk);
+    }),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
-    Effect.ignore,
+    Effect.catchIf(
+      (cause) => !isSshCommandError(cause),
+      () => Effect.void,
+    ),
     Effect.forkIn(scope),
   );
   const exitFailure = Effect.all(
     [Fiber.join(stderrDrain), child.exitCode.pipe(Effect.map(Number))],
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SshCommandError({
-          command: tunnelCommand,
-          exitCode: null,
-          stderr: "",
-          message:
-            cause instanceof Error
-              ? cause.message
-              : `Failed to monitor SSH tunnel for ${input.resolvedTarget.alias}.`,
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      isSshCommandError(cause)
+        ? cause
+        : new SshCommandError({
+            command: tunnelCommand,
+            exitCode: null,
+            stderr: "",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : `Failed to monitor SSH tunnel for ${input.resolvedTarget.alias}.`,
+            cause,
+          }),
     ),
     Effect.flatMap(([, exitCode]) => {
-      const stderr = stderrTail;
+      const stderr = redactTailscaleCheck(tailscaleCheck, stderrTail);
       const error = new SshCommandError({
         command: tunnelCommand,
         exitCode,
@@ -1994,6 +2006,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           stderr,
           `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
         ),
+        approvalUrl: tailscaleCheck.url ?? undefined,
       });
       return Effect.logWarning("ssh.tunnel.process.exited", {
         ...sshTargetLogFields(input.resolvedTarget),
@@ -2008,7 +2021,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     }),
   );
   yield* Effect.raceFirst(
-    waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
+    waitForTunnelForward({
+      target: input.resolvedTarget,
+      localPort: input.localPort,
+      tailscaleCheck,
+    }).pipe(
       Effect.andThen(
         waitForHttpReady({
           baseUrl: input.httpBaseUrl,
@@ -2030,6 +2047,15 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
     Effect.tapError((cause) =>
       Effect.gen(function* () {
+        // Reading the remote log signs in again, which would wait on another check.
+        if (tailscaleCheck.url !== null) {
+          yield* Effect.logWarning("ssh.tunnel.ready.failed", {
+            ...sshTargetLogFields(input.resolvedTarget),
+            pid: child.pid,
+            message: cause.message,
+          });
+          return;
+        }
         const net = yield* NetService.NetService;
         const processRunningExit = yield* Effect.exit(child.isRunning);
         const localPortAvailableExit = yield* Effect.exit(
@@ -2063,7 +2089,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           ...(remoteLogTail === null ? {} : { remoteLogTail }),
           ...(Exit.isSuccess(remoteLogTailExit)
             ? {}
-            : { remoteLogTailError: remoteLogTailExit.cause }),
+            : { remoteLogTailErrorTag: causeErrorTag(remoteLogTailExit.cause) }),
           cause,
         });
       }),
@@ -2223,7 +2249,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         ...sshTargetLogFields(input.target),
         key: input.key,
         promptCount: input.promptCount,
-        cause: input.error,
+        errorTag: input.error._tag,
       });
       const promptService = yield* SshAuth.SshPasswordPrompt;
       if (!promptService.isAvailable) {
@@ -2504,7 +2530,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         Effect.logWarning("ssh.environment.tunnel.create.failed", {
           ...sshTargetLogFields(resolvedTarget),
           key,
-          cause,
+          // The error can hold a Tailscale approval link.
+          errorTag: cause._tag,
         }),
       ),
     );

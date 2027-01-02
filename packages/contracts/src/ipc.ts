@@ -439,6 +439,14 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
   message: Schema.String,
 });
 
+export const DesktopSshApprovalRequiredType = "ssh-approval-required" as const;
+
+/** Resolved, not rejected: Electron prints rejected handler errors, and the message holds a sign-in link. */
+export const DesktopSshApprovalRequiredResultSchema = Schema.Struct({
+  type: Schema.Literal(DesktopSshApprovalRequiredType),
+  message: Schema.String,
+});
+
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   claimTunnel: Schema.optionalKey(Schema.Boolean),
@@ -455,6 +463,13 @@ export const DesktopSshEnvironmentEnsureInputSchema = Schema.Struct({
 export const DesktopSshEnvironmentEnsureResultSchema = Schema.Union([
   DesktopSshEnvironmentBootstrapSchema,
   DesktopSshPasswordPromptCancelledResultSchema,
+  DesktopSshApprovalRequiredResultSchema,
+]);
+
+export const DesktopSshEnvironmentDisconnectResultSchema = Schema.Union([
+  // Void accepts any value, so it goes last.
+  DesktopSshApprovalRequiredResultSchema,
+  Schema.Void,
 ]);
 
 export const DesktopSshHttpBaseUrlInputSchema = Schema.Struct({

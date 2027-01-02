@@ -4,6 +4,7 @@ import {
   ROUTINE_ATTRIBUTE,
   SLOW_ROUTINE_SPAN_NANOS,
 } from "@t3tools/shared/routineSpan";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -31,6 +32,16 @@ interface PendingSpan {
   readonly endTime: bigint;
   readonly exit: Exit.Exit<unknown, unknown>;
 }
+
+// A desktop SSH failure shows its one-time Tailscale approval link; keep it out of uploads.
+const TAILSCALE_APPROVAL_TOKEN = /(https:\/\/login\.tailscale\.com\/a\/)[\w-]+/g;
+
+const redactApprovalLink = (exit: Exit.Failure<unknown, unknown>): Exit.Exit<unknown, unknown> => {
+  if (Cause.hasInterruptsOnly(exit.cause)) return exit;
+  const pretty = Cause.pretty(exit.cause);
+  const redacted = pretty.replace(TAILSCALE_APPROVAL_TOKEN, "$1<redacted>");
+  return redacted === pretty ? exit : Exit.die(new Error(redacted));
+};
 
 export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   readonly url: string;
@@ -259,7 +270,7 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
         },
         end(endTime, exit) {
           if (status._tag === "Ended") return;
-          const traceExit = Exit.isSuccess(exit) ? Exit.void : exit;
+          const traceExit = Exit.isSuccess(exit) ? Exit.void : redactApprovalLink(exit);
           status = { _tag: "Ended", startTime: input.startTime, endTime, exit: traceExit };
           if (closed || !span.sampled) return;
           const expendable =

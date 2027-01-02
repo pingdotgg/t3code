@@ -225,3 +225,17 @@ it.effect("stores queued and in-flight uploads on pagehide and sends them on the
     expect(names.filter((name) => name === "queued")).toHaveLength(70);
   }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
 );
+
+it.effect("keeps a Tailscale approval link out of uploaded failures", () =>
+  Effect.gen(function* () {
+    const { routine, sent, spans, update } = yield* setup(() => Effect.succeed(204));
+    const error = new Error("Open https://login.tailscale.com/a/approval-secret to continue.");
+    routine("ssh").end(1n, Exit.die(new Error("Could not connect.", { cause: error })));
+    update(local);
+    yield* TestClock.adjust(2000);
+    yield* Deferred.await(sent);
+    const uploaded = JSON.stringify(spans());
+    expect(uploaded).toContain("login.tailscale.com/a/<redacted>");
+    expect(uploaded).not.toContain("approval-secret");
+  }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
+);

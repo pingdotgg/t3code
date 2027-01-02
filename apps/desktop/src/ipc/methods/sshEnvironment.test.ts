@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { SshHttpBridgeError } from "@t3tools/ssh/errors";
+import { SshHttpBridgeError, SshReadinessError } from "@t3tools/ssh/errors";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,8 +9,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as DesktopSshEnvironment from "../../ssh/DesktopSshEnvironment.ts";
+import * as IpcChannels from "../channels.ts";
 import {
   DesktopSshEnvironmentRequestError,
+  disconnectSshEnvironment,
+  ensureSshEnvironment,
   fetchSshEnvironmentDescriptor,
 } from "./sshEnvironment.ts";
 
@@ -60,5 +64,37 @@ describe("SSH environment IPC", () => {
       assert.instanceOf(error.cause, SshHttpBridgeError);
       assert.equal(requestCount, 0);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("resolves with a Tailscale approval link, since Electron prints rejections", () => {
+    const url = "https://login.tailscale.com/a/abc123example";
+    const fail = () =>
+      Effect.fail(new SshReadinessError({ message: "Timed out.", approvalUrl: url }));
+    const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+    return Effect.gen(function* () {
+      for (const result of [
+        yield* ensureSshEnvironment.handler({ target }),
+        yield* disconnectSshEnvironment.handler(target),
+      ]) {
+        assert.deepEqual(result, {
+          type: IpcChannels.SSH_APPROVAL_REQUIRED_RESULT,
+          message: `Timed out.\nTailscale SSH requires approval. Open ${url} to continue.`,
+        });
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.succeed(
+          DesktopSshEnvironment.DesktopSshEnvironment,
+          DesktopSshEnvironment.DesktopSshEnvironment.of({
+            discoverHosts: () => Effect.succeed([]),
+            resolveHost: () => Effect.succeed(target),
+            ensureEnvironment: fail,
+            finishTunnelClaim: () => Effect.void,
+            disconnectEnvironment: fail,
+            closeAllTunnels: Effect.void,
+          }),
+        ),
+      ),
+    );
   });
 });
