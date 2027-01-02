@@ -371,26 +371,30 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
       });
     }
   };
+  const alerts = async (count: number) => {
+    // An alert goes out once the messages are there.
+    await getMessages();
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(count));
+  };
   turn("turn-1", ["question-1"]);
+  await alerts(1);
   turn("turn-2", ["question-1"]);
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  await alerts(1);
   turn("turn-3", ["question-1", "question-2"]);
+  await alerts(2);
   turn("turn-4", ["question-2"]);
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  await alerts(2);
   // The first one is named again once its thread's newer one is answered.
   turn("turn-5", ["question-1"]);
-  // An alert goes out once the messages are there.
-  await getMessages();
-  expect(TestNotification.sent).toHaveLength(2);
+  await alerts(2);
   // A command that waits for the user is no request, and the same thread can have both open.
   turn("turn-6", ["question-1+command"]);
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  await alerts(3);
   turn("turn-7", ["command"]);
-  await getMessages();
-  expect(TestNotification.sent).toHaveLength(3);
+  await alerts(3);
   // A turn that told the user something still notifies.
   turn("turn-8", ["command"], false);
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
+  await alerts(4);
 });
 
 it("uses native Windows completion notifications without a persistent browser banner", async () => {
