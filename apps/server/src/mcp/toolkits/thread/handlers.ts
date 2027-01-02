@@ -694,9 +694,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           );
         if (!settled) {
           return yield* new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message:
-              "The thread no longer reports to you, but its machine did not confirm it. The user can remove it from you in the thread itself.",
+            code: "invalid_request",
+            message: "You do not run this thread, so you cannot give it back.",
           });
         }
         const { threads } = yield* readCaller();

@@ -243,9 +243,12 @@ const make = Effect.gen(function* () {
     );
     if (claim === undefined) return { settled: false };
     const released = yield* Effect.result(Effect.mapError(release(claim), remoteMoveError));
-    // Its machine is asleep and still has the thread as taken. Without the row here neither
-    // machine would list it, so the row stays for another try.
-    if (Result.isFailure(released) && released.failure.reason === "unreachable") {
+    // Its machine still has the thread as taken. Without the row here neither machine would list
+    // it, so the row stays for another try. Without a link, the user's client asks there itself.
+    if (
+      Result.isFailure(released) &&
+      (byCaptain === true || released.failure.reason === "unreachable")
+    ) {
       return yield* released.failure;
     }
     yield* record(captainThreadId, { type: "remove", claimId: claim.claimId }, byCaptain);

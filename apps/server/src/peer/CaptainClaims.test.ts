@@ -228,8 +228,9 @@ const setup = Effect.fn(function* (options?: {
   return { here, there, served };
 });
 
-const move = (here: Machine, direction: "take" | "give_back") =>
+const move = (here: Machine, direction: "take" | "give_back", byCaptain?: true) =>
   here.claims.move({
+    ...(byCaptain ? { byCaptain } : {}),
     captainThreadId: captainId,
     environmentId: box.environmentId,
     threadId: loginId,
@@ -535,6 +536,20 @@ live(
     assert.deepEqual(yield* move(here, "give_back"), { settled: true });
     assert.deepEqual((yield* here.read(captainId)).linkedThreads, []);
     assert.isUndefined((yield* there.read(loginId)).delegatedFrom);
+  }),
+);
+
+live(
+  "without a link, a captain keeps a thread it cannot give back, and its user can remove it",
+  Effect.gen(function* () {
+    const { here } = yield* setup();
+    yield* move(here, "take");
+    yield* here.links.unlink(box.environmentId);
+    assert.strictEqual((yield* move(here, "give_back", true).pipe(Effect.flip)).reason, "refused");
+    assert.lengthOf((yield* here.read(captainId)).linkedThreads!, 1);
+    // The user's client then asks the thread's machine itself.
+    assert.deepEqual(yield* move(here, "give_back"), { settled: false });
+    assert.deepEqual((yield* here.read(captainId)).linkedThreads, []);
   }),
 );
 
