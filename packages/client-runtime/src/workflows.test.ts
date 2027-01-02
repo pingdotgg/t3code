@@ -444,6 +444,20 @@ describe("readWorkflowQuestion", () => {
 });
 
 describe("workflowOneLine", () => {
+  it.each([
+    ["Report\n======\n\nBuild failed. See the log.", "Build failed."],
+    ["> Report\n> ------\n> Build failed.", "Build failed."],
+    ["- Build failed.\n---\nTests skipped.", "Build failed."],
+    ["Build failed.\n---", "Build failed."],
+  ])("skips underlined headings but keeps prose before a divider in %j", (text, expected) => {
+    expect(workflowOneLine(text)).toBe(expected);
+  });
+
+  it("keeps an error's first line above dashes", () => {
+    const error = "failed: Build failed\n------\nStep 2 of 5";
+    expect(workflowOneLine(error, false)).toBe("failed: Build failed");
+  });
+
   it("reads a reply's first sentence as plain words", () => {
     expect(workflowOneLine("## Done\n\nI added `clamp` next to **sum**. Tests pass.")).toBe(
       "I added clamp next to sum.",

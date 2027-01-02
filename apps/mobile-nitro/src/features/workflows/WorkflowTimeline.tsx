@@ -320,7 +320,7 @@ export function WorkflowTimeline(props: {
     }
   };
   const asideOf = (beat: WorkflowBeat): string | null => {
-    if (beat.status === "failed") return workflowOneLine(beat.detail ?? m(msg("failed")));
+    if (beat.status === "failed") return workflowOneLine(beat.detail ?? m(msg("failed")), false);
     if (beat.status === "running") return null;
     switch (beat.kind) {
       case "agent": {
