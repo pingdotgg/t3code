@@ -281,8 +281,9 @@ const CURSOR_AGENT_SETTING_SOURCES = [
 ] as const satisfies ReadonlyArray<SettingSource>;
 
 /**
- * Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only
- * unrestricted turns. Other turns get the checkout's rules through the request context.
+ * Whether the checkout's own Cursor config (settings, hooks, MCP servers, plugins) may load: only
+ * unrestricted turns. Other turns get the checkout's rules through the request context. The
+ * @cursor/sdk patch ties plugins declared in `.cursor/settings.json` to the `"project"` source.
  */
 function cursorLoadsProjectConfig(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
