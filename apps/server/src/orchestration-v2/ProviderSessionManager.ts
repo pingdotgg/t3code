@@ -946,6 +946,11 @@ export const layerWithOptions = (
             endpoint: credential.endpoint,
             authorizationHeader: credential.authorizationHeader,
             tools,
+            canReconnect: registry.get(credential.providerInstanceId).pipe(
+              Effect.flatMap((adapter) => adapter.getCapabilities()),
+              Effect.map((adapter) => adapter.tools.supportsMcpReconnect === true),
+              Effect.orElseSucceed(() => false),
+            ),
           });
         },
       );

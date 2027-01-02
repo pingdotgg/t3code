@@ -55,6 +55,11 @@ export interface McpGatewayRouteInput {
   readonly endpoint: string;
   readonly authorizationHeader: string;
   readonly tools: McpProviderSessionTools;
+  /**
+   * Whether the agent connects a server again as it runs; asked only about an ended sign-in. One
+   * that can't gains nothing from the gateway until then, and may run where it can't reach it.
+   */
+  readonly canReconnect?: Effect.Effect<boolean>;
 }
 
 export interface McpGatewayRoute {
@@ -77,8 +82,9 @@ export class McpGateway extends Context.Service<
   McpGateway,
   {
     /**
-     * Records the thread's upstreams and returns its tools with every server T3 signs in to, now
-     * or before, pointed at the gateway. Off, or for another provider, the tools come back unchanged.
+     * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
+     * for pointed at the gateway, and for an agent that can reconnect, one whose sign-in ended.
+     * Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
     /** Command servers join once their adapter knows what environment the agent gives them. */
@@ -178,6 +184,7 @@ const make = Effect.gen(function* () {
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const signedOut = new Set<string>();
+    const canReconnect = input.canReconnect ?? Effect.succeed(false);
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
@@ -187,7 +194,7 @@ const make = Effect.gen(function* () {
       }
       candidates.set(server.name, upstream);
       const signIn = yield* oauth.signInState(server);
-      if (signIn === undefined) {
+      if (signIn === undefined || (signIn === "ended" && !(yield* canReconnect))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }

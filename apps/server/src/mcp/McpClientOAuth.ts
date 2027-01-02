@@ -37,44 +37,39 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
   },
 ) {}
 
-const StoredToken = Schema.fromJsonString(
-  Schema.Struct({
-    accessToken: Schema.String,
-    refreshToken: Schema.optional(Schema.String),
-    /** Epoch milliseconds. */
-    expiresAt: Schema.optional(Schema.Number),
-    tokenEndpoint: Schema.String,
-    clientId: Schema.String,
-    /** Only a secret the server issued at registration; a registered client's stays in settings. */
-    issuedClientSecret: Schema.optional(Schema.String),
-    /** The client came from settings, so its secret is read from there and only for this client. */
-    configuredClient: Schema.optional(Schema.Boolean),
-    /** The authorization server that issued the grant; refresh only goes to its token endpoint. */
-    issuer: Schema.String,
-    /** The token endpoint takes the client secret only as HTTP Basic. */
-    basicAuth: Schema.optional(Schema.Boolean),
-    resource: Schema.String,
-    /** The server's URL when it was signed in; a changed URL needs a new sign-in. */
-    url: Schema.String,
-  }),
-);
+const StoredToken = Schema.Struct({
+  accessToken: Schema.String,
+  refreshToken: Schema.optional(Schema.String),
+  /** Epoch milliseconds. */
+  expiresAt: Schema.optional(Schema.Number),
+  tokenEndpoint: Schema.String,
+  clientId: Schema.String,
+  /** Only a secret the server issued at registration; a registered client's stays in settings. */
+  issuedClientSecret: Schema.optional(Schema.String),
+  /** The client came from settings, so its secret is read from there and only for this client. */
+  configuredClient: Schema.optional(Schema.Boolean),
+  /** The authorization server that issued the grant; refresh only goes to its token endpoint. */
+  issuer: Schema.String,
+  /** The token endpoint takes the client secret only as HTTP Basic. */
+  basicAuth: Schema.optional(Schema.Boolean),
+  resource: Schema.String,
+  /** The server's URL when it was signed in; a changed URL needs a new sign-in. */
+  url: Schema.String,
+});
 type StoredToken = typeof StoredToken.Type;
-const decodeStored = Schema.decodeUnknownOption(StoredToken);
-const encodeStored = Schema.encodeEffect(StoredToken);
 /** What stays of a grant that ended: no token or secret, only which server and client it was for. */
-const LapsedGrant = Schema.fromJsonString(
-  Schema.Struct({
-    lapsed: Schema.Literal(true),
-    tokenEndpoint: Schema.String,
-    clientId: Schema.String,
-    configuredClient: Schema.optional(Schema.Boolean),
-    issuer: Schema.String,
-    url: Schema.String,
-  }),
-);
-type LapsedGrant = typeof LapsedGrant.Type;
-const decodeLapsed = Schema.decodeUnknownOption(LapsedGrant);
-const encodeLapsed = Schema.encodeEffect(LapsedGrant);
+const LapsedGrant = Schema.Struct({
+  lapsed: Schema.Literal(true),
+  tokenEndpoint: Schema.String,
+  clientId: Schema.String,
+  configuredClient: Schema.optional(Schema.Boolean),
+  issuer: Schema.String,
+  url: Schema.String,
+});
+const StoredGrant = Schema.fromJsonString(Schema.Union([StoredToken, LapsedGrant]));
+type StoredGrant = typeof StoredGrant.Type;
+const decodeGrant = Schema.decodeUnknownOption(StoredGrant);
+const encodeGrant = Schema.encodeEffect(StoredGrant);
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
 const encodeRegistration = Schema.encodeEffect(
@@ -420,15 +415,12 @@ const make = Effect.gen(function* () {
   const readGrant = Effect.fn("McpClientOAuth.readGrant")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
     const held = unsaved.get(key);
-    const grant: Option.Option<StoredToken | LapsedGrant> =
+    const grant: Option.Option<StoredGrant> =
       held !== undefined
         ? Option.some(held)
         : Option.flatMap(
             yield* store.get(key).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>())),
-            (value) => {
-              const text = new TextDecoder().decode(value);
-              return Option.orElse(decodeStored(text), () => decodeLapsed(text));
-            },
+            (value) => decodeGrant(new TextDecoder().decode(value)),
           );
     return grant.pipe(
       Option.filter((found) => found.url === urlOf(server) && grantMatches(server, found)),
@@ -440,7 +432,7 @@ const make = Effect.gen(function* () {
     server: ResolvedMcpServer,
     token: StoredToken,
   ) {
-    const text = yield* encodeStored(token);
+    const text = yield* encodeGrant(token);
     yield* store.set(yield* keyOf(server), new TextEncoder().encode(text));
   });
   /**
@@ -452,7 +444,7 @@ const make = Effect.gen(function* () {
       const key = yield* keyOf(server);
       unsaved.delete(key);
       const { tokenEndpoint, clientId, configuredClient, issuer, url } = grant;
-      const text = yield* encodeLapsed({
+      const text = yield* encodeGrant({
         lapsed: true,
         tokenEndpoint,
         clientId,
@@ -885,7 +877,7 @@ const make = Effect.gen(function* () {
     return (yield* freshToken(server, refused))?.accessToken;
   });
 
-  const isUsable = (grant: StoredToken | LapsedGrant, now: number) =>
+  const isUsable = (grant: StoredGrant, now: number) =>
     "accessToken" in grant &&
     (grant.refreshToken !== undefined || grant.expiresAt === undefined || grant.expiresAt > now);
 

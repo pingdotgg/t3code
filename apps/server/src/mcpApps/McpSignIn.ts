@@ -418,12 +418,11 @@ const make = Effect.gen(function* () {
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
     if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
-    const live = Option.getOrUndefined(yield* resolve(input).pipe(Effect.option));
-    if (live?.mcpSignIn.reconnect === undefined) return yield* reopenThroughGateway(input);
-    yield* live.mcpSignIn.reconnect({
-      providerThread: live.providerThread,
-      server: input.server,
-    });
+    const live = yield* resolve(input).pipe(Effect.option);
+    if (Option.isNone(live)) return;
+    const reconnect = live.value.mcpSignIn.reconnect;
+    if (reconnect === undefined) return yield* reopenThroughGateway(input);
+    yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
   });
 
   const complete = Effect.fn("McpSignIn.complete")(

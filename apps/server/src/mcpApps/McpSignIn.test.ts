@@ -278,8 +278,6 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
-    /** The provider has no MCP sign-in of its own, like ACP agents. */
-    readonly noMcpSignIn?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
     /** The thread has a finished subagent whose provider thread can't be decoded. */
@@ -339,7 +337,7 @@ const withHarness = <A, E>(
     { name: "mcp-sign-in" },
     ProviderAdapterRegistry.layerFromAdapters([
       makeSessionAdapter({
-        ...(options.noMcpSignIn ? {} : { mcpSignIn }),
+        mcpSignIn,
         onRelease: () => {
           releasedCount += 1;
         },
@@ -559,15 +557,13 @@ it.effect("checks the server against current settings, and spares a session alre
     );
 
     // A provider that can't reconnect in place reopens the session instead.
-    for (const options of [{ noReconnect: true }, { noMcpSignIn: true }]) {
-      yield* withHarness({ enabled: true, routed: true, ...options }, ({ service, calls }) =>
-        Effect.gen(function* () {
-          yield* service.start(input);
-          yield* service.complete({ ...input, callbackUrl });
-          assert.strictEqual(calls.released(), 1);
-        }),
-      );
-    }
+    yield* withHarness({ enabled: true, routed: true, noReconnect: true }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.strictEqual(calls.released(), 1);
+      }),
+    );
   }),
 );
 

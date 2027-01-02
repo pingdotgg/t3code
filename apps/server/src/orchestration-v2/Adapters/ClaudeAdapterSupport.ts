@@ -96,6 +96,7 @@ export const ClaudeProviderCapabilities = {
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
     supportsBackgroundWait: true,
+    supportsMcpReconnect: true,
   },
   approvals: {
     supportsCommandApproval: true,

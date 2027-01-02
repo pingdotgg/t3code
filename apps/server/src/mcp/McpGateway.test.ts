@@ -423,9 +423,10 @@ const setup = Effect.gen(function* () {
   yield* signIn(logs).pipe(Effect.provide(services));
   const gateway = Context.get(services, McpGateway.McpGateway);
   const servers = [unsigned, local, logs];
-  const route = (enabled = true) =>
+  const route = (enabled = true, canReconnect = true) =>
     gateway.route({
       enabled,
+      canReconnect: Effect.succeed(canReconnect),
       providerInstanceId: claude,
       threadId: threadA,
       credentialId: "credential-a",
@@ -903,12 +904,16 @@ it.live("a session opened after the sign-in ended takes the next one without a r
     assert.strictEqual((yield* initialize).status, 401);
     assert.strictEqual(upstream.hits.length, asked);
 
-    // T3 holds no sign-in now, and the agent opens its next session.
-    const opened = (yield* route()).servers.find((server) => server.name === "logs")?.transport;
-    assert.strictEqual(
-      opened?.type === "http" ? opened.url : undefined,
-      "http://127.0.0.1:3773/mcp/up/logs",
-    );
+    // T3 holds no sign-in now, and the agent opens its next session. One that can't reconnect,
+    // such as OpenCode on another machine, keeps an address it can reach.
+    for (const [canReconnect, url] of [
+      [false, `${upstream.base}/mcp`],
+      [true, "http://127.0.0.1:3773/mcp/up/logs"],
+    ] as const) {
+      const { servers: opened } = yield* route(true, canReconnect);
+      const transport = opened.find((server) => server.name === "logs")?.transport;
+      assert.strictEqual(transport?.type === "http" ? transport.url : undefined, url);
+    }
     assert.strictEqual((yield* initialize).status, 401);
 
     // A server that stopped asking for a sign-in is reached without one, its refusals included.
