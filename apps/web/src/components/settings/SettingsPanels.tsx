@@ -1,5 +1,9 @@
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  SIDEBAR_USAGE_PROVIDER_DRIVERS,
+  type SidebarUsageProviderDriver,
+} from "@t3tools/client-runtime/state/sidebar-usage";
 
 import { useAtomValue } from "@effect/atom-react";
 import { BoringSidebarRow } from "./BoringSidebarSettings";
@@ -180,6 +184,15 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
   direct: msg("Direct"),
   hold: msg("Hold"),
   "double-click": msg("Double press"),
+};
+
+const SIDEBAR_USAGE_PROVIDER_LABELS: Record<SidebarUsageProviderDriver, string | Msg> = {
+  codex: msg("OpenAI Codex"),
+  claudeAgent: msg("Claude Code"),
+  grok: msg("Grok Build"),
+  antigravity: msg("Google Antigravity"),
+  opencode: msg("OpenCode Go"),
+  muse: msg("Meta Muse Code"),
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -1250,6 +1263,31 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <div className="border-border/60 mt-2 space-y-2 border-t pt-3">
+          <div>
+            <p className="text-sm font-medium">
+              <T>Sidebar usage bars</T>
+            </p>
+            <p className="text-muted-foreground text-xs">
+              <T>Choose which provider limits appear above Settled in the sidebar.</T>
+            </p>
+          </div>
+          {SIDEBAR_USAGE_PROVIDER_DRIVERS.map((driver) => (
+            <label key={driver} className="flex min-h-8 items-center justify-between gap-3 text-sm">
+              <span>{m(SIDEBAR_USAGE_PROVIDER_LABELS[driver])}</span>
+              <Switch
+                checked={settings.sidebarUsageProviders.includes(driver)}
+                onCheckedChange={(checked) => {
+                  const next = new Set(settings.sidebarUsageProviders);
+                  if (checked) next.add(driver);
+                  else next.delete(driver);
+                  updateSettings({ sidebarUsageProviders: [...next] });
+                }}
+                aria-label={m(SIDEBAR_USAGE_PROVIDER_LABELS[driver])}
+              />
+            </label>
+          ))}
+        </div>
         <SettingsRow
           {...setting("language")}
           description={<T>System default follows your browser or OS language.</T>}

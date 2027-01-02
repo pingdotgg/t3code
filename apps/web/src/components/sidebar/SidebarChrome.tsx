@@ -11,7 +11,8 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { resolveSidebarUsageProviderRows } from "@t3tools/client-runtime/state/sidebar-usage";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -21,6 +22,7 @@ import {
   type HistoryDirection,
 } from "../../navigationHistory";
 import { hasMcpFailuresAtom } from "../../state/presentation";
+import { environmentPresentations } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
@@ -53,6 +55,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarUsageWidget } from "./SidebarUsageWidget";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -368,6 +371,32 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
+const SidebarQuotaUsage = memo(function SidebarQuotaUsage() {
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const enabledDrivers = useClientSettings((settings) => settings.sidebarUsageProviders);
+  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const environmentLabels = new Map(
+    [...presentations].map(([environmentId, presentation]) => [
+      environmentId,
+      presentation.entry.target.label,
+    ]),
+  );
+  const rows = resolveSidebarUsageProviderRows(
+    providersByEnvironment,
+    environmentLabels,
+    enabledDrivers,
+  );
+  if (rows.length === 0) return null;
+  const openUsage = () => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to: "/usage" });
+  };
+
+  return <SidebarUsageWidget rows={rows} onOpen={openUsage} />;
+});
+
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron,
 }: {
@@ -380,6 +409,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
+      <SidebarQuotaUsage />
       <div className={cn(isElectron && "drag-region")}>
         <SidebarUtilityMenu />
       </div>
