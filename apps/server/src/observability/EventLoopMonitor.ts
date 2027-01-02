@@ -1,6 +1,7 @@
 import * as NodeOS from "node:os";
 import * as NodePerfHooks from "node:perf_hooks";
 
+import type { DesktopHostTelemetrySnapshot } from "@t3tools/contracts/resourceTelemetry";
 import type { ServerEventLoopStall } from "@t3tools/contracts/server";
 import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
 import * as Context from "effect/Context";
@@ -15,8 +16,10 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as Metrics from "./Metrics.ts";
 
@@ -128,7 +131,8 @@ const makeNodeSampler = Effect.gen(function* () {
 });
 
 const stallMs = ({ delayMaxMs, activeMs }: EventLoopReadings) => {
-  // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
+  // libuv clocks run during OS sleep; idle poll time catches poll-phase sleep, while desktop
+  // suspend telemetry catches freezes outside poll (such as Windows Modern Standby).
   if (delayMaxMs <= STALL_THRESHOLD_MS || activeMs < delayMaxMs) return undefined;
   return delayMaxMs;
 };
@@ -152,7 +156,13 @@ export interface StallLogOptions {
   readonly maxBytes: number;
 }
 
-const layerWith = (
+interface SuspendState {
+  readonly suspended: boolean;
+  readonly suspendedInSample: boolean;
+  readonly telemetryActive: boolean;
+}
+
+export const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings>, never, Scope.Scope>,
   stallLog: StallLogOptions,
 ) =>
@@ -161,12 +171,69 @@ const layerWith = (
     Effect.gen(function* () {
       const sample = yield* makeSampler;
       const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
+      const desktopTelemetry = yield* Effect.serviceOption(
+        DesktopTelemetryReceiver.DesktopTelemetryReceiver,
+      );
       // Clients sample on connect as well as the timer, and the sampler resets shared state.
       const sampling = yield* Semaphore.make(1);
       const warmedUp = yield* Ref.make(false);
       const latestNoticeableStall = yield* Ref.make<
         { readonly stall: ServerEventLoopStall; readonly detectedAtMs: number } | undefined
       >(undefined);
+      const suspendState = yield* Ref.make<SuspendState>({
+        suspended: false,
+        suspendedInSample: false,
+        telemetryActive: Option.isSome(desktopTelemetry),
+      });
+      if (Option.isSome(desktopTelemetry)) {
+        const { latest: initialDesktop, changes: desktopChanges } =
+          yield* desktopTelemetry.value.subscribe;
+        if (
+          Option.isSome(initialDesktop) &&
+          !initialDesktop.value.power.stale &&
+          initialDesktop.value.power.suspended
+        ) {
+          yield* Ref.set(suspendState, {
+            suspended: true,
+            suspendedInSample: true,
+            telemetryActive: true,
+          });
+        }
+        // Untraced: desktop power snapshots fire periodically alongside normal telemetry.
+        const observeDesktopPower = Effect.fnUntraced(function* (
+          snapshot: DesktopHostTelemetrySnapshot,
+        ) {
+          if (snapshot.power.stale) {
+            yield* Ref.update(suspendState, (current) => ({
+              suspended: false,
+              suspendedInSample: current.suspendedInSample || current.suspended,
+              telemetryActive: current.telemetryActive,
+            }));
+            return;
+          }
+          const nextSuspended = snapshot.power.suspended;
+          yield* Ref.update(suspendState, (current) => {
+            const transitioning = current.suspended !== nextSuspended;
+            return {
+              suspended: nextSuspended,
+              suspendedInSample: current.suspendedInSample || nextSuspended || transitioning,
+              telemetryActive: current.telemetryActive,
+            };
+          });
+        });
+        yield* desktopChanges.pipe(
+          Stream.runForEach(observeDesktopPower),
+          // Clear latched suspension if desktop telemetry stops so stall reporting recovers.
+          Effect.ensuring(
+            Ref.update(suspendState, (current) => ({
+              suspended: false,
+              suspendedInSample: current.suspendedInSample,
+              telemetryActive: false,
+            })),
+          ),
+          Effect.forkScoped,
+        );
+      }
       const stallSink = yield* makeAsyncRotatingFileSink({
         filePath: stallLog.filePath,
         maxBytes: stallLog.maxBytes,
@@ -178,8 +245,36 @@ const layerWith = (
           }).pipe(Effect.as(undefined)),
         ),
       );
-      const tick = Effect.gen(function* () {
+      const consumeSample = Effect.gen(function* () {
         const readings = yield* sample;
+        const active = (yield* Ref.get(suspendState)).telemetryActive;
+        const latestSuspended =
+          active && Option.isSome(desktopTelemetry)
+            ? yield* desktopTelemetry.value.latest.pipe(
+                Effect.map(
+                  (snapshot) =>
+                    Option.isSome(snapshot) &&
+                    !snapshot.value.power.stale &&
+                    snapshot.value.power.suspended,
+                ),
+              )
+            : false;
+        const wasSuspended = yield* Ref.modify(suspendState, (current) => {
+          const suspended = current.telemetryActive && (current.suspended || latestSuspended);
+          return [
+            suspended || current.suspendedInSample,
+            {
+              suspended,
+              suspendedInSample: suspended,
+              telemetryActive: current.telemetryActive,
+            },
+          ] as const;
+        });
+        return { readings, wasSuspended };
+      });
+      const tick = Effect.gen(function* () {
+        const { readings, wasSuspended } = yield* consumeSample;
+        if (wasSuspended) return;
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
         if (delayMaxMs === undefined) return;
@@ -235,7 +330,7 @@ const layerWith = (
       const wait = Effect.sleep(SAMPLE_INTERVAL);
       // The first sample includes migrations and bootstrap; skip expected startup stalls.
       yield* wait.pipe(
-        Effect.andThen(sampling.withPermits(1)(sample)),
+        Effect.andThen(sampling.withPermits(1)(consumeSample)),
         Effect.andThen(Ref.set(warmedUp, true)),
         Effect.andThen(wait.pipe(Effect.andThen(tick), Effect.forever)),
         Effect.forkScoped,
