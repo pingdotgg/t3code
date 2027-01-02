@@ -479,8 +479,12 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const aliasDir = `${linuxHome}/alias`;
         const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
         const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
+        // The login shell reads the host's /etc/profile first, and Debian's replaces PATH.
         for (const profile of [".profile", ".zprofile"]) {
-          yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
+          yield* fs.writeFileString(
+            path.join(linuxHome, profile),
+            `echo 'Welcome to Ubuntu'\nexport PATH='${distroPath}'\n`,
+          );
         }
         // Stands in for wsl.exe: the script runs in a real shell, and nothing else may be spawned.
         const real = yield* ChildProcessSpawner.ChildProcessSpawner;
