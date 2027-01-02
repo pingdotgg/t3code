@@ -374,6 +374,7 @@ const byteLength = (text: string) => Buffer.byteLength(text, "utf8");
 
 function symbolCode(pairs: ReadonlyArray<Word>): string | undefined {
   const pieces = parsePieces(pairs);
+  const doubleDash = (i: number) => pieces[i]?.text === "-" && pieces[i + 1]?.text === "-";
   const symCount = pieces.filter((piece) => piece.sym).length;
   if (symCount === 0 || pieces.length < 2) return undefined;
   for (let i = 0; i + 1 < pieces.length; i += 1) {
@@ -426,7 +427,27 @@ function symbolCode(pairs: ReadonlyArray<Word>): string | undefined {
         return undefined;
     }
   }
-  const joined = pieces.map((piece) => piece.cased).join("");
+  // "--" starts a new argument, except in a class like `button__icon--active` or after `=`.
+  // Trailing dashes stay joined, as in `count--`.
+  const lastWord = pieces.findLastIndex((piece) => piece.text !== "-");
+  const splitsFlags = !pieces
+    .map((piece) => piece.text)
+    .join("")
+    .includes("__");
+  let dashRun = 0;
+  const joined = pieces
+    .map((piece, i) => {
+      dashRun = piece.text === "-" ? dashRun + 1 : 0;
+      const prev = pieces[i - 1]?.text;
+      const startsFlag =
+        dashRun % 2 === 1 &&
+        doubleDash(i) &&
+        i < lastWord &&
+        prev !== undefined &&
+        (dashRun > 1 || !prev.endsWith("="));
+      return splitsFlags && startsFlag ? ` ${piece.cased}` : piece.cased;
+    })
+    .join("");
   return CODE_MARK.test(joined) ? joined : undefined;
 }
 
@@ -529,11 +550,21 @@ function isUnprefixedCamelIdentifier(words: ReadonlyArray<Word>): boolean {
 }
 
 /** A CODE span: "foo underscore bar" is `foo_bar`, "use state" is `useState`. */
-export function code(tokens: ReadonlyArray<string>): string | undefined {
+export function code(tokens: ReadonlyArray<string>, next?: string): string | undefined {
   const pairs: Word[] = tokens
     .map((raw) => ({ raw, lower: norm(raw) }))
     .filter((word) => word.lower !== "");
   if (pairs.length === 0) return undefined;
+  // A span can stop inside a flag ("build dash dash" before "watch"). Those dashes stay as spoken;
+  // a decrement ("count minus minus") ends its clause or is said with "minus".
+  const openDashes =
+    pairs.length -
+    1 -
+    pairs.findLastIndex((word) => word.lower !== "dash" && word.lower !== "hyphen");
+  if (next !== undefined && openDashes >= 2 && openDashes < pairs.length) {
+    const head = code(pairs.slice(0, -openDashes).map((word) => word.raw));
+    return head && [head, ...pairs.slice(-openDashes).map((word) => word.raw)].join(" ");
+  }
   const words = pairs.map((word) => word.lower);
   const joined = symbolCode(pairs);
   if (joined !== undefined) return joined;
