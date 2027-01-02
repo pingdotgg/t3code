@@ -221,6 +221,7 @@
   "af5b12bdf2165f3d": [["environment"], " uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."],
   "e0024a2eaf9b5531": ["Strony na localhoście ", ["environment"], " ładują się przez jego połączenie. Spróbuj ponownie, gdy połączenie wróci."],
   "07627d52520f91af": ["Nic nie nasłuchuje na porcie ", ["port"], " na ", ["environment"], ". Uruchom tam serwer, a następnie spróbuj ponownie."],
+  "bc0f1e41b9f0eae5": "Nie udało się załadować tej strony. Spróbuj ponownie.",
   "54aa046892677e0e": "Spróbuj ponownie",
   "c6e1fb334b55c06c": "Strona prosi o pliki.",
   "30591f7cc1362b53": "Strona prosi o plik.",

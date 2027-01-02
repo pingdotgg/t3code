@@ -221,6 +221,7 @@
   "af5b12bdf2165f3d": ["Auf ", ["environment"], " läuft eine T3-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."],
   "e0024a2eaf9b5531": ["Seiten auf dem localhost von ", ["environment"], " laden über dessen Verbindung. Versuche es erneut, sobald die Verbindung wieder steht."],
   "07627d52520f91af": ["Auf ", ["environment"], " lauscht nichts auf Port ", ["port"], ". Starte dort den Server und versuche es dann erneut."],
+  "bc0f1e41b9f0eae5": "Diese Seite konnte nicht geladen werden. Versuche es erneut.",
   "54aa046892677e0e": "Erneut versuchen",
   "c6e1fb334b55c06c": "Die Seite fordert Dateien an.",
   "30591f7cc1362b53": "Die Seite fordert eine Datei an.",

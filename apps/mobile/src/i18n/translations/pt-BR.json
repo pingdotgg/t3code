@@ -221,6 +221,7 @@
   "af5b12bdf2165f3d": [["environment"], " executa uma versão do T3 Code que não consegue abrir as páginas de localhost dele neste dispositivo. Atualize-o lá e tente novamente."],
   "e0024a2eaf9b5531": ["As páginas do localhost de ", ["environment"], " carregam pela conexão dele. Tente novamente quando ela se reconectar."],
   "07627d52520f91af": ["Nada está escutando na porta ", ["port"], " de ", ["environment"], ". Inicie o servidor lá e tente novamente."],
+  "bc0f1e41b9f0eae5": "Não foi possível carregar esta página. Tente novamente.",
   "54aa046892677e0e": "Tentar novamente",
   "c6e1fb334b55c06c": "A página está pedindo arquivos.",
   "30591f7cc1362b53": "A página está pedindo um arquivo.",

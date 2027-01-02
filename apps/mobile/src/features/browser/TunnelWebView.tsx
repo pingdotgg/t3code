@@ -22,7 +22,7 @@ export interface TunnelNavigation {
 }
 
 const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated"] as const;
-type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
+export type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
 
 export interface TunnelWebViewRef {
   readonly loadUrl: (url: string) => Promise<void>;

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isMachineLocalUrlHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -13,6 +14,7 @@ import { useEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
+  type TunnelFailureCause,
   type TunnelNavigation,
   TunnelWebView,
   type TunnelWebViewRef,
@@ -51,8 +53,10 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const [requested, setRequested] = useState(initialUrl);
   const [page, setPage] = useState<TunnelNavigation | null>(null);
   const [failed, setFailed] = useState(false);
-  const [disconnected, setDisconnected] = useState(false);
-  const [outdated, setOutdated] = useState(false);
+  const [failureCause, setFailureCause] = useState<TunnelFailureCause>();
+  const accessUnavailable = useRef(false);
+  const disconnected = failureCause === "environment";
+  const outdated = failureCause === "outdated";
   const [debug, setDebug] = useState("");
   const [unsupported, setUnsupported] = useState<string | null>(null);
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
@@ -68,11 +72,13 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
       );
       return;
     }
+    accessUnavailable.current = false;
     setFailed(false);
     setRequested(next);
     webView.current?.loadUrl(next);
   };
   const retry = () => {
+    accessUnavailable.current = false;
     setFailed(false);
     webView.current?.reload();
   };
@@ -109,9 +115,11 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
                 ? m(
                     msg`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`,
                   )
-                : m(
-                    msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
-                  ),
+                : failureCause === "port"
+                  ? m(
+                      msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
+                    )
+                  : m(msg("This page couldn't load. Try again.")),
             retry: true,
           }
         : null;
@@ -125,7 +133,10 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
         editable: true,
         canGoBack: page?.canGoBack ?? false,
         onClose: () => (inspector !== undefined ? inspector.onClose() : navigation.goBack()),
-        onBack: () => webView.current?.goBack(),
+        onBack: () => {
+          accessUnavailable.current = false;
+          webView.current?.goBack();
+        },
         onReload: retry,
         onSubmit: open,
         pageColor,
@@ -153,15 +164,19 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
           if (next.loading) setFailed(false);
           setPage(next);
         }}
-        onAccess={(available) => setDisconnected(!available)}
+        onAccess={(available) => {
+          accessUnavailable.current = !available;
+        }}
         onLoadError={(failure) => {
           if (failure.unsupported) return setUnsupported(failure.description);
           // A link to another port fails with that port's address, not the one typed earlier.
           if (failure.url) setRequested(failure.url);
           setDebug(failure.debug);
-          // Without a cause, a refused tunnel request reported through onAccess stands in.
-          if (failure.cause) setDisconnected(failure.cause === "environment");
-          setOutdated(failure.cause === "outdated");
+          // Only loopback URLs go through the tunnel; ignore stale tunnel causes for other hosts.
+          const tunnelCause =
+            failure.cause ?? (accessUnavailable.current ? "environment" : undefined);
+          accessUnavailable.current = false;
+          setFailureCause(isTunnelUrl(failure.url || requested) ? tunnelCause : undefined);
           setFailed(true);
         }}
       />
@@ -222,6 +237,15 @@ function hostOf(value: string): string {
     return new URL(value).host;
   } catch {
     return value;
+  }
+}
+
+function isTunnelUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) && isMachineLocalUrlHost(url.hostname);
+  } catch {
+    return false;
   }
 }
 
