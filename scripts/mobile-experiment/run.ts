@@ -183,7 +183,7 @@ export async function runExperiment(options: RunOptions) {
       const missed = sample.missedBy.filter(isChecked).length;
       const checked = missed + sample.hitBy.filter(isChecked).length;
       // Machines change their own config now and then. From another commit, nearly all of them miss.
-      return missed > Math.ceil(checked / 3)
+      return missed > checked / 3
         ? `${missed} of ${checked} machines resent their whole config.`
         : null;
     };
