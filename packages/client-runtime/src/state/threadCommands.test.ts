@@ -868,6 +868,10 @@ describe("responses while the environment is offline", () => {
       });
       yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items[0]?.attempted === true);
       expect(yield* h.commands.cancelQueuedRequest.run(h.registry, request)).toBe(false);
+      // An app that closes here leaves the claim behind, and must not send it again either.
+      const reopened = yield* makeHarness({ requestStorage: { ...requestStorage } });
+      yield* Effect.forkChild(reopened.commands.dismissUserInput.run(reopened.registry, request));
+      expect((yield* Queue.take(reopened.requests)).command.type).toBe("thread.user-input.dismiss");
       // The server may have acted on it, so a lost reply must not send it again.
       yield* Deferred.fail(sent.reply, lostReply);
       yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length === 0);

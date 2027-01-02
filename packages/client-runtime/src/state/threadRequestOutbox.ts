@@ -72,54 +72,53 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   const entries = yield* SubscriptionRef.make<PendingThreadRequestResponses>([]);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = yield* Semaphore.make(1);
-  // Settled, but storage could not delete them. Every later write tries again.
-  const undeleted = new Set<CommandId>();
+  // What this runtime is sending. Another attempted entry is another tab's, or was left by an app
+  // that closed while sending: it is neither shown nor sent, and does not block a new response.
+  const sending = new Set<CommandId>();
+  const isOpen = (entry: PendingThreadRequestResponse) =>
+    !entry.attempted || sending.has(entry.commandId);
   const update = (
     change: (stored: PendingThreadRequestResponses) => PendingThreadRequestResponses,
   ) =>
-    store
-      .update((stored) =>
-        change(
-          stored.some((entry) => undeleted.has(entry.commandId))
-            ? stored.filter((entry) => !undeleted.has(entry.commandId))
-            : stored,
-        ),
-      )
-      .pipe(
-        Effect.tap((stored) =>
-          SubscriptionRef.update(entries, (current) =>
-            sameEntries(current, stored) ? current : stored,
-          ),
-        ),
-        order.withPermit,
-      );
-  const forget = (commandId: CommandId) =>
-    update((stored) => stored.filter((entry) => entry.commandId !== commandId)).pipe(
-      Effect.catch(() => {
-        undeleted.add(commandId);
+    store.update(change).pipe(
+      Effect.tap((stored) => {
+        const open = stored.filter(isOpen);
         return SubscriptionRef.update(entries, (current) =>
-          current.filter((entry) => entry.commandId !== commandId),
+          sameEntries(current, open) ? current : open,
         );
       }),
+      order.withPermit,
     );
+  const without = (commandId: CommandId) => (stored: PendingThreadRequestResponses) =>
+    stored.filter((entry) => entry.commandId !== commandId);
+  const forget = (commandId: CommandId) =>
+    Effect.suspend(() => {
+      sending.delete(commandId);
+      return update(without(commandId));
+    }).pipe(Effect.catch(() => SubscriptionRef.update(entries, without(commandId))));
   /** Stores a claimed entry that was not sent; a tab that started meanwhile dropped it as sent. */
   const release = (entry: PendingThreadRequestResponse) =>
     update((stored) => {
-      const others = stored.filter((other) => other.commandId !== entry.commandId);
+      const others = without(entry.commandId)(stored);
       // Dropped, the request could be answered again, and that answer stands.
       return others.some(isFor(entry, entry.requestId)) ? others : [...others, entry];
-    }).pipe(Effect.catch(() => forget(entry.commandId)));
+    }).pipe(
+      Effect.andThen(Effect.sync(() => sending.delete(entry.commandId))),
+      // Not stored, it stays this runtime's own and is tried again with the next live shell.
+      Effect.ignore,
+    );
   /** False when it was cancelled or another tab took it. */
   const claim = Effect.fnUntraced(function* (commandId: CommandId) {
     let claimed = false;
     yield* update((stored) => {
-      claimed = stored.some((entry) => entry.commandId === commandId && !entry.attempted);
-      return claimed
-        ? stored.map((entry) =>
-            entry.commandId === commandId ? { ...entry, attempted: true } : entry,
-          )
-        : stored;
+      claimed = stored.some((entry) => entry.commandId === commandId && isOpen(entry));
+      if (!claimed) return stored;
+      sending.add(commandId);
+      return stored.map((entry) =>
+        entry.commandId === commandId ? { ...entry, attempted: true } : entry,
+      );
     });
+    if (!claimed) sending.delete(commandId);
     return claimed;
   });
 
@@ -162,7 +161,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
       { discard: true },
     ),
   ).pipe(Effect.forkScoped);
-  // The app closed while it sent these, so the server may have them.
+  // Left by an app that closed while sending: the server may have them.
   const load = update((stored) =>
     stored.some((entry) => entry.attempted) ? stored.filter((entry) => !entry.attempted) : stored,
   );
@@ -197,10 +196,10 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
             if (action === null) return yield* Effect.failCause(cause);
             const stored = yield* Effect.exit(
               update((current) =>
-                current.some(isTarget)
+                current.some((entry) => isTarget(entry) && isOpen(entry))
                   ? current
                   : [
-                      ...current,
+                      ...current.filter((entry) => !isTarget(entry)),
                       {
                         environmentId: thread.environmentId,
                         threadId: thread.threadId,
