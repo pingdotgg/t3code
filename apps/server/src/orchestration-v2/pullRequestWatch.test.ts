@@ -284,6 +284,16 @@ describe("evaluatePullRequestWatch", () => {
         { kind: "checks-finished", passed: 1, failing: [check("gated", "failure")] },
       ],
     );
+    const unknown = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksUnknown: true }),
+      detail({ checks: [check("lint", "success"), { ...placeholder, status: "success" }] }),
+      noRemarks,
+    );
+    assert.deepEqual(unknown.changes, []);
+    const green = detail({ checks: [check("lint", "success")] });
+    const passed = evaluatePullRequestWatch(unknown.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
   });
 
   it("reports a conflict and new remarks on the first read while baselining checks", () => {
