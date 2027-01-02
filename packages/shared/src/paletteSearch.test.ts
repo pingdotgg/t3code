@@ -339,6 +339,49 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.field).toBe(
       "pull-request",
     );
+    // Optional filler words alone in a title do not explain the match,
+    // skip the coincidence check, or bypass the keyword group cap.
+    const fillerBranch = thread("Update the README", { branch: "fix/sidebar-scroll" });
+    const fillerBranchMatch = scoreThreadSearch(foldSearchQuery("the sidebar"), fillerBranch, NOW);
+    expect(fillerBranchMatch?.ranges).toEqual([]);
+    expect(fillerBranchMatch?.explain?.()).toEqual({
+      field: "branch",
+      label: "Branch",
+      text: "fix/sidebar-scroll",
+      ranges: [{ start: 4, end: 11 }],
+    });
+    const multiFiller = thread("Fix in the README", { branch: "fix/sidebar-scroll" });
+    const multiFillerMatch = scoreThreadSearch(foldSearchQuery("in the sidebar"), multiFiller, NOW);
+    expect(multiFillerMatch?.ranges).toEqual([]);
+    expect(multiFillerMatch?.explain?.()?.field).toBe("branch");
+    const fillerScattered = thread("Update the README", {
+      branch: "feat/billing",
+      pullRequests: [{ number: 42, title: "auth token" }],
+    });
+    expect(scoreThreadSearch(foldSearchQuery("billing the auth"), fillerScattered, NOW)).toBeNull();
+    expect(scoreThreadSearch(foldSearchQuery("billing auth"), fillerScattered, NOW)).toBeNull();
+    expect(
+      scoreSearchTerms(foldSearchQuery("in bash"), ["Open in terminal", "bash"]),
+    ).toMatchObject({
+      groupQuality: 0.65,
+      ranges: [],
+    });
+    // Mixed title+filler and filler-only queries still count as primary matches.
+    const mixedTitle = scoreThreadSearch(foldSearchQuery("the readme"), fillerBranch, NOW);
+    expect(mixedTitle?.ranges).toEqual([
+      { start: 7, end: 10 },
+      { start: 11, end: 17 },
+    ]);
+    expect(mixedTitle?.explain).toBeUndefined();
+    const fillerOnly = scoreThreadSearch(foldSearchQuery("the"), fillerBranch, NOW);
+    expect(fillerOnly?.ranges).toEqual([{ start: 7, end: 10 }]);
+    expect(fillerOnly?.explain).toBeUndefined();
+    expect(
+      scoreSearchTerms(foldSearchQuery("in terminal"), ["Open in terminal", "bash"])?.groupQuality,
+    ).toBeUndefined();
+    expect(
+      scoreSearchTerms(foldSearchQuery("in"), ["Open in terminal", "bash"])?.groupQuality,
+    ).toBeUndefined();
   });
 
   it("matches a query in double quotes only as whole words together, as typed", () => {
