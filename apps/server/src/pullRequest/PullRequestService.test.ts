@@ -1624,6 +1624,121 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
+it.effect("routes later reads through the indexed project until the workspace changes", () =>
+  Effect.gen(function* () {
+    const cwds: string[] = [];
+    let workspaceReads = 0;
+    const zine = project({
+      id: "zine",
+      title: "zine",
+      workspaceRoot: "/zine",
+      repository: "a/zine",
+    });
+    const { service, setProjectIdentity, bumpProjectTopology } =
+      yield* makePullRequestServiceHarness({
+        onListShells: () => {
+          workspaceReads += 1;
+        },
+        projects: [
+          project({ id: "web", title: "web", workspaceRoot: "/web", repository: "a/web" }),
+          zine,
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestSummary: (input) =>
+              Effect.sync(() => {
+                cwds.push(input.cwd);
+                return changeRequest(7, "2026-07-02T00:00:00Z");
+              }),
+          }),
+        ],
+      });
+    const readFrom = Effect.fnUntraced(function* (repository: string, number: number) {
+      const before = workspaceReads;
+      yield* service.summary(
+        { projectId: "web" as ProjectId, host: "github.com", repository, number },
+        { recoverTransientFailure: false },
+      );
+      return [cwds.at(-1), workspaceReads - before];
+    });
+
+    assert.deepStrictEqual(yield* readFrom("a/zine", 1), ["/zine", 1]);
+    assert.deepStrictEqual(yield* readFrom("a/zine", 2), ["/zine", 0]);
+    assert.deepStrictEqual(yield* readFrom("a/elsewhere", 3), ["/web", 0]);
+
+    // The indexed checkout now has another remote, so it must not read for the old repository.
+    yield* setProjectIdentity(
+      "/zine",
+      project({
+        id: "zine",
+        title: "zine",
+        workspaceRoot: "/zine",
+        repository: "a/moved",
+      }).repositoryIdentity ?? null,
+    );
+    assert.deepStrictEqual(yield* readFrom("a/zine", 4), ["/web", 1]);
+
+    yield* bumpProjectTopology(
+      project({ id: "zine-2", title: "zine", workspaceRoot: "/zine-2", repository: "a/zine" }),
+    );
+    assert.deepStrictEqual(yield* readFrom("a/zine", 5), ["/zine-2", 1]);
+
+    yield* TestClock.adjust("61 seconds");
+    assert.deepStrictEqual(yield* readFrom("a/zine", 6), ["/zine-2", 1]);
+  }),
+);
+
+it.effect("shares one workspace read between concurrent requests, but not their accounts", () =>
+  Effect.gen(function* () {
+    const reading = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let workspaceReads = 0;
+    let scopes = 0;
+    const api = { projectId: "web" as ProjectId, host: "github.com", repository: "a/zine" };
+    const { repositoryIdentity, ...unresolved } = project({
+      id: "zine",
+      title: "zine",
+      workspaceRoot: "/zine",
+      repository: "a/zine",
+    });
+    const service = yield* makeService({
+      onListShells: () => {
+        workspaceReads += 1;
+      },
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "a/web" }),
+        unresolved,
+      ],
+      resolveRepositoryIdentity: () =>
+        Deferred.succeed(reading, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(repositoryIdentity ?? null),
+        ),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          credentialScope: () => Effect.sync(() => `account-${++scopes}`),
+          getChangeRequestSummary: () => Effect.succeed(changeRequest(7, "2026-07-02T00:00:00Z")),
+        }),
+      ],
+    });
+    const read = (number: number) =>
+      service
+        .summary({ ...api, number }, { recoverTransientFailure: false })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+
+    const canceled = yield* read(1);
+    yield* Deferred.await(reading);
+    const others = yield* Effect.forEach([2, 3, 4], read);
+    yield* Fiber.interrupt(canceled);
+    yield* Deferred.succeed(release, undefined);
+    yield* Effect.forEach(others, Fiber.join);
+
+    assert.strictEqual(workspaceReads, 1);
+    // At least one each: a scope resolved under one caller's pinned account is not another's.
+    assert.isAtLeast(scopes, 3);
+  }),
+);
+
 it.effect("replies to and resolves a thread on one permission read made for that thread", () =>
   Effect.gen(function* () {
     const calls: Array<string> = [];

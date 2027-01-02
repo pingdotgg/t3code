@@ -96,6 +96,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
@@ -438,7 +439,9 @@ export interface SupportedProject {
   readonly credentialScope: string;
 }
 
-interface WorkspaceProject extends Omit<SupportedProject, "credentialScope"> {
+type UnscopedProject = Omit<SupportedProject, "credentialScope">;
+
+interface WorkspaceProject extends UnscopedProject {
   readonly scoped: Effect.Effect<SupportedProject>;
 }
 
@@ -449,10 +452,10 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
-interface WorkspaceProjects {
+interface WorkspaceProjects<Supported = WorkspaceProject> {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-  readonly supported: ReadonlyArray<WorkspaceProject>;
+  readonly supported: ReadonlyArray<Supported>;
   readonly unimplemented: ReadonlyMap<
     string,
     { readonly kind: SourceControlProviderKind; readonly projectCount: number }
@@ -461,6 +464,34 @@ interface WorkspaceProjects {
   readonly refinedProjectIdsByHost: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly projectIdsByRepoKey: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly reposByProjectId: ReadonlyMap<ProjectId, ReadonlyArray<IndexedProjectRepo>>;
+}
+
+type WorkspaceProjectsFilter = Pick<PullRequestListInput, "projectId" | "projectIds" | "host">;
+
+interface RouteCandidate {
+  readonly host: string;
+  readonly repository: string;
+  readonly repositoryKey: string | null;
+}
+
+/** The checkout that reads `target`: its own, else any on a host without repository keys. */
+function pickRoute<C extends RouteCandidate>(
+  candidates: ReadonlyArray<C>,
+  target: RouteCandidate,
+): C | undefined {
+  const onHost = candidates.filter(
+    (candidate) => candidate.host === target.host && candidate.repositoryKey === null,
+  );
+  return (
+    candidates.find(
+      (candidate) =>
+        candidate.repositoryKey !== null && candidate.repositoryKey === target.repositoryKey,
+    ) ??
+    onHost.find(
+      (candidate) => candidate.repository.toLowerCase() === target.repository.toLowerCase(),
+    ) ??
+    onHost[0]
+  );
 }
 
 // Inherited by fibers forked inside the scope, so it is closed, not just dropped, when the scope ends.
@@ -1018,6 +1049,7 @@ const make = Effect.gen(function* () {
       readonly context: SourceControlProviderContext;
     };
     const candidatesByKey = new Map<string, Candidate[]>();
+    const namesWebHostByKind = new Map<SourceControlProviderKind, boolean>();
     for (const project of projects) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
       const identity = project.repositoryIdentity;
@@ -1028,10 +1060,15 @@ const make = Effect.gen(function* () {
       )
         continue;
       if (identity.provider !== "unknown") {
-        const provider = yield* sourceControlProviders
-          .get(identity.provider)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (provider?.resolveRemoteWebHost === undefined) continue;
+        let namesWebHost = namesWebHostByKind.get(identity.provider);
+        if (namesWebHost === undefined) {
+          namesWebHost = yield* sourceControlProviders.get(identity.provider).pipe(
+            Effect.map((provider) => provider.resolveRemoteWebHost !== undefined),
+            Effect.orElseSucceed(() => false),
+          );
+          namesWebHostByKind.set(identity.provider, namesWebHost);
+        }
+        if (!namesWebHost) continue;
       }
       const host = sourceControlDefinitions.changeRequestHost(identity, "unknown");
       if (
@@ -1129,16 +1166,19 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((resolved) => new Map(resolved)));
   });
 
+  const sharedReadKey = (filter: WorkspaceProjectsFilter) =>
+    JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectsFilter,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
-      if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      if (shared === null || !shared.open) return joinWorkspaceProjects(filter);
+      const key = sharedReadKey(filter);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
-        readWorkspaceProjects(filter).pipe(
+        joinWorkspaceProjects(filter).pipe(
           // Drop a failed read before any waiter sees it, so the next lookup reads again.
           Effect.tapCause(() => Effect.sync(() => shared.reads.delete(key))),
         ),
@@ -1169,6 +1209,12 @@ const make = Effect.gen(function* () {
   let fullWorkspaceProjectSignatures = new Map<ProjectId, string>();
   let lastObservedTopologyRevision: number | null = null;
   let indexedReposByProjectId = new Map<ProjectId, ReadonlyArray<IndexedProjectRepo>>();
+  // What the last read of a whole host (or of every host, under "") could route to, in its order.
+  // Apart from the index above, which only an unfiltered read fills: routing reads one host.
+  const routeIndexes = new Map<
+    string,
+    { readonly observedAt: number; readonly candidates: ReadonlyArray<UnscopedProject> }
+  >();
 
   const projectTopologySignature = (project: OrchestrationProjectShell) =>
     JSON.stringify([
@@ -1203,6 +1249,7 @@ const make = Effect.gen(function* () {
   const syncTopologyRevision = (currentRevision: number) => {
     if (lastObservedTopologyRevision !== null && currentRevision !== lastObservedTopologyRevision) {
       clearFullWorkspaceRepoIndex();
+      routeIndexes.clear();
     }
     lastObservedTopologyRevision = currentRevision;
   };
@@ -1229,15 +1276,13 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  const withCredentialScope = (
-    project: Omit<SupportedProject, "credentialScope">,
-  ): Effect.Effect<SupportedProject> =>
+  const withCredentialScope = (project: UnscopedProject): Effect.Effect<SupportedProject> =>
     (
       project.api.credentialScope?.({ host: project.host, repository: project.repository }) ??
       Effect.succeed("")
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
-  const withLazyScope = (project: Omit<SupportedProject, "credentialScope">) =>
+  const withLazyScope = (project: UnscopedProject) =>
     Effect.cached(withCredentialScope(project)).pipe(
       Effect.map((scoped): WorkspaceProject => ({ ...project, scoped })),
     );
@@ -1246,8 +1291,8 @@ const make = Effect.gen(function* () {
     Effect.forEach(projects, ({ scoped }) => scoped, { concurrency: REPOSITORY_CONCURRENCY });
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
-  ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
+    filter: WorkspaceProjectsFilter,
+  ): Effect.fn.Return<WorkspaceProjects<UnscopedProject>, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
     const rawShells = yield* (
@@ -1298,7 +1343,8 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
-    const supported: Array<Omit<SupportedProject, "credentialScope">> = [];
+    const supported: Array<UnscopedProject> = [];
+    const registeredByKind = new Map<SourceControlProviderKind, PullRequestProviderApi | null>();
     const unimplemented = new Map<
       string,
       { kind: SourceControlProviderKind; projectCount: number }
@@ -1335,7 +1381,11 @@ const make = Effect.gen(function* () {
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
         else projectIds.push(project.id);
       }
-      const registered = yield* registry.get(kind);
+      let registered = registeredByKind.get(kind);
+      if (registered === undefined) {
+        registered = yield* registry.get(kind);
+        registeredByKind.set(kind, registered);
+      }
       const api = registered?.servesHost?.(host) === false ? null : registered;
       if (api !== null) {
         const roots = viewerRoots.get(host);
@@ -1417,6 +1467,14 @@ const make = Effect.gen(function* () {
           clearFullWorkspaceRepoIndex();
         }
       }
+      // Only hosts with a checkout are kept, so a reference to any other host adds no entry.
+      const routeKey = normalizedFilterHost ?? "";
+      if (topologyStable && supported.length > 0) {
+        const observedAt = yield* Clock.currentTimeMillis;
+        routeIndexes.set(routeKey, { observedAt, candidates: supported });
+      } else {
+        routeIndexes.delete(routeKey);
+      }
     } else if (fullWorkspaceRepoIndexObservedAt !== null) {
       const requestedIds =
         filter.projectId !== undefined ? [filter.projectId] : (filter.projectIds ?? []);
@@ -1438,13 +1496,71 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
-      supported: yield* Effect.forEach(supported, withLazyScope),
+      supported,
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
       projectIdsByRepoKey,
       reposByProjectId,
     };
+  });
+
+  // Requests that arrive together share one read while it runs; nothing outlives it. The result
+  // holds no account: each caller resolves scopes itself, under its own pinned credential.
+  const projectFlights = yield* Cache.makeWith(
+    ([projectId, projectIds, host]: readonly [
+      projectId: WorkspaceProjectsFilter["projectId"],
+      projectIds: WorkspaceProjectsFilter["projectIds"],
+      host: WorkspaceProjectsFilter["host"],
+      topologyRevision: number,
+      background: boolean,
+    ]) => readWorkspaceProjects({ projectId, projectIds, host }),
+    { capacity: Number.POSITIVE_INFINITY, timeToLive: () => Duration.zero },
+  );
+
+  const joinWorkspaceProjects = Effect.fnUntraced(function* (filter: WorkspaceProjectsFilter) {
+    const read = yield* Cache.get(projectFlights, [
+      filter.projectId,
+      filter.projectIds,
+      filter.host,
+      // A read from before a project changed, or in the background's slower lane, is not joined.
+      yield* projects.topologyRevision,
+      yield* VcsProcess.Background,
+    ] as const);
+    return { ...read, supported: yield* Effect.forEach(read.supported, withLazyScope) };
+  });
+
+  // Routes through the one project the last read of the host would pick, as it is now. Nothing
+  // when that read is too old or the project no longer has the repository.
+  const indexedRoute = Effect.fnUntraced(function* (
+    filter: WorkspaceProjectsFilter,
+    target: RouteCandidate,
+  ) {
+    // An operation that already read the whole host keeps to that read.
+    const shared = yield* sharedProjectReads;
+    if (shared?.open && shared.reads.has(sharedReadKey(filter))) return undefined;
+    syncTopologyRevision(yield* projects.topologyRevision);
+    const index = routeIndexes.get(filter.host ?? "");
+    if (index === undefined) return undefined;
+    const age = (yield* Clock.currentTimeMillis) - index.observedAt;
+    if (age < 0 || age > WORKSPACE_REPO_INDEX_TTL_MS) return undefined;
+    const indexed = pickRoute(index.candidates, target);
+    if (indexed === undefined) return undefined;
+    const { supported } = yield* listWorkspaceProjects({
+      ...filter,
+      projectId: indexed.project.id,
+    });
+    return supported.find((candidate) => candidate.cursorKey === indexed.cursorKey);
+  });
+
+  const findRoute = Effect.fnUntraced(function* (
+    filter: WorkspaceProjectsFilter,
+    target: RouteCandidate,
+  ) {
+    return (
+      (yield* indexedRoute(filter, target)) ??
+      pickRoute((yield* listWorkspaceProjects(filter)).supported, target)
+    );
   });
 
   // Azure derives organization from the checkout; require the matching repository.
@@ -1476,22 +1592,10 @@ const make = Effect.gen(function* () {
         // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
         // can differ from the browser URL's host. Compare the complete repository identity
         // before narrowing those checkouts by host.
-        return listWorkspaceProjects(
-          sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
-        ).pipe(
-          Effect.flatMap(({ supported }) => {
-            const onHost = supported.filter((candidate) => candidate.host === host);
-            const route =
-              supported.find(
-                (candidate) =>
-                  candidate.repositoryKey !== null && candidate.repositoryKey === repositoryKey,
-              ) ??
-              onHost.find(
-                (candidate) =>
-                  candidate.repositoryKey === null &&
-                  candidate.repository.toLowerCase() === repository.toLowerCase(),
-              ) ??
-              onHost.find((candidate) => candidate.repositoryKey === null);
+        const filter = sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host };
+        const target = { host, repository, repositoryKey };
+        return findRoute(filter, target).pipe(
+          Effect.flatMap((route) => {
             if (route === undefined) {
               return Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
@@ -4905,6 +5009,8 @@ const make = Effect.gen(function* () {
     everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
+    routeIndexes.clear();
+    yield* Cache.invalidateAll(projectFlights);
     viewersByHost = new Map();
     yield* Cache.invalidateAll(viewerFlights);
     if (options?.notifyReaders) {
