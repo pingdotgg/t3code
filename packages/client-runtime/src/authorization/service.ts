@@ -30,7 +30,7 @@ import {
   type ConnectionAttemptError,
   type DirectDpopConnection,
 } from "../connection/model.ts";
-import { isLoopbackAddress, isNearbyAddress } from "../connection/routes.ts";
+import { isLanAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -174,9 +174,9 @@ const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const RELAY_PATIENCE_MS = 15_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
-// A LAN host answers well inside this, so a dead one frees its attempt sooner. Loopback is
-// this device's own server, which can be briefly busy, so it keeps the ordinary timeout.
-const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
+// A LAN host answers well inside this, so one the device has left frees its attempt sooner. Loopback
+// gets the ordinary timeout: a silent server there is busy, not out of reach.
+const LAN_DESCRIPTOR_TIMEOUT_MS = 3_000;
 
 /** A token with the descriptor its mint read. A cached token has none. */
 type RelayAnswer = "approved" | ManagedRelay.ManagedRelayClientError;
@@ -304,13 +304,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           : yield* fetchDescriptor(
               input.httpBaseUrl,
               input.connectionMethod,
-              // An SSH forward listens on loopback but reaches a remote host. A direct loopback
-              // address is this device's own server, so a transiently busy one gets the ordinary
-              // timeout instead of being declared unreachable after the nearby one.
-              input.connectionMethod === "direct" &&
-                isNearbyAddress(input.httpBaseUrl) &&
-                !isLoopbackAddress(input.httpBaseUrl)
-                ? NEARBY_DESCRIPTOR_TIMEOUT_MS
+              input.connectionMethod === "direct" && isLanAddress(input.httpBaseUrl)
+                ? LAN_DESCRIPTOR_TIMEOUT_MS
                 : undefined,
             ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {

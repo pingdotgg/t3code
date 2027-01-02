@@ -196,20 +196,9 @@ export function indirectUploadRoute(
   return connection.target._tag === "RelayConnectionTarget" ? "t3-connect" : "other";
 }
 
-/** A loopback or LAN host answers within a few seconds or is not there. */
-export function isNearbyAddress(httpBaseUrl: string): boolean {
+export function isLanAddress(httpBaseUrl: string): boolean {
   try {
-    const kind = directAddressKind(hostnameOf(httpBaseUrl));
-    return kind === "loopback" || kind === "lan";
-  } catch {
-    return false;
-  }
-}
-
-/** A server on this device, which can answer late while it is busy without being unreachable. */
-export function isLoopbackAddress(httpBaseUrl: string): boolean {
-  try {
-    return directAddressKind(hostnameOf(httpBaseUrl)) === "loopback";
+    return directAddressKind(hostnameOf(httpBaseUrl)) === "lan";
   } catch {
     return false;
   }
