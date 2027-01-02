@@ -2111,28 +2111,41 @@ function RunFoldButton({
   const gt = useGT();
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
-  const [failed, setFailed] = useState(false);
+  const loadKey =
+    entry.expanded && anchorsKey && environmentId && threadId
+      ? JSON.stringify([environmentId, threadId, anchorsKey])
+      : null;
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
   const load = () => {
-    if (!anchorsKey) return;
+    if (loadKey === null) return;
+    const requestId = ++requestIdRef.current;
     void Promise.all(
       anchorsKey
         .split("\n")
         .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
-    ).then((results) =>
-      setFailed(
-        results.some((result) => result._tag === "Failure" || result.value._tag === "error"),
-      ),
-    );
+    ).then((results) => {
+      if (requestIdRef.current !== requestId) return;
+      setFailedKey(
+        results.some((result) => result._tag === "Failure" || result.value._tag === "error")
+          ? loadKey
+          : null,
+      );
+    });
   };
   const loadOnExpand = useEffectEvent(load);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
   useEffect(() => {
-    if (entry.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
-  }, [entry.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? gt`Couldn't load work. Tap to retry.` : null;
-  const loading = entry.expanded && anchorsKey !== "" && !failed;
+    if (loadKey !== null) loadOnExpand();
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [loadKey]);
+  const error =
+    loadKey !== null && failedKey === loadKey ? gt`Couldn't load work. Tap to retry.` : null;
+  const loading = loadKey !== null && error === null;
   const toggle = () => {
-    setFailed(false);
+    setFailedKey(null);
     if (error && entry.expanded) load();
     else onToggle(entry.runId);
   };

@@ -3920,7 +3920,7 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
   const threadId = ThreadId.make("thread-deferred-work-stale");
   const runId = RunId.make("run-deferred-1");
   const at = DateTime.makeUnsafe(CREATED_AT);
-  const makeEntries = (anchorId: string) =>
+  const makeEntries = (anchorId: string, withProgress = false) =>
     deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [
         {
@@ -3946,6 +3946,30 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
           text: "Do work",
           attachments: [],
         },
+        ...(withProgress
+          ? [
+              {
+                id: TurnItemId.make("progress-1"),
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed" as const,
+                title: null,
+                startedAt: at,
+                completedAt: at,
+                updatedAt: at,
+                type: "assistant_message" as const,
+                messageId: MessageId.make("progress-1"),
+                text: "Checking status.",
+                streaming: false,
+              },
+            ]
+          : []),
         {
           id: TurnItemId.make(anchorId),
           threadId,
@@ -3955,7 +3979,7 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: 2,
+          ordinal: withProgress ? 3 : 2,
           status: "completed" as const,
           title: "Run checks",
           startedAt: at,
@@ -3967,7 +3991,7 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
           deferredWork: {
             cursor: `cursor-${anchorId}`,
             itemCount: 160,
-            lastOrdinal: 161,
+            lastOrdinal: withProgress ? 162 : 161,
             deferredTurn: true as const,
           },
         },
@@ -3980,7 +4004,7 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: 162,
+          ordinal: withProgress ? 163 : 162,
           status: "completed" as const,
           title: null,
           startedAt: at,
@@ -4067,4 +4091,36 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
     requests[3]!.resolve({ _tag: "noop" });
   });
   expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+
+  // When Find forces a fold open, clicking it while a load is pending must not drop that failure.
+  const findEntries = makeEntries("anchor-4", true);
+  const progressEntry = findEntries.find(
+    (entry) => entry.kind === "message" && entry.message.text === "Checking status.",
+  );
+  expect(progressEntry).toBeDefined();
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={findEntries}
+        findExpanded
+        findQuery="Checking status"
+        activeFindMatch={{ entryId: progressEntry!.id, runId, occurrence: 0 }}
+      />,
+    );
+  });
+  await expect.poll(() => requests.length).toBe(5);
+  expect(requests[4]?.workAnchorId).toBe("anchor-4");
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(skeleton()).not.toBeNull();
+
+  await click(foldButton());
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(requests.length).toBe(5);
+
+  await act(async () => {
+    requests[4]!.resolve({ _tag: "error", message: "find-fail" });
+  });
+  await expect.poll(() => screen.text()).toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).toBeNull();
 });
