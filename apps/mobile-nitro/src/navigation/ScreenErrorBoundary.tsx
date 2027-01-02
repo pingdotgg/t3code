@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useNavigation } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { Component, type ReactNode } from "react";
 
@@ -75,6 +75,9 @@ function ScreenFailure(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
+  const route = useRoute();
+  // `canGoBack` also counts other tabs and, in a sidebar, the detail open beside it.
+  const opened = (navigation.getState()?.routes.findIndex(({ key }) => key === route.key) ?? 0) > 0;
   const pane = useInspectorPane();
   const message = props.error instanceof Error ? props.error.message : String(props.error);
   return (
@@ -99,7 +102,7 @@ function ScreenFailure(props: {
           <Button label={m(msg("Try again"))} tone="primary" onPress={props.retry} />
           {pane !== null ? (
             <Button label={m(msg("Close"))} tone="text" onPress={pane.close} />
-          ) : navigation.canGoBack() ? (
+          ) : opened ? (
             <Button label={m(msg("Go back"))} tone="text" onPress={() => navigation.goBack()} />
           ) : props.onClose !== undefined ? (
             <Button label={m(msg("Close"))} tone="text" onPress={props.onClose} />

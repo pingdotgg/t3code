@@ -1104,7 +1104,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             : [
                 {
                   key: "preview",
-                  resetKey: previewRevision,
                   title:
                     previewTarget.type === "localPreview"
                       ? m(msg({ context: "screen title" })`Browser`)

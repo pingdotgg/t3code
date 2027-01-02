@@ -170,6 +170,11 @@ function createInspectorStore() {
   };
 }
 
+/** Draws a pane below its error boundary, which cannot catch what `render` throws above it. */
+function InspectorPaneContent(props: { readonly render: () => ReactNode }) {
+  return <View layout={{ flex: 1 }}>{props.render()}</View>;
+}
+
 /**
  * Native split navigator with presented sheet/modal groups and a multi-pane native Inspector column.
  * Base routes live in `NativeSplitHost` (sidebar + detail + inspector); presented routes open over it.
@@ -646,9 +651,9 @@ function SheetSplitNavigator({
                       value={{ active, presentedInSheet, close: hideInspector, closeAndRun }}
                     >
                       <ScreenErrorBoundary
-                        resetKey={pane.resetKey ?? focusedDescriptor.route.params}
+                        resetKey={registeredInspector.revision ?? focusedDescriptor.route.params}
                       >
-                        <View layout={{ flex: 1 }}>{pane.render()}</View>
+                        <InspectorPaneContent render={pane.render} />
                       </ScreenErrorBoundary>
                     </InspectorPaneContext.Provider>
                   </Activity>
