@@ -2662,7 +2662,7 @@ index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
        ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
+index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..133470fb5dea8fadcc9830193d59ebf67bb685d7 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 @@ -22,9 +22,8 @@ private constructor(
@@ -2723,7 +2723,25 @@ index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f3
              source = null
            }
          }
-@@ -128,8 +124,8 @@ private constructor(
+@@ -118,6 +114,17 @@ private constructor(
+   }
+ 
+   internal fun requestImage(forView: HybridImageViewSpec, clearOnMiss: Boolean) {
++    if (!RuntimeResources.isActive) {
++      // Loading calls into JS, which the host is detached from while its Activity is recreated.
++      val token = Any()
++      requests[forView] = token
++      val target = WeakReference(forView)
++      RuntimeResources.whenActive {
++        val view = target.get()
++        if (view != null && requests[view] === token) requestImage(view, clearOnMiss)
++      }
++      return
++    }
+     val size = if (forView.decodeSize != ImageDecodeSize.ORIGINAL && forView.resizeMode != ResizeMode.CENTER) {
+       val view = forView.nativeState.view
+       if (view.width <= 0 || view.height <= 0) {
+@@ -128,8 +135,8 @@ private constructor(
        val hardware = forView.androidEnableHardwareBitmap == true
        ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN, hardware)
      } else null
@@ -2734,7 +2752,7 @@ index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f3
        if (image != null) {
          cancelRequest(forView)
          forView.setLoadedImage(image)
-@@ -173,8 +169,8 @@ private constructor(
+@@ -173,8 +180,8 @@ private constructor(
      RuntimeResources.unregister(this)
      generation = Any()
      requests.clear()
