@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { yieldToHostTimer } from "./hostYield.ts";
+import { yieldToHost } from "./hostYield.ts";
 import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
@@ -295,10 +295,8 @@ export function makeThreadCacheWriteOrder() {
  */
 export function makeStoredThreadSnapshotEncoder(options: {
   readonly format: "full" | "compact";
-  readonly yieldToHost?: Effect.Effect<void>;
   readonly maxJsonLength?: number;
 }) {
-  const yieldToHost = options.yieldToHost ?? yieldToHostTimer;
   const maxJsonLength = options.maxJsonLength ?? THREAD_CACHE_MAX_JSON_LENGTH;
   const encodedMessages = new WeakMap<object, EncodedRow>();
   const encodedRuns = new WeakMap<object, EncodedRow>();

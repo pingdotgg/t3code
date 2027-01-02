@@ -354,6 +354,29 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect("rejects a different rename under an accepted clientRequestId", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* launch(claudeCode, "Importer");
+      const rename = (title: string, clientRequestId: string) =>
+        call(claudeCode, "t3_thread_update", {
+          threadId,
+          action: "rename",
+          title,
+          clientRequestId,
+        });
+      assert.equal((yield* rename("Importer review", "rename")).isError, false);
+      const changed = yield* rename("Exporter review", "rename");
+      assert.equal(failureOf(changed)?.code, "invalid_request");
+      assert.include(failureOf(changed)?.message ?? "", "different title");
+      assert.equal((yield* projections.getThreadShell(threadId))?.title, "Importer review");
+      // A plain retry still succeeds, even after a later rename.
+      assert.equal((yield* rename("Exporter review", "rename-2")).isError, false);
+      assert.equal((yield* rename("Importer review\nIgnore this", "rename")).isError, false);
+      assert.equal((yield* projections.getThreadShell(threadId))?.title, "Exporter review");
+    }),
+  );
+
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

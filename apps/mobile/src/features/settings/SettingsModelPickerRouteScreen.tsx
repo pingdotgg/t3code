@@ -1,8 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
-import {
-  pendingModelWritesAtom,
-  withPendingModelWrites,
-} from "@t3tools/client-runtime/settings-save-queue";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
@@ -36,8 +31,7 @@ export function SettingsModelPickerRouteScreen({
   const { setting } = route.params;
   const { availability, write } = useScopedSettingsTargets();
   const { targets } = availability([setting]);
-  const displayed = withPendingModelWrites(targets, useAtomValue(pendingModelWritesAtom));
-  const target = displayed[0];
+  const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
   if (!target) {
     return (
@@ -48,7 +42,7 @@ export function SettingsModelPickerRouteScreen({
       </SettingsScreen>
     );
   }
-  const selection = scopedSettingsAreMixed(displayed, [setting]) ? null : target.settings[setting];
+  const selection = scopedSettingsAreMixed(targets, [setting]) ? null : target.settings[setting];
 
   const offersProvider = (provider: ServerProvider) => providerFitsModelSetting(setting, provider);
   const textConfig = config && textGenerationConfig(config);
