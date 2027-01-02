@@ -68,6 +68,42 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
     ),
   );
 
+/** Replaces a file on Windows, waiting briefly while another process has it open. */
+export const renameWhenUnlocked = Effect.fn("atomicWrite.renameWhenUnlocked")(function* (
+  tempPath: string,
+  targetPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  // Stop retrying if another save changes the target; read-only targets also return permanent EPERM.
+  const targetVersion = fs.stat(targetPath).pipe(
+    Effect.map((info) => ({
+      id: `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
+      readOnly: (info.mode & 0o200) === 0,
+    })),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed({ id: "missing", readOnly: false }),
+    ),
+    Effect.option,
+  );
+  const before = yield* targetVersion;
+  const firstAttempt = yield* Effect.result(fs.rename(tempPath, targetPath));
+  if (Result.isSuccess(firstAttempt)) return;
+  const lockError = firstAttempt.failure;
+  if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.readOnly) {
+    return yield* lockError;
+  }
+  for (let retry = 0; retry < LOCKED_RENAME_RETRIES; retry += 1) {
+    yield* Effect.sleep(LOCKED_RENAME_RETRY_DELAY);
+    const current = yield* targetVersion;
+    if (Option.isNone(current) || current.value.id !== before.value.id) break;
+    const attempt = yield* Effect.result(fs.rename(tempPath, targetPath));
+    if (Result.isSuccess(attempt)) return;
+    if (!isWindowsRenameLock(attempt.failure)) return yield* attempt.failure;
+  }
+  return yield* lockError;
+});
+
 /** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
 export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly filePath: string;
@@ -135,33 +171,6 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
         );
       }
 
-      // Stop retrying if another save changes the target; read-only targets also return permanent EPERM.
-      const targetVersion = fs.stat(targetPath).pipe(
-        Effect.map((info) => ({
-          id: `${Option.getOrUndefined(info.ino)}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}`,
-          readOnly: (info.mode & 0o200) === 0,
-        })),
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed({ id: "missing", readOnly: false }),
-        ),
-        Effect.option,
-      );
-      const before = yield* targetVersion;
-      const firstAttempt = yield* Effect.result(fs.rename(tempPath, targetPath));
-      if (Result.isSuccess(firstAttempt)) return;
-      const lockError = firstAttempt.failure;
-      if (!isWindowsRenameLock(lockError) || Option.isNone(before) || before.value.readOnly) {
-        return yield* lockError;
-      }
-      for (let retry = 0; retry < LOCKED_RENAME_RETRIES; retry += 1) {
-        yield* Effect.sleep(LOCKED_RENAME_RETRY_DELAY);
-        const current = yield* targetVersion;
-        if (Option.isNone(current) || current.value.id !== before.value.id) break;
-        const attempt = yield* Effect.result(fs.rename(tempPath, targetPath));
-        if (Result.isSuccess(attempt)) return;
-        if (!isWindowsRenameLock(attempt.failure)) return yield* attempt.failure;
-      }
-      return yield* lockError;
+      yield* renameWhenUnlocked(tempPath, targetPath);
     }),
   );
