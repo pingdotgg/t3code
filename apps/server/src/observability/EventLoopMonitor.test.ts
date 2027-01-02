@@ -1,3 +1,4 @@
+import { assert, describe, it } from "@effect/vitest";
 import { noteSpanEnd, noteSpanStart, recentSpanActivity } from "@t3tools/shared/observability";
 
 import { makeLagTracker } from "./EventLoopMonitor.ts";
@@ -28,7 +29,7 @@ describe("recentSpanActivity", () => {
       snapshot.map((entry) => entry.name),
       ["slow.blocked", "fast.pending", "fast.newest"],
     );
-    assert.strictEqual(snapshot[0].endedAtMs, undefined);
+    assert.strictEqual(snapshot[0]?.endedAtMs, undefined);
     noteSpanEnd("id-blocked", 7_000);
     noteSpanEnd("id-pending", 8_000);
   });

@@ -636,21 +636,30 @@ export interface RecentSpanActivity {
   readonly endedAtMs: number | undefined;
 }
 
+interface RecentSpanRingEntry {
+  readonly spanId: string;
+  readonly name: string;
+  readonly startedAtMs: number;
+  endedAtMs: number | undefined;
+}
+
 const RECENT_SPAN_RING_CAPACITY = 256;
-const recentSpanRing: RecentSpanActivity[] = [];
-const recentSpanInFlight = new Map<string, RecentSpanActivity>();
+const RECENT_SPAN_IN_FLIGHT_LIMIT = 4096;
+const recentSpanRing: Array<RecentSpanRingEntry> = [];
+const recentSpanInFlight = new Map<string, RecentSpanRingEntry>();
 let recentSpanCursor = 0;
 
-export const noteSpanStart = (name: string, spanId: string, startedAtMs?: number): void => {
-  const entry: RecentSpanActivity = {
+export const noteSpanStart = (name: string, spanId: string, startedAtMs: number): void => {
+  const entry: RecentSpanRingEntry = {
+    spanId,
     name,
-    startedAtMs: startedAtMs ?? Date.now(),
+    startedAtMs,
     endedAtMs: undefined,
   };
   if (recentSpanRing.length < RECENT_SPAN_RING_CAPACITY) {
     recentSpanRing.push(entry);
   } else {
-    const replaced = recentSpanRing[recentSpanCursor];
+    const replaced = recentSpanRing[recentSpanCursor]!;
     // Its ring record is gone; an in-flight span it tracked becomes invisible to the snapshot.
     if (recentSpanInFlight.get(replaced.spanId) === replaced) {
       recentSpanInFlight.delete(replaced.spanId);
@@ -658,13 +667,18 @@ export const noteSpanStart = (name: string, spanId: string, startedAtMs?: number
     recentSpanRing[recentSpanCursor] = entry;
   }
   recentSpanCursor = (recentSpanCursor + 1) % RECENT_SPAN_RING_CAPACITY;
+  // A span that never ends would otherwise accumulate forever.
+  if (recentSpanInFlight.size >= RECENT_SPAN_IN_FLIGHT_LIMIT) {
+    const oldest = recentSpanInFlight.keys().next().value;
+    if (oldest !== undefined) recentSpanInFlight.delete(oldest);
+  }
   recentSpanInFlight.set(spanId, entry);
 };
 
-export const noteSpanEnd = (spanId: string, endedAtMs?: number): void => {
+export const noteSpanEnd = (spanId: string, endedAtMs: number): void => {
   const entry = recentSpanInFlight.get(spanId);
   if (entry !== undefined) {
-    entry.endedAtMs = endedAtMs ?? Date.now();
+    entry.endedAtMs = endedAtMs;
     recentSpanInFlight.delete(spanId);
   }
 };
@@ -720,7 +734,7 @@ class LocalFileSpan implements Tracer.Span {
     this.push = push;
     this.name = delegate.name;
     this.spanId = delegate.spanId;
-    noteSpanStart(this.name, this.spanId);
+    noteSpanStart(this.name, this.spanId, Number(options.startTime / 1_000_000n));
     this.traceId = delegate.traceId;
     this.parent = options.parent;
     this.annotations = options.annotations;
@@ -744,7 +758,7 @@ class LocalFileSpan implements Tracer.Span {
       endTime,
       exit: traceExit,
     };
-    noteSpanEnd(this.spanId);
+    noteSpanEnd(this.spanId, Number(endTime / 1_000_000n));
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
     if (this.sampled && !this.isDroppable(endTime, traceExit)) {
