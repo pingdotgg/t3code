@@ -4444,6 +4444,25 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
           }),
         ),
       );
+      const providerTurnId = ProviderTurnId.make(`turn:${runId}`);
+      yield* store.apply({
+        id: EventId.make(`event:turn:${runId}`),
+        type: "provider-turn.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id: providerTurnId,
+          providerThreadId: ProviderThreadId.make(`provider:${runId}`),
+          nodeId,
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: at,
+          completedAt: at,
+          model: "gpt-5.4",
+        },
+      });
       const item = (index: number) =>
         ({
           id: TurnItemId.make(`turn-item:${runId}:${index}`),
@@ -4483,6 +4502,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
             `event:${runId}:${index}`,
             {
               ...item(index),
+              providerTurnId,
               type: "assistant_message",
               messageId: MessageId.make(`message:${runId}:${index}`),
               text: `Step ${index}`,
@@ -4507,10 +4527,21 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
     const bounded = buildBoundedThreadProjection(window);
     assert.isTrue(bounded.hasMoreHistory);
 
+    const inheritedReport = { instanceId, selection: modelSelection, model: "gpt-5.4" };
+    assert.deepEqual(
+      bounded.projection.visibleTurnItems.find(
+        (row) => row.visibility === "inherited" && row.item.type === "assistant_message",
+      )?.replyReport,
+      inheritedReport,
+    );
     const seen = bounded.projection.visibleTurnItems.map((row) => row.sourceItemId);
     let cursor = bounded.historyCursor;
     while (cursor !== null) {
       const page = yield* store.getThreadHistoryPage(forkId, cursor);
+      for (const row of page.items) {
+        if (row.item.type === "assistant_message")
+          assert.deepEqual(row.replyReport, inheritedReport);
+      }
       seen.unshift(...page.items.map((row) => row.sourceItemId));
       cursor = page.hasMoreHistory ? page.nextCursor : null;
     }

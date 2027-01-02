@@ -8,6 +8,7 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
@@ -15,6 +16,7 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
@@ -36,6 +38,7 @@ import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
@@ -270,6 +273,49 @@ function AssistantForkButton({
   );
 }
 
+/** The model that wrote the reply. It stays in view where routing changed it. */
+function AssistantReplyModel({
+  projectedItem,
+  hiddenClassName,
+}: {
+  readonly projectedItem: NonNullable<Extract<TimelineRow, { kind: "message" }>["projectedItem"]>;
+  readonly hiddenClassName: string;
+}) {
+  const { activeThreadEnvironmentId, threadRef } = use(TimelineRowCtx);
+  const m = useMessages();
+  const support = useV2ItemSupport({
+    environmentId: activeThreadEnvironmentId,
+    sourceThreadId: threadRef?.threadId ?? projectedItem.sourceThreadId,
+    sourceItemId: projectedItem.sourceItemId,
+  });
+  const instanceId = support.reply?.report.instanceId;
+  const provider = useAtomValue(
+    providersIgnoringCheckedAtAtom(activeThreadEnvironmentId),
+    (providers) => providers.find((candidate) => candidate.instanceId === instanceId),
+  );
+  const replyModel = resolveReplyModel(support, provider, m);
+  if (replyModel === null) return null;
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <p
+          tabIndex={0}
+          className={cn(
+            "min-w-0 truncate rounded-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            replyModel.rerouted ? "order-first" : hiddenClassName,
+          )}
+        />
+      }
+      label={replyModel.details.map((detail) => (
+        <p key={detail}>{detail}</p>
+      ))}
+    >
+      {replyModel.label}
+    </SharedTooltipTrigger>
+  );
+}
+
 export function AssistantMetaTimelineRow({
   row,
 }: {
@@ -307,46 +353,52 @@ function AssistantMessageMeta({
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
 
+  const hiddenClassName =
+    "opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100";
+
   return (
-    <div
-      className={cn(
-        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-        alwaysVisible
-          ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
-        className,
-      )}
-    >
-      {projectedItem && projectedItem.item.status !== "completed" ? (
-        <AssistantStatusBadge status={projectedItem.item.status} />
-      ) : null}
-      <AssistantCopyButton
-        message={message}
-        showCopyButton={showCopyButton}
-        streaming={copyStreaming}
-      />
-      {projectedItem?.item.type === "assistant_message" ? (
-        <AssistantForkButton projectedItem={projectedItem} />
-      ) : null}
-      {!message.streaming && projectedItem ? (
-        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
-      ) : null}
-      {!copyStreaming && message.text?.trim() && (
-        <ReadAloudButton
-          id={`${ctx.routeThreadKey}:${message.id}`}
-          text={message.text}
-          environmentId={ctx.activeThreadEnvironmentId}
-          windowsDrivePaths={ctx.windowsDrivePaths}
+    <div className={cn("flex items-center gap-2 text-xs tabular-nums", className)}>
+      <div className={cn("flex shrink-0 items-center gap-2", !alwaysVisible && hiddenClassName)}>
+        {projectedItem && projectedItem.item.status !== "completed" ? (
+          <AssistantStatusBadge status={projectedItem.item.status} />
+        ) : null}
+        <AssistantCopyButton
+          message={message}
+          showCopyButton={showCopyButton}
+          streaming={copyStreaming}
         />
-      )}
-      {!message.streaming && (
-        <SharedTooltipTrigger
-          render={<p className="text-muted-foreground text-xs tabular-nums" />}
-          label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
-        >
-          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
-        </SharedTooltipTrigger>
-      )}
+        {projectedItem?.item.type === "assistant_message" ? (
+          <AssistantForkButton projectedItem={projectedItem} />
+        ) : null}
+        {!message.streaming && projectedItem ? (
+          <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+        ) : null}
+        {!copyStreaming && message.text?.trim() && (
+          <ReadAloudButton
+            id={`${ctx.routeThreadKey}:${message.id}`}
+            text={message.text}
+            environmentId={ctx.activeThreadEnvironmentId}
+            windowsDrivePaths={ctx.windowsDrivePaths}
+          />
+        )}
+        {!message.streaming && (
+          <SharedTooltipTrigger
+            render={<p className="text-muted-foreground text-xs tabular-nums" />}
+            label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
+          >
+            {formatDayAwareTimestamp(
+              message.updatedAt,
+              ctx.timestampFormat,
+              undefined,
+              undefined,
+              m,
+            )}
+          </SharedTooltipTrigger>
+        )}
+      </div>
+      {!message.streaming && projectedItem?.item.type === "assistant_message" ? (
+        <AssistantReplyModel projectedItem={projectedItem} hiddenClassName={hiddenClassName} />
+      ) : null}
     </div>
   );
 }

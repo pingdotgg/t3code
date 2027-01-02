@@ -2340,6 +2340,54 @@ describe("PiAdapter", () => {
   );
 
   piEach(
+    [
+      [
+        { provider: "anthropic", model: "claude-haiku-5-5", thinkingLevel: "low" },
+        { model: "anthropic/claude-haiku-5-5", effort: "low" },
+      ],
+      [
+        { provider: "openrouter", model: "openrouter/auto", responseModel: "z-ai/glm-5" },
+        { model: "openrouter/z-ai/glm-5" },
+      ],
+      [
+        { provider: "anthropic", model: "claude-opus-4-6", responseModel: "claude-sonnet-4-6" },
+        { model: "anthropic/claude-sonnet-4-6" },
+      ],
+      [
+        {
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          responseModel: "claude-sonnet-4-5-20250929",
+        },
+        { model: "anthropic/claude-sonnet-4-5" },
+      ],
+      [{ provider: "openrouter", model: "openrouter/auto", thinkingLevel: "high" }, {}],
+      [{ provider: "router", model: "auto", api: "pi-virtual", thinkingLevel: "high" }, {}],
+    ] as const,
+    "reports only the model and effort Pi names as having run: %j",
+    ([message, expected]) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        yield* thread.startTurn("Hello pi");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emitAll(
+          pi.promptAck(),
+          pi.agentStart,
+          pi.assistantStart,
+          { type: "message_end", message: { role: "assistant", content: [], ...message } },
+          pi.agentEnd(),
+          pi.settled(),
+        );
+        const { providerTurn } = yield* harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) => e.providerTurn.status === "completed",
+        );
+        const { model, effort } = providerTurn;
+        assert.deepEqual({ ...(model && { model }), ...(effort && { effort }) }, expected);
+      }),
+  );
+
+  piEach(
     [false, true],
     "does not publish a whitespace-only text block (completes after a stream flush: %s)",
     (outlivesFlush) =>

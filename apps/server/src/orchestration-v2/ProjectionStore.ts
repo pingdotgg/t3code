@@ -69,6 +69,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2OlderSettledCount,
   type OrchestrationV2OlderSettledCursor,
+  OrchestrationV2ReplyReport,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -2064,6 +2065,11 @@ const shellIndexLineage = (row: {
   ...(row.workflow_step === null ? {} : { workflowStep: row.workflow_step === 1 }),
 });
 
+const encodeReplyKeys = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Tuple([Schema.Number, Schema.String, Schema.String, Schema.String])),
+  ),
+);
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
 // Bucket sizes must match the `>> 10` / `>> 26` trigger shifts in 161_TimelineHistoryReadIndexes.ts.
@@ -2259,6 +2265,9 @@ const decodeLimitRecoveryThreadRow = (row: ThreadPayloadRow) =>
   decodeLimitRecoveryThread(row.payload_json).pipe(
     Effect.map((thread) => overlayThreadUpdatedAt(thread, row.updated_at)),
   );
+const decodeReplyReport = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ReplyReport),
+);
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
@@ -7743,6 +7752,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    // Keep ancestor and older runs out of the active thread. Only read model metadata for
+    // visible, settled replies, scoped to their source thread and exact attempt.
+    const withReplyReports = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+      inheritedOnly = false,
+    ) {
+      const wanted = rows.flatMap(({ sourceThreadId, item }, index) =>
+        (!inheritedOnly || sourceThreadId !== threadId) &&
+        item.type === "assistant_message" &&
+        !item.streaming &&
+        item.providerTurnId &&
+        item.runId
+          ? [[index, sourceThreadId, item.runId, item.providerTurnId] as const]
+          : [],
+      );
+      if (!wanted.length) return rows;
+      const reports = yield* sql<{ position: number; payload_json: string }>`
+        SELECT wanted.value ->> 0 AS position,
+          json_patch('{}', json_object(
+            'instanceId', COALESCE(a.provider_instance_id, r.provider_instance_id),
+            'selection', CASE WHEN t.run_attempt_id IS NULL OR t.run_attempt_id = r.payload_json ->> '$.activeAttemptId'
+              THEN r.payload_json -> '$.modelSelection'
+              ELSE a.payload_json -> '$.supersededModelSelection' END,
+            'model', t.payload_json ->> '$.model',
+            'effort', t.payload_json ->> '$.effort'
+          )) AS payload_json
+        FROM json_each(${encodeReplyKeys(wanted)}) AS wanted
+        CROSS JOIN orchestration_v2_projection_provider_turns t
+          ON t.provider_turn_id = wanted.value ->> 3 AND t.thread_id = wanted.value ->> 1
+        CROSS JOIN orchestration_v2_projection_runs r
+          ON r.run_id = wanted.value ->> 2 AND r.thread_id = t.thread_id
+        LEFT JOIN orchestration_v2_projection_run_attempts a
+          ON a.attempt_id = t.run_attempt_id AND a.run_id = r.run_id AND a.thread_id = t.thread_id
+        WHERE t.status NOT IN ('pending','running')
+          AND (t.payload_json ->> '$.contextDeferred') IS NOT 1
+          AND (t.payload_json ->> '$.turnTokenUsage.localCommand') IS NOT 1
+      `;
+      const decoded = yield* decodeRows(decodeReplyReport, threadId)(reports);
+      const result = rows.slice();
+      reports.forEach(({ position }, i) => {
+        result[position] = { ...rows[position]!, replyReport: decoded[i]! };
+      });
+      return result;
+    });
+
     const readProjection: (
       threadId: ThreadId,
       seenThreadIds: ReadonlySet<ThreadId>,
@@ -7947,13 +8002,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : sourceWindow,
           window === undefined ? inheritedRunIds : undefined,
         );
+        const visible = buildVisibleTurnItems({ projection, sourceProjection, inheritedRunIds });
         return {
           ...projection,
-          visibleTurnItems: buildVisibleTurnItems({
-            projection,
-            sourceProjection,
-            inheritedRunIds,
-          }),
+          visibleTurnItems:
+            seenThreadIds.size === 0 ? yield* withReplyReports(threadId, visible, true) : visible,
         };
       },
       (effect, threadId, _seenThreadIds, _window?, _ancestorRunIds?) =>
@@ -13306,7 +13359,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
             return {
               snapshotSequence,
-              items: rows,
+              items: yield* withReplyReports(threadId, rows),
               nextCursor: bounded.hasMoreHistory ? bounded.nextCursor : page.nextCursor,
               hasMoreHistory,
               ...(hasEarlierUserMessage === true ? { hasEarlierUserMessage: true as const } : {}),

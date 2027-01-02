@@ -6,8 +6,10 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -17,6 +19,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -38,7 +41,12 @@ import {
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { deriveThreadStructureRuntime } from "./threadExecution.ts";
-import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
+import { resolveV2ItemSupport } from "./itemSupport.ts";
+import { resolveReplyModel } from "./replyModel.ts";
+import {
+  EMPTY_THREAD_HISTORY_META,
+  mergeOlderHistoryIntoProjection,
+} from "./threadHistoryMerge.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
@@ -1212,4 +1220,50 @@ it("holds the outline and selected values through tool calls and follows the run
   expect(registry.get(atoms.outline)?.projection.runs[0]?.status).toBe("completed");
   expect(registry.get(atoms.runtime)).toBe("completed");
   registry.dispose();
+});
+
+it("compares Auto replies across inherited pages only after the previous report is known", () => {
+  const instanceId = ProviderInstanceId.make("pi");
+  const report = { instanceId, selection: { instanceId, model: "auto" }, model: "haiku" };
+  const current = withItem({
+    ...assistant,
+    streaming: false,
+    providerTurnId: ProviderTurnId.make("current"),
+  });
+  const row = { ...current.visibleTurnItems[0]!, replyReport: report };
+  const partial = { ...current, visibleTurnItems: [row] };
+  const support = resolveV2ItemSupport(partial, assistant.id, {
+    ...EMPTY_THREAD_HISTORY_META,
+    hasMoreHistory: true,
+  });
+  expect(resolveReplyModel(support, null)?.rerouted).toBe(false);
+  const parent = ThreadId.make("parent");
+  const earlier = TurnItemId.make("inherited");
+  const loaded = mergeOlderHistoryIntoProjection(partial, [
+    {
+      ...row,
+      visibility: "inherited",
+      sourceThreadId: parent,
+      sourceItemId: earlier,
+      item: {
+        ...row.item,
+        threadId: parent,
+        id: earlier,
+        providerTurnId: ProviderTurnId.make("earlier"),
+      },
+    },
+  ]);
+  expect(resolveReplyModel(resolveV2ItemSupport(loaded, earlier), null)?.label).toContain("→");
+  const differentProvider = {
+    ...loaded,
+    visibleTurnItems: loaded.visibleTurnItems.map((entry) =>
+      entry.sourceItemId === earlier
+        ? { ...entry, replyReport: { ...report, instanceId: ProviderInstanceId.make("second") } }
+        : entry,
+    ),
+  };
+  expect(resolveV2ItemSupport(differentProvider, assistant.id).reply?.previous).toBeNull();
+  const next = resolveV2ItemSupport(loaded, assistant.id);
+  expect(next.reply?.previous?.model).toBe("haiku");
+  expect(resolveReplyModel(next, null)?.rerouted).toBe(false);
 });

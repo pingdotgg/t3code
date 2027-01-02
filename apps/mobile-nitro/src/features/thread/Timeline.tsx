@@ -130,6 +130,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
 import { ForkButton } from "./ForkButton.tsx";
+import { ReplyModel } from "./ReplyModel.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
@@ -1129,6 +1130,13 @@ const AssistantMessage = memo(function AssistantMessage(props: {
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
           <MessageTime iso={message.updatedAt} />
+          {!message.streaming && message.projectedItem?.item.type === "assistant_message" ? (
+            <ReplyModel
+              threadId={threadRef.threadId}
+              environmentId={threadRef.environmentId}
+              projectedItem={message.projectedItem}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>

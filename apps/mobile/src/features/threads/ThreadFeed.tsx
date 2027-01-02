@@ -130,6 +130,7 @@ import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
+import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -646,6 +647,41 @@ function AssistantForkButton(props: {
           type="monochrome"
         />
       )}
+    </Pressable>
+  );
+}
+
+/** The model that wrote the reply. A tap shows what was requested and what ran before. */
+function AssistantReplyModel(props: {
+  readonly threadId: ThreadId;
+  readonly environmentId: EnvironmentId;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const m = useMessages();
+  const support = useV2ItemSupport({
+    environmentId: props.environmentId,
+    sourceThreadId: props.threadId,
+    sourceItemId: props.projectedItem.sourceItemId,
+  });
+  const instanceId = support.reply?.report.instanceId;
+  const provider = useAtomValue(
+    serverEnvironment.providersValueAtom(props.environmentId),
+    (providers) => providers?.find((candidate) => candidate.instanceId === instanceId),
+  );
+  const replyModel = resolveReplyModel(support, provider, m);
+  if (replyModel === null) return null;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={replyModel.label}
+      hitSlop={{ top: 8, bottom: 8 }}
+      onPress={() => Dialog.alert(replyModel.label, replyModel.details.join("\n"))}
+      className="shrink"
+    >
+      <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+        {replyModel.label}
+      </Text>
     </Pressable>
   );
 }
@@ -2315,6 +2351,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
             {props.formatMessageTime(message.updatedAt)}
           </Text>
+          {!message.streaming && message.projectedItem?.item.type === "assistant_message" ? (
+            <AssistantReplyModel
+              threadId={props.threadId}
+              environmentId={props.environmentId}
+              projectedItem={message.projectedItem}
+            />
+          ) : null}
         </View>
       ) : null}
     </Animated.View>
