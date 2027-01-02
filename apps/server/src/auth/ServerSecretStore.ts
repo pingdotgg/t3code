@@ -271,7 +271,36 @@ export const make = Effect.gen(function* () {
             }),
           );
           yield* fileSystem.chmod(tempPath, 0o600);
-          yield* fileSystem.link(tempPath, secretPath);
+          yield* fileSystem.link(tempPath, secretPath).pipe(
+            // Some filesystems deny hard links (Windows containers, FAT); `wx` still never
+            // replaces. The permit keeps the in-process empty-secret repair off a file mid-write.
+            Effect.catchIf(
+              (cause) => cause.reason._tag !== "AlreadyExists",
+              () => {
+                let created = false;
+                let written = false;
+                return emptySecretRepair.withPermits(1)(
+                  Effect.scoped(
+                    Effect.gen(function* () {
+                      const file = yield* fileSystem.open(secretPath, { flag: "wx", mode: 0o600 });
+                      created = true;
+                      yield* file.writeAll(value);
+                      written = true;
+                      yield* file.sync;
+                    }),
+                  ).pipe(
+                    // A failed or interrupted write must not leave a partial secret. Once written, a
+                    // concurrent caller may already use the bytes, so a failed sync keeps them.
+                    Effect.onError(() =>
+                      created && !written
+                        ? fileSystem.remove(secretPath).pipe(Effect.ignore)
+                        : Effect.void,
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
         }).pipe(
           Effect.ensuring(fileSystem.remove(tempPath).pipe(Effect.ignore)),
           Effect.mapError(
