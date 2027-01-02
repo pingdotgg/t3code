@@ -15,9 +15,28 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { icon } from "./icon.ts";
 
 const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+
+function checkoutCommandArgument(input: string) {
+  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
+  // tea's `--branch` takes no value; gt's is followed by the local branch name.
+  const flag = /^tea/i.test(input) ? /^(-b|--branch)$/ : /^(-f|-S|--(force|detach|update|ssh))$/;
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (flag.test(arg) || /^--(?:branch|branch-name|identity-file|ssh)=/.test(arg)) continue;
+    // An option whose value is missing falls through and is refused.
+    const takesValue = /^(-b|--branch|--branch-name|-I|--identity-file)$/.test(arg);
+    if (takesValue && /^[^-]/.test(args.next().value ?? "")) continue;
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
 
@@ -150,7 +169,7 @@ export const definition = defineSourceControl({
   githubEmoji: true,
   // Forgejo refuses a change request review without a summary, even with inline comments.
   reviewSummaryRequired: (verdict) => verdict === "request-changes",
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
   changeRequestHeadRef,
