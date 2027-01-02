@@ -11,6 +11,7 @@ import { assert } from "@effect/vitest";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
@@ -18,6 +19,8 @@ import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { HtmlRenderEvent, MountHtmlRender } from "../src/components/thread/frames.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
+import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
+import { desktopCaptures } from "../testkit/FakeSnapShots.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -25,7 +28,12 @@ import * as Option from "effect/Option";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { savedRightPanels } from "../testkit/fixtures/RightPanel.ts";
-import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import {
+  makePlayApp,
+  type PlayAppOptions,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 const { thread: _thread, ...finishedTurn } = Turns.projection;
@@ -128,10 +136,14 @@ const sideChatTurn = {
 };
 
 /** thread-1 with its side chat open in the panel, as a reload restores the panel's tabs. */
-const openSideChat = (sideTurn: typeof sideChatTurn = sideChatTurn) =>
+const openSideChat = (
+  sideTurn: typeof sideChatTurn = sideChatTurn,
+  desktop?: PlayAppOptions["desktop"],
+) =>
   Layer.mergeAll(
     makePlayApp({
       url: "/local/thread-1",
+      ...(desktop === undefined ? {} : { desktop }),
       storage: {
         local: savedRightPanels({
           "local:thread-1": {
@@ -336,4 +348,41 @@ it.effect(
         )} `,
       );
     }).pipe(Effect.provide(openSideChat(sideChatWithPage))),
+);
+
+it.effect(
+  "a desktop capture lands in the side chat whose pane has focus, else in the main chat, as apps/web (#70533)",
+  () => {
+    const captures = desktopCaptures();
+    return Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateClientSettings({
+        snapShotEnabled: true,
+        snapShotAnimations: false,
+        snapShotPlaySound: false,
+      });
+      const api = yield* ComposerApi.ComposerApi;
+      const attached = (threadId: string) =>
+        Effect.map(
+          api.loadDraft(
+            threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(threadId) }),
+          ),
+          (draft) =>
+            Option.getOrNull(draft)?.attachments.map((attachment) => attachment.name) ?? [],
+        );
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("The notes cover the clamp helper.", { exact: false }))
+        .toExist();
+      captures.capture("c0ffee10");
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+      assert.deepStrictEqual(yield* attached("thread-1"), ["shot.png"]);
+
+      yield* play.fire(Locator.attr("data-side-chat-pane", SIDE), "focusin");
+      captures.capture("c0ffee11");
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* attached(SIDE), ["shot.png"]);
+      assert.deepStrictEqual(yield* attached("thread-1"), ["shot.png"]);
+    }).pipe(Effect.provide(openSideChat(sideChatTurn, captures.desktop)));
+  },
 );

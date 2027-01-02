@@ -5001,52 +5001,53 @@ const dictating = (model: Pick<ComposerModel, "voice">) =>
   model.voice === "recording" ||
   model.voice === "transcribing" ||
   model.voice === "cleaning";
-const snapShotMessages = Stream.unwrap(
-  Effect.gen(function* () {
-    const core = yield* SettingsCoreApi.SettingsCoreApi;
-    const snapShots = yield* SnapShots.SnapShots;
-    if (!snapShots.available) return Stream.empty;
-    return core.clientSettings.pipe(
-      Stream.map((settings) =>
-        !settings.snapShotEnabled ? "off" : settings.snapShotAnimations ? "animated" : "on",
-      ),
-      Stream.changes,
-      Stream.switchMap((mode) =>
-        mode === "off"
-          ? Stream.empty
-          : snapShots.arrivals.pipe(
-              soundCaptures,
-              Stream.filter(
-                (arrival) =>
-                  arrival._tag !== "Started" ||
-                  (mode === "animated" && !SnapShots.prefersReducedMotion()),
+const snapShotMessages = (taker: SnapShots.SnapShotTaker) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const snapShots = yield* SnapShots.SnapShots;
+      if (!snapShots.available) return Stream.empty;
+      return core.clientSettings.pipe(
+        Stream.map((settings) =>
+          !settings.snapShotEnabled ? "off" : settings.snapShotAnimations ? "animated" : "on",
+        ),
+        Stream.changes,
+        Stream.switchMap((mode) =>
+          mode === "off"
+            ? Stream.empty
+            : snapShots.arrivals(taker).pipe(
+                soundCaptures,
+                Stream.filter(
+                  (arrival) =>
+                    arrival._tag !== "Started" ||
+                    (mode === "animated" && !SnapShots.prefersReducedMotion()),
+                ),
               ),
-            ),
-      ),
-      Stream.map((arrival) => {
-        switch (arrival._tag) {
-          case "Started":
-            return ComposerMessage.StartedSnapShot({ id: arrival.id });
-          case "Captured":
-            return ComposerMessage.ReceivedSnapShot({
-              id: arrival.id,
-              file: arrival.file,
-              previewUrl:
-                typeof URL.createObjectURL === "function"
-                  ? URL.createObjectURL(arrival.file)
-                  : null,
-              source: arrival.source,
-            });
-          case "Failed":
-            return ComposerMessage.FailedSnapShot({
-              id: arrival.id,
-              message: arrival.message ?? "",
-            });
-        }
-      }),
-    );
-  }),
-);
+        ),
+        Stream.map((arrival) => {
+          switch (arrival._tag) {
+            case "Started":
+              return ComposerMessage.StartedSnapShot({ id: arrival.id });
+            case "Captured":
+              return ComposerMessage.ReceivedSnapShot({
+                id: arrival.id,
+                file: arrival.file,
+                previewUrl:
+                  typeof URL.createObjectURL === "function"
+                    ? URL.createObjectURL(arrival.file)
+                    : null,
+                source: arrival.source,
+              });
+            case "Failed":
+              return ComposerMessage.FailedSnapShot({
+                id: arrival.id,
+                message: arrival.message ?? "",
+              });
+          }
+        }),
+      );
+    }),
+  );
 
 const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
 
@@ -12880,8 +12881,15 @@ export const ComposerNoDeps = ComposerDef.make({
           ),
       ),
       Subscription.make("prompt-stash", stashMessages),
-      // apps/web's SnapShotCoordinator: desktop window captures land in the active main draft.
-      onScreen && props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
+      // apps/web's SnapShotCoordinator: desktop window captures land in the focused side chat's
+      // draft, else in the active main draft.
+      onScreen &&
+        (props.sideChat !== true || props.takesSnapShots === true) &&
+        Subscription.make(
+          "snap-shots",
+          props.sideChat === true ? (props.threadId ?? null) : null,
+          (sideChat) => snapShotMessages({ sideChat }),
+        ),
       props.threadId !== undefined &&
         Subscription.make("preview-deliveries", props.threadId, (threadId) =>
           Stream.unwrap(

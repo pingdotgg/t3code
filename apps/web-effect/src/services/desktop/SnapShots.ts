@@ -45,6 +45,11 @@ export type SnapShotArrival =
     }
   | { readonly _tag: "Failed"; readonly id: string | null; readonly message: string | null };
 
+/** Who takes captures: the main chat, or the side chat with this thread id. */
+export interface SnapShotTaker {
+  readonly sideChat: string | null;
+}
+
 /** apps/web's desktop SnapShot bridge: window captures the desktop app hands to the draft. */
 export class SnapShots extends Context.Service<
   SnapShots,
@@ -73,9 +78,11 @@ export class SnapShots extends Context.Service<
     ) => Effect.Effect<DesktopCaptureConfigApplied, SnapShotError>;
     /**
      * Pending captures as image files, then each new one; each is acknowledged once handed over.
-     * Takers drain one at a time, so a capture reaches one draft.
+     * Takers drain one at a time, so a capture reaches one draft. apps/web's focused side chat:
+     * a side chat's taker claims captures while it takes them, and the newest claim wins over
+     * the main chat's.
      */
-    readonly arrivals: Stream.Stream<SnapShotArrival>;
+    readonly arrivals: (taker: SnapShotTaker) => Stream.Stream<SnapShotArrival>;
     /**
      * apps/web's setSnapShotAnimationDestination: the desktop flies capture `id` into `target`'s
      * frame. Without one, the capture's overlay goes as soon as it is handed over.
@@ -119,7 +126,7 @@ const unavailable = SnapShots.of({
       cause: new Error("Only available in the desktop app."),
     });
   }),
-  arrivals: Stream.empty,
+  arrivals: () => Stream.empty,
   setAnimationDestination: Effect.fn("SnapShots.setAnimationDestination")(function* () {}),
 });
 
@@ -141,6 +148,10 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
   const draining = yield* Semaphore.make(1);
   // Each capture's flight to its composer tile, settled once it lands.
   const destinations = new Map<string, Promise<void>>();
+  // The side chats taking captures, in the order they claimed them.
+  const claims: Array<string> = [];
+  const takes = (taker: SnapShotTaker) =>
+    taker.sideChat === null ? claims.length === 0 : claims.at(-1) === taker.sideChat;
 
   const events = Stream.callback<DesktopSnapShotEvent>((queue) =>
     Effect.acquireRelease(
@@ -170,9 +181,11 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
     Stream.mapEffect(() => call("getSnapShotState", () => bridge.getSnapShotState())),
   );
 
-  const drain = (offer: (arrival: SnapShotArrival) => void) =>
+  const drain = (taker: SnapShotTaker, offer: (arrival: SnapShotArrival) => void) =>
     draining.withPermits(1)(
       Effect.gen(function* () {
+        // Every taker hears each capture; only the one it is for reads it.
+        if (!takes(taker)) return;
         const pending = yield* call("listPendingSnapShots", () => bridge.listPendingSnapShots());
         for (const item of pending) {
           const capture = yield* call("readSnapShot", () => bridge.readSnapShot(item.id));
@@ -200,35 +213,49 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
       }),
     );
 
-  const arrivals = Stream.callback<SnapShotArrival>((queue) =>
-    Effect.gen(function* () {
-      const offer = (arrival: SnapShotArrival) => Queue.offerUnsafe(queue, arrival);
-      const report = (error: SnapShotError) =>
-        Effect.sync(() => offer({ _tag: "Failed", id: null, message: error.message || null }));
-      yield* Stream.merge(focused, events).pipe(
-        Stream.prepend([undefined]),
-        Stream.runForEach((event) => {
-          if (event === undefined || event.type === "ready") {
-            return drain(offer).pipe(Effect.catch(report));
-          }
-          if (event.type === "started") {
-            return Effect.sync(() => offer({ _tag: "Started", id: event.id }));
-          }
-          if (event.type !== "failed") return Effect.void;
-          return Effect.gen(function* () {
-            if (event.id !== undefined) {
-              const id = event.id;
-              destinations.delete(id);
-              yield* call("dismissSnapShotAnimation", () => bridge.dismissSnapShotAnimation(id));
+  const arrivals = (taker: SnapShotTaker) =>
+    Stream.callback<SnapShotArrival>((queue) =>
+      Effect.gen(function* () {
+        const sideChat = taker.sideChat;
+        if (sideChat !== null) {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => claims.push(sideChat)),
+            () =>
+              Effect.sync(() => {
+                const at = claims.lastIndexOf(sideChat);
+                if (at !== -1) claims.splice(at, 1);
+              }),
+          );
+        }
+        const deliver = (arrival: SnapShotArrival) => Queue.offerUnsafe(queue, arrival);
+        const report = (error: SnapShotError) =>
+          Effect.sync(() => deliver({ _tag: "Failed", id: null, message: error.message || null }));
+        yield* Stream.merge(focused, events).pipe(
+          Stream.prepend([undefined]),
+          Stream.runForEach((event) => {
+            if (event === undefined || event.type === "ready") {
+              return drain(taker, deliver).pipe(Effect.catch(report));
             }
-            const current = yield* call("getSnapShotState", () => bridge.getSnapShotState());
-            offer({ _tag: "Failed", id: event.id ?? null, message: current.message });
-          }).pipe(Effect.catch(report));
-        }),
-        Effect.forkScoped,
-      );
-    }),
-  );
+            if (event.type === "started") {
+              return Effect.sync(() => {
+                if (takes(taker)) deliver({ _tag: "Started", id: event.id });
+              });
+            }
+            if (event.type !== "failed" || !takes(taker)) return Effect.void;
+            return Effect.gen(function* () {
+              if (event.id !== undefined) {
+                const id = event.id;
+                destinations.delete(id);
+                yield* call("dismissSnapShotAnimation", () => bridge.dismissSnapShotAnimation(id));
+              }
+              const current = yield* call("getSnapShotState", () => bridge.getSnapShotState());
+              deliver({ _tag: "Failed", id: event.id ?? null, message: current.message });
+            }).pipe(Effect.catch(report));
+          }),
+          Effect.forkScoped,
+        );
+      }),
+    );
 
   return SnapShots.of({
     available: true,

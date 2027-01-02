@@ -192,6 +192,8 @@ const SideChatPaneModel = Schema.Struct({
   firstVisibleRowId: Schema.NullOr(Schema.String),
   /** The pane itself has focus, so it stays focusable when its chat comes back. */
   paneFocused: Schema.optional(Schema.Boolean),
+  /** Focus is somewhere in the pane, so desktop captures land in this side chat's draft. */
+  focusWithin: Schema.optional(Schema.Boolean),
   /** A subagent's standing, for apps/web SideThreadPane's subagent header. */
   subagentPane: Schema.optional(Schema.NullOr(SubagentPane)),
   stoppingSubagent: Schema.optional(Schema.Boolean),
@@ -214,6 +216,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedShells: {},
   FocusedPane: {},
   BlurredPane: {},
+  ChangedFocusWithin: { within: Schema.Boolean },
   ReceivedUnlistedThread: { thread: UnlistedThread },
   ReceivedParentTitle: { title: Schema.NullOr(Schema.String) },
   /** An MCP app's approved message: sent as the user's, queued after the active turn. */
@@ -729,6 +732,8 @@ const SideChatPaneBase = Html.component({
       askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
     FocusedPane: ($) => ($.model.paneFocused === true ? $.model : $.evolve({ paneFocused: true })),
     BlurredPane: ($) => ($.model.paneFocused === true ? $.evolve({ paneFocused: false }) : $.model),
+    ChangedFocusWithin: ($, { within }) =>
+      ($.model.focusWithin === true) === within ? $.model : $.evolve({ focusWithin: within }),
     ReceivedShells: ($) => {
       const step =
         !$.model.listed && listedIn($.queries.shells, $.props.threadId)
@@ -1353,6 +1358,15 @@ const SideChatPaneBase = Html.component({
         .attr("data-side-chat-pane", props.threadId)
         .attr("tabindex", focusable || model.paneFocused === true ? "-1" : undefined)
         .on("focus", () => SideChatPaneMessage.FocusedPane())
+        .on("focusin", ({ within }) =>
+          within ? undefined : SideChatPaneMessage.ChangedFocusWithin({ within: true }),
+        )
+        // Switching windows, as a desktop capture does, keeps the pane the one in front.
+        .on("focusout", ({ within }) =>
+          within || (typeof document !== "undefined" && !document.hasFocus())
+            ? undefined
+            : SideChatPaneMessage.ChangedFocusWithin({ within: false }),
+        )
         // Switching windows blurs the pane too, but it keeps focus.
         .on("blur", () =>
           typeof document !== "undefined" && !document.hasFocus()
@@ -1653,6 +1667,7 @@ const SideChatPaneBase = Html.component({
                 threadId: props.threadId,
                 environmentId: props.environmentId,
                 sideChat: true,
+                takesSnapShots: model.focusWithin === true,
                 parentTakesFileDrops: true,
                 // apps/web's canAttachPreviewFile, as the side chat's own ChatView reads it.
                 previewFiles: previewFilesOf(
