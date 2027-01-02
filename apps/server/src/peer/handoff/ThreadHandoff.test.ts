@@ -1047,6 +1047,8 @@ it.live.each([
   { limit: "session history", count: 40, length: 3_000 },
   // More than a move carries.
   { limit: "move", count: 215, length: 20_000 },
+  // More than shownMessages initially pages.
+  { limit: "page", count: 2_000, length: 40 },
 ])("a moved thread keeps the user's instructions ahead of automated prompts: $limit", (automated) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1104,8 +1106,104 @@ it.live.each([
       expect(firstTurn?.text).toContain(
         'the agent in T3 thread "thread:laptop-reviewer" on another environment "environment-laptop" sent this message, not the user. You are running on "Box"',
       );
+      if (automated.limit === "page") {
+        const imported = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        const importedHistory = imported.messages.filter((message) => message.runId === null);
+        const importedTexts = importedHistory.map((message) => message.text);
+        expect(importedHistory.length).toBeLessThanOrEqual(2_000);
+        expect(importedTexts.filter((text) => text.includes("LAPTOP_QUESTION"))).toHaveLength(1);
+        expect(importedTexts.filter((text) => text.includes("USER_CORRECTION"))).toHaveLength(1);
+        expect(importedTexts[0]).toContain("LAPTOP_QUESTION");
+        expect(importedTexts[1]).toContain("USER_CORRECTION");
+      }
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  {
+    name: "correction inside the newest page",
+    middleCount: 2_000,
+    trailingCount: 5,
+    includeCorrection: true,
+  },
+  {
+    name: "single brief past the newest page",
+    middleCount: 2_000,
+    trailingCount: 0,
+    includeCorrection: false,
+  },
+  {
+    name: "brief and correction separated across pages",
+    middleCount: 2_050,
+    trailingCount: 2_005,
+    includeCorrection: true,
+  },
+])(
+  "a moved thread recovers an earlier brief past 2,000 automated messages without duplicating instructions: $name",
+  ({ middleCount, trailingCount, includeCorrection }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+        const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
+        const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
+        const now = yield* DateTime.now;
+        const scheduled = { scheduledTaskId: ScheduledTaskId.make("scheduled-task:nightly") };
+        const messages = [
+          { text: "/compact" },
+          ...Array.from({ length: middleCount }, (_, index) => ({
+            text: `BEFORE_${index}`,
+            ...scheduled,
+          })),
+          ...(includeCorrection ? [{ text: "LATEST_CORRECTION" }] : []),
+          ...Array.from({ length: trailingCount }, (_, index) => ({
+            text: `AFTER_${index}`,
+            ...scheduled,
+          })),
+          { text: "/compact" },
+        ];
+        yield* a.sink.write({
+          events: messages.map((message, index) => ({
+            type: "turn-item.updated" as const,
+            id: EventId.make(`event:cutoff:${index}`),
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...asked,
+              ...message,
+              id: TurnItemId.make(`turn-item:cutoff:${index}`),
+              messageId: MessageId.make(`message:cutoff:${index}`),
+              ordinal: lastOrdinal + index + 1,
+            },
+          })),
+        });
+
+        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        if (moved.state !== "departed") return yield* Effect.die("the thread did not move");
+        yield* idle(b.orchestrator, moved.threadId);
+        const imported = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        const importedHistory = imported.messages.filter((message) => message.runId === null);
+        const texts = importedHistory.map((message) => message.text);
+        expect(importedHistory.length).toBeLessThanOrEqual(2_000);
+        expect(texts.filter((text) => text.includes("LAPTOP_QUESTION"))).toHaveLength(1);
+        expect(texts[0]).toContain("LAPTOP_QUESTION");
+        const [firstTurn] = yield* Ref.get(boxTurns);
+        expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+        if (includeCorrection) {
+          expect(texts.filter((text) => text === "LATEST_CORRECTION")).toHaveLength(1);
+          if (trailingCount >= 2_000) expect(texts[1]).toBe("LATEST_CORRECTION");
+          expect(firstTurn?.text).toContain("LATEST_CORRECTION");
+        }
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a user move checks for unfinished work without reading finished runs", () =>
