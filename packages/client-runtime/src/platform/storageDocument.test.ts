@@ -300,12 +300,15 @@ describe("ConnectionCatalogDocument", () => {
       removeConnectionFromCatalog(stored, ENVIRONMENT_ID, {
         connectOnly: true,
         includeConnectPairings: true,
-        onlyIfRouteMatches: (route) =>
-          route._tag === "RelayConnectionTarget" && route.relayUrl === previous.relayUrl,
+        onlyIfRoutesMatch: (routes) =>
+          routes.some(
+            (route) =>
+              route._tag === "RelayConnectionTarget" && route.relayUrl === previous.relayUrl,
+          ),
       });
     // Another window saved a pairing on the current relay before the write.
     const replaced = { ...document, targets: [RELAY_TARGET, target, BEARER_TARGET] };
-    expect(migrate(replaced)).toEqual(replaced);
+    expect(migrate(replaced)).toBe(replaced);
 
     const migrated = migrate(document);
     expect(migrated.targets).toEqual([BEARER_TARGET]);

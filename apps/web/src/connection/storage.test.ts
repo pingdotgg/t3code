@@ -64,6 +64,30 @@ describe("ConnectionStorage.makeCatalogStore", () => {
     }),
   );
 
+  it.effect("a skipped update leaves a later save alone and still forwards SSH claims", () =>
+    Effect.gen(function* () {
+      const pinned = EnvironmentId.make("pinned-in-another-window");
+      let stored = encodeCatalog(emptyCatalog);
+      const claims: string[] = [];
+      const store = yield* ConnectionStorage.makeCatalogStore({
+        read: Effect.sync(() => stored),
+        write: (raw, claim) =>
+          Effect.sync(() => {
+            stored = raw;
+            if (claim !== undefined) claims.push(claim);
+          }),
+      });
+
+      yield* store.update((current) => {
+        stored = encodeCatalog({ ...current, pinnedEnvironmentIds: [pinned] });
+        return current;
+      });
+      expect(decodeCatalog(stored).pinnedEnvironmentIds).toEqual([pinned]);
+      yield* store.update((current) => current, "claim");
+      expect(claims).toEqual(["claim"]);
+    }),
+  );
+
   it.effect("a write keeps what another tab stored after this tab last read", () =>
     Effect.gen(function* () {
       let stored = encodeCatalog(emptyCatalog);

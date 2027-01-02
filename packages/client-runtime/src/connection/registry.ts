@@ -311,6 +311,7 @@ export const make = Effect.gen(function* () {
     target._tag === "RelayConnectionTarget" &&
     target.relayUrl !== undefined &&
     normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
+  const hasOtherRelay = (targets: ReadonlyArray<ConnectionTarget>) => targets.some(fromOtherRelay);
   const dropAccountRoutes = Effect.fn("EnvironmentRegistry.dropAccountRoutes")(function* (
     environmentId: EnvironmentId,
     reason: "relay-change" | "sign-out",
@@ -325,7 +326,7 @@ export const make = Effect.gen(function* () {
       connectOnly: true,
       includeConnectPairings: true,
       preservePin: platform !== undefined,
-      ...(reason === "relay-change" ? { onlyIfRouteMatches: fromOtherRelay } : {}),
+      ...(reason === "relay-change" ? { onlyIfRoutesMatch: hasOtherRelay } : {}),
     });
   });
   const otherRelay = persistedTargets.filter(fromOtherRelay);
@@ -800,7 +801,7 @@ export const make = Effect.gen(function* () {
   // the new account routes must go too, before any supervisor can use them.
   const restoreStoredLocked = Effect.fn("EnvironmentRegistry.restoreStoredLocked")(function* (
     environmentId: EnvironmentId,
-    reason: "registration" | "pairing" | "sign-out",
+    reason: "registration" | "pairing" | "sign-out" | "unlisted",
   ) {
     const deferred = deferredDrops.has(environmentId);
     if (reason !== "registration" && !deferred) return;
@@ -815,8 +816,9 @@ export const make = Effect.gen(function* () {
         ? routesAfterSignOut(routes).length !== routes.length
         : routes.some(({ target }) => fromOtherRelay(target));
     };
-    let entry = yield* readStoredEntry(environmentId);
-    if (entry && needsDrop(entry)) {
+    // Unlisting already read a replacement from a different relay under this lock.
+    let entry = reason === "unlisted" ? undefined : yield* readStoredEntry(environmentId);
+    if (reason === "unlisted" || (entry && needsDrop(entry))) {
       yield* dropAccountRoutes(
         environmentId,
         reason === "sign-out" ? "sign-out" : "relay-change",
@@ -1395,12 +1397,20 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
   ) {
     const entry = yield* userEntry(environmentId);
-    yield* registrations.remove(environmentId, { connectOnly: true });
-    // Read back, because another tab may have saved a route this one does not hold.
-    const kept = yield* Effect.forEach(
-      (yield* storage.list).filter((target) => target.environmentId === environmentId),
-      loadRoute,
-    );
+    // Ordinary unlisting keeps code pairings. Don't strip another relay's marker
+    // before migration can remove the pairings issued by that account.
+    yield* registrations.remove(environmentId, {
+      connectOnly: true,
+      onlyIfRoutesMatch: (routes) => !hasOtherRelay(routes),
+    });
+    const saved = (yield* storage.list).filter((target) => target.environmentId === environmentId);
+    if (hasOtherRelay(saved)) {
+      deferredDrops.add(environmentId);
+      yield* uninstallLocked(environmentId);
+      yield* restoreStoredLocked(environmentId, "unlisted");
+      return;
+    }
+    const kept = yield* Effect.forEach(saved, loadRoute);
     const next = kept.length === 0 ? null : withRoutes(entry, kept);
     if (next?.addressesChanged !== false) {
       yield* forgetRoutingTrust(environmentId, "set-connection-routes");

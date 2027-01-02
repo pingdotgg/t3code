@@ -710,10 +710,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
 
         // Data kept for a dropped machine goes with the account, like that of a listed one.
-        Story.do("the account removes it again", (state) => {
-          state.relay.unlinkHost(connectOnly.environmentId);
+        Story.do("the account removes it while another window restores the old relay", (state) => {
+          const { environmentId } = connectOnly;
+          state.relay.unlinkHost(environmentId);
+          state.storage.targetsByEnv.set(environmentId, [
+            new RelayConnectionTarget({
+              environmentId,
+              label: "Connect Only",
+              relayUrl: "https://other.example.test",
+            }),
+          ]);
         }),
+        saveConnectPairing(connectOnly.environmentId),
         ...relist,
+        Auth.expectRegistryState({ absent: [connectOnly], present: [paired] }),
+        Story.do("the previous account's pairing is gone before restart", ({ storage }) => {
+          expect(storage.credentials.has("via-connect")).toBe(false);
+        }),
         Story.Client.restart(),
         Story.Relay.signOut(),
         Story.do("cached data is gone", (state) => {
