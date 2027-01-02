@@ -1,4 +1,5 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { markdownWithAngledWindowsGroupDestinations } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -98,8 +99,15 @@ function preparedForRenderer(
     preparedText,
     fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
     mathJson:
-      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
+      Platform.OS === "android" && variant !== "userBubble"
+        ? androidMathJson(nativeMarkdown(preparedText))
+        : "",
   };
+}
+
+/** What the native view parses; link metadata keeps the prepared text's URLs, which it reports. */
+function nativeMarkdown(prepared: string): string {
+  return markdownWithAngledWindowsGroupDestinations(prepared, Platform.OS === "ios");
 }
 
 let prewarmHost: T3MarkdownView | null = null;
@@ -128,7 +136,7 @@ export function prewarmMarkdown(
       variant,
       windowsDrivePaths,
     );
-    host.prewarm(preparedText, styleJson, fileLinks, width, mathJson);
+    host.prewarm(nativeMarkdown(preparedText), styleJson, fileLinks, width, mathJson);
   };
   if (splitImages) {
     for (const part of markdownPartsWithTemplates(text)) {
@@ -384,7 +392,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       mathScrollKey={mathJson && props.mathScrollKey ? `${props.mathScrollKey}:${partIndex}` : ""}
       literalMath={props.variant === "userBubble"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
-      markdown={preparedText}
+      markdown={nativeMarkdown(preparedText)}
       streaming={props.streaming ?? false}
       ref={bind}
     />

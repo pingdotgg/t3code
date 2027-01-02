@@ -30,6 +30,7 @@ import {
   markdownWithProseFileLinks,
 } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 
 import { messageLinkTarget } from "../thread/messageLinks.ts";
 
@@ -715,6 +716,13 @@ function parseMarkdownImageAt(
       destEnd = pos;
       url = text.slice(destStart, destEnd).trim();
       pos += 1;
+    } else if (isWindowsDrivePath(text.slice(pos, pos + 3))) {
+      destStart = pos;
+      const end = bareMarkdownLinkDestinationEnd(text, pos);
+      if (end === null) return null;
+      pos = end;
+      destEnd = pos;
+      url = text.slice(destStart, destEnd);
     } else {
       destStart = pos;
       let parenDepth = 0;

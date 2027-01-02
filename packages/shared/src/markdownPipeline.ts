@@ -72,8 +72,8 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkCjkFriendlyGfmStrikethrough,
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
-  remarkKeepLeadingWhitespace,
   remarkKeepWindowsPaths,
+  remarkKeepLeadingWhitespace,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,
@@ -524,7 +524,7 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     node.children?.forEach(visit);
   };
   const processor = (imageSourceProcessor ??= createImageSourceProcessor());
-  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
+  visit(processor.runSync(processor.parse(markdown), markdown) as ImageSourceNode);
   return sources;
 }
 

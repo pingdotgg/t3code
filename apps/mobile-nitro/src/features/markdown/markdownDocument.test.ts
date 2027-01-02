@@ -325,6 +325,10 @@ describe("markdownParts", () => {
     expect(
       rewriteInlineMarkdownImageUrls(leftList, new Map([["./outside.png", "https://signed"]])),
     ).toContain("![outside](<https://signed>)");
+
+    expect(markdownParts(String.raw`![shot](C:\app\(group)\shot.png)`)).toEqual([
+      { kind: "image", line: 0, image: { alt: "shot", url: String.raw`C:\app\(group)\shot.png` } },
+    ]);
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
