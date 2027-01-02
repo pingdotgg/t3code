@@ -301,6 +301,12 @@ describe("LinearIssueTracker", () => {
             attachments: {
               nodes: [
                 {
+                  url: "https://github.com/acme/web/pull/12#discussion_r123",
+                  title: "Review comment",
+                  sourceType: null,
+                  metadata: {},
+                },
+                {
                   url: "https://github.com/acme/web/pull/12",
                   title: "Fix it",
                   sourceType: "github",

@@ -255,11 +255,20 @@ const isJsonObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
 function toLinkedPullRequests(
   attachments: ReadonlyArray<LinearApi.LinearAttachment>,
 ): IssueLinkedPullRequest[] {
-  const seen = new Set<string>();
-  return attachments.flatMap((attachment) => {
+  // A pasted comment link and the integration's attachment can name the same pull request.
+  const pulls = new Map<
+    string,
+    { attachment: LinearApi.LinearAttachment; match: RegExpExecArray }
+  >();
+  for (const attachment of attachments) {
     const match = PULL_REQUEST_URL.exec(attachment.url);
-    if (match === null || seen.has(attachment.url)) return [];
-    seen.add(attachment.url);
+    if (match === null) continue;
+    const key = `${match[1] === undefined ? "gitlab" : "github"}:${match[1] ?? match[2]}#${match[3]}`;
+    const previous = pulls.get(key)?.attachment.metadata;
+    if (isJsonObject(previous) && previous["status"] != null) continue;
+    pulls.set(key, { attachment, match });
+  }
+  return [...pulls.values()].flatMap(({ attachment, match }) => {
     const fields = isJsonObject(attachment.metadata) ? attachment.metadata : {};
     const status = fields["status"];
     return [
