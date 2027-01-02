@@ -19,7 +19,8 @@ import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { useElapsedClock } from "../../lib/useSecondClock.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useVisibleElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { TABULAR_FONT } from "../../ui/fonts.ts";
@@ -92,18 +93,25 @@ function Elapsed({
   startedAt,
   endedAt,
   live,
+  visible = true,
 }: {
   environmentId: EnvironmentId;
   startedAt: string | null;
   endedAt: string | null;
   live: boolean;
+  /** False on a covered screen. The details sheet closes instead, so it leaves this out. */
+  visible?: boolean | undefined;
 }) {
   const m = useMessages();
   const locale = useFormattingLocale();
   const theme = useTheme();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
-  const now = useElapsedClock(environmentId, running && Number.isFinite(start) ? start : null);
+  const now = useVisibleElapsedClock(
+    environmentId,
+    running && Number.isFinite(start) ? start : null,
+    visible,
+  );
   const duration = (running ? now : Date.parse(endedAt ?? "")) - start;
   if (!Number.isFinite(duration)) return null;
   return (
@@ -218,6 +226,7 @@ export function WorktreeSetupCard(
 }
 
 function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
+  const focused = useIsFocused();
   const { snapshot } = props;
   const theme = useTheme();
   const m = useMessages();
@@ -256,6 +265,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
           startedAt={snapshot.startedAt}
           endedAt={snapshot.endedAt}
           live={running}
+          visible={focused}
         />
         <Pressable
           onPress={() => openWorktreeSetupDetails(props)}
@@ -286,6 +296,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
               setupEndedAt={snapshot.endedAt}
+              visible={focused}
               compact
             />
           ))}
@@ -494,6 +505,7 @@ function StageRow(props: {
   readonly stage: WorktreeSetupStage;
   readonly scriptName: string | null;
   readonly setupEndedAt: string | null;
+  readonly visible?: boolean | undefined;
   readonly compact?: boolean;
 }) {
   const { environmentId, stage, scriptName, setupEndedAt, compact = false } = props;
@@ -567,6 +579,7 @@ function StageRow(props: {
           startedAt={stage.startedAt}
           endedAt={stage.endedAt ?? setupEndedAt}
           live={stage.status === "running"}
+          visible={props.visible}
         />
       ) : null}
     </View>
