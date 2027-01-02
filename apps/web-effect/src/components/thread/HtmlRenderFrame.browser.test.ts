@@ -17,7 +17,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
 } from "@t3tools/shared/keybindings";
 import { expect as expectElement } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -245,6 +245,33 @@ it.live(
             .toBe("cite:Quarterly revenue grew"),
         );
         expect(document.querySelector("[role=toolbar]")).toBeNull();
+      }),
+    ),
+);
+
+it.live(
+  "a modified Escape leaves the full-screen page open and a plain one closes it, as apps/web (#69842)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (container) => Effect.sync(() => container.remove()),
+        );
+        const services = yield* Layer.build(appLayer("<p>Quarterly revenue grew</p>"));
+        yield* Layer.build(BrowserHost.mount(SelectionHost, {}, container)).pipe(
+          Effect.provide(services),
+        );
+        yield* Effect.promise(() => page.getByRole("button", { name: "Open full screen" }).click());
+        const dialog = page.getByRole("dialog");
+        const zoomIn = dialog.getByRole("button", { name: "Zoom in" });
+        yield* Effect.promise(() => zoomIn.click());
+        yield* Effect.promise(() => expectElement.element(zoomIn).toHaveFocus());
+        yield* Effect.promise(() => userEvent.keyboard("{Control>}{Escape}{/Control}"));
+        yield* Effect.promise(() => userEvent.keyboard("{Shift>}{Escape}{/Shift}"));
+        yield* Effect.promise(() => expectElement.element(dialog).toBeInTheDocument());
+        yield* Effect.promise(() => userEvent.keyboard("{Escape}"));
+        yield* Effect.promise(() => expectElement.element(dialog).not.toBeInTheDocument());
       }),
     ),
 );

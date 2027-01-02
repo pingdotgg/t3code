@@ -341,7 +341,11 @@ export const MountHtmlRender = Mount.makeStream(
           const key = readHtmlRenderKeyDown(event.data);
           // Escape does not grant transient user activation.
           if (key?.key === "Escape") {
-            if (fullscreen) Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
+            // A modified Escape is another shortcut, which leaves the full-screen page open.
+            const plain = !key.metaKey && !key.ctrlKey && !key.altKey && !key.shiftKey;
+            if (fullscreen && plain) {
+              Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
+            }
             return;
           }
           if (view.navigator.userActivation?.isActive === false) return;

@@ -45,6 +45,8 @@ export type HtmlRenderFrameEvents = typeof HtmlRenderFrameEvents.Type;
 
 export const HtmlRenderFrameMessage = UiSchema.TaggedEnum({
   PressedOpenFullScreen: {},
+  /** Escape with a modifier, which the full-screen dialog leaves to other shortcuts. */
+  PressedModifiedEscape: {},
   SucceededOpenFullScreen: { src: Schema.String },
   FailedOpenFullScreen: {},
   RequestedCloseFullScreen: {},
@@ -262,6 +264,7 @@ export const HtmlRenderFrame = Html.component({
   .make({
     init: () => ({ expandedSrc: null, zoom: 1, selected: null }),
     update: {
+      PressedModifiedEscape: ($) => $.model,
       PressedOpenFullScreen: ($) =>
         $.run(
           MintPageUrl.make({
@@ -407,93 +410,104 @@ export const HtmlRenderFrame = Html.component({
                         ),
                     )
                     .children(
-                      dialog.popup(h.div.class(MEDIA_POPUP)).children(
-                        dialog
-                          .title(h.h2)
-                          .class("sr-only")
-                          .children(m(msg`Expanded ${{ title: props.title }} preview`)),
-                        // 1144px is the widest the server measures a page; pages are written for
-                        // the reply column and stretch badly beyond it.
-                        h.div.class("relative w-[min(92vw,1176px)]").children(
-                          PlainButton(h, { element: dialog.close(h.button) })
-                            .attr("type", "button")
-                            .attr("aria-label", m(msg("Close")))
-                            .class(
-                              mergeClasses(
-                                buttonClass({ size: "icon-xs", variant: "ghost" }),
-                                MEDIA_CLOSE,
-                                "absolute right-0 -top-10 z-20",
-                              ),
-                            )
-                            .children(LucideIcon(h, X)),
-                          h.div
-                            .class(
-                              "max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70",
-                            )
-                            .children(
-                              h.div
-                                .class("relative")
-                                .style({ zoom: String(model.zoom) })
-                                .children(
-                                  h.div.class("block").onMount(
-                                    MountHtmlRender({
-                                      src: expandedSrc,
-                                      locale,
-                                      attachmentId: props.attachmentId,
-                                      title: props.title,
-                                      height: props.height,
-                                      theme: props.theme,
-                                      containScroll: false,
-                                      fullscreen: true,
-                                      ...(selectable ? { selectable } : {}),
-                                      ...(citeShortcut(true) ? { citeShortcut: true } : {}),
-                                    }).pipe(
-                                      Mount.map((event) =>
-                                        event._tag === "ChangedSelection"
-                                          ? Msg.ChangedSelection({
-                                              selection: event.selection,
-                                              fullscreen: true,
-                                            })
-                                          : Msg.RequestedCloseFullScreen(),
+                      dialog
+                        .popup(h.div.class(MEDIA_POPUP))
+                        // A modified Escape is another shortcut, so the dialog stays open for it.
+                        .on(
+                          "keydown",
+                          ({ key, shift, ctrl, alt, meta }) =>
+                            key === "Escape" && (shift || ctrl || alt || meta)
+                              ? Msg.PressedModifiedEscape()
+                              : undefined,
+                          { preventDefault: true },
+                        )
+                        .children(
+                          dialog
+                            .title(h.h2)
+                            .class("sr-only")
+                            .children(m(msg`Expanded ${{ title: props.title }} preview`)),
+                          // 1144px is the widest the server measures a page; pages are written for
+                          // the reply column and stretch badly beyond it.
+                          h.div.class("relative w-[min(92vw,1176px)]").children(
+                            PlainButton(h, { element: dialog.close(h.button) })
+                              .attr("type", "button")
+                              .attr("aria-label", m(msg("Close")))
+                              .class(
+                                mergeClasses(
+                                  buttonClass({ size: "icon-xs", variant: "ghost" }),
+                                  MEDIA_CLOSE,
+                                  "absolute right-0 -top-10 z-20",
+                                ),
+                              )
+                              .children(LucideIcon(h, X)),
+                            h.div
+                              .class(
+                                "max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70",
+                              )
+                              .children(
+                                h.div
+                                  .class("relative")
+                                  .style({ zoom: String(model.zoom) })
+                                  .children(
+                                    h.div.class("block").onMount(
+                                      MountHtmlRender({
+                                        src: expandedSrc,
+                                        locale,
+                                        attachmentId: props.attachmentId,
+                                        title: props.title,
+                                        height: props.height,
+                                        theme: props.theme,
+                                        containScroll: false,
+                                        fullscreen: true,
+                                        ...(selectable ? { selectable } : {}),
+                                        ...(citeShortcut(true) ? { citeShortcut: true } : {}),
+                                      }).pipe(
+                                        Mount.map((event) =>
+                                          event._tag === "ChangedSelection"
+                                            ? Msg.ChangedSelection({
+                                                selection: event.selection,
+                                                fullscreen: true,
+                                              })
+                                            : Msg.RequestedCloseFullScreen(),
+                                        ),
                                       ),
                                     ),
+                                    menu(true),
                                   ),
-                                  menu(true),
-                                ),
-                            ),
-                          h.div
-                            .class(
-                              "mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80",
-                            )
-                            .children(
-                              h.span
-                                .class("truncate")
-                                .attr("dir", textDirection(props.title))
-                                .children(props.title),
-                              h.div.class("flex shrink-0 items-center gap-1").children(
-                                overlayButton(
-                                  h,
-                                  "icon-sm",
-                                  Msg.PressedZoomOut(),
-                                  model.zoom === MIN_ZOOM,
-                                )
-                                  .attr("aria-label", m(msg("Zoom out")))
-                                  .children(LucideIcon(h, Minus)),
-                                overlayButton(h, "sm", Msg.PressedResetZoom(), false)
-                                  .attr("aria-label", m(msg("Reset zoom")))
-                                  .children(`${Math.round(model.zoom * 100)}%`),
-                                overlayButton(
-                                  h,
-                                  "icon-sm",
-                                  Msg.PressedZoomIn(),
-                                  model.zoom === MAX_ZOOM,
-                                )
-                                  .attr("aria-label", m(msg("Zoom in")))
-                                  .children(LucideIcon(h, Plus)),
                               ),
-                            ),
+                            h.div
+                              .class(
+                                "mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80",
+                              )
+                              .children(
+                                h.span
+                                  .class("truncate")
+                                  .attr("dir", textDirection(props.title))
+                                  .children(props.title),
+                                h.div.class("flex shrink-0 items-center gap-1").children(
+                                  overlayButton(
+                                    h,
+                                    "icon-sm",
+                                    Msg.PressedZoomOut(),
+                                    model.zoom === MIN_ZOOM,
+                                  )
+                                    .attr("aria-label", m(msg("Zoom out")))
+                                    .children(LucideIcon(h, Minus)),
+                                  overlayButton(h, "sm", Msg.PressedResetZoom(), false)
+                                    .attr("aria-label", m(msg("Reset zoom")))
+                                    .children(`${Math.round(model.zoom * 100)}%`),
+                                  overlayButton(
+                                    h,
+                                    "icon-sm",
+                                    Msg.PressedZoomIn(),
+                                    model.zoom === MAX_ZOOM,
+                                  )
+                                    .attr("aria-label", m(msg("Zoom in")))
+                                    .children(LucideIcon(h, Plus)),
+                                ),
+                              ),
+                          ),
                         ),
-                      ),
                     ),
                 ) ?? null,
               ),
