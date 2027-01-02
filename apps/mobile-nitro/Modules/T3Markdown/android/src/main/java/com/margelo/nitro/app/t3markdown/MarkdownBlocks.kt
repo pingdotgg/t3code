@@ -733,8 +733,10 @@ internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
   return true
 }
 
-/** Draws a table's shared grid and takes the taps on the links in its cells and the long presses on their text. */
+/** Draws a table's shared grid and handles taps on links and images in its cells, and long presses on their text. */
 private class TableGridView(context: Context) : View(context) {
+  private data class Tap(val url: String, val isImage: Boolean)
+
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
@@ -742,10 +744,15 @@ private class TableGridView(context: Context) : View(context) {
       // A long press still waiting to fire holds a cell of the grid this one replaces.
       removeCallbacks(longPress)
       pressedCell = null
+      if (activeTap != null && activeTap != tapAt(downX, downY)) activeTap = null
       rows.invalidateRoot()
     }
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
+    set(value) {
+      if (field !== value) activeTap = null
+      field = value
+    }
   private val radius = BLOCK_RADIUS_DP * resources.displayMetrics.density
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -753,7 +760,7 @@ private class TableGridView(context: Context) : View(context) {
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
-  private var activeUrl: String? = null
+  private var activeTap: Tap? = null
   private var pressedCell: TableGrid.Cell? = null
   var onCellLongClick: ((cell: TableGrid.Cell, x: Float, y: Float) -> Unit)? = null
 
@@ -858,6 +865,18 @@ private class TableGridView(context: Context) : View(context) {
     canvas.drawRoundRect(box, radius, radius, stroke)
   }
 
+  private fun tapAt(x: Float, y: Float): Tap? {
+    val cell = grid?.cellAt(x, y) ?: return null
+    val text = cell.layout.text as? Spanned ?: return null
+    val tx = x - cell.left
+    val ty = y - cell.top
+    // Adjacent images share a caret offset, but each draws into its own cell-local rect.
+    val image = text.getSpans(0, text.length, MarkdownImageSpan::class.java)
+      .firstOrNull { it.containsPoint(cell.layout, text.getSpanStart(it), tx, ty) }
+    if (image != null) return Tap(image.url, isImage = true)
+    return linkAt(cell.layout, tx.toInt(), ty.toInt())?.let { Tap(it, isImage = false) }
+  }
+
   override fun onTouchEvent(event: MotionEvent): Boolean {
     val forward = touchForward
     if (forward != null && event.actionMasked != MotionEvent.ACTION_DOWN) {
@@ -875,21 +894,21 @@ private class TableGridView(context: Context) : View(context) {
         clearPress()
         downX = event.x
         downY = event.y
-        val cell = grid?.cellAt(event.x, event.y) ?: return false
-        activeUrl = linkAt(cell.layout, event.x.toInt() - cell.left, event.y.toInt() - cell.top)
-        if (activeUrl == null && onCellLongClick != null) pressedCell = cell
+        activeTap = tapAt(event.x, event.y)
+        if (activeTap == null && onCellLongClick != null) pressedCell = grid?.cellAt(event.x, event.y)
         if (pressedCell != null) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
-        return activeUrl != null || pressedCell != null
+        return activeTap != null || pressedCell != null
       }
       MotionEvent.ACTION_MOVE -> {
         if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) clearPress()
-        return activeUrl != null || pressedCell != null
+        return activeTap != null || pressedCell != null
       }
       MotionEvent.ACTION_UP -> {
-        val url = activeUrl
+        val tap = activeTap
         clearPress()
-        if (url == null) return false
-        callbacks?.onLinkClick?.invoke(url)
+        if (tap == null) return false
+        val click = if (tap.isImage) callbacks?.onImageClick else callbacks?.onLinkClick
+        click?.invoke(tap.url)
         return true
       }
       MotionEvent.ACTION_CANCEL -> clearPress()
@@ -900,7 +919,7 @@ private class TableGridView(context: Context) : View(context) {
   fun clearPress() {
     removeCallbacks(longPress)
     pressedCell = null
-    activeUrl = null
+    activeTap = null
   }
 
   override fun onDetachedFromWindow() {
