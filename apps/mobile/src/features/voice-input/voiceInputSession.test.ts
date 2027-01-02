@@ -222,8 +222,14 @@ describe("global voice input", () => {
   });
 
   it("reconciles a native edit from the reopened draft until native acknowledges the transcript", async () => {
-    const { session } = createSession();
+    const { session, prepare } = createSession();
     let text = "";
+    prepare.mockResolvedValueOnce({
+      locale: "en-US",
+      transcribe: vi.fn().mockRejectedValue(new Error("server error")),
+    });
+    await session.start(createVoiceInputTarget("failed", () => "", vi.fn(), { start: 0, end: 0 }));
+    await session.controller.stop();
     session.setOwnerFocused("first", true);
     await session.start({
       ...createVoiceInputTarget(
@@ -242,6 +248,8 @@ describe("global voice input", () => {
     text = "typed";
     await session.controller.stop();
     expect(text).toBe("typed spoken text");
+    // The earlier failure shows again while the native editor still holds the old text.
+    expect(session.getSnapshot()).toMatchObject({ ownerKey: "failed", state: { phase: "error" } });
     const id = editor.idFor(text);
     expect(id).toBeDefined();
     const edit = { value: "typed!", selection: { start: 6, end: 6 }, dictationId: 0 };
@@ -252,6 +260,32 @@ describe("global voice input", () => {
     expect(editor.idFor(text)).toBe(id);
     expect(editor.rebase({ ...edit, value: text + "!", dictationId: id! })).toBeUndefined();
     expect(editor.idFor(text)).toBeUndefined();
+  });
+
+  it("keeps a draft's earlier failed recording when a new take is cancelled, not when it is discarded", async () => {
+    const deleteRecording = vi.fn();
+    const { session, recorder, prepare } = createSession({ deleteRecording });
+    prepare.mockResolvedValue({
+      locale: "en-US",
+      transcribe: vi.fn().mockRejectedValue(new Error("server error")),
+    });
+    const record = (ownerKey: string, uri: string) => {
+      recorder.uri = uri;
+      return session.start(
+        createVoiceInputTarget(ownerKey, () => "", vi.fn(), { start: 0, end: 0 }),
+      );
+    };
+    await record("first", "first-take");
+    await session.controller.stop();
+    await record("second", "second-take");
+    await session.controller.stop();
+    await record("first", "cancelled-take");
+    session.cancel("first");
+    await vi.waitFor(() => expect(deleteRecording).toHaveBeenCalledWith("cancelled-take"));
+    expect(deleteRecording).toHaveBeenCalledOnce();
+    session.discard("first");
+    expect(deleteRecording.mock.calls).toEqual([["cancelled-take"], ["first-take"]]);
+    session.dispose();
   });
 
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {

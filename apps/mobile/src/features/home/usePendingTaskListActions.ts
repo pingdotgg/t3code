@@ -80,7 +80,7 @@ export function usePendingTaskListActions(
               text: m(msg({ context: "verb, discards a draft" })`Discard`),
               style: "destructive",
               onPress: () => {
-                appAtomRegistry.get(voiceInputAtom).session.cancel(pendingTask.draftKey);
+                appAtomRegistry.get(voiceInputAtom).session.discard(pendingTask.draftKey);
                 void withThreadDismissal(
                   pendingTask.key,
                   async () =>

@@ -262,7 +262,7 @@ class GlobalVoiceSession {
     const pending = this.snapshot.pendingSend;
     if (
       pending?.ownerKey !== ownerKey ||
-      this.resolvePendingSend(this.snapshot.state, pending) !== "fire"
+      resolvePendingVoiceSend(this.snapshot.state.phase, pending.committed) !== "fire"
     ) {
       return false;
     }
@@ -275,22 +275,15 @@ class GlobalVoiceSession {
   }
 
   cancel(ownerKey?: string | null): void {
-    if (ownerKey !== undefined && ownerKey !== null) {
-      this.controller?.discardSetAside(ownerKey);
-      if (this.target?.ownerKey !== ownerKey) return;
-    }
+    if (ownerKey !== undefined && ownerKey !== null && this.target?.ownerKey !== ownerKey) return;
     this.setPendingSend(null);
     this.controller?.cancel();
   }
 
-  /** An earlier failure of another draft can show again before a committed send is claimed. */
-  private resolvePendingSend(
-    state: VoiceInputState,
-    pending: NonNullable<VoiceInputSnapshot["pendingSend"]>,
-  ) {
-    const endedElsewhere =
-      state.phase === "error" && this.target !== null && this.target.ownerKey !== pending.ownerKey;
-    return resolvePendingVoiceSend(endedElsewhere ? "idle" : state.phase, pending.committed);
+  /** The draft is gone, and with it every failed recording kept for it. */
+  discard(ownerKey: string): void {
+    this.controller?.discardSetAside(ownerKey);
+    this.cancel(ownerKey);
   }
 
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
@@ -398,7 +391,7 @@ class GlobalVoiceSession {
     }
     const pendingSend =
       this.snapshot.pendingSend !== null &&
-      this.resolvePendingSend(state, this.snapshot.pendingSend) === "clear"
+      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
         ? null
         : this.snapshot.pendingSend;
     this.publish({

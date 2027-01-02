@@ -44,7 +44,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
       destructive: true,
     });
     if (!confirmed) return false;
-    globalVoiceSession.cancel(task.draftKey);
+    globalVoiceSession.discard(task.draftKey);
     clearComposerDraft(task.draftKey);
     forgetNewChatTarget(task.draftKey);
     clearDraftAttachments(task.draftKey, task.environmentId);

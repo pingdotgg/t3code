@@ -812,6 +812,26 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   expect(mocks.cleanupCalls).toHaveLength(1);
 });
 
+it("retries a failed dictation with its own cleanup after another draft dictated without any", async () => {
+  setup({ destination: "env-a" });
+  chooseTranscriptCleanup(true);
+  mocks.transcripts = [new Error("server error"), "other", "kept"];
+  await using screen = await render(<Probe ownerKey="thread-a" persistent />);
+  await act(() => mocks.voice.start());
+  await act(() => mocks.voice.stop());
+  await screen.rerender(<Probe ownerKey="thread-b" persistent cleanup={false} />);
+  await act(() => mocks.voice.start());
+  await act(() => mocks.voice.stop());
+  expect(mocks.cleanupCalls).toEqual([]);
+  await screen.rerender(<Probe ownerKey="thread-a" persistent />);
+  await act(() => mocks.voice.start());
+  expect(mocks.cleanupCalls).toEqual([THREAD_ENV]);
+  expect(mocks.committed).toHaveBeenLastCalledWith(
+    expect.stringContaining("Cleaned kept"),
+    expect.anything(),
+  );
+});
+
 it("keeps a raw recording when the transcription connection changes", async () => {
   setup({ destination: "env-a" });
   const key = "t3code:voice-raw-audio:v1";

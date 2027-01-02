@@ -199,7 +199,7 @@ export function useVoiceInputController(input: {
     retry: state.hasRetainedRetry && isAvailable && !input.disabled ? start : undefined,
     stop: global.stop,
     cancel: global.cancel,
-    discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
+    discard: useCallback(() => session.discard(input.ownerKey), [session, input.ownerKey]),
     sendPending,
     /** Finishes dictation and calls `send` once the transcript is in the draft. */
     queueSend: (send: () => void) =>

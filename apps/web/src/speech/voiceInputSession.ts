@@ -157,18 +157,18 @@ export class VoiceInputSession {
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private prepared: PreparedConnection | null = null;
+  private recordingPreferences:
+    | {
+        readonly cleanup: SpeechPostProcessingOptions | null;
+        readonly cleanupGrant: string | null;
+        readonly cleanupEnvironmentId: EnvironmentId | null;
+      }
+    | undefined;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
     this.key = key;
     const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
-    let recordingPreferences:
-      | {
-          readonly cleanup: SpeechPostProcessingOptions | null;
-          readonly cleanupGrant: string | null;
-          readonly cleanupEnvironmentId: EnvironmentId | null;
-        }
-      | undefined;
     const platformInput = {
       hasAudioConsent,
       getStatusListener: () => this.onSpeechStatus,
@@ -188,7 +188,7 @@ export class VoiceInputSession {
           project: context.projectWords,
           hints: [cue, context.projectName ?? ""],
         });
-        recordingPreferences = {
+        this.recordingPreferences = {
           cleanupGrant,
           cleanupEnvironmentId: context.cleanupPrepared?.environmentId ?? null,
           cleanup: cleanupEnabled
@@ -238,7 +238,7 @@ export class VoiceInputSession {
       transcript,
       options,
     ) => {
-      const preferences = recordingPreferences;
+      const preferences = this.recordingPreferences;
       if (
         !preferences?.cleanup ||
         !hasAudioConsent() ||
@@ -407,7 +407,7 @@ export class VoiceInputSession {
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
     this.pendingSubmission = null;
-    const previous = this.target;
+    const { target: previous, recordingPreferences } = this;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -417,6 +417,7 @@ export class VoiceInputSession {
     this.publish({ ...this.snapshot, target, draftHadText });
     return this.controller.start(() => {
       this.target = previous;
+      this.recordingPreferences = recordingPreferences;
       this.snapshot = { ...this.snapshot, target: previous };
     });
   }

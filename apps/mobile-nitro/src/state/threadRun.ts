@@ -393,7 +393,7 @@ function discardEditDraft(ref: ThreadRef, runId: RunId) {
 function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   // Dictation begun in the edit would otherwise land in the thread's draft, and send it if queued.
-  globalVoiceSession.cancel(key);
+  globalVoiceSession.discard(key);
   const editKey = queuedEditDraftKey(key, edit.runId);
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
@@ -492,7 +492,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   // Only Save or Cancel ends an edit, so asking again, from its own row or another message's,
   // keeps what was typed and attached.
   if (queuedRunEdits.get(key) !== null) return;
-  globalVoiceSession.cancel(key);
+  globalVoiceSession.discard(key);
   clearQueuedEditExitNotice(ref);
   discardEditDraft(ref, edit.runId);
   const referenced = new Set(

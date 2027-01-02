@@ -100,6 +100,8 @@ export class VoiceInputSession {
   private transcript: {
     id: number;
     text: string;
+    readonly target: VoiceInputTarget;
+    readonly revision: string | number | null;
     rebase: NonNullable<Parameters<VoiceInputTarget["commitDraft"]>[2]>;
   } | null = null;
   private startRevision: string | number | null = null;
@@ -141,7 +143,13 @@ export class VoiceInputSession {
       commitDraft: (text, selection, rebase) => {
         // Native events can outlive the hook that started the recording, including after navigation.
         if (rebase && this.target?.readResetGeneration) {
-          this.transcript = { id: ++this.nextTranscriptId, text, rebase };
+          this.transcript = {
+            id: ++this.nextTranscriptId,
+            text,
+            rebase,
+            target: this.target,
+            revision: this.startRevision,
+          };
         }
         this.target?.commitDraft(text, selection, rebase);
       },
@@ -153,9 +161,8 @@ export class VoiceInputSession {
 
   dictationEditFor(ownerKey: string | null) {
     const current = () =>
-      ownerKey !== null &&
-      this.ownerKey === ownerKey &&
-      this.target?.readResetGeneration?.() === this.startRevision
+      this.transcript?.target.ownerKey === ownerKey &&
+      this.transcript.target.readResetGeneration?.() === this.transcript.revision
         ? this.transcript
         : null;
     return {
@@ -173,7 +180,7 @@ export class VoiceInputSession {
         if (
           event.dictationId === undefined ||
           event.dictationId === pending.id ||
-          pending.text !== this.target?.readDraft()?.text
+          pending.text !== pending.target.readDraft()?.text
         ) {
           this.transcript = null;
           return;
@@ -224,9 +231,14 @@ export class VoiceInputSession {
   }
 
   cancel(ownerKey: string | null): void {
+    if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
+  }
+
+  /** The draft is gone, and with it every failed recording kept for it. */
+  discard(ownerKey: string | null): void {
     if (ownerKey === null) return;
     this.controller.discardSetAside(ownerKey);
-    if (this.ownerKey === ownerKey) this.controller.cancel();
+    this.cancel(ownerKey);
   }
 
   // The first visible note starts the deadline. Moving between the composer and pill

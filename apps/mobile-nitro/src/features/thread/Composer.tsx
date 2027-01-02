@@ -651,7 +651,7 @@ export function queueComposerDraft(
     setComposerDraftText(key, text);
     return;
   }
-  if (mode === "replace") globalVoiceSession.cancel(key);
+  if (mode === "replace") globalVoiceSession.discard(key);
   writeDraft(key, key, text);
 }
 
@@ -2133,7 +2133,7 @@ export const Composer = memo(function Composer(props: {
           <Pressable
             onPress={() => {
               if (savingEdit) return;
-              dictation.cancel();
+              globalVoiceSession.discard(composerKey);
               endQueuedRunEdit(props.threadRef);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}

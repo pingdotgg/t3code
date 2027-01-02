@@ -82,8 +82,9 @@ export function resolvePendingVoiceSend(
   switch (phase) {
     case "idle":
       return committed ? "fire" : "clear";
+    // Once committed, the error is an earlier failure shown again.
     case "error":
-      return "clear";
+      return committed ? "fire" : "clear";
     case "preparing":
     case "recording":
     case "transcribing":
