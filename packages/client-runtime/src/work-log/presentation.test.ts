@@ -37,6 +37,9 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine("Compare `src/*.ts` and `test/*.js` before *editing*.")).toBe(
       "Compare src/*.ts and test/*.js before editing.",
     );
+    expect(liveThoughtLine("Compare `src/*.{ts,tsx}` and `test/*.*`, then check *src/*.")).toBe(
+      "Compare src/*.{ts,tsx} and test/*.*, then check src/.",
+    );
   });
   it.each([
     [
