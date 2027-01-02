@@ -404,7 +404,8 @@ function applyWslWindowsFallback(settings: DesktopSettings): DesktopSettings {
   return setWslOnly(setWslBackendEnabled(settings, false), false);
 }
 
-// Fails only when the file may exist but could not be read; a missing file means defaults.
+// A missing file means defaults. Fails when saving over the file could lose the preferences it holds:
+// it could not be read, or it is damaged and could not be copied aside.
 function readSettings(
   fileSystem: FileSystem.FileSystem,
   settingsPath: string,
@@ -424,7 +425,18 @@ function readSettings(
         onSome: (raw) =>
           decodeDesktopSettingsJson(raw).pipe(
             Effect.map((parsed) => normalizeDesktopSettingsDocument(parsed, appVersion)),
-            Effect.orElseSucceed(() => defaultSettings),
+            Effect.catchTags({
+              SchemaError: (cause) =>
+                fileSystem
+                  .copyFile(settingsPath, `${settingsPath}.damaged`)
+                  .pipe(
+                    Effect.andThen(
+                      Effect.logWarning("Desktop settings are damaged; kept a copy.", cause),
+                    ),
+                    Effect.annotateLogs({ settingsPath }),
+                    Effect.as(defaultSettings),
+                  ),
+            }),
           ),
       }),
     ),

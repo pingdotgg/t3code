@@ -132,16 +132,23 @@ describe("DesktopSettings", () => {
     ),
   );
 
-  it.effect("falls back to defaults when the settings file is malformed", () =>
+  it.effect("falls back to defaults and keeps a copy when the settings file is malformed", () =>
     withSettings(
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const malformed = `{ "serverExposureMode": "network-accessible" "tailscaleServeEnabled": true }`;
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(environment.desktopSettingsPath, "{not-json");
+        yield* fileSystem.writeFileString(environment.desktopSettingsPath, malformed);
 
         assert.deepEqual(yield* settings.load, DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS);
+        yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, false);
+        assert.equal(
+          yield* fileSystem.readFileString(`${environment.desktopSettingsPath}.damaged`),
+          malformed,
+        );
+        assert.equal((yield* settings.load).mainWindowBounds?.width, 900);
       }),
     ),
   );
