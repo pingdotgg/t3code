@@ -477,21 +477,20 @@ function OpenCommandPaletteDialog(props: {
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
     const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
     return view
-      ? { query: "", views: [{ view, parentQuery: "" }] }
+      ? { query: "", clears: 0, views: [{ view, parentQuery: "" }] }
       : createCommandPaletteSearchState(initialSearch.query);
   });
-  const { query, views: viewStack } = searchState;
+  const { query, clears, views: viewStack } = searchState;
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const lazyQuery = useDeferredValue(query);
-  // A paste can overtake the deferred clear. Keep the old results out until the text catches up.
-  const [clearing, setClearing] = useState(false);
-  const waitingAfterClear = lazyQuery !== query && (clearing || query.trim() === "");
-  if (clearing !== waitingAfterClear) setClearing(waitingAfterClear);
+  // Text typed before a clear reaches the deferred rows starts from no results, so matches from
+  // before the clear cannot come back. The clear alone stays deferred.
+  const rowsMissedClear = useDeferredValue(clears) !== clears && query.trim() !== "";
   // Enter and numbered shortcuts apply the typed text at once, so they never run a row that older
   // text left on screen.
   const [enteredSearch, setEnteredSearch] = useState<typeof searchState | null>(null);
-  const deferredQuery = enteredSearch === searchState ? query : waitingAfterClear ? "" : lazyQuery;
+  const deferredQuery = enteredSearch === searchState ? query : rowsMissedClear ? "" : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
   const [hasSelectedText, setHasSelectedText] = useState(false);

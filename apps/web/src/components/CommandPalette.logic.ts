@@ -293,6 +293,8 @@ export interface CommandPaletteReturnContext {
 
 export interface CommandPaletteSearchState {
   readonly query: string;
+  /** How often the text was cleared, so rows that lag the text can tell a new search from an edit. */
+  readonly clears: number;
   readonly views: ReadonlyArray<{
     readonly view: CommandPaletteView;
     readonly parentQuery: string;
@@ -300,7 +302,7 @@ export interface CommandPaletteSearchState {
 }
 
 export function createCommandPaletteSearchState(query = ""): CommandPaletteSearchState {
-  return { query, views: [] };
+  return { query, clears: 0, views: [] };
 }
 
 export function reduceCommandPaletteSearchState(
@@ -313,18 +315,25 @@ export function reduceCommandPaletteSearchState(
 ): CommandPaletteSearchState {
   switch (action.type) {
     case "query":
-      return { ...state, query: action.query };
+      return {
+        ...state,
+        query: action.query,
+        clears: state.clears + (action.query.trim() === "" ? 1 : 0),
+      };
     case "push":
       return {
+        ...state,
         query: action.view.initialQuery ?? "",
         views: [...state.views, { view: action.view, parentQuery: state.query }],
       };
     case "back": {
       const parent = state.views.at(-1);
-      return parent ? { query: parent.parentQuery, views: state.views.slice(0, -1) } : state;
+      return parent
+        ? { ...state, query: parent.parentQuery, views: state.views.slice(0, -1) }
+        : state;
     }
     case "reset":
-      return createCommandPaletteSearchState(action.query);
+      return { ...state, query: action.query ?? "", views: [] };
   }
 }
 

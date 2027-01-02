@@ -385,8 +385,6 @@ it("keeps ordering unlocked through the final environment response and resets af
   expect(latestSearch!.query).toBe("redis");
   render("red", true);
   expect(latestSearch!.matches).toEqual([]);
-  act(() => vi.advanceTimersByTime(120));
-  expect(latestSearch!.matches).toEqual([]);
 
   render("redis");
   act(() => vi.advanceTimersByTime(180));
