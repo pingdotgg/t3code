@@ -897,6 +897,59 @@ it.layer(
     }),
   );
 
+  // Unanswered, PowerShell reads the commands typed later as the answer.
+  it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
+    Effect.gen(function* () {
+      let programRuns = false;
+      const programSeen = yield* Deferred.make<void>();
+      const { logsDir, manager, ptyAdapter } = yield* createManager(5, {
+        shellResolver: () => "/usr/bin/pwsh",
+        processTable: Effect.suspend(() =>
+          programRuns
+            ? Effect.as(Deferred.succeed(programSeen, undefined), [
+                { pid: 2, ppid: 9000, name: "pwsh" },
+              ])
+            : Effect.succeed([]),
+        ),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(yield* historyLogPath(logsDir), "\u001b[32mold\u001b[0m\r\n");
+      yield* manager.open(openInput({ cols: 10, rows: 5 }));
+      const process = ptyAdapter.processes[0]!;
+      const writes = yield* Queue.unbounded<string>();
+      process.write = (data) => void Queue.offerUnsafe(writes, String(data));
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+
+      yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6");
+      yield* emitAndWait("n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[4;8R");
+      // PowerShell redraws typed input with absolute moves; the reading starts after the last one.
+      yield* emitAndWait("\u001b[2;8H\u001b[93mx\u001b[0m\r\n日本\r\nPS /a> \u001b[6n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[4;8R");
+
+      const stop = yield* manager.attachStream(openInput(), () => Effect.void, undefined, "viewer");
+      yield* emitAndWait("\r\nPS /b> \u001b[6n");
+      stop();
+      yield* emitAndWait("\u001b[?1049h\u001b[6n");
+      yield* emitAndWait("\u001b[?1049l\r\nPS /c> \u001b[6n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[6;8R");
+      programRuns = true;
+      yield* emitAndWait("\r\nask \u001b[6n");
+      yield* Deferred.await(programSeen);
+      yield* Effect.yieldNow;
+      expect(yield* Queue.size(writes)).toBe(0);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>

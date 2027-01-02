@@ -80,6 +80,7 @@ const state = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../features/threads/threadCaptainActions", () => ({ setThreadCaptain: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},

@@ -1,5 +1,10 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,6 +34,32 @@ const isUntoldMove = (
   event.payload.captainThread?.told === false &&
   event.payload.captainThread.said === undefined;
 
+/** Cards that wait for the user. A captain's chat also shows the ones of the threads it runs. */
+const ASKS_USER: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "approval_request",
+  "feedback_request",
+  "handoff_request",
+  "link_request",
+  "secret_request",
+  "user_input_request",
+]);
+
+const asksUser = (item: OrchestrationV2TurnItem) =>
+  item.status === "waiting" && ASKS_USER.has(item.type);
+
+/** A wait only the user can end, such as a sign-in. The captain's chat shows a card for it. */
+const awaitsUserAction = (event: OrchestrationV2DomainEvent) =>
+  event.type === "provider-thread.updated" &&
+  backgroundWorkNeedsUserAction(event.payload.pendingBackgroundTasks ?? []);
+
+const isNews = (event: OrchestrationV2DomainEvent) =>
+  awaitsUserAction(event) ||
+  (event.type === "turn-item.updated" &&
+    (asksUser(event.payload) ||
+      (event.payload.type === "dynamic_tool" &&
+        event.payload.status === "completed" &&
+        sentMessageFromToolItem(event.payload) !== undefined)));
+
 /**
  * A captain's text is hidden, so a turn that ends without `message_user` leaves the user with
  * silence. This asks once for the missing answer. The reminder is not a user message, so a captain
@@ -41,6 +72,8 @@ export class CaptainReplyReactor extends Context.Service<
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
     /** Wakes a captain that was given a thread, so the user hears what becomes of it. */
     readonly handleMove: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    /** Reopens a settled captain once it, or a thread it runs, has something for the user. */
+    readonly handleNews: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/CaptainReplyReactor") {}
 
@@ -154,6 +187,64 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  // Untraced as well: it reads for few events, and the reopening has its own span.
+  const handleNews: CaptainReplyReactor["Service"]["handleNews"] = Effect.fnUntraced(
+    function* (event) {
+      if (!isNews(event)) return;
+      // Only the captain's own messages are for the user, but the cards of its threads are too.
+      const asks = event.type !== "turn-item.updated" || asksUser(event.payload);
+      let thread = yield* projections.getThread(event.threadId);
+      const visited = new Set([thread.id]);
+      while (
+        asks &&
+        thread.captain == null &&
+        thread.lineage.relationshipToParent === "subagent" &&
+        thread.lineage.parentThreadId !== null &&
+        !visited.has(thread.lineage.parentThreadId)
+      ) {
+        thread = yield* projections.getThread(thread.lineage.parentThreadId);
+        visited.add(thread.id);
+      }
+      if (thread.captain == null || thread.settledOverride !== "settled") return;
+      if (thread.archivedAt !== null || thread.deletedAt !== null) return;
+      // What the user had seen when they settled it does not bring it back.
+      let at = event.occurredAt;
+      if (event.type === "turn-item.updated") {
+        at = event.payload.completedAt ?? event.payload.startedAt ?? at;
+      } else {
+        // Rosters are resent, so only the stored one knows when the wait began.
+        const { providerThreads } = yield* projections.getThreadRecords(event.threadId, [
+          "providerThreads",
+        ]);
+        const marks = providerThreads
+          .flatMap((providerThread) => providerThread.pendingBackgroundTasks ?? [])
+          .flatMap((task) =>
+            task.needsUserAction === true && task.needsUserActionAt !== undefined
+              ? [Date.parse(task.needsUserActionAt)]
+              : [],
+          );
+        if (marks.length === 0) return;
+        at = DateTime.makeUnsafe(Math.max(...marks));
+      }
+      if (thread.settledAt !== null && DateTime.isLessThan(at, thread.settledAt)) return;
+      yield* engine.dispatch({
+        type: "thread.unsettle",
+        commandId: CommandId.make(`server:captain-news:${event.id}`),
+        threadId: thread.id,
+        reason: "user",
+      });
+    },
+    (effect, event) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("reopening a settled captain failed", {
+            threadId: event.threadId,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   const start: CaptainReplyReactor["Service"]["start"] = Effect.fn("CaptainReplyReactor.start")(
     function* () {
       yield* forkParked(
@@ -165,7 +256,11 @@ const make = Effect.gen(function* () {
       );
       yield* forkParked(
         Stream.runForEach(engine.streamReactorEvents("withTurnItems"), (event) =>
-          isUntoldMove(event) ? Effect.forkScoped(handleMove(event)) : Effect.void,
+          isUntoldMove(event)
+            ? Effect.forkScoped(handleMove(event))
+            : isNews(event)
+              ? Effect.forkScoped(handleNews(event))
+              : Effect.void,
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("captain move event stream failed", { cause }),
@@ -175,7 +270,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return { start, handle, handleMove } satisfies CaptainReplyReactor["Service"];
+  return { start, handle, handleMove, handleNews } satisfies CaptainReplyReactor["Service"];
 });
 
 export const layer = Layer.effect(CaptainReplyReactor, make);
