@@ -1919,3 +1919,78 @@ it.effect("prefixes draft PR titles on create and rejects titles over Forgejo's 
     ]);
   }),
 );
+
+it.effect.each([
+  { server: "counts its rows", counted: true, cap: 50, pages: 1 },
+  { server: "caps a page below what was asked", counted: true, cap: 1, pages: 2 },
+  { server: "sends no count", counted: false, cap: 1, pages: 3 },
+])("reads every check of a server that $server", ({ counted, cap, pages }) => {
+  let read = 0;
+  return Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequestChecks!(requiredChecksInput);
+    assert.lengthOf(checks, requiredChecksStatuses.length);
+    assert.strictEqual(read, pages);
+  }).pipe(
+    Effect.provide(
+      Layer.mock(ForgejoCli.ForgejoCli)({
+        api: ({ path }) => {
+          if (!path.includes("/statuses/"))
+            return Effect.succeed(
+              processOutput(encodeJson(path.endsWith("/pulls/7") ? requiredChecksPullRequest : {})),
+            );
+          const from = read++ * cap;
+          return Effect.succeed(
+            processOutput(encodeJson(requiredChecksStatuses.slice(from, from + cap)), {
+              stderr: counted ? `x-total-count: ${requiredChecksStatuses.length}` : "",
+            }),
+          );
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("finds the gt account once per group of reads and again after an account change", () => {
+  let user = "";
+  const runs: Array<string | undefined> = [];
+  return Effect.gen(function* () {
+    const { getViewerPermissions } = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provideServiceEffect(ForgejoCli.ForgejoCli, ForgejoCli.make),
+    );
+    for (user of ["maria", "sam"]) {
+      yield* getViewerPermissions(requiredChecksInput);
+      assert.deepStrictEqual(runs.splice(0).toSorted(), ["auth", "git", user, user, user]);
+    }
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, "/home/maria"),
+    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("gt sends its own requests")),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: ({ command, args }) =>
+            Effect.sync(() => {
+              if (command === "git") {
+                runs.push("git");
+                return processOutput("origin\thttps://forgejo.test/acme/web.git (fetch)");
+              }
+              const auth = args[0] === "auth";
+              runs.push(auth ? "auth" : args[args.indexOf("--user") + 1]);
+              const answer = auth
+                ? [{ host: "https://forgejo.test", user, active: true }]
+                : args.at(-1)?.endsWith("/user")
+                  ? { login: user }
+                  : args.at(-1)?.endsWith("/pulls/7")
+                    ? requiredChecksPullRequest
+                    : { full_name: "acme/web" };
+              return processOutput(encodeJson(answer), { stderr: "HTTP/1.1 200 OK\n" });
+            }),
+        },
+      }),
+    ),
+  );
+});

@@ -28,6 +28,8 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+const READ_CONCURRENCY = 6;
+
 const UNTRUSTED_CERTIFICATE_CODES = new Set([
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
@@ -226,6 +228,41 @@ export class ForgejoCli extends Context.Service<
   }
 >()("@t3tools/source-control-forgejo/server/ForgejoCli") {}
 
+interface SharedLookups {
+  readonly remotes: Map<
+    string,
+    Effect.Effect<SourceControlHost.SourceControlProcessOutput, ForgejoCliError>
+  >;
+  readonly logins: Map<
+    string,
+    Effect.Effect<ReturnType<typeof parseForgejoLogins>, ForgejoCliError>
+  >;
+}
+
+const SharedLookups = Context.Reference<SharedLookups | null>(
+  "@t3tools/source-control-forgejo/server/ForgejoCli/SharedLookups",
+  { defaultValue: () => null },
+);
+
+// Scoped to one operation so the next one sees an account or remote changed in between.
+export const sharingLogin = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() =>
+    Effect.provideService(operation, SharedLookups, { remotes: new Map(), logins: new Map() }),
+  );
+
+// Untraced: the lookup it runs has its own span.
+const lookupOnce = Effect.fnUntraced(function* <A>(
+  lookups: Map<string, Effect.Effect<A, ForgejoCliError>> | undefined,
+  key: ReadonlyArray<string | undefined>,
+  lookup: Effect.Effect<A, ForgejoCliError>,
+) {
+  if (lookups === undefined) return yield* lookup;
+  const id = key.join("\n");
+  const held = lookups.get(id) ?? (yield* Effect.cached(lookup));
+  lookups.set(id, held);
+  return yield* held;
+});
+
 export const NO_DEFAULT_GT_SERVER =
   "Several gt servers are signed in and gt's default server has no account. Choose one with `gt config set default_host <server-url>`.";
 
@@ -331,6 +368,17 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const authLock = yield* Semaphore.make(1);
   const authenticated = new Map<string, { token: string; time: number }>();
+  const readSlots = new Map<string, Semaphore.Semaphore>();
+  const limitReads = <A, E>(
+    method: ForgejoApiInput["method"],
+    baseUrl: string,
+    request: Effect.Effect<A, E>,
+  ) => {
+    if (method !== undefined && method !== "GET") return request;
+    const slots = readSlots.get(baseUrl) ?? Semaphore.makeUnsafe(READ_CONCURRENCY);
+    readSlots.set(baseUrl, slots);
+    return slots.withPermit(request);
+  };
   const execute: ForgejoCli["Service"]["execute"] = (input) =>
     process
       .run({
@@ -431,7 +479,11 @@ export const make = Effect.gen(function* () {
     });
   };
 
-  const listLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = Effect.fn(
+  const listLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = (input) =>
+    Effect.flatMap(SharedLookups, (shared) =>
+      lookupOnce(shared?.logins, [input.command, input.cwd, input.remoteUrl], readLogins(input)),
+    );
+  const readLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = Effect.fn(
     "ForgejoCli.listLogins",
   )(function* (input) {
     if (input.command === "fj") {
@@ -687,11 +739,12 @@ export const make = Effect.gen(function* () {
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
     if (!remote && (!input.repository || input.host)) {
-      const result = yield* process
+      const args = input.host ? ["remote", "-v"] : ["remote", "get-url", "origin"];
+      const readRemotes = process
         .run({
           operation: "ForgejoCli.remote",
           command: "git",
-          args: input.host ? ["remote", "-v"] : ["remote", "get-url", "origin"],
+          args,
           cwd: input.cwd,
           allowNonZeroExit: true,
         })
@@ -706,6 +759,11 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+      const result = yield* lookupOnce(
+        (yield* SharedLookups)?.remotes,
+        [input.cwd, ...args],
+        readRemotes,
+      );
       if (input.host) {
         const matchingUrls = [
           ...new Set(
@@ -893,16 +951,20 @@ export const make = Effect.gen(function* () {
           reason: "authentication",
           detail: "fj has no credentials for this server.",
         });
-      return yield* requestFj({
-        cwd: input.cwd,
-        baseUrl: repository.baseUrl,
-        token,
-        path,
-        ...(input.method === undefined ? {} : { method: input.method }),
-        ...(stdin === undefined ? {} : { body: stdin }),
-      });
+      return yield* limitReads(
+        input.method,
+        repository.baseUrl,
+        requestFj({
+          cwd: input.cwd,
+          baseUrl: repository.baseUrl,
+          token,
+          path,
+          ...(input.method === undefined ? {} : { method: input.method }),
+          ...(stdin === undefined ? {} : { body: stdin }),
+        }),
+      );
     }
-    const result = yield* execute({
+    const sent = execute({
       cwd: input.cwd,
       args: [
         "api",
@@ -917,6 +979,7 @@ export const make = Effect.gen(function* () {
       allowNonZeroExit: true,
       maxOutputBytes: API_MAX_OUTPUT_BYTES,
     });
+    const result = yield* limitReads(input.method, repository.baseUrl, sent);
     // gt exits non-zero on an HTTP failure; the response status it printed says which.
     const status = Number(/^HTTP\/\S+ (\d{3})/m.exec(result.stderr)?.[1]);
     // Exit code 4 without a response: gt holds no usable credential for this server.
