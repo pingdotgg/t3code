@@ -133,6 +133,10 @@ interface AntigravityInstallationService {
     binaryPath?: string,
     environment?: NodeJS.ProcessEnv,
   ) => Effect.Effect<AntigravityExecutable, AntigravityInstallationError, Scope.Scope>;
+  readonly probeOverrideVersion: (
+    executablePath: string,
+    environment: NodeJS.ProcessEnv,
+  ) => Effect.Effect<string | null>;
   readonly compatibility: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -894,6 +898,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     function* (version: string) {
       return !(yield* isWithdrawn(version)) && antigravityServesT3Code(version);
     },
+  );
+
+  const probeOverrideVersion = Effect.fn("AntigravityInstallation.probeOverrideVersion")(
+    function* (executablePath: string, processEnvironment: NodeJS.ProcessEnv) {
+      const realPath = yield* fs.realPath(executablePath);
+      const probed = yield* probeExternalVersion(executablePath, realPath, processEnvironment);
+      return probed?.supportsAcp && (yield* isCompatiblePathVersion(probed.version))
+        ? probed.version
+        : null;
+    },
+    Effect.orElseSucceed(() => null),
   );
 
   const isInsideManagedDirectory = Effect.fn("AntigravityInstallation.isInsideManagedDirectory")(
@@ -2083,6 +2098,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     acquire,
     compatibility,
     resolveCompatiblePath,
+    probeOverrideVersion,
     start,
     cancel,
     state: SubscriptionRef.get(state),

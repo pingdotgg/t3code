@@ -56,6 +56,7 @@ import {
   antigravityServesT3Code,
   antigravitySessionMode,
   antigravitySharesProcess,
+  antigravitySharingRequested,
   isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
@@ -868,16 +869,25 @@ export const AntigravityDriver: ProviderDriver<
       const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
         (server) => !profileMcpNames.includes(String(server.name)),
       );
+      const candidate =
+        options?.shareProcess && antigravitySharingRequested(processEnvironment)
+          ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
+          : undefined;
+      // A launcher may select a different CLI per environment. Keep its version local to this process.
+      const sharingVersion =
+        candidate && executable.source === "override" && executable.version === null
+          ? yield* installation.probeOverrideVersion(executable.executablePath, candidate.process)
+          : executable.version;
       const shared =
-        options?.shareProcess === true &&
+        candidate &&
         antigravitySharesProcess({
           platform: hostPlatform,
           authMethod: auth.authMethod,
-          version: executable.version,
+          version: sharingVersion,
           environment: processEnvironment,
           mcpServers,
         })
-          ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
+          ? candidate
           : undefined;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -891,7 +901,11 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared, mcpServers),
+                  key: sharedProcessKey(
+                    { ...executable, version: sharingVersion },
+                    shared,
+                    mcpServers,
+                  ),
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.

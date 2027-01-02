@@ -123,6 +123,7 @@ const makeTestInstallation = (
         ),
       ),
     resolveCompatiblePath: () => Effect.succeed(null),
+    probeOverrideVersion: () => Effect.die("unexpected custom CLI probe"),
     start: Effect.succeed(noManagedRuntime),
     cancel: () => Effect.succeed(noManagedRuntime),
     state: Effect.succeed(noManagedRuntime),
@@ -154,6 +155,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly signedIn?: boolean;
     /** Version reported by the acquired executable for usage-probe tests. */
     readonly usageVersion?: string;
+    readonly overrideVersion?: string | null;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
   } = {},
@@ -264,6 +266,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
   const installation = makeTestInstallation(root, {
+    probeOverrideVersion: () =>
+      options.overrideVersion === undefined
+        ? Effect.die("unexpected custom CLI probe")
+        : Effect.succeed(options.overrideVersion),
     state: SubscriptionRef.get(installState),
     changes:
       installSteps.length > 0
@@ -676,6 +682,43 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               )
               .map((request) => request.params?.value),
           ).toEqual(["default"]);
+        }
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "uses the shared process directory only for a verified custom CLI",
+    () =>
+      Effect.gen(function* () {
+        for (const overrideVersion of ["1.6.5", "1.6.0", null]) {
+          const h = yield* makeHarness({
+            environment: [{ name: "T3CODE_ANTIGRAVITY_SHARED_PROCESS", value: "1" }],
+            overrideVersion,
+          });
+          h.controls.selected = {
+            ...h.first,
+            source: "override",
+            version: null,
+            managedVersionDirectory: null,
+          };
+          const cwd = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-custom-" });
+          const threadId = ThreadId.make("thread-antigravity-custom");
+          const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd,
+          });
+          const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-antigravity-custom"),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          expect(h.launches.find((launch) => launch.agent)?.cwd).toBe(
+            overrideVersion === "1.6.5" ? h.profileDirectory : cwd,
+          );
         }
       }),
   );
