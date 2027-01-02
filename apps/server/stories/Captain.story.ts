@@ -877,6 +877,34 @@ describe("Spec: Captains", () => {
       );
     });
 
+    it.effect("a captain settled at work goes on after T3 restarts", () =>
+      Story.make({
+        name: "captain-settled-restart",
+        settings: { captainsEnabled: true },
+        continueThreadsAfterServerUpdate: true,
+        captainReactor: true,
+        providers: { codex: { driver: "codex" } },
+      })(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "fix the login crash")),
+        Story.turnStarts(captain),
+        Story.emit(sent("started", "Looking.")),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+        Story.reconcile("startup"),
+        Story.turnStarts(captain, /Continue where you left off/),
+        Story.projection(captain, ({ thread }) => {
+          assert.strictEqual(thread.settledOverride, "settled");
+        }),
+        Story.emit(sent("done", "Fixed.")),
+        Story.advance("0 seconds"),
+        Story.advance("0 seconds"),
+        Story.projection(captain, ({ thread }) => {
+          assert.notStrictEqual(thread.settledOverride, "settled");
+        }),
+      ),
+    );
+
     for (const [name, leave] of [
       ["archived", Thread.archive],
       ["settled", Thread.settle],
