@@ -344,6 +344,8 @@ function prepareSearchField(source: string): SearchField {
 }
 
 const QUOTE_OR_SPACE = /["'`“”‘’\s]/;
+// Dictation ends a spoken query with sentence punctuation: "Acme." searches for Acme.
+const SENTENCE_END = /[.,?!;:…]/;
 const DOUBLE_QUOTE = /["“”]/;
 const WHITESPACE = /\s/;
 
@@ -353,7 +355,11 @@ function unwrapQuery(query: string): string {
   let start = 0;
   let end = query.length;
   while (start < end && QUOTE_OR_SPACE.test(query[start]!)) start++;
-  while (end > start && QUOTE_OR_SPACE.test(query[end - 1]!)) end--;
+  while (
+    end > start &&
+    (QUOTE_OR_SPACE.test(query[end - 1]!) || SENTENCE_END.test(query[end - 1]!))
+  )
+    end--;
   return query.slice(start, end);
 }
 

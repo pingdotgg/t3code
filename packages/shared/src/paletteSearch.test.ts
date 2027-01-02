@@ -107,6 +107,19 @@ describe("scoreThreadSearch", () => {
     expect(scoreThreadSearch(foldSearchQuery("ताब"), thread("किताब सूची"), NOW)).toBeNull();
   });
 
+  it("ignores sentence punctuation dictated at the end of a query", () => {
+    expect(foldSearchQuery("Acme.")).toBe("acme");
+    expect(foldSearchQuery("Acme OS.")).toBe("acme os");
+    expect(foldSearchQuery("acme-productions.")).toBe("acme-productions");
+    expect(foldSearchQuery("what?")).toBe("what");
+    expect(rankTitles("Acme.", [thread("acme-os"), thread("other")])).toEqual(["acme-os"]);
+    expect(rankTitles("Acme OS.", [thread("acme-os")])).toEqual(["acme-os"]);
+    // Punctuation inside the query still counts, so file names keep matching.
+    expect(foldSearchQuery(".ts")).toBe(".ts");
+    expect(foldSearchQuery("node.js")).toBe("node.js");
+    expect(foldSearchQuery("index.ts.")).toBe("index.ts");
+  });
+
   it("lets recent activity and frequent opens decide between equal matches", () => {
     expect(
       rankTitles("goldbug", [
