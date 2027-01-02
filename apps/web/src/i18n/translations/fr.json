@@ -5047,6 +5047,7 @@
   "d11234c744676a1e": ["Afficher ", ["label"]],
   "fe7cbb7c366db384": "La clé complète apparaîtra dans le brouillon puis dans l’historique du chat si vous l’envoyez.",
   "993dcd04611f9571": "Enregistrer de façon sécurisée",
+  "f814e60a15de2fe1": "Les touches d’accent peuvent saisir le mauvais caractère tant que la valeur est masquée. Affichez la valeur pour la vérifier.",
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
   "a64b88f40d61fcbb": "Cela efface définitivement son historique de conversation.",
   "a35ead4a249eb413": "Impossible de supprimer la discussion annexe",

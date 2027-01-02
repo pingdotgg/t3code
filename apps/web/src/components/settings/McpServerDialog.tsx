@@ -505,6 +505,9 @@ function VariableRow({
           onChange={(event) => onChange({ name: event.target.value })}
         />
         <Input
+          // Chromium treats an input that was ever type="password" as one for good, so on macOS
+          // it takes dead keys only as a new element.
+          key={variable.sensitive ? "masked" : "shown"}
           dir="ltr"
           size="sm"
           className="min-w-0 flex-1"

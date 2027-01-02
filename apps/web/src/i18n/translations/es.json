@@ -5016,6 +5016,7 @@
   "d11234c744676a1e": ["Mostrar ", ["label"]],
   "fe7cbb7c366db384": "La clave completa aparecerá en el borrador y, si lo envías, en el historial del chat.",
   "993dcd04611f9571": "Guardar de forma segura",
+  "f814e60a15de2fe1": "Las teclas de acento pueden escribir el carácter equivocado mientras el valor está oculto. Muestra el valor para comprobarlo.",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",

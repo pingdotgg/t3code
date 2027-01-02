@@ -19,6 +19,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -343,7 +344,7 @@ function PendingSecretRequestForm(props: {
           </p>
         ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-start gap-1.5">
           {sources.length > 0 ? (
             <SecretSourceSelect
               value={source?.id ?? null}
@@ -436,20 +437,27 @@ function SecretRequestField(props: {
   const [revealed, setRevealed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const masked = input.secret && !revealed;
+  const [deadKeyPressed, setDeadKeyPressed] = useState(false);
   const toggleRevealed = () => {
     const field = inputRef.current;
+    const focused = field !== null && field.ownerDocument.activeElement === field;
     const start = field?.selectionStart ?? null;
     const end = field?.selectionEnd ?? null;
-    flushSync(() => setRevealed((current) => !current));
-    // After a click changes a focused input's type, Chromium moves the caret to the
-    // start unless the new type is laid out before the selection is restored.
-    field?.getBoundingClientRect();
-    field?.setSelectionRange(start, end);
+    flushSync(() => {
+      setRevealed((current) => !current);
+      setDeadKeyPressed(false);
+    });
+    // The toggle mounts a new input, so focus and the caret move over by hand.
+    if (focused) inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(start, end);
   };
-  const control = (
+  const group = (
     <InputGroup>
       {props.prefix !== null ? <SecretVariablePrefix prefix={props.prefix} /> : null}
       <InputGroupInput
+        // Chromium treats an input that was ever type="password" as one for good, so on macOS
+        // a revealed field takes dead keys only as a new element.
+        key={masked ? "masked" : "shown"}
         ref={inputRef}
         id={props.id}
         // A CSS-masked text field still exposes its value to screen readers.
@@ -469,6 +477,12 @@ function SecretRequestField(props: {
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
         onChange={(event) => props.onChange(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          // On macOS, browsers don't combine dead keys in a password input: " then Space types a space.
+          if (masked && event.key === "Dead" && isMacPlatform(navigator.platform)) {
+            setDeadKeyPressed(true);
+          }
+        }}
       />
       {input.secret ? (
         <InputGroupAddon align="inline-end">
@@ -488,6 +502,19 @@ function SecretRequestField(props: {
         </InputGroupAddon>
       ) : null}
     </InputGroup>
+  );
+  const control = (
+    <>
+      {group}
+      {deadKeyPressed ? (
+        <p role="alert" className="px-1 pt-1 text-xs text-warning-foreground">
+          <T>
+            Accent keys can type the wrong character while the value is hidden. Show the value to
+            check it.
+          </T>
+        </p>
+      ) : null}
+    </>
   );
   if (props.label === undefined) return control;
   return (
