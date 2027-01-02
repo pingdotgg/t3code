@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useAppForeground } from "../../lib/screenState.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { refreshAssetUrl } from "../../state/assets.ts";
 import { type AudioPlayerStatus, createAudioPlayer } from "../../ui/AudioPlayer.ts";
@@ -65,7 +65,10 @@ interface OffscreenClip {
 }
 interface OffscreenClips {
   readonly byKey: Map<string, OffscreenClip>;
-  /** False once the list is gone. React cleans it up before its rows, which must not add to it. */
+  /**
+   * False while the list is covered or gone. React cleans it up before its rows, which must not
+   * add to it.
+   */
   open: boolean;
 }
 
@@ -75,10 +78,12 @@ interface OffscreenClips {
  */
 export const OffscreenClipsContext = createContext<OffscreenClips | null>(null);
 
-/** The clips of one thread's list. They stop with it, and when the app leaves the foreground. */
+/** The clips of one thread's list. They stop when its screen or the app is no longer in front. */
 export function useOffscreenClips(): OffscreenClips {
-  const [clips] = useState<OffscreenClips>(() => ({ byKey: new Map(), open: true }));
+  const [clips] = useState<OffscreenClips>(() => ({ byKey: new Map(), open: false }));
+  const focused = useIsFocused();
   useEffect(() => {
+    if (!focused) return;
     setOpen(clips, true);
     const stop = onAppStateChange((state) => {
       if (state === "background") releaseOffscreen(clips);
@@ -87,7 +92,7 @@ export function useOffscreenClips(): OffscreenClips {
       stop();
       setOpen(clips, false);
     };
-  }, [clips]);
+  }, [clips, focused]);
   return clips;
 }
 
@@ -102,7 +107,6 @@ function releaseOffscreen(clips: OffscreenClips | null) {
 }
 
 function playOffscreen({ byKey }: OffscreenClips, clipKey: string, clip: OffscreenClip) {
-  // A message can show one file twice.
   release(byKey.get(clipKey)?.player ?? null);
   byKey.set(clipKey, clip);
   clip.player.setOnStatus((next) => {
@@ -131,8 +135,8 @@ function release(player: Player | null) {
  */
 export function MessageAudio(props: {
   readonly environmentId: EnvironmentId;
-  /** Names the clip and its message within the thread. */
-  readonly clipKey: string;
+  /** Names the clip within the thread. Null when nothing does, and then it stops with its row. */
+  readonly clipKey: string | null;
   readonly source: MessageAudioSource;
   readonly name: string;
   /** Opens the clip in the file viewer. */
@@ -141,25 +145,31 @@ export function MessageAudio(props: {
   const theme = useTheme();
   const m = useMessages();
   const foreground = useAppForeground();
+  const focused = useIsFocused();
+  // A covered screen stays mounted, and its pause button is out of reach.
+  const active = foreground && focused;
   const { clipKey } = props;
   const offscreen = useContext(OffscreenClipsContext);
+  const [returning] = useState(() =>
+    clipKey === null ? undefined : offscreen?.byKey.get(clipKey),
+  );
   const playerRef = useRef<Player | null>(null);
   // Android's player ignores play() until the clip has loaded, so the request waits for it.
   const playRequested = useRef(false);
   const generation = useRef(0);
-  const [status, setStatus] = useState<AudioPlayerStatus | null>(null);
+  const [status, setStatus] = useState<AudioPlayerStatus | null>(returning?.status ?? null);
   const latestStatus = useRef<AudioPlayerStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(returning?.playWhenLoaded ?? false);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
-    if (foreground) return;
+    if (active) return;
     playRequested.current = false;
     generation.current += 1;
     playerRef.current?.pause();
-  }, [foreground]);
-  // A clip still loading when the app left the foreground does not start on return.
-  if (!foreground && loading) setLoading(false);
+  }, [active]);
+  // A clip still loading when the app or the screen was left does not start on return.
+  if (!active && loading) setLoading(false);
 
   const failed = unavailable || Boolean(status?.error);
   const playing = status?.playing === true || (loading && !failed);
@@ -210,8 +220,8 @@ export function MessageAudio(props: {
   }, []);
 
   useEffect(() => {
-    const clip = offscreen?.byKey.get(clipKey);
-    if (clip) {
+    const clip = clipKey === null ? undefined : offscreen?.byKey.get(clipKey);
+    if (clip && clipKey !== null) {
       offscreen?.byKey.delete(clipKey);
       playRequested.current = clip.playWhenLoaded;
       latestStatus.current = clip.status;
@@ -223,7 +233,7 @@ export function MessageAudio(props: {
       playerRef.current = null;
       const playWhenLoaded = playRequested.current;
       const status = latestStatus.current;
-      if (player && offscreen?.open && (playWhenLoaded || status?.playing)) {
+      if (player && clipKey !== null && offscreen?.open && (playWhenLoaded || status?.playing)) {
         playOffscreen(offscreen, clipKey, { player, status, playWhenLoaded });
       } else {
         release(player);

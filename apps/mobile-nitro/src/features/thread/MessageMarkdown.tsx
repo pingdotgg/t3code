@@ -1107,14 +1107,14 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   const sourceItemId = props.reply?.sourceItemId;
   const renderImage = useCallback(
-    (image: MarkdownImage) => (
+    (image: MarkdownImage, index: number) => (
       <MessageImage
         threadRef={threadRef}
         mediaContext={mediaContext}
         image={image}
         storedSize={mediaSizes?.[markdownImageSizeKey(image.url)]}
         gallery={gallery}
-        sourceItemId={sourceItemId}
+        imageKey={sourceItemId === undefined ? null : `${sourceItemId}:${index}`}
         onLinkPress={onLinkPress}
       />
     ),
@@ -1219,7 +1219,8 @@ function MessageImage(props: {
   readonly image: MarkdownImage;
   readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly gallery: MessageImageGallery;
-  readonly sourceItemId: string | undefined;
+  /** Names the embed within the thread; null in a row with no message id. */
+  readonly imageKey: string | null;
   readonly onLinkPress: (url: string) => void;
 }) {
   const theme = useTheme();
@@ -1233,10 +1234,10 @@ function MessageImage(props: {
 
   if (resolved.kind === "file-link") {
     if (resolved.audio) {
-      const clipKey = `${props.sourceItemId ?? ""}:${resolved.href}`;
+      const clipKey = props.imageKey === null ? null : `${props.imageKey}:${resolved.href}`;
       return (
         <MessageAudio
-          key={clipKey}
+          key={clipKey ?? resolved.href}
           clipKey={clipKey}
           environmentId={threadRef.environmentId}
           source={resolved.audio.source}
